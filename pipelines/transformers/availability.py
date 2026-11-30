@@ -41,6 +41,7 @@ from typing import Iterable, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from pipelines.transformers.minutes import seconds_played
+from utils.espn_helpers import ESPN_INJURY_STATUSES
 
 ET = ZoneInfo("America/New_York")
 
@@ -58,17 +59,8 @@ REACTION_VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "available"})
 # The others are documents: a later-written one wins even if read first.
 SNAPSHOT_SOURCES: frozenset[str] = frozenset({"nba_boxscore", "espn_injuries", "espn_fantasy"})
 
-# ESPN fantasy `injuryStatus` -> report status (plan § 2, step 4).
-FANTASY_STATUSES: Mapping[str, str] = {
-    "OUT": "out",
-    "SUSPENSION": "out",
-    "INJURY_RESERVE": "out",
-    "DOUBTFUL": "doubtful",
-    "QUESTIONABLE": "questionable",
-    "DAY_TO_DAY": "questionable",
-    "PROBABLE": "probable",
-    "ACTIVE": "available",
-}
+# ESPN fantasy `injuryStatus` -> report status (plan § 2, step 4): cv-core's map.
+FANTASY_STATUSES: Mapping[str, str] = ESPN_INJURY_STATUSES
 
 # notPlayingReason prefixes for a player on the active list who is not playing:
 # did not dress, not with the team, out hurt or ill. INACTIVE_* comes with status

@@ -74,6 +74,7 @@ from pipelines.transformers.lineup_snapshots import (
 )
 from services import credential_service
 from services import schedule_service
+from utils.espn_helpers import ACTIVE_SLOT_IDS
 
 # How far back a nightly run looks for finished days it has not stored. The
 # All-Star break is ~7 game-less nights (no post-game batch), an early Sunday
@@ -81,7 +82,6 @@ from services import schedule_service
 GAP_FILL_PERIODS = 14
 DISCOVERY_VIEWS = ("mTeam", "mSettings", "mMatchup")
 ROSTER_VIEWS = ("mTeam", "mRoster")
-ACTIVE_SLOT_IDS = frozenset(range(0, 12))  # 12 = BE, 13 = IR
 
 
 @dataclass(frozen=True)

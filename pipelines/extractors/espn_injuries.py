@@ -37,6 +37,7 @@ from core.resilience import (
 )
 from core.settings import settings
 from pipelines.extractors.base import BaseExtractor
+from utils.espn_helpers import ESPN_SITE_ABBREVS
 
 ESPN_INJURIES_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
 _USER_AGENT = (
@@ -45,15 +46,8 @@ _USER_AGENT = (
 )
 _ESPN_ID = re.compile(r"/id/(\d+)")
 
-# ESPN team abbreviations that differ from NBA tricodes (every other one matches).
-ESPN_TO_NBA_TRICODE: dict[str, str] = {
-    "GS": "GSW",
-    "NO": "NOP",
-    "NY": "NYK",
-    "SA": "SAS",
-    "UTAH": "UTA",
-    "WSH": "WAS",
-}
+# ESPN site-API abbreviations that differ from NBA tricodes (every other one matches): cv-core's.
+ESPN_TO_NBA_TRICODE: dict[str, str] = ESPN_SITE_ABBREVS
 
 # ESPN `status` -> availability report status.
 STATUS_MAP: dict[str, str] = {

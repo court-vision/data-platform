@@ -11,22 +11,15 @@ Mirrors the backend's services/scoring/providers parsers (kept dependency-free h
 
 from typing import Any, Optional
 
+from utils.espn_helpers import espn_scoring_format as format_of_scoring_type
 from utils.stat_vocab import ESPN_ID_TO_KEY, STATS, YAHOO_COMPOSITE_IDS, YAHOO_ID_TO_KEY
-
-ESPN_SCORING_TYPE_MAP = {
-    "H2H_POINTS": "points",
-    "H2H_CATEGORY": "categories",
-    "H2H_MOST_CATEGORIES": "categories",
-    "ROTO": "roto",
-    "TOTAL_SEASON_POINTS": "points",
-}
 
 RAW_KEYS = ("fgm", "fga", "ftm", "fta", "fg3m", "fg3a")
 
 
 def espn_scoring_format(league_settings: dict) -> str:
-    scoring_type = (league_settings or {}).get("scoringSettings", {}).get("scoringType", "H2H_POINTS")
-    return ESPN_SCORING_TYPE_MAP.get(scoring_type, "points")
+    """points | categories | roto, by cv-core's scoring-type table (the backend's too)."""
+    return format_of_scoring_type((league_settings or {}).get("scoringSettings", {}).get("scoringType"))
 
 
 def _with_derived_rates(totals: dict[str, float]) -> dict[str, float]:
