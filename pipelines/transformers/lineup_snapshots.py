@@ -26,10 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from utils.espn_helpers import PRO_TEAM_MAP
-
-TEAM_ABBREV_CORRECTIONS = {"PHL": "PHI", "PHO": "PHX"}
-ACTIVE_SLOT_IDS = frozenset(range(0, 12))   # 12 = BE, 13 = IR
+from utils.espn_helpers import ACTIVE_SLOT_IDS, PRO_TEAM_MAP, TEAM_ABBREV_CORRECTIONS
 STAT_SPLIT_SCORING_PERIOD = 5
 STAT_SOURCE_ACTUAL = 0
 
