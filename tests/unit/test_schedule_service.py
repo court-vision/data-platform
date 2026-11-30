@@ -105,3 +105,27 @@ def test_2026_27_calendar(season):
     assert ss.get_season_phase(date(2026, 10, 3)) == "preseason"
     assert ss.get_season_phase(date(2026, 10, 20)) == "regular"
     assert ss.get_season_phase(date(2027, 4, 12)) == "offseason"
+
+
+@pytest.mark.unit
+class TestTheFantasyDay:
+    """ESPN's fantasy day turns at 3 AM ET, the backend's rule since 2026-10-22.
+    This copy turned at 2 AM until both took the rule from cv-core (v0.2.0)."""
+
+    def test_is_cv_core_s_rule(self):
+        from cv_core.nba_calendar import fantasy_day
+        assert ss.fantasy_day is fantasy_day
+
+    def test_two_thirty_am_is_still_yesterday(self):
+        from freezegun import freeze_time
+        with freeze_time("2026-10-22T06:30:00Z"):   # 2:30 AM EDT: the old 2 AM rule had turned
+            assert ss.get_nba_today() == date(2026, 10, 21)
+        with freeze_time("2026-10-22T07:00:00Z"):   # 3:00 AM EDT
+            assert ss.get_nba_today() == date(2026, 10, 22)
+
+    def test_it_is_not_the_game_date(self):
+        from freezegun import freeze_time
+        from core.nba_calendar import nba_date_et
+        with freeze_time("2026-03-05T09:00:00Z"):   # 4:00 AM EST
+            assert ss.get_nba_today() == date(2026, 3, 5)   # past 3 AM: today
+            assert nba_date_et() == date(2026, 3, 4)        # before 6 AM: last night

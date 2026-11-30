@@ -21,9 +21,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterator, Literal, Optional
 
-import pytz
-
 from core.logging import get_logger
+from core.nba_calendar import fantasy_day
 from core.season import espn_year_for, short_key
 from core.settings import settings
 
@@ -91,25 +90,31 @@ def _parse_date(date_str: str) -> date:
 # ---- today -----------------------------------------------------------------
 
 
+# ESPN's fantasy day turns at 3 AM ET (midnight Pacific): its
+# `latestScoringPeriod` advances then, and the matchup scores pipeline's 02:00
+# Central gate is the same moment. The rule is cv-core's
+# (`cv_core.nba_calendar.fantasy_day`), shared with the backend so the two
+# services cannot drift apart again: this copy turned at 2 AM until cv-core
+# v0.2.0, three weeks after the backend had moved to 3 AM.
+
+
 def get_nba_today() -> date:
-    """The ET fantasy day: before 2 AM ET counts as yesterday."""
+    """The ET fantasy day: before 3 AM ET counts as yesterday."""
     return _get_nba_today()
 
 
 def _get_nba_today() -> date:
     """Return the current fantasy scheduling date in ET.
 
-    Before 2 AM ET counts as yesterday — aligns with when ESPN's batch update
-    runs (~2 AM ET), after which the new fantasy day becomes active.
+    Before 3 AM ET counts as yesterday — ESPN rolls its fantasy day at 3 AM
+    ET (midnight Pacific), after which the new day is active.
 
-    Note: for NBA *game* dates (live stats, post-game) the pipelines use a
-    separate 6 AM cutoff so late-night games stay on the correct game date.
+    DO NOT collapse this onto core.nba_calendar.nba_date_et. That is the NBA
+    *game*-date rule (6 AM ET) the live and post-game pipelines use; this is
+    the ESPN *fantasy*-day rule (3 AM ET), and they deliberately disagree for
+    three hours a night.
     """
-    eastern = pytz.timezone("US/Eastern")
-    now_et = datetime.now(eastern)
-    if now_et.hour < 2:
-        return (now_et - timedelta(days=1)).date()
-    return now_et.date()
+    return fantasy_day()
 
 
 # ---- weeks -----------------------------------------------------------------
@@ -143,7 +148,7 @@ def get_current_matchup(current_date: Optional[date] = None) -> Optional[dict]:
 
     Args:
         current_date: The date to check. Defaults to the ET fantasy day
-                      (before 2 AM ET counts as yesterday).
+                      (before 3 AM ET counts as yesterday).
 
     Returns:
         Dict with 'matchup_number', 'start_date', 'end_date', 'game_span',
