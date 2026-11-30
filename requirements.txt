@@ -67,5 +67,5 @@ yarl==1.22.0
 # Envelope encryption for stored provider credentials (core/crypto.py).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/refs/tags/v0.1.1.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/f914b0be1726a61605efba398a6e8faa0058d6de.tar.gz
 cryptography==50.0.0

@@ -322,7 +322,7 @@ class YahooExtractor(BaseExtractor):
             "opponent_current_score": opponent_score,
             "matchup_period": yahoo_week,
             # Yahoo has no day-granular watermark, so derive it from our own
-            # calendar on the fantasy day (2 AM ET) -- the same instant a
+            # calendar on the fantasy day (3 AM ET) -- the same instant a
             # provider's day flips. Tagged so it is never mistaken for a
             # provider-reported value.
             "scoring_period_id": season_day(get_nba_today()),
