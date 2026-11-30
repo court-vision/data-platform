@@ -25,6 +25,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Mapping, Optional
 
+from cv_core import season_calendar
+
 from db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
 from services.projection_model import (
     LINE_KEYS,
@@ -50,12 +52,11 @@ def load_coefficients(path: str = str(COEFFICIENTS_PATH)) -> Coefficients:
 
 @lru_cache(maxsize=4)
 def per_day_calendar(season: str) -> dict[date, frozenset[str]]:
-    """Game date -> teams playing, from the season's static matchupsPerDay file ({} when absent)."""
-    short = f"{season[2:4]}-{season[5:7]}"
-    path = STATIC_DIR / f"matchupsPerDay{short}.json"
-    if not path.exists():
+    """Game date -> teams playing, from the season's matchupsPerDay calendar in cv-core ({} when absent)."""
+    try:
+        raw = season_calendar.games_by_date(season)
+    except (FileNotFoundError, ValueError):
         return {}
-    raw = json.loads(path.read_text())
     out: dict[date, frozenset[str]] = {}
     for day, games in raw.items():
         teams: set[str] = set()
