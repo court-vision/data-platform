@@ -49,8 +49,8 @@ async def lifespan(app: FastAPI):
     init_db()
     log.info("database_initialized")
 
-    # The season's fantasy calendar ships with the image (static/schedule{yy}-{yy}.json
-    # + matchupsPerDay{yy}-{yy}.json). Warn rather than fail: most pipelines don't
+    # The season's fantasy calendar ships in the pinned cv-core (cv_core/calendars/
+    # schedule{yy}-{yy}.json + matchupsPerDay{yy}-{yy}.json). Warn rather than fail: most pipelines don't
     # need it, and the ones that do raise a clear FileNotFoundError when they run.
     try:
         assert_calendar_available()

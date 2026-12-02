@@ -86,6 +86,7 @@ MIRRORED = [
     "services/__init__.py",
     "services/lineup_check_service.py",
     "services/notification_service.py",  # lineup alert + auto-lineup summary emails
+    "services/schedule_service.py",      # over cv_core.season_calendar
     "utils/__init__.py",
     "utils/espn_helpers.py",           # shim over cv_core
     # utils/constants.py: backend-only since 2026-09-11 — nothing here imported it.
@@ -122,7 +123,6 @@ KNOWN_DIVERGED = {
     "schemas/common.py": "each repo keeps its own envelope extras",
     "schemas/pipeline.py": "dp adds partial-success fields",
     "services/credential_service.py": "backend is a superset (OAuth read path)",
-    "services/schedule_service.py": "backend adds seconds_left_in_fantasy_day and get_streaming_matchup",
     "utils/patches.py": "dp adds proxy support",
 }
 
