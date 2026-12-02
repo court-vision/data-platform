@@ -205,12 +205,17 @@ jobs:
         id: backend
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
+        # ls-remote --exit-code exits 2 only when the branch is missing. Any
+        # other failure (network, auth) stops the job: falling back to main
+        # then could pass while the same-named backend branch has drifted.
         run: |
-          if git ls-remote --exit-code --heads https://github.com/court-vision/backend.git "refs/heads/$BRANCH" >/dev/null; then
-            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=main" >> "$GITHUB_OUTPUT"
-          fi
+          status=0
+          git ls-remote --exit-code --heads https://github.com/court-vision/backend.git "refs/heads/$BRANCH" >/dev/null || status=$?
+          case "$status" in
+            0) echo "ref=$BRANCH" >> "$GITHUB_OUTPUT" ;;
+            2) echo "ref=main" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Could not look up backend's branches (git ls-remote exited $status). Re-run the job."; exit 1 ;;
+          esac
 
       - name: Checkout backend
         uses: actions/checkout@v4
