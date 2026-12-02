@@ -185,3 +185,48 @@ jobs:
             -e DATABASE_URL=postgresql://ci:ci@127.0.0.1:1/ci -e PIPELINE_API_TOKEN=ci data-platform:ci -c '
             python -c "from scripts.restore_score_snapshots import load_rows; n = len(load_rows()); assert n, n; print(f\"ok: {n} rows\")"
           '
+
+  # Files kept byte-identical with backend (scripts/check_backend_mirror.py).
+  # A pull request is compared with backend's branch of the same name when
+  # there is one (a change to a mirrored file lands in both repos on one branch
+  # name), otherwise with backend's main; main and the nightly run compare with
+  # backend's main, so a mirrored file changed only in backend turns this red
+  # within a day.
+  mirror:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: data-platform
+
+      - name: Pick backend's branch
+        id: backend
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          if git ls-remote --exit-code --heads https://github.com/court-vision/backend.git "refs/heads/$BRANCH" >/dev/null; then
+            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout backend
+        uses: actions/checkout@v4
+        with:
+          repository: court-vision/backend
+          ref: ${{ steps.backend.outputs.ref }}
+          path: backend
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Mirrored files match backend
+        env:
+          BACKEND_REF: ${{ steps.backend.outputs.ref }}
+        run: |
+          echo "Comparing with backend@$BACKEND_REF"
+          python data-platform/scripts/check_backend_mirror.py --backend backend

@@ -24,7 +24,10 @@ Three lists, maintained here:
   only ever names *new* convergence candidates.
 
 Run this before touching any mirrored file; when a mirrored file must change,
-change it in both repos in the same sitting and run this again.
+change it in both repos in the same sitting and run this again. CI runs it too:
+the `mirror` job in .github/workflows/data-platform-tests.yml, against
+backend's branch of the same name (or main) on a pull request, and against
+backend's main on main and nightly.
 """
 
 from __future__ import annotations
@@ -78,9 +81,7 @@ MIRRORED = [
     "db/models/stats/daily_player_stats.py",
     "db/models/users.py",
     "db/models/verifications.py",
-    "pipelines/extractors/__init__.py",
     "pipelines/extractors/base.py",
-    "pipelines/extractors/injuries.py",
     "pipelines/transformers/__init__.py",  # shim over cv_core
     "schemas/__init__.py",
     "services/__init__.py",
@@ -117,9 +118,10 @@ KNOWN_DIVERGED = {
     "db/models/teams.py": "backend adds the League FK",
     "main.py": "different applications",
     "pipelines/__init__.py": "dp has the registry; backend a stub package",
-    "pipelines/extractors/espn.py": "dp is ahead (playoffs, categories)",
+    "pipelines/extractors/__init__.py": "backend exports only base and nba_api",
     "pipelines/extractors/nba_api.py": "dp is ahead (playoff bracket, abbrevs)",
-    "pipelines/extractors/yahoo.py": "dp is ahead (calendar watermark)",
+    # pipelines/extractors/espn.py, yahoo.py, injuries.py: data-platform only since
+    # 2026-12-02 (backend's copies were imported by nothing and were deleted).
     "schemas/common.py": "each repo keeps its own envelope extras",
     "schemas/pipeline.py": "dp adds partial-success fields",
     "services/credential_service.py": "backend is a superset (OAuth read path)",
