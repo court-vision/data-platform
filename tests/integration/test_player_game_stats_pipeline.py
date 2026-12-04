@@ -155,8 +155,8 @@ def test_a_sub_minute_appearance_is_a_stored_game(integration_db) -> None:
     """Forty seconds truncates to 0 minutes and is still a game the NBA counts.
 
     The season GP goes up for it, so a missing row here is a game the season
-    table has and the game log does not. A player who did not play (no minutes
-    at all) is still left out.
+    table has and the game log does not. The same goes for a row with no time
+    on it at all (on for a dead ball): the log has rows only for who played.
     """
     game_date = date(2026, 2, 14)
     _seed_expected_game(game_date, "0022500001")
@@ -180,7 +180,8 @@ def test_a_sub_minute_appearance_is_a_stored_game(integration_db) -> None:
 
     assert result.status == ApiStatus.SUCCESS
     stored = {row.player_id: row for row in PlayerGameStats.select()}
-    assert set(stored) == {201939, 1628969}, "the cameo is in, the DNP is out"
+    assert set(stored) == {201939, 1628969, 203110}, "the cameo is in, and so is the dead-ball appearance"
+    assert (stored[203110].min, stored[203110].fpts) == (0, 0)
 
     cameo = stored[1628969]
     assert cameo.min == 0

@@ -13,6 +13,29 @@ os.environ.setdefault("NBA_SEASON", "2025-26")
 
 
 # ---------------------------------------------------------------------------
+# The season's game log. player_game_stats reads it after every night's own
+# lines, to find the ones the NBA has corrected (pipelines/game_log_corrections.py).
+# A test that is not about that gets an empty log rather than a call to
+# stats.nba.com; one that is sets `pipeline.nba_extractor.get_game_logs_through`.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def no_season_game_log():
+    import pandas as pd
+
+    from pipelines.extractors.nba_api import NBAApiExtractor
+
+    # Its own patcher, not the `monkeypatch` fixture: asking for that here would
+    # set it up before every test module's own autouse fixtures, and so undo a
+    # test's patches after theirs have finished (tests/api/test_pipeline_auth.py
+    # reloads a module on the way out, and needs the environment back first).
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(NBAApiExtractor, "get_game_logs_through", lambda self, *_a, **_k: pd.DataFrame())
+        yield
+
+
+# ---------------------------------------------------------------------------
 # Ops alerts: a recording AlertService with a webhook configured, installed as
 # the process singleton. `alerts.events` are the AlertEvents that were sent
 # (after dedupe), `alerts.payloads` the webhook bodies; nothing leaves the box.

@@ -3,9 +3,15 @@ Daily Player Stats Pipeline
 
 Fetches yesterday's game stats from NBA API and ESPN ownership data,
 then inserts into the nba schema tables.
+
+Then it reads the season's log up to the night before and stores the lines the
+NBA has changed since they were written, or that the table is missing
+(pipelines/game_log_corrections.py). The rolling averages are built after this
+pipeline in the same batch, so they are built on the corrected lines.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import Any, Mapping
 
 from peewee import IntegrityError
 
@@ -18,6 +24,7 @@ from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor, NBAApiExtractor
+from pipelines.game_log_corrections import corrections, first_night, log_rows, stored_lines
 from pipelines.game_logs import box_score_stats
 from pipelines.transformers import normalize_name
 from services.alert_service import AlertEvent, get_alert_service
@@ -25,6 +32,12 @@ from services.alert_service import AlertEvent, get_alert_service
 # One alert per clashing ESPN id per day: the post-game job retries every
 # 15 minutes until the night lands, and the clash stays until someone fixes it.
 ESPN_ID_TAKEN_ALERT_DEDUPE = timedelta(hours=24)
+
+# Why a run is partial when the night's lines are stored but the season's were
+# not all brought up to date with the log (the failure reasons counted).
+SEASON_LOG_UNAVAILABLE = "season_log_unavailable"
+COMPARISON_FAILED = "season_log_comparison_failed"
+CORRECTION_FAILED = "correction_failed"
 
 
 def _expected_games(game_date) -> list[Game]:
@@ -97,6 +110,7 @@ class PlayerGameStatsPipeline(BasePipeline):
     3. Calculates fantasy points for each player
     4. Upserts player dimension records
     5. Inserts game stats into nba.player_game_stats
+    6. Stores the lines of earlier nights the NBA has corrected since
     """
 
     config = PipelineConfig(
@@ -170,43 +184,134 @@ class PlayerGameStatsPipeline(BasePipeline):
                     f"Missing: {missing_games}. Data not ready yet — will retry."
                 )
 
-        # Process each player
+        # Process each player. Every row is a game played, however little of
+        # it: see box_score_stats.
         for _, row in stats.iterrows():
-            # None for a player who did not play. Someone who took the floor for
-            # less than a minute is kept with `min` 0: the NBA counts that game
-            # and whatever he did in it (pipelines/game_logs.py).
-            line = box_score_stats(row)
-            if line is None:
-                continue
-
-            player_id = int(row["PLAYER_ID"])
-            player_name = row["PLAYER_NAME"]
-            normalized_name = normalize_name(player_name)
-            team_abbrev = row["TEAM_ABBREVIATION"]
-            game_id = row["GAME_ID"] if "GAME_ID" in stats.columns else None
-
-            # Get ESPN data if available
-            espn_info = espn_data.get(normalized_name)
-            espn_id = espn_info["espn_id"] if espn_info else None
-
-            # Upsert player dimension record. The ESPN id goes on separately:
-            # an id another row holds must not fail the night (claim_espn_id).
-            player = Player.upsert_player(player_id=player_id, name=player_name)
-            if espn_id:
-                claim_espn_id(player, espn_id, ctx)
-
-            # Insert game stats
-            PlayerGameStats.upsert_game_stats(
-                player_id=player_id,
-                game_date=game_date,
-                stats=line,
-                team_id=team_abbrev,
-                pipeline_run_id=ctx.run_id,
-                # The payload has carried this all along; storing it is what
-                # lets readers stop inferring the fixture from (date, team).
-                # An id nba.games has not caught up with is reconciled away by
-                # the upsert rather than failing the row.
-                game_id=game_id,
-            )
-
+            self._store_line(ctx, row, game_date, espn_data)
             ctx.increment_records()
+
+        self._correct_earlier_nights(ctx, season, game_date, espn_data)
+
+    def _store_line(self, ctx: PipelineContext, row: Mapping[str, Any], game_date: date, espn_data: dict) -> None:
+        """Store one PlayerGameLogs row: the player, his ESPN id, and the line."""
+        line = box_score_stats(row)
+
+        player_id = int(row["PLAYER_ID"])
+        player_name = row["PLAYER_NAME"]
+        normalized_name = normalize_name(player_name)
+        team_abbrev = row["TEAM_ABBREVIATION"]
+
+        # Get ESPN data if available
+        espn_info = espn_data.get(normalized_name)
+        espn_id = espn_info["espn_id"] if espn_info else None
+
+        # Upsert player dimension record. The ESPN id goes on separately:
+        # an id another row holds must not fail the night (claim_espn_id).
+        player = Player.upsert_player(player_id=player_id, name=player_name)
+        if espn_id:
+            claim_espn_id(player, espn_id, ctx)
+
+        # Insert game stats
+        PlayerGameStats.upsert_game_stats(
+            player_id=player_id,
+            game_date=game_date,
+            stats=line,
+            team_id=team_abbrev,
+            pipeline_run_id=ctx.run_id,
+            # The payload has carried this all along; storing it is what
+            # lets readers stop inferring the fixture from (date, team).
+            # An id nba.games has not caught up with is reconciled away by
+            # the upsert rather than failing the row.
+            game_id=row.get("GAME_ID"),
+        )
+
+    def _correct_earlier_nights(self, ctx: PipelineContext, season: str, night: date, espn_data: dict) -> None:
+        """Bring the season's stored lines up to date with the log, up to the night before.
+
+        The night's own lines are stored by now, and they are what the night
+        is for: nothing here fails the run. A log that cannot be read, or a
+        line that cannot be written, makes the run partial and is tried again
+        by the next night's run, which compares the whole season again.
+        """
+        through = night - timedelta(days=1)
+        try:
+            rows = log_rows(self.nba_extractor.get_game_logs_through(season, through))
+        except Exception as exc:
+            ctx.log.warning(
+                "season_game_log_unavailable",
+                season=season,
+                through=str(through),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            ctx.increment_failed(1, SEASON_LOG_UNAVAILABLE)
+            return
+
+        try:
+            self._store_corrections(ctx, season, through, rows, espn_data)
+        except Exception as exc:
+            # A fault in the comparison is ours to fix (so it goes to Sentry),
+            # and still not a reason to run the night again.
+            ctx.log.exception(
+                "season_game_log_comparison_failed",
+                season=season,
+                through=str(through),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            ctx.increment_failed(1, COMPARISON_FAILED)
+
+    def _store_corrections(
+        self, ctx: PipelineContext, season: str, through: date, rows: list[dict], espn_data: dict
+    ) -> None:
+        """Store the log's lines that the table has differently or not at all, and say which."""
+        since = first_night(rows, through)
+        if since is None:
+            # The season's first night: nothing before it to compare.
+            ctx.log.info("season_game_log_compared", season=season, through=str(through), log_rows=len(rows))
+            return
+        found, not_in_log = corrections(rows, stored_lines(since, through), through)
+
+        for correction in found:
+            detail = {
+                "player_id": correction.player_id,
+                "player": correction.row.get("PLAYER_NAME"),
+                "game_id": correction.game_id,
+                "game_date": str(correction.game_date),
+            }
+            try:
+                # A savepoint: one line the table refuses (a team it does not
+                # have) costs that line, not the ones after it.
+                with db.atomic():
+                    self._store_line(ctx, correction.row, correction.game_date, espn_data)
+            except Exception as exc:
+                ctx.log.warning("game_line_correction_failed", error=f"{type(exc).__name__}: {exc}", **detail)
+                ctx.increment_failed(1, CORRECTION_FAILED)
+                continue
+            ctx.increment_records()
+            if correction.missing:
+                ctx.log.info("game_line_added", **detail)
+            else:
+                ctx.log.info(
+                    "game_line_corrected",
+                    changed={col: f"{was} -> {now}" for col, (was, now) in correction.changed.items()},
+                    **detail,
+                )
+
+        if not_in_log:
+            # Kept: an appearance the NBA has taken back is someone's to look at, not to delete unseen.
+            ctx.log.warning(
+                "stored_lines_not_in_game_log",
+                count=len(not_in_log),
+                lines=[
+                    {"player_id": line["player"], "game_id": line["game"], "game_date": str(line["game_date"])}
+                    for line in not_in_log[:20]
+                ],
+            )
+        ctx.log.info(
+            "season_game_log_compared",
+            season=season,
+            through=str(through),
+            log_rows=len(rows),
+            corrected=sum(1 for c in found if not c.missing),
+            added=sum(1 for c in found if c.missing),
+            not_in_log=len(not_in_log),
+        )

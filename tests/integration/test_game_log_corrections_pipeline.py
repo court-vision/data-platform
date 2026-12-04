@@ -1,0 +1,215 @@
+"""The night's run brings earlier nights' box scores up to date with the NBA's game log.
+
+A night is read once, soon after its last game, and the NBA goes on editing:
+by 2026-12-03 fourteen players' season totals had moved away from their stored
+game rows, and a row one night's run dropped was never looked for again. Each
+night's run now reads the season's log up to the night before and stores the
+lines that differ or are missing (pipelines/game_log_corrections.py).
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pandas as pd
+import pytest
+
+from db.models.nba.games import Game
+from db.models.nba.player_game_stats import PlayerGameStats
+from db.models.nba.players import Player
+from pipelines.player_game_stats import PlayerGameStatsPipeline
+from schemas.common import ApiStatus
+
+NOV_20 = date(2026, 11, 20)
+NOV_29 = date(2026, 11, 29)
+NIGHT = date(2026, 12, 3)
+
+PHX_UTA = "0022600229"
+NOP_POR = "0022600300"
+TONIGHT = "0022600345"
+
+BOOKER, JORDAN, MURPHY, ALLEN = 1626164, 201599, 1630530, 1628960
+
+
+def _row(player_id: int, name: str, game_id: str, day: date, team: str, minutes: float = 30.0, **stats) -> dict:
+    line = dict.fromkeys(
+        ("PTS", "REB", "AST", "STL", "BLK", "TOV", "FGM", "FGA", "FG3M", "FG3A", "FTM", "FTA",
+         "OREB", "DREB", "PF", "PLUS_MINUS"), 0
+    )
+    line.update(stats)
+    return {
+        "GAME_ID": game_id, "GAME_DATE": f"{day.isoformat()}T00:00:00", "PLAYER_ID": player_id,
+        "PLAYER_NAME": name, "TEAM_ABBREVIATION": team, "MIN": minutes, **line,
+    }
+
+
+# Devin Booker against Utah as the night's run read it, and as the log has had it since.
+BOOKER_ON_THE_NIGHT = _row(BOOKER, "Devin Booker", PHX_UTA, NOV_20, "PHX", 36.4,
+                           PTS=31, AST=7, STL=1, TOV=3, FGM=11, FGA=22, FG3M=3, FG3A=8, FTM=6, FTA=6)
+BOOKER_CORRECTED = {**BOOKER_ON_THE_NIGHT, "TOV": 4, "FGA": 21}
+ALLEN_NOV_20 = _row(ALLEN, "Grayson Allen", PHX_UTA, NOV_20, "PHX", 28.0, PTS=14, FG3M=4, FG3A=9, FGM=5, FGA=11)
+MURPHY_NOV_29 = _row(MURPHY, "Trey Murphy III", NOP_POR, NOV_29, "NOP", 35.1, PTS=24, REB=6, FGM=9, FGA=17)
+# On for a dead ball: no time, no stats, and a game played.
+JORDAN_NOV_29 = _row(JORDAN, "DeAndre Jordan", NOP_POR, NOV_29, "NOP", 0.0)
+TONIGHTS_LINE = _row(BOOKER, "Devin Booker", TONIGHT, NIGHT, "PHX", 34.0, PTS=27, FGM=10, FGA=19)
+
+
+def _game(game_id: str, day: date, home: str, away: str) -> None:
+    Game.create(game_id=game_id, game_date=day, season="2026-27", home_team=home, away_team=away, status="final")
+
+
+def _store(row: dict, day: date) -> None:
+    """A line as an earlier night's run stored it."""
+    pipeline = PlayerGameStatsPipeline()
+    pipeline.espn_extractor.get_player_data = lambda: {}
+    pipeline.nba_extractor.get_game_logs = lambda *_: pd.DataFrame([row])
+    assert pipeline._run_sync(date_override=day).status == ApiStatus.SUCCESS
+
+
+def _run(season_log: list[dict] | Exception, night: date = NIGHT, tonight: tuple[dict, ...] = (TONIGHTS_LINE,)):
+    """The night's run, with the season's log to the night before as given."""
+    asked: list[tuple] = []
+
+    def get_game_logs_through(season, through):
+        asked.append((season, through))
+        if isinstance(season_log, Exception):
+            raise season_log
+        return pd.DataFrame(season_log)
+
+    pipeline = PlayerGameStatsPipeline()
+    pipeline.espn_extractor.get_player_data = lambda: {}
+    pipeline.nba_extractor.get_game_logs = lambda *_: pd.DataFrame(list(tonight))
+    pipeline.nba_extractor.get_game_logs_through = get_game_logs_through
+    return pipeline._run_sync(nba_date=night), asked
+
+
+def _line(player_id: int, game_id: str) -> PlayerGameStats:
+    return PlayerGameStats.get((PlayerGameStats.player == player_id) & (PlayerGameStats.game == game_id))
+
+
+@pytest.fixture
+def season(integration_db):
+    """Two earlier nights as their runs left them: Booker's line uncorrected, Jordan's never stored."""
+    _game(PHX_UTA, NOV_20, "PHX", "UTA")
+    _game(NOP_POR, NOV_29, "POR", "NOP")
+    _game(TONIGHT, NIGHT, "PHX", "DEN")
+    _store(BOOKER_ON_THE_NIGHT, NOV_20)
+    _store(ALLEN_NOV_20, NOV_20)
+    _store(MURPHY_NOV_29, NOV_29)
+
+
+LOG = [BOOKER_CORRECTED, ALLEN_NOV_20, MURPHY_NOV_29, JORDAN_NOV_29]
+
+
+@pytest.mark.integration
+def test_a_corrected_line_is_rewritten_and_a_missing_one_stored(season):
+    before = {row.id: row.updated_at for row in PlayerGameStats.select()}
+    assert _line(BOOKER, PHX_UTA).fpts == 46
+
+    result, asked = _run(LOG)
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    # The season's log, up to the night before: the night is the per-date read's.
+    assert asked == [("2026-27", NIGHT - timedelta(days=1))]
+
+    booker = _line(BOOKER, PHX_UTA)
+    assert (booker.tov, booker.fga, booker.game_date) == (4, 21, NOV_20)
+    assert booker.fpts == 45, "recomputed with the line"
+
+    jordan = _line(JORDAN, NOP_POR)
+    assert (jordan.game_date, jordan.team_id, jordan.min, jordan.fpts) == (NOV_29, "NOP", 0, 0)
+    assert Player.get_by_id(JORDAN).name == "DeAndre Jordan"
+
+    # Tonight's line, the correction and the addition; nothing else was touched.
+    assert result.records_processed == 3
+    untouched = {_line(ALLEN, PHX_UTA).id, _line(MURPHY, NOP_POR).id}
+    assert all(PlayerGameStats.get_by_id(id).updated_at == before[id] for id in untouched)
+    assert PlayerGameStats.select().count() == 5
+
+
+@pytest.mark.integration
+def test_a_second_run_finds_nothing_left_to_correct(season):
+    _run(LOG)
+    stamps = {row.id: row.updated_at for row in PlayerGameStats.select().where(PlayerGameStats.game_date < NIGHT)}
+
+    result, _ = _run(LOG)
+
+    assert result.records_processed == 1
+    assert {
+        row.id: row.updated_at for row in PlayerGameStats.select().where(PlayerGameStats.game_date < NIGHT)
+    } == stamps
+
+
+@pytest.mark.integration
+def test_a_log_that_cannot_be_read_costs_the_corrections_not_the_night(season, alerts):
+    teammates = tuple(_row(100 + n, f"Teammate {n}", TONIGHT, NIGHT, "PHX", PTS=8) for n in range(8))
+
+    result, _ = _run(
+        TimeoutError("HTTPSConnectionPool(host='stats.nba.com'): Read timed out."),
+        tonight=(TONIGHTS_LINE, *teammates),
+    )
+
+    # A success, so the night is not run again; partial, so the dashboard says why.
+    assert result.status == ApiStatus.SUCCESS and result.partial
+    assert "season_log_unavailable=1" in result.message
+    assert _line(BOOKER, TONIGHT).pts == 27
+    assert _line(BOOKER, PHX_UTA).tov == 3
+    # One failure beside a night of lines is not an alert.
+    assert alerts.keys() == []
+
+
+@pytest.mark.integration
+def test_a_fault_in_the_comparison_is_not_the_nights_either(season, monkeypatch):
+    def broken(*_args):
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr("pipelines.player_game_stats.stored_lines", broken)
+
+    result, _ = _run(LOG)
+
+    assert result.status == ApiStatus.SUCCESS and result.partial
+    assert "season_log_comparison_failed=1" in result.message
+    assert _line(BOOKER, TONIGHT).pts == 27
+
+
+@pytest.mark.integration
+def test_a_stored_line_the_log_no_longer_has_is_kept(season):
+    result, _ = _run([BOOKER_CORRECTED, MURPHY_NOV_29])
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    assert _line(ALLEN, PHX_UTA).pts == 14
+
+
+@pytest.mark.integration
+def test_a_line_the_table_refuses_costs_only_that_line(season):
+    """A team nba.teams does not have: a foreign key error on that row, and the rest are stored."""
+    stray = _row(1, "Nobody Known", NOP_POR, NOV_29, "XXX", 12.0, PTS=4)
+
+    result, _ = _run([stray, BOOKER_CORRECTED, JORDAN_NOV_29])
+
+    assert result.status == ApiStatus.SUCCESS and result.partial
+    assert "correction_failed=1" in result.message
+    assert _line(BOOKER, PHX_UTA).tov == 4
+    assert _line(JORDAN, NOP_POR).min == 0
+    assert not PlayerGameStats.select().where(PlayerGameStats.player == 1).exists()
+
+
+@pytest.mark.integration
+def test_the_night_itself_is_never_rewritten_from_the_season_log(season):
+    """Were the season's log to carry tonight at an earlier moment, tonight's own read stands."""
+    earlier_moment = {**TONIGHTS_LINE, "PTS": 19, "FGM": 7, "FGA": 15}
+
+    result, _ = _run(LOG + [earlier_moment])
+
+    assert result.status == ApiStatus.SUCCESS
+    assert _line(BOOKER, TONIGHT).pts == 27
+
+
+@pytest.mark.integration
+def test_the_seasons_first_night_has_nothing_to_compare(integration_db):
+    _game(TONIGHT, NIGHT, "PHX", "DEN")
+
+    result, asked = _run([])
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    assert len(asked) == 1 and result.records_processed == 1

@@ -4,8 +4,10 @@ Did the player take the floor?
 `minutes_to_int` (cv-core) truncates to whole minutes. That is the number the
 `min` columns store, but it cannot answer whether a player played: a 40-second
 appearance truncates to 0, the same as a DNP. The NBA counts that game (season
-GP goes up) and whatever happened in it, so the box-score pipelines ask this
-instead and skip a row only when no time was played at all.
+GP goes up) and whatever happened in it, so the live box-score pipeline asks
+this instead and skips a player only when no time was played at all: its source
+lists the whole roster. The game log lists only who played, so every one of its
+rows is kept (pipelines/game_logs.py), and this only settles its `min`.
 
 Lives beside the cv-core shim rather than in it: only the pipelines that write
 box scores ask the question, and the shim (`__init__.py`) takes no code.

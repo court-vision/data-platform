@@ -131,9 +131,6 @@ def build_rows(
             skipped["no_player"] += 1
             continue
         line = box_score_stats(row)
-        if line is None:
-            skipped["did_not_play"] += 1
-            continue
         player_id, name, normalized = identity
         # One line per player per game: a repeat would make the batch's upsert
         # touch one row twice, which Postgres refuses for the whole batch.
