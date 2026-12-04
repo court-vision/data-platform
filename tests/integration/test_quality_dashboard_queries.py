@@ -22,7 +22,7 @@ from db.models.data_quality_run import DataQualityRun
 from services.data_quality_service import DataQualityService
 
 RANGES = "player_game_stats_stat_ranges_valid"      # structural, critical
-OWNERSHIP = "player_ownership_ran_within_24h"        # timing, warning
+OWNERSHIP = "player_ownership_ran_for_last_game_night"   # timing, warning
 
 
 @pytest.fixture(scope="session")

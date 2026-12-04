@@ -24,8 +24,8 @@ from db.models.nba.player_season_stats import PlayerSeasonStats
 from db.models.nba.players import Player
 from db.models.pipeline_run import PipelineRun
 from pipelines import PIPELINE_REGISTRY
-from services.consistency_checks import CONSISTENCY_CHECKS
-from services.data_quality_service import DataQualityService, _MANUAL_PIPELINES
+from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
+from services.data_quality_service import TIMING_CHECKS, DataQualityService
 
 
 # ---------------------------------------------------------------------------
@@ -57,12 +57,9 @@ def clean_quality_tables(quality_tables):
 NOW = "NOW()"
 
 # 9 structural checks + the consistency checks + one timing check per
-# non-manual registered pipeline
-EXPECTED_CHECK_COUNT = (
-    9
-    + len(CONSISTENCY_CHECKS)
-    + sum(1 for name in PIPELINE_REGISTRY if name not in _MANUAL_PIPELINES)
-)
+# registered pipeline that has a run to expect
+TIMED_PIPELINES = [check.pipeline for check in TIMING_CHECKS]
+EXPECTED_CHECK_COUNT = 9 + len(CONSISTENCY_CHECKS) + len(TIMED_PIPELINES)
 
 
 def _seed_clean_data(game_date: date = date(2026, 2, 14)) -> None:
@@ -115,9 +112,7 @@ def _seed_clean_data(game_date: date = date(2026, 2, 14)) -> None:
     # Seed a successful run for every timed pipeline so timing checks pass.
     # Derived from the registry the same way the service builds its checks, so a
     # newly registered pipeline can't silently break the happy path.
-    for pipeline_name in PIPELINE_REGISTRY:
-        if pipeline_name in _MANUAL_PIPELINES:
-            continue
+    for pipeline_name in TIMED_PIPELINES:
         PipelineRun.create(
             pipeline_name=pipeline_name,
             started_at=datetime.utcnow(),
@@ -472,43 +467,116 @@ class TestSeasonTotalsCheck:
         assert check["status"] == "passed"
 
 
+def _last_due_night() -> date:
+    """The night the timing and consistency checks call due, as the database reckons it."""
+    return db.execute_sql(f"SELECT {LAST_DUE_NIGHT_SQL}").fetchone()[0]
+
+
+def _games_on(night: date) -> None:
+    Game.create(
+        game_id="0022500777", game_date=night, season="2025-26",
+        home_team_id="GSW", away_team_id="LAL", status="final", home_score=120, away_score=115,
+    )
+
+
+def _ran(pipeline: str, started_at: datetime, status: str = "success") -> None:
+    PipelineRun.create(
+        pipeline_name=pipeline, started_at=started_at, completed_at=started_at,
+        status=status, records_processed=10,
+    )
+
+
+def _eastern(night: date, hour: int) -> datetime:
+    """An Eastern wall-clock hour on a date, as the naive UTC `started_at` holds."""
+    import pytz
+
+    local = pytz.timezone("America/New_York").localize(datetime.combine(night, datetime.min.time()))
+    return (local + timedelta(hours=hour)).astimezone(pytz.utc).replace(tzinfo=None)
+
+
 @pytest.mark.integration
-class TestPipelineTimingChecks:
-    """Per-pipeline execution recency checks."""
+class TestGameNightTimingChecks:
+    """The pre-game, live and post-game batches: a run for the last night with games."""
+
+    POST_GAME = "player_game_stats_ran_for_last_game_night"
+    PRE_GAME = "daily_actions_ran_for_last_game_night"
+
+    def test_a_night_without_games_expects_no_run(self, integration_db, quality_tables):
+        """2026-11-27: Thanksgiving had no games, and every batch's check failed the day after."""
+        _ran("player_game_stats", datetime.utcnow() - timedelta(hours=40))
+
+        service = DataQualityService()
+        assert _run_single_check(service, self.POST_GAME)["status"] == "passed"
+        assert _run_single_check(service, self.PRE_GAME)["status"] == "passed"
+
+    def test_a_game_night_nothing_ran_for_fails(self, integration_db, quality_tables):
+        _games_on(_last_due_night())
+
+        check = _run_single_check(DataQualityService(), self.POST_GAME)
+        assert check["status"] == "failed"
+        assert "no successful run for the last night with games" in check["message"]
+
+    def test_a_run_after_the_nights_games_passes(self, integration_db, quality_tables):
+        night = _last_due_night()
+        _games_on(night)
+        _ran("player_game_stats", _eastern(night, 25))   # 1 AM the next morning
+
+        assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "passed"
+
+    def test_the_night_befores_run_does_not_count(self, integration_db, quality_tables):
+        """Its last retry can come as late as 8:45 AM Eastern on the night's own date."""
+        night = _last_due_night()
+        _games_on(night)
+        _ran("player_game_stats", _eastern(night, 8))
+
+        assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
+
+    def test_a_failed_run_does_not_count(self, integration_db, quality_tables):
+        night = _last_due_night()
+        _games_on(night)
+        _ran("player_game_stats", _eastern(night, 25), status="failed")
+
+        assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
+
+    def test_a_pre_game_run_counts_from_the_morning_of_the_night(self, integration_db, quality_tables):
+        """A noon tip opens the pre-game window at 9:30 AM; the day before's run is not this night's."""
+        night = _last_due_night()
+        _games_on(night)
+        service = DataQualityService()
+
+        _ran("daily_actions", _eastern(night, -3))       # 9 PM the evening before
+        assert _run_single_check(service, self.PRE_GAME)["status"] == "failed"
+
+        _ran("daily_actions", _eastern(night, 10))       # 10 AM on the night's date
+        assert _run_single_check(service, self.PRE_GAME)["status"] == "passed"
+
+
+@pytest.mark.integration
+class TestDailyTimingChecks:
+    """Pipelines on a daily or faster cron job of their own."""
+
+    CHECK = "news_feed_ran_within_24h"
 
     def test_timing_check_fails_when_pipeline_never_ran(self, integration_db, quality_tables):
         """A pipeline with no recent successful run should trigger the timing check."""
-        service = DataQualityService()
-        check = _run_single_check(service, "player_game_stats_ran_within_24h")
-        assert check["status"] == "failed"
+        assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "failed"
 
     def test_timing_check_passes_when_pipeline_ran_recently(self, integration_db, quality_tables):
         """A pipeline that ran within 24 hours should pass."""
-        PipelineRun.create(
-            pipeline_name="player_game_stats",
-            started_at=datetime.utcnow(),
-            completed_at=datetime.utcnow(),
-            status="success",
-            records_processed=10,
-        )
+        _ran("news_feed", datetime.utcnow())
 
-        service = DataQualityService()
-        check = _run_single_check(service, "player_game_stats_ran_within_24h")
-        assert check["status"] == "passed"
+        assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "passed"
 
     def test_timing_check_fails_when_only_old_run_exists(self, integration_db, quality_tables):
         """A successful run older than 24 hours should not satisfy the timing check."""
-        PipelineRun.create(
-            pipeline_name="player_game_stats",
-            started_at=datetime.utcnow() - timedelta(hours=25),
-            completed_at=datetime.utcnow() - timedelta(hours=25),
-            status="success",
-            records_processed=10,
-        )
+        _ran("news_feed", datetime.utcnow() - timedelta(hours=25))
 
-        service = DataQualityService()
-        check = _run_single_check(service, "player_game_stats_ran_within_24h")
-        assert check["status"] == "failed"
+        assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "failed"
+
+    @pytest.mark.parametrize("pipeline", ["season_history", "dime_asks", "scheduled_pickups", "game_start_times"])
+    def test_a_pipeline_with_no_run_to_expect_has_no_check(self, pipeline):
+        """season_history is run by hand once a year and dime_asks only when an ask is due: both failed daily."""
+        assert not [check for check in DataQualityService().checks() if check.pipeline == pipeline]
 
 
 # ---------------------------------------------------------------------------

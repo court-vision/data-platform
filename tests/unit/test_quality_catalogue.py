@@ -22,11 +22,15 @@ from services.consistency_checks import (
 )
 from services.data_quality_service import (
     CORE_SQL_CHECKS,
+    DAILY,
+    GAME_NIGHT,
+    NO_DAILY_RUN,
     STRUCTURAL_CHECKS,
     TIMING_CHECKS,
-    _MANUAL_PIPELINES,
     DataQualityService,
     _json_safe,
+    timing_check_name,
+    timing_expectation,
 )
 
 MODELS = freshness_service._all_models()
@@ -58,11 +62,38 @@ class TestCatalogue:
     def test_a_timing_check_watches_one_registered_pipeline(self, check):
         assert check.group == "timing" and check.table == "nba.pipeline_runs"
         assert check.pipeline in PIPELINE_REGISTRY
-        assert check.name == f"{check.pipeline}_ran_within_24h"
+        assert check.name == timing_check_name(PIPELINE_REGISTRY[check.pipeline].config)
 
-    def test_every_scheduled_pipeline_has_a_timing_check(self):
+    def test_every_pipeline_with_a_run_to_expect_has_a_timing_check(self):
         watched = {check.pipeline for check in TIMING_CHECKS}
-        assert watched == set(PIPELINE_REGISTRY) - _MANUAL_PIPELINES
+        unscheduled = {name for name, cls in PIPELINE_REGISTRY.items() if cls.config.cron_job_name is None}
+        assert unscheduled == {"season_history"}
+        assert watched == set(PIPELINE_REGISTRY) - NO_DAILY_RUN - unscheduled
+
+    @pytest.mark.parametrize(("pipeline", "expectation", "name"), [
+        # The batches that run for a night with games.
+        ("player_game_stats", GAME_NIGHT, "player_game_stats_ran_for_last_game_night"),
+        ("daily_actions", GAME_NIGHT, "daily_actions_ran_for_last_game_night"),
+        ("live_game_stats", GAME_NIGHT, "live_game_stats_ran_for_last_game_night"),
+        # On a daily or faster cron job of their own.
+        ("news_feed", DAILY, "news_feed_ran_within_24h"),
+        ("player_profiles", DAILY, "player_profiles_ran_within_24h"),
+        ("dime_checkins", DAILY, "dime_checkins_ran_within_24h"),
+        # Weekly; only when a user's row is due; by hand.
+        ("game_start_times", None, None),
+        ("scheduled_pickups", None, None),
+        ("dime_asks", None, None),
+        ("season_history", None, None),
+    ])
+    def test_what_a_pipeline_is_expected_to_have_run_for(self, pipeline, expectation, name):
+        config = PIPELINE_REGISTRY[pipeline].config
+        assert (timing_expectation(config), timing_check_name(config)) == (expectation, name)
+
+    @pytest.mark.parametrize("check", TIMING_CHECKS, ids=lambda c: c.name)
+    def test_only_a_game_night_check_reads_the_schedule(self, check):
+        game_night = timing_expectation(PIPELINE_REGISTRY[check.pipeline].config) == GAME_NIGHT
+        assert ("nba.games" in check.sql) is game_night
+        assert ("INTERVAL '24 hours'" in check.sql) is not game_night
 
 
 @pytest.mark.unit
@@ -159,9 +190,10 @@ class TestCheckInfo:
         assert dashboard.quality_check_info(BY_NAME["pipeline_runs_no_stale_running"]).pipelines == []
 
     def test_a_timing_checks_pipeline_is_the_one_it_watches(self):
-        info = dashboard.quality_check_info(BY_NAME["player_ownership_ran_within_24h"])
+        info = dashboard.quality_check_info(BY_NAME["player_ownership_ran_for_last_game_night"])
         assert info.pipelines == ["player_ownership"]
-        assert "expected on off-days" in info.failure_message
+        assert "no successful run for the last night with games" in info.failure_message
+        assert "last 24 hours" in dashboard.quality_check_info(BY_NAME["news_feed_ran_within_24h"]).failure_message
 
     @pytest.mark.parametrize("check", CORE_SQL_CHECKS, ids=lambda c: c.name)
     def test_the_sql_is_shown_without_its_source_indentation(self, check):
@@ -176,13 +208,13 @@ def _entry(run_id: str) -> QualityRunEntry:
 
 @pytest.mark.unit
 class TestMatrix:
-    CHECKS = (BY_NAME["player_game_stats_stat_ranges_valid"], BY_NAME["player_ownership_ran_within_24h"])
+    CHECKS = (BY_NAME["player_game_stats_stat_ranges_valid"], BY_NAME["player_ownership_ran_for_last_game_night"])
 
     def test_results_line_up_with_the_runs_newest_first(self):
         runs = [_entry("new"), _entry("mid"), _entry("old")]
         results = {
             "player_game_stats_stat_ranges_valid": {"new": "passed", "mid": "passed", "old": "failed"},
-            "player_ownership_ran_within_24h": {"mid": "error"},
+            "player_ownership_ran_for_last_game_night": {"mid": "error"},
         }
         ranges, ownership = dashboard.quality_matrix(self.CHECKS, runs, results)
         assert ranges.results == ["passed", "passed", "failed"]
