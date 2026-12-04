@@ -134,6 +134,10 @@ def corrections(
             continue
         matched.add(held["id"])
         changed = changes(box_score_stats(row), team_id(row.get("TEAM_ABBREVIATION")), held)
+        if held["game_date"] != game_date:
+            # Found by its game under another night: the upsert finds it the
+            # same way and moves it, rather than storing the game twice.
+            changed["game_date"] = (held["game_date"], game_date)
         if changed:
             found.append(Correction(row, player_id, game_id, game_date, changed))
 

@@ -15,16 +15,16 @@ from pipelines.game_schedule import decided, trails
     [
         ({"LAC": "L", "MIN": "W"}, True),
         ({"LAC": "l", "MIN": "w"}, True),
-        # Being played: no result on either row.
+        # Being played: no result on either row, however the log spells that.
         ({"LAC": None, "MIN": None}, False),
         ({"LAC": "", "MIN": None}, False),
+        ({"LAC": "", "MIN": ""}, False),
         # Half a result is not one.
         ({"LAC": "L", "MIN": None}, False),
         ({"LAC": "W", "MIN": "W"}, False),
         # One row of the game so far.
         ({"LAC": "L"}, False),
         # The payload has no such column: it cannot say, and is read as it always was.
-        ({"LAC": "", "MIN": ""}, True),
         ({}, True),
     ],
 )

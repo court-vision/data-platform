@@ -16,7 +16,9 @@ So a game is stored as final only when the log itself has a winner and a loser
 for it, and, on the night the run is for, only when its score is not behind
 the one its live box score ended on (nba.live_game_score_snapshots). A game
 held back is left as the schedule has it, the rest are written, and the run
-ends as not ready: the next poll, 15 minutes on, reads the log again.
+ends as not ready: the next poll, 15 minutes on, reads the log again. A night
+whose box scores cannot be read at all is held the same way: without the
+comparison a poll cannot tell a finished log from a late one.
 
 The box score is a second opinion with a time limit. Two hours after it went
 final, a log still short of it is no longer taken for late: it is the later
@@ -31,7 +33,8 @@ import pytz
 
 from core.season import season_for_date
 from core.settings import settings
-from db.models.nba import Game, LiveGameScoreSnapshot
+from db.base import db
+from db.models.nba import Game
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
@@ -40,6 +43,7 @@ from pipelines.extractors import NBAApiExtractor
 # Why a game in the log was not stored as final (also the skip reasons counted).
 IN_PLAY = "in_play_in_game_log"
 TRAILS_FINAL = "behind_final_box_score"
+BOX_SCORES_UNREAD = "final_box_scores_unavailable"
 
 # How long after a game's final box score a log that is behind it is held back.
 # The log catches up within minutes, and the last game of a night still has
@@ -50,10 +54,11 @@ BEHIND_FOR_AT_MOST = timedelta(hours=2)
 def decided(outcomes: Mapping[str, Optional[str]]) -> bool:
     """Whether the log has a winner and a loser for a game: {team: WL}.
 
-    A game being played is listed with no result on either row. A payload
-    without the column at all says nothing either way and is taken as before.
+    A game being played is listed with no result on either row, whether the
+    log spells that null or "". Only a payload without the column at all
+    (no outcomes) says nothing either way, and is taken as before.
     """
-    if not outcomes or all(result == "" for result in outcomes.values()):
+    if not outcomes:
         return True
     return sorted(str(result or "").upper() for result in outcomes.values()) == ["L", "W"]
 
@@ -73,35 +78,53 @@ def trails(logged: Mapping[str, Optional[int]], final: Optional[Mapping[str, int
     return all(points[t] <= final[t] for t in final) and any(points[t] < final[t] for t in final)
 
 
+# A night's games as their live box scores ended: the newest final snapshot of
+# each, and when it went final. That is the first final snapshot after the last
+# one in play, the rule the live pipeline settles a game by (went_final in
+# STORED_FINAL_GAMES_SQL): the live file is read again for some minutes after
+# the buzzer, so the newest final snapshot is later than the final itself, and a
+# game whose newest snapshot is back in play has not gone final at all.
+FINAL_SCORES_SQL = """
+    WITH snaps AS (
+        SELECT game_id, game_status, captured_at, home_team, away_team, home_score, away_score
+        FROM nba.live_game_score_snapshots
+        WHERE game_date = %(night)s
+    ),
+    last_in_play AS (
+        SELECT game_id, MAX(captured_at) FILTER (WHERE game_status <> 3) AS at
+        FROM snaps
+        GROUP BY game_id
+    ),
+    went_final AS (
+        SELECT s.game_id, MIN(s.captured_at) AS final_at
+        FROM snaps s
+        JOIN last_in_play p ON p.game_id = s.game_id
+        WHERE s.game_status = 3
+          AND (p.at IS NULL OR s.captured_at > p.at)
+        GROUP BY s.game_id
+    )
+    SELECT DISTINCT ON (s.game_id)
+           s.game_id, s.home_team, s.away_team, s.home_score, s.away_score, f.final_at
+    FROM snaps s
+    JOIN went_final f ON f.game_id = s.game_id
+    WHERE s.game_status = 3
+    ORDER BY s.game_id, s.captured_at DESC
+"""
+
+
 def final_scores(night: date, since: Optional[datetime] = None) -> dict[str, dict[str, int]]:
     """The score each of a night's games ended on in its live box score. Blocking DB.
 
     game id -> {team: points}, from the newest snapshot of the game taken once
     it was final. A game the live pipeline never saw final is absent, and so,
-    given `since` (UTC, as the snapshots are stamped), is one whose newest
-    final snapshot is older than that.
+    given `since` (UTC, as the snapshots are stamped), is one that went final
+    before that.
     """
-    snapshots = (
-        LiveGameScoreSnapshot
-        .select(
-            LiveGameScoreSnapshot.game_id,
-            LiveGameScoreSnapshot.home_team,
-            LiveGameScoreSnapshot.away_team,
-            LiveGameScoreSnapshot.home_score,
-            LiveGameScoreSnapshot.away_score,
-            LiveGameScoreSnapshot.captured_at,
-        )
-        .where(
-            (LiveGameScoreSnapshot.game_date == night)
-            & (LiveGameScoreSnapshot.game_status == 3)
-        )
-        .order_by(LiveGameScoreSnapshot.game_id, LiveGameScoreSnapshot.captured_at.desc())
-        .distinct(LiveGameScoreSnapshot.game_id)
-    )
+    rows = db.execute_sql(FINAL_SCORES_SQL, {"night": night}).fetchall()
     return {
-        s.game_id: {s.home_team: s.home_score or 0, s.away_team: s.away_score or 0}
-        for s in snapshots
-        if since is None or s.captured_at >= since
+        game_id: {home_team: home_score or 0, away_team: away_score or 0}
+        for game_id, home_team, away_team, home_score, away_score, final_at in rows
+        if since is None or final_at >= since
     }
 
 
@@ -155,7 +178,8 @@ class GameSchedulePipeline(BasePipeline):
 
         # Group games by GAME_ID (each game appears twice - once per team)
         games_by_id: dict[str, dict] = {}
-        # game id -> {team: "W" / "L" / None}, and "" where the row has no such column.
+        # game id -> {team: "W" / "L" / None}. A row without the column adds
+        # nothing, so a payload that never had it leaves a game with no outcomes.
         outcomes: dict[str, dict[str, Optional[str]]] = {}
 
         for record in api_data:
@@ -177,7 +201,8 @@ class GameSchedulePipeline(BasePipeline):
                 }
 
             game = games_by_id[game_id]
-            outcomes.setdefault(game_id, {})[team_abbrev] = record.get("WL", "")
+            if "WL" in record:
+                outcomes.setdefault(game_id, {})[team_abbrev] = record["WL"]
 
             if is_home:
                 game["home_team_id"] = team_abbrev
@@ -203,10 +228,13 @@ class GameSchedulePipeline(BasePipeline):
                 game_data["home_team_id"]: game_data.get("home_score"),
                 game_data["away_team_id"]: game_data.get("away_score"),
             }
+            final = finals.get(game_id) if finals is not None else None
             held = None
-            if not decided(outcomes[game_id]):
+            if not decided(outcomes.get(game_id, {})):
                 held = IN_PLAY
-            elif on_the_night and trails(logged, finals.get(game_id)):
+            elif on_the_night and finals is None:
+                held = BOX_SCORES_UNREAD
+            elif on_the_night and trails(logged, final):
                 held = TRAILS_FINAL
 
             if held:
@@ -217,7 +245,7 @@ class GameSchedulePipeline(BasePipeline):
                     game_date=str(game_data["game_date"]),
                     reason=held,
                     logged=logged,
-                    final_box_score=finals.get(game_id),
+                    final_box_score=final,
                 )
                 if on_the_night:
                     waiting[game_id] = held
@@ -233,22 +261,25 @@ class GameSchedulePipeline(BasePipeline):
             # poll back for these: a success would be deduped for the night.
             raise DataNotReady(
                 f"The league game log has not finished with {len(waiting)} of {night}'s "
-                f"games ({', '.join(sorted(waiting))}): still in play there, or behind "
-                "the final box score. Data not ready yet — will retry."
+                f"games ({', '.join(sorted(waiting))}): still in play there, behind the "
+                "final box score, or with no box score read to hold it against. "
+                "Data not ready yet — will retry."
             )
 
     @staticmethod
-    def _final_scores(ctx: PipelineContext, night: date) -> dict[str, dict[str, int]]:
-        """The night's box scores a log can still be behind, or none when they cannot be read.
+    def _final_scores(ctx: PipelineContext, night: date) -> Optional[dict[str, dict[str, int]]]:
+        """The night's box scores a log can still be behind, or None when they cannot be read.
 
-        The comparison is a second opinion on the log; without it the log's
-        own word (a winner and a loser) still decides.
+        None is not "no box scores": a game the live pipeline never saw end has
+        nothing to be held against and the log's own word decides, but a read
+        that failed says nothing about the night, and its games wait for a
+        poll that can make the comparison.
         """
         try:
             return final_scores(night, since=datetime.utcnow() - BEHIND_FOR_AT_MOST)
         except Exception as exc:
             ctx.log.warning("final_box_scores_unavailable", night=str(night), error=f"{type(exc).__name__}: {exc}")
-            return {}
+            return None
 
     def _parse_date(self, date_str: str | None):
         """Parse date string from NBA API."""

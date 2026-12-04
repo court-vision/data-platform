@@ -108,6 +108,16 @@ class TestCorrections:
         found, _ = corrections([row], [_stored(row, game=False, stl=0)], THROUGH)
         assert [c.changed for c in found] == [{"stl": (0, 1)}]
 
+    def test_a_line_stored_under_another_night_is_to_be_moved(self):
+        """Found by its game, with the same numbers: the night is part of the line too."""
+        row = _row()
+        found, not_in_log = corrections([row], [_stored(row, game_date=date(2026, 11, 25))], THROUGH)
+
+        (correction,) = found
+        assert correction.changed == {"game_date": (date(2026, 11, 25), NOV_20)}
+        assert not correction.missing and correction.game_date == NOV_20
+        assert not_in_log == []
+
     def test_a_stored_line_the_log_no_longer_has_is_reported_not_corrected(self):
         row = _row()
         retracted = _stored(_row(player_id=3), id=7)

@@ -181,6 +181,19 @@ def test_a_stored_line_the_log_no_longer_has_is_kept(season):
 
 
 @pytest.mark.integration
+def test_a_line_stored_under_another_night_is_moved_not_stored_twice(season):
+    allen = _line(ALLEN, PHX_UTA)
+    PlayerGameStats.update(game_date=date(2026, 11, 25)).where(PlayerGameStats.id == allen.id).execute()
+
+    result, _ = _run(LOG)
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    moved = _line(ALLEN, PHX_UTA)
+    assert (moved.id, moved.game_date, moved.pts) == (allen.id, NOV_20, 14)
+    assert PlayerGameStats.select().where(PlayerGameStats.player == ALLEN).count() == 1
+
+
+@pytest.mark.integration
 def test_a_line_the_table_refuses_costs_only_that_line(season):
     """A team nba.teams does not have: a foreign key error on that row, and the rest are stored."""
     stray = _row(1, "Nobody Known", NOP_POR, NOV_29, "XXX", 12.0, PTS=4)

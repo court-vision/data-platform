@@ -113,6 +113,16 @@ def test_a_game_the_log_has_no_winner_for_is_still_in_play(slate):
 
 
 @pytest.mark.integration
+def test_a_game_listed_with_empty_results_is_still_in_play(slate):
+    """The column is there and says nothing: that is a game in play, not a payload without results."""
+    result = _run(EARLY_FINAL + _rows(LATE, NIGHT, ("LAC", 104, ""), ("MIN", 107, "")))
+
+    assert result.status == ApiStatus.ERROR
+    assert Game.get_by_id(LATE).status == "scheduled"
+    assert Game.get_by_id(EARLY).status == "final"
+
+
+@pytest.mark.integration
 def test_a_game_in_play_on_a_later_date_is_skipped_without_failing_the_run(slate):
     """A run for last night made while tonight's early game is on: nothing of last night's is waiting."""
     tonight = NIGHT + timedelta(days=1)
@@ -151,6 +161,8 @@ def test_a_score_still_behind_two_hours_after_the_final_is_the_logs_to_give(slat
     the window closed, and the standings with it.
     """
     _snapshot(LATE, 3, 70, home=122, away=124)
+    # The live file is read again while the game settles: the two hours run from the final, not from this.
+    _snapshot(LATE, 3, 85, home=122, away=124)
     log = EARLY_FINAL + _rows(LATE, NIGHT, ("LAC", 122, "L"), ("MIN", 123, "W"))
 
     assert _run(log, at="2026-12-03T08:00:00Z").status == ApiStatus.ERROR
@@ -178,6 +190,35 @@ def test_an_older_nights_game_is_never_held_against_its_box_score(slate):
 
 
 @pytest.mark.integration
+def test_a_night_whose_box_scores_cannot_be_read_waits_for_a_poll_that_can(slate, monkeypatch):
+    """Without the comparison a poll cannot tell a finished log from a late one: the night is held, not guessed."""
+    yesterday = "0022600320"
+    _scheduled(yesterday, NIGHT - timedelta(days=1), "BOS", "NYK")
+    _snapshot(LATE, 3, 70, home=122, away=124)
+    log = (
+        EARLY_FINAL
+        + _rows(LATE, NIGHT, ("LAC", 104, "L"), ("MIN", 107, "W"))
+        + _rows(yesterday, NIGHT - timedelta(days=1), ("BOS", 110, "W"), ("NYK", 101, "L"))
+    )
+
+    def unreadable(*_args, **_kwargs):
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("pipelines.game_schedule.final_scores", unreadable)
+        result = _run(log)
+
+    assert result.status == ApiStatus.ERROR
+    assert (Game.get_by_id(EARLY).status, Game.get_by_id(LATE).status) == ("scheduled", "scheduled")
+    # Another night's game was never the comparison's to hold.
+    assert Game.get_by_id(yesterday).status == "final"
+
+    # The next poll reads them, and holds only the game that is behind.
+    assert _run(log).status == ApiStatus.ERROR
+    assert (Game.get_by_id(EARLY).status, Game.get_by_id(LATE).status) == ("final", "scheduled")
+
+
+@pytest.mark.integration
 def test_a_log_without_the_result_column_is_read_as_before(slate):
     log = [{k: v for k, v in row.items() if k != "WL"} for row in EARLY_FINAL]
 
@@ -196,6 +237,21 @@ def test_final_scores_are_the_newest_final_snapshot_of_each_game(integration_db)
     )
 
     assert final_scores(NIGHT) == {LATE: {"LAC": 122, "MIN": 124}}
-    # Only the box scores that went final since a given moment.
-    assert final_scores(NIGHT, since=datetime(2026, 12, 3, 6, 12)) == {LATE: {"LAC": 122, "MIN": 124}}
-    assert final_scores(NIGHT, since=datetime(2026, 12, 3, 6, 13)) == {}
+    # Only the box scores that went final since a given moment: the first final snapshot, not the newest.
+    assert final_scores(NIGHT, since=datetime(2026, 12, 3, 6, 10)) == {LATE: {"LAC": 122, "MIN": 124}}
+    assert final_scores(NIGHT, since=datetime(2026, 12, 3, 6, 11)) == {}
+
+
+@pytest.mark.integration
+def test_a_game_went_final_when_it_last_left_play(integration_db):
+    """A final the live file took back (time put on the clock) is not when the game ended."""
+    _snapshot(LATE, 3, 60, home=120, away=124)
+    _snapshot(LATE, 2, 62, home=120, away=124)
+    _snapshot(LATE, 3, 70, home=122, away=124)
+
+    assert final_scores(NIGHT, since=datetime(2026, 12, 3, 6, 10)) == {LATE: {"LAC": 122, "MIN": 124}}
+    assert final_scores(NIGHT, since=datetime(2026, 12, 3, 6, 11)) == {}
+
+    # Back in play as the newest snapshot has it: not final at all.
+    _snapshot(LATE, 2, 75, home=122, away=124)
+    assert final_scores(NIGHT) == {}
