@@ -57,6 +57,7 @@ export function ShadowBlocks({
   if (!data.available) {
     return (
       <Block title="Rust shadow" right={right} text={text}>
+        {error && <Notice>Could not refresh the shadow: {error.message}</Notice>}
         <p className={s.empty}>No shadow comparisons yet. The api starts keeping them once its migration 0060 is deployed.</p>
       </Block>
     )

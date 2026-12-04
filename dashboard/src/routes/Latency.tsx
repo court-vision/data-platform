@@ -104,20 +104,21 @@ export function Latency() {
 
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading latency" />
-      ) : !data.available ? (
-        <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
-          <p className={s.empty}>No request timings yet. The backend starts writing them once its request timing is deployed.</p>
-        </Block>
       ) : (
-        <>
-          <TotalsTiles totals={data.totals} window={data.window} />
-          <ShadowBlocks
-            data={shadow.data}
-            error={shadow.error}
-            window={shadow.data?.window ?? window}
-            now={now}
-            right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}
-          />
+        data.available && <TotalsTiles totals={data.totals} window={data.window} />
+      )}
+
+      {/* The shadow has its own query, so it shows whatever the timings' state. */}
+      <ShadowBlocks
+        data={shadow.data}
+        error={shadow.error}
+        window={shadow.data?.window ?? window}
+        now={now}
+        right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}
+      />
+
+      {data &&
+        (data.available ? (
           <RoutesBlock
             data={data}
             window={window}
@@ -126,8 +127,11 @@ export function Latency() {
             onWindow={(value) => update("window", value, "24h")}
             onSort={orderBy}
           />
-        </>
-      )}
+        ) : (
+          <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
+            <p className={s.empty}>No request timings yet. The backend starts writing them once its request timing is deployed.</p>
+          </Block>
+        ))}
     </Page>
   )
 }

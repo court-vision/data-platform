@@ -4,6 +4,7 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 
+import { ShadowBlocks } from "@/components/ShadowBlocks"
 import { latencyQuery, routeLatencyQuery, shadowQuery } from "@/hooks/useLatency"
 import type { LatencyBin, LatencyOverview, LatencyWindow, RouteLatency, RouteLatencyDetail } from "@/lib/latency"
 import { Latency } from "@/routes/Latency"
@@ -225,6 +226,32 @@ describe("Latency's Rust shadow", () => {
   test("before the backend keeps comparisons, and while they load", () => {
     expect(page(shadow({ available: false, endpoints: [], issues: [] }))).toContain("No shadow comparisons yet.")
     expect(page(null)).toContain("Loading the shadow")
+  })
+
+  test("a failed refresh says so even before the backend keeps comparisons", () => {
+    const html = render(
+      <ShadowBlocks data={shadow({ available: false, endpoints: [], issues: [] })} error={new Error("Bad gateway.")} window="24h" right={null} now={0} />,
+      "/latency",
+      () => {},
+    )
+    expect(html).toContain("Could not refresh the shadow: Bad gateway.")
+    expect(html).toContain("No shadow comparisons yet.")
+  })
+
+  test("the shadow shows whatever the timings' state", () => {
+    const withoutTimings = render(<Latency />, "/latency", (client) => {
+      client.setQueryData(latencyQuery("24h").queryKey, overview({ available: false, routes: [] }))
+      client.setQueryData(shadowQuery("24h").queryKey, shadow())
+    })
+    expect(withoutTimings).toContain("No request timings yet.")
+    expect(withoutTimings).toContain("50 compared in the last 24h")
+    expect(withoutTimings.indexOf("Rust shadow")).toBeLessThan(withoutTimings.indexOf("No request timings yet."))
+
+    const timingsLoading = render(<Latency />, "/latency", (client) =>
+      client.setQueryData(shadowQuery("24h").queryKey, shadow()),
+    )
+    expect(timingsLoading).toContain("Loading latency")
+    expect(timingsLoading).toContain("50 compared in the last 24h")
   })
 })
 

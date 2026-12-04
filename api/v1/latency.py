@@ -88,6 +88,7 @@ async def get_shadow(window: LatencyWindow = _WINDOW) -> ShadowResponse:
         message = "No shadow comparisons yet: the backend has not created ops.optimizer_shadows"
     else:
         runs = sum(e.runs for e in data.endpoints)
+        compared = sum(e.compared for e in data.endpoints)
         mismatches = sum(e.mismatch for e in data.endpoints)
-        message = f"{runs} shadow comparisons in {window}, {mismatches} mismatched"
+        message = f"{runs} shadow runs in {window}: {compared} compared, {mismatches} mismatched"
     return ShadowResponse(status="success", message=message, data=data)

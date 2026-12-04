@@ -120,12 +120,12 @@ def test_before_the_backend_migration_the_page_is_told_why_it_is_empty(client, m
     assert "ops.request_timings" in body["message"]
 
 
-def test_the_shadow_takes_the_window_and_counts_its_comparisons(client):
+def test_the_shadow_takes_the_window_and_counts_its_runs(client):
     response = client.get("/v1/dashboard/latency/shadow", params={"window": "7d"}, headers=_AUTH)
 
     assert response.status_code == 200
     body = response.json()
-    assert body["message"] == "12 shadow comparisons in 7d, 1 mismatched"
+    assert body["message"] == "12 shadow runs in 7d: 11 compared, 1 mismatched"
     [line] = body["data"]["endpoints"]
     assert (line["endpoint"], line["speedup"], line["python"]["p50_ms"]) == ("stream_line", 4.5, 900.0)
     assert client.calls == [("shadow", "7d")]
