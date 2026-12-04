@@ -9,6 +9,7 @@ Everything takes the pipeline bearer token.
 Routes:
     GET /v1/dashboard/latency        — every route over a window, slowest overall first
     GET /v1/dashboard/latency/route  — one route: its times over the window and its slowest requests
+    GET /v1/dashboard/latency/shadow — the Rust optimizer shadow: each question's verdicts and both sides' times
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ from fastapi import APIRouter, Query, Security
 
 from core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
-from schemas.latency import LatencyResponse, LatencyWindow, RouteLatencyResponse
+from schemas.latency import LatencyResponse, LatencyWindow, RouteLatencyResponse, ShadowResponse
 from services.latency_service import build_overview, build_route
+from services.optimizer_shadow_service import build_shadow
 
 router = APIRouter(
     prefix="/dashboard/latency",
@@ -69,3 +71,23 @@ async def get_route_latency(
     else:
         message = f"{data.route.requests} requests in {window}"
     return RouteLatencyResponse(status="success", message=message, data=data)
+
+
+@router.get("/shadow", response_model=ShadowResponse)
+async def get_shadow(window: LatencyWindow = _WINDOW) -> ShadowResponse:
+    """
+    The Rust optimizer shadow over the window, from ops.optimizer_shadows: for
+    each question the backend asks the features service in shadow (stream_plan,
+    stream_line, trades_find), how often the answers were the same, tied or
+    different, how often the call failed or was skipped, Python's and Rust's
+    p50/p95 over the compared rows and the median speedup; and the newest
+    mismatches and failures.
+    """
+    data = await run_in_db_thread(build_shadow, window)
+    if not data.available:
+        message = "No shadow comparisons yet: the backend has not created ops.optimizer_shadows"
+    else:
+        runs = sum(e.runs for e in data.endpoints)
+        mismatches = sum(e.mismatch for e in data.endpoints)
+        message = f"{runs} shadow comparisons in {window}, {mismatches} mismatched"
+    return ShadowResponse(status="success", message=message, data=data)

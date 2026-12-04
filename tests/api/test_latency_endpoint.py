@@ -12,7 +12,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import latency
-from schemas.latency import LatencyOverview, LatencyStats, RouteLatency, RouteLatencyDetail
+from schemas.latency import (
+    LatencyOverview,
+    LatencyStats,
+    RouteLatency,
+    RouteLatencyDetail,
+    ShadowEndpoint,
+    ShadowOverview,
+    ShadowTimes,
+)
 
 pytestmark = pytest.mark.api
 
@@ -47,16 +55,29 @@ def client(monkeypatch):
     monkeypatch.setattr(latency, "run_in_db_thread", direct)
     monkeypatch.setattr(latency, "build_overview", overview)
     monkeypatch.setattr(latency, "build_route", route)
+
+    def shadow(window):
+        calls.append(("shadow", window))
+        line = ShadowEndpoint(endpoint="stream_line", runs=12, same=10, mismatch=1, failed=1, compared=11,
+                              python=ShadowTimes(p50_ms=900.0), rust=ShadowTimes(p50_ms=200.0),
+                              service=ShadowTimes(), speedup=4.5, answered={"python": 12})
+        return ShadowOverview(window=window, since=SINCE, until=UNTIL, available=shadow.available,
+                              endpoints=[line] if shadow.available else [], issues=[])
+
+    shadow.available = True
+    monkeypatch.setattr(latency, "build_shadow", shadow)
     app = FastAPI()
     app.include_router(latency.router, prefix="/v1")
     test_client = TestClient(app)
     test_client.calls = calls
+    test_client.shadow = shadow
     return test_client
 
 
 def test_needs_the_pipeline_token(client):
     assert client.get("/v1/dashboard/latency").status_code in (401, 403)
     assert client.get("/v1/dashboard/latency/route", params={"route": "/v1/x"}).status_code in (401, 403)
+    assert client.get("/v1/dashboard/latency/shadow").status_code in (401, 403)
 
 
 def test_overview_defaults_to_a_day_of_the_api(client):
@@ -97,3 +118,24 @@ def test_before_the_backend_migration_the_page_is_told_why_it_is_empty(client, m
 
     assert body["data"]["available"] is False
     assert "ops.request_timings" in body["message"]
+
+
+def test_the_shadow_takes_the_window_and_counts_its_comparisons(client):
+    response = client.get("/v1/dashboard/latency/shadow", params={"window": "7d"}, headers=_AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["message"] == "12 shadow comparisons in 7d, 1 mismatched"
+    [line] = body["data"]["endpoints"]
+    assert (line["endpoint"], line["speedup"], line["python"]["p50_ms"]) == ("stream_line", 4.5, 900.0)
+    assert client.calls == [("shadow", "7d")]
+    assert client.get("/v1/dashboard/latency/shadow", params={"window": "2d"}, headers=_AUTH).status_code == 422
+
+
+def test_before_the_backend_migration_the_shadow_is_told_why_it_is_empty(client):
+    client.shadow.available = False
+
+    body = client.get("/v1/dashboard/latency/shadow", headers=_AUTH).json()
+
+    assert body["data"]["available"] is False
+    assert "ops.optimizer_shadows" in body["message"]

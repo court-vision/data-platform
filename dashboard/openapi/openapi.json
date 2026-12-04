@@ -6489,6 +6489,354 @@
         "title": "ServicesResponse",
         "type": "object"
       },
+      "ShadowEndpoint": {
+        "description": "One question the shadow asks (stream_plan, stream_line, trades_find) over the window.",
+        "properties": {
+          "answered": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Rows by the side whose answer the user got",
+            "title": "Answered",
+            "type": "object"
+          },
+          "compared": {
+            "default": 0,
+            "description": "same + tie + mismatch: the rows with both sides' times",
+            "title": "Compared",
+            "type": "integer"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "failed": {
+            "default": 0,
+            "description": "The Rust call failed (down, slow or refusing)",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "mismatch": {
+            "default": 0,
+            "title": "Mismatch",
+            "type": "integer"
+          },
+          "python": {
+            "$ref": "#/components/schemas/ShadowTimes",
+            "description": "Python's time, over the compared rows"
+          },
+          "runs": {
+            "description": "Every row: comparisons, failures and skips",
+            "title": "Runs",
+            "type": "integer"
+          },
+          "rust": {
+            "$ref": "#/components/schemas/ShadowTimes",
+            "description": "Rust's time as the api saw it (its round trip), over the compared rows"
+          },
+          "same": {
+            "default": 0,
+            "title": "Same",
+            "type": "integer"
+          },
+          "service": {
+            "$ref": "#/components/schemas/ShadowTimes",
+            "description": "The service's own time, where it reported one"
+          },
+          "skipped": {
+            "default": 0,
+            "description": "Not asked: the shadow's queue was full",
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "speedup": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median of Python's time over Rust's, per comparison",
+            "title": "Speedup"
+          },
+          "tie": {
+            "default": 0,
+            "description": "Other holders, equal on every level the planner ranks plans by",
+            "title": "Tie",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "endpoint",
+          "runs",
+          "same",
+          "tie",
+          "mismatch",
+          "failed",
+          "skipped",
+          "compared",
+          "python",
+          "rust",
+          "service",
+          "speedup",
+          "answered",
+          "last_at"
+        ],
+        "title": "ShadowEndpoint",
+        "type": "object"
+      },
+      "ShadowIssue": {
+        "description": "A comparison that came out different, or a Rust call that failed.",
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": true,
+            "description": "The caller, league, team and window",
+            "title": "Context",
+            "type": "object"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "description": "The rest of the log line: sizes, both answers' numbers, a message",
+            "title": "Detail",
+            "type": "object"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A failure's exception type",
+            "title": "Error"
+          },
+          "fields": {
+            "description": "What differed",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "outcome": {
+            "description": "mismatch or failed",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "python_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Ms"
+          },
+          "rust_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rust Ms"
+          },
+          "service_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Ms"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "at",
+          "endpoint",
+          "outcome",
+          "answered",
+          "fields",
+          "python_ms",
+          "rust_ms",
+          "service_ms",
+          "error",
+          "context",
+          "detail",
+          "version"
+        ],
+        "title": "ShadowIssue",
+        "type": "object"
+      },
+      "ShadowOverview": {
+        "properties": {
+          "available": {
+            "description": "False until the backend's migration has created ops.optimizer_shadows",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "endpoints": {
+            "description": "stream_plan, stream_line and trades_find, then any other",
+            "items": {
+              "$ref": "#/components/schemas/ShadowEndpoint"
+            },
+            "title": "Endpoints",
+            "type": "array"
+          },
+          "issues": {
+            "description": "The newest mismatches and failures, newest first",
+            "items": {
+              "$ref": "#/components/schemas/ShadowIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          },
+          "window": {
+            "enum": [
+              "1h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "since",
+          "until",
+          "available",
+          "endpoints",
+          "issues"
+        ],
+        "title": "ShadowOverview",
+        "type": "object"
+      },
+      "ShadowResponse": {
+        "description": "Response for GET /v1/dashboard/latency/shadow.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ShadowOverview"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "title": "ShadowResponse",
+        "type": "object"
+      },
+      "ShadowTimes": {
+        "description": "One side's times over the window's comparisons. None with no comparisons.",
+        "properties": {
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ms"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          }
+        },
+        "required": [
+          "p50_ms",
+          "p95_ms",
+          "mean_ms"
+        ],
+        "title": "ShadowTimes",
+        "type": "object"
+      },
       "SlowRequest": {
         "properties": {
           "calls": {
@@ -7217,6 +7565,63 @@
           }
         ],
         "summary": "Get Route Latency",
+        "tags": [
+          "latency"
+        ]
+      }
+    },
+    "/v1/dashboard/latency/shadow": {
+      "get": {
+        "description": "The Rust optimizer shadow over the window, from ops.optimizer_shadows: for\neach question the backend asks the features service in shadow (stream_plan,\nstream_line, trades_find), how often the answers were the same, tied or\ndifferent, how often the call failed or was skipped, Python's and Rust's\np50/p95 over the compared rows and the median speedup; and the newest\nmismatches and failures.",
+        "operationId": "get_shadow_v1_dashboard_latency_shadow_get",
+        "parameters": [
+          {
+            "description": "How far back: 1h, 24h, 7d or 30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "description": "How far back: 1h, 24h, 7d or 30d",
+              "enum": [
+                "1h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Shadow",
         "tags": [
           "latency"
         ]
