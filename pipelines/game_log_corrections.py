@@ -11,20 +11,35 @@ away from their game rows (Devin Booker, 2026-11-20 against Utah: stored with
 did not store was never looked for again.
 
 So each night, once its own lines are written, player_game_stats reads the
-season's log up to the night before in one call and hands it here. A stored
-line whose numbers differ from the log's is to be rewritten, a line the log has
-and the table does not is to be written. The night itself is left to the
-per-date read that has just stored it. Nothing is deleted: a stored line the
-log no longer has is reported and kept.
+season's log up to the night before and hands it here. A stored line whose
+numbers differ from the log's is to be rewritten, a line the log has and the
+table does not is to be written. The night itself is left to the per-date read
+that has just stored it. Nothing is deleted: a stored line the log no longer
+has is reported and kept.
+
+The log is read a few nights at a time, newest first (`read_log_back`), not as
+one answer. The whole season in one request was the first design, and on its
+first night in production (2026-12-05, about 7,000 lines by then) the request
+broke off through the proxy after twenty seconds (curl 56, a failed TLS read),
+where a night's own read of a few hundred lines takes a second or two. A
+request for a week is not far from the ones that work every night; one that
+fails anyway is asked for again as fewer nights, down to the single night the
+nightly read asks for.
+What was read is compared even when the pass stops short of the season's first
+night, so a bad night for the NBA's API costs the oldest nights their turn,
+which they get on the next night's run.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
-from datetime import date
-from typing import Any, Iterable, Mapping, Optional
+from datetime import date, timedelta
+from typing import Any, Callable, Iterable, Mapping, Optional
 
-from db.models.nba.games import FANTASY_SEASON_TYPES, season_type_for
+from peewee import fn
+
+from db.models.nba.games import FANTASY_SEASON_TYPES, Game, season_type_for
 from db.models.nba.player_game_stats import PlayerGameStats
 from pipelines.game_logs import (
     EXTRA_COLUMNS,
@@ -44,6 +59,18 @@ LOG_COLUMNS = (
     "GAME_ID", "GAME_DATE", "PLAYER_ID", "PLAYER_NAME", "TEAM_ABBREVIATION", "MIN",
     *STAT_COLUMNS.values(), *EXTRA_COLUMNS.values(),
 )
+
+# Nights one request asks for to begin with. A week is about 1,100 lines (some
+# fifty games); a request that fails halves the nights asked for from then on.
+SPAN_NIGHTS = 7
+# Seconds one request may take (a night's own read answers in a second or two).
+READ_TIMEOUT = 30
+# Seconds the pass may spend before it asks for nothing more. It runs inside
+# the post-game batch, ahead of nine other pipelines: a season of healthy
+# answers fits several times over, and a night of slow ones gives up here.
+READ_BUDGET = 240.0
+# Seconds between requests, as the extractor's other loops over stats.nba.com.
+PAUSE_BETWEEN_READS = 0.6
 
 
 @dataclass(frozen=True)
@@ -104,9 +131,75 @@ def _fantasy_lines(rows: Iterable[Mapping[str, Any]], through: date):
         yield row, identity[0], game_id, game_date
 
 
-def first_night(rows: Iterable[Mapping[str, Any]], through: date) -> Optional[date]:
-    """The earliest night the log has a fantasy line for, or None when it has none up to `through`."""
-    return min((game_date for _, _, _, game_date in _fantasy_lines(rows, through)), default=None)
+def first_game_night(season: str, through: date) -> Optional[date]:
+    """The season's first night with a fantasy game in nba.games, or None when it has none up to `through`. Blocking DB."""
+    return (
+        Game.select(fn.MIN(Game.game_date))
+        .where(
+            (Game.season == season)
+            & Game.season_type.in_(FANTASY_SEASON_TYPES)
+            & (Game.game_date <= through)
+        )
+        .scalar()
+    )
+
+
+@dataclass(frozen=True)
+class LogRead:
+    """What a pass back through the season's log brought: the rows of the nights `reached`..`through`."""
+
+    rows: list[dict]
+    # The earliest night read; None when not even the newest nights were.
+    reached: Optional[date]
+    # Why the pass stopped before the season's first night; None when it got there.
+    cut_short: Optional[str] = None
+    requests: int = 0
+
+
+def read_log_back(read: Callable[[date, date], Any], since: date, through: date, log) -> LogRead:
+    """Read the log for the nights `through` back to `since`, a span of nights at a time. Blocking.
+
+    `read(start, end)` is one request for the nights `start`..`end` and returns
+    a PlayerGameLogs frame. A span of several nights that fails is asked for
+    again as half as many, and so is every span after it: what broke one week
+    is not tried on the next. A single night is asked for twice; when that
+    fails too the API is not answering, and the pass ends with what it has.
+    The nights read are always the newest ones without a gap, which is what
+    lets them be compared without the rest.
+    """
+    rows: list[dict] = []
+    reached: Optional[date] = None
+    requests = 0
+    nights = SPAN_NIGHTS
+    asked_twice = False
+    started = time.monotonic()
+    end = through
+
+    while end >= since:
+        if time.monotonic() - started > READ_BUDGET:
+            return LogRead(rows, reached, f"out of time after {READ_BUDGET:.0f} s", requests)
+        start = max(since, end - timedelta(days=nights - 1))
+        if requests:
+            time.sleep(PAUSE_BETWEEN_READS)
+        requests += 1
+        try:
+            frame = read(start, end)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            log.warning("season_game_log_span_failed", start=str(start), end=str(end), error=error)
+            if start < end:
+                nights = max(1, ((end - start).days + 1) // 2)
+            elif asked_twice:
+                return LogRead(rows, reached, error, requests)
+            else:
+                asked_twice = True
+            continue
+        asked_twice = False
+        rows.extend(log_rows(frame))
+        reached = start
+        end = start - timedelta(days=1)
+
+    return LogRead(rows, reached, None, requests)
 
 
 def corrections(
@@ -117,9 +210,9 @@ def corrections(
     """(lines to store, stored lines the log does not have) for the nights up to `through`.
 
     `rows` are PlayerGameLogs rows and `stored` the table's lines for the same
-    nights (`stored_lines` from `first_night`). A row finds its stored line the
-    way the upsert does: by game, then by date for a line stored before its
-    game was known.
+    nights (`stored_lines` from the earliest night the rows were read for). A
+    row finds its stored line the way the upsert does: by game, then by date
+    for a line stored before its game was known.
     """
     stored = list(stored)
     by_game = {(line["player"], line["game"]): line for line in stored if line["game"]}

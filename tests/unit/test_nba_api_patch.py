@@ -20,6 +20,7 @@ connection (`TestTheSecondAsk`): the proxy's entry nodes go silent now and then.
 
 import json
 import threading
+from datetime import date
 
 import pytest
 from circuitbreaker import CircuitBreakerMonitor
@@ -585,3 +586,54 @@ class TestThroughTheExtractor:
         # Two requests per attempt, not four: 3 x 20 s plus with_retry's 2 s + 4 s.
         assert len(stats.urls) == 2 * settings.retry_max_attempts
         assert stats.elapsed == 3 * patches.STATS_BUDGET + 6
+
+
+LOG_BODY = json.dumps({
+    "resource": "playergamelogs",
+    "parameters": {},
+    "resultSets": [{
+        "name": "PlayerGameLogs",
+        "headers": ["PLAYER_ID", "GAME_ID", "GAME_DATE"],
+        "rowSet": [[1626164, "0022600300", "2026-11-29T00:00:00"], [201599, "0022600300", "2026-11-29T00:00:00"]],
+    }],
+})
+
+
+class TestASpanOfTheSeasonsLog:
+    """`get_game_logs_between`: the nightly request over several nights, asked once (game_log_corrections.py)."""
+
+    @pytest.fixture(autouse=True)
+    def the_method_itself(self, monkeypatch, no_season_game_log):
+        """Every other test gets an empty log in its place (tests/conftest.py)."""
+        monkeypatch.setattr(NBAApiExtractor, "get_game_logs_between", no_season_game_log)
+
+    @pytest.fixture
+    def sent(self, stats, monkeypatch):
+        """The keyword arguments of each request made."""
+        requests, get = [], patches.requests.get
+        monkeypatch.setattr(patches.requests, "get", lambda url, **kwargs: requests.append(kwargs) or get(url, **kwargs))
+        return requests
+
+    def test_it_asks_for_its_nights_of_the_season(self, stats, sent, closed_circuit):
+        stats.answers = [(200, LOG_BODY)]
+
+        frame = NBAApiExtractor().get_game_logs_between("2026-27", date(2026, 11, 26), date(2026, 12, 2))
+
+        assert stats.urls == ["https://stats.nba.com/stats/playergamelogs"]
+        (request,) = sent
+        # Every other parameter goes out empty, as in the night's own request.
+        assert {name: value for name, value in request["params"].items() if value != ""} == {
+            "DateFrom": "11/26/2026", "DateTo": "12/02/2026", "Season": "2026-27",
+        }
+        assert request["timeout"] == 30
+        assert list(frame["PLAYER_ID"]) == [1626164, 201599]
+
+    def test_a_connection_that_breaks_is_the_callers_to_ask_again(self, stats, closed_circuit):
+        """As on 2026-12-05. Not retried here, and not counted against the circuit the next pipelines share."""
+        stats.broken = [patches.requests.exceptions.ConnectionError("curl: (56) BoringSSL SSL_read: BAD_DECRYPT")]
+
+        with pytest.raises(patches.requests.exceptions.ConnectionError):
+            NBAApiExtractor().get_game_logs_between("2026-27", date(2026, 11, 26), date(2026, 12, 2))
+
+        assert len(stats.urls) == 1
+        assert closed_circuit.failure_count == 0 and closed_circuit.closed

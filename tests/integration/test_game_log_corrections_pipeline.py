@@ -3,8 +3,9 @@
 A night is read once, soon after its last game, and the NBA goes on editing:
 by 2026-12-03 fourteen players' season totals had moved away from their stored
 game rows, and a row one night's run dropped was never looked for again. Each
-night's run now reads the season's log up to the night before and stores the
-lines that differ or are missing (pipelines/game_log_corrections.py).
+night's run now reads the season's log up to the night before, a week at a
+time back to the season's first night, and stores the lines that differ or are
+missing (pipelines/game_log_corrections.py).
 """
 
 from __future__ import annotations
@@ -66,20 +67,32 @@ def _store(row: dict, day: date) -> None:
     assert pipeline._run_sync(date_override=day).status == ApiStatus.SUCCESS
 
 
-def _run(season_log: list[dict] | Exception, night: date = NIGHT, tonight: tuple[dict, ...] = (TONIGHTS_LINE,)):
-    """The night's run, with the season's log to the night before as given."""
+def _run(
+    season_log: list[dict] | Exception,
+    night: date = NIGHT,
+    tonight: tuple[dict, ...] = (TONIGHTS_LINE,),
+    unreadable_before: date | None = None,
+):
+    """The night's run, with the season's log as given: each request gets the rows of the nights it asks for.
+
+    With `unreadable_before`, a request that reaches back past that night fails.
+    """
     asked: list[tuple] = []
 
-    def get_game_logs_through(season, through):
-        asked.append((season, through))
+    def get_game_logs_between(season, start, end, timeout=None):
+        asked.append((season, start, end))
         if isinstance(season_log, Exception):
             raise season_log
-        return pd.DataFrame(season_log)
+        if unreadable_before is not None and start < unreadable_before:
+            raise ConnectionError("Failed to perform, curl: (56) BoringSSL SSL_read: BAD_DECRYPT")
+        return pd.DataFrame(
+            [row for row in season_log if start <= date.fromisoformat(row["GAME_DATE"][:10]) <= end]
+        )
 
     pipeline = PlayerGameStatsPipeline()
     pipeline.espn_extractor.get_player_data = lambda: {}
     pipeline.nba_extractor.get_game_logs = lambda *_: pd.DataFrame(list(tonight))
-    pipeline.nba_extractor.get_game_logs_through = get_game_logs_through
+    pipeline.nba_extractor.get_game_logs_between = get_game_logs_between
     return pipeline._run_sync(nba_date=night), asked
 
 
@@ -109,8 +122,12 @@ def test_a_corrected_line_is_rewritten_and_a_missing_one_stored(season):
     result, asked = _run(LOG)
 
     assert result.status == ApiStatus.SUCCESS and not result.partial
-    # The season's log, up to the night before: the night is the per-date read's.
-    assert asked == [("2026-27", NIGHT - timedelta(days=1))]
+    # The season's log a week at a time, from the night before (the night is
+    # the per-date read's) back to the season's first game night.
+    assert asked == [
+        ("2026-27", date(2026, 11, 26), date(2026, 12, 2)),
+        ("2026-27", NOV_20, date(2026, 11, 25)),
+    ]
 
     booker = _line(BOOKER, PHX_UTA)
     assert (booker.tov, booker.fga, booker.game_date) == (4, 21, NOV_20)
@@ -144,7 +161,7 @@ def test_a_second_run_finds_nothing_left_to_correct(season):
 def test_a_log_that_cannot_be_read_costs_the_corrections_not_the_night(season, alerts):
     teammates = tuple(_row(100 + n, f"Teammate {n}", TONIGHT, NIGHT, "PHX", PTS=8) for n in range(8))
 
-    result, _ = _run(
+    result, asked = _run(
         TimeoutError("HTTPSConnectionPool(host='stats.nba.com'): Read timed out."),
         tonight=(TONIGHTS_LINE, *teammates),
     )
@@ -152,10 +169,33 @@ def test_a_log_that_cannot_be_read_costs_the_corrections_not_the_night(season, a
     # A success, so the night is not run again; partial, so the dashboard says why.
     assert result.status == ApiStatus.SUCCESS and result.partial
     assert "season_log_unavailable=1" in result.message
+    # A week, then fewer nights, then the newest night twice, and no more.
+    assert [(end - start).days + 1 for _, start, end in asked] == [7, 3, 1, 1]
+    assert {end for _, _, end in asked} == {NIGHT - timedelta(days=1)}
     assert _line(BOOKER, TONIGHT).pts == 27
     assert _line(BOOKER, PHX_UTA).tov == 3
     # One failure beside a night of lines is not an alert.
     assert alerts.keys() == []
+
+
+@pytest.mark.integration
+def test_the_nights_that_were_read_are_corrected_when_the_rest_were_not(season):
+    """The newest week is read; nothing that reaches back before Nov 26 is."""
+    result, asked = _run(LOG, unreadable_before=date(2026, 11, 26))
+
+    assert result.status == ApiStatus.SUCCESS and result.partial
+    assert "season_log_unavailable=1" in result.message
+    assert _line(JORDAN, NOP_POR).game_date == NOV_29, "in the week that was read"
+    assert _line(BOOKER, PHX_UTA).tov == 3, "in a night that was not"
+    # Lines of nights that were not read are not taken for lines the log lacks.
+    assert _line(ALLEN, PHX_UTA).pts == 14
+    # The week that failed was asked for as fewer nights, then the pass ended.
+    assert [(start, end) for _, start, end in asked[1:]] == [
+        (NOV_20, date(2026, 11, 25)),
+        (date(2026, 11, 23), date(2026, 11, 25)),
+        (date(2026, 11, 25), date(2026, 11, 25)),
+        (date(2026, 11, 25), date(2026, 11, 25)),
+    ]
 
 
 @pytest.mark.integration
@@ -219,10 +259,24 @@ def test_the_night_itself_is_never_rewritten_from_the_season_log(season):
 
 
 @pytest.mark.integration
+def test_the_pass_goes_back_to_the_seasons_first_fantasy_night_and_no_further(season):
+    """Not to the preseason, and not to a season before."""
+    _game("0012600005", date(2026, 10, 8), "PHX", "LAL")
+    Game.create(
+        game_id="0022501180", game_date=date(2026, 4, 10), season="2025-26",
+        home_team="PHX", away_team="LAL", status="final",
+    )
+
+    _, asked = _run(LOG)
+
+    assert min(start for _, start, _ in asked) == NOV_20
+
+
+@pytest.mark.integration
 def test_the_seasons_first_night_has_nothing_to_compare(integration_db):
     _game(TONIGHT, NIGHT, "PHX", "DEN")
 
     result, asked = _run([])
 
     assert result.status == ApiStatus.SUCCESS and not result.partial
-    assert len(asked) == 1 and result.records_processed == 1
+    assert asked == [] and result.records_processed == 1
