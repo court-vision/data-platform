@@ -7,6 +7,11 @@ and also a 40-second appearance. The NBA counts the second one as a game played
 `min` 0. The settled pipeline (`nba.player_game_stats`) and the live one
 (`nba.live_player_stats`) apply the same rule, so they agree about who played.
 
+The two sources say "did not play" differently. The live box score lists the
+whole roster, so there the clock decides. The game log lists only who played,
+so there the row decides: a player sent on for a dead ball has a row with no
+time on it, and the NBA counts his game.
+
 The writers are captured rather than run: these tests are about which rows the
 pipelines choose to write.
 """
@@ -105,16 +110,23 @@ def test_settled_stores_a_sub_minute_appearance_with_an_empty_line(settled_rows)
 
 @pytest.mark.unit
 @pytest.mark.parametrize("minutes", [None, float("nan"), "", 0.0, 0, "0:00"])
-def test_settled_still_skips_a_player_who_did_not_play(settled_rows, minutes) -> None:
+def test_settled_stores_a_game_log_row_with_no_time_on_the_clock(settled_rows, minutes) -> None:
+    """DeAndre Jordan, NOP @ POR 2026-11-29: on for a dead ball, a game played to the NBA.
+
+    The night fetched 208 rows and stored 207, and his season stood one game
+    ahead of his log. The log has no rows for players who sat, so there is no
+    one a row like this could be instead.
+    """
     stored, ctx = settled_rows(
         [
-            _game_log(1628969, "Did Not Play", minutes),
+            _game_log(201599, "DeAndre Jordan", minutes),
             _game_log(1628973, "Jalen Brunson", 34.2, PTS=30),
         ]
     )
 
-    assert set(stored) == {1628973}
-    assert ctx.records_processed == 1
+    assert set(stored) == {201599, 1628973}
+    assert ctx.records_processed == 2
+    assert (stored[201599]["min"], stored[201599]["pts"], stored[201599]["fpts"]) == (0, 0, 0)
 
 
 # ---------------------------------------------------------------------------

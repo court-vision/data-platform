@@ -7,7 +7,7 @@ Check groups:
   STRUCTURAL_CHECKS   — schema integrity, referential consistency, field validity
   CONSISTENCY_CHECKS  — one table held to account against another, on the nights
                         already due (services/consistency_checks.py)
-  TIMING_CHECKS       — per-pipeline execution recency (generated from registry)
+  TIMING_CHECKS       — per pipeline, whether it ran when a run was due (generated from registry)
 
 A failed check that knows how (`sample_sql`) keeps its first few offending rows
 in `details`, beside the count.
@@ -30,7 +30,7 @@ from db.base import db
 from db.models.data_quality_check import DataQualityCheck
 from db.models.data_quality_run import DataQualityRun
 from services.alert_service import AlertEvent, get_alert_service
-from services.consistency_checks import CONSISTENCY_CHECKS
+from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.quality_check import SQLQualityCheck
 
 QUALITY_ALERT_DEDUPE = timedelta(hours=24)
@@ -186,41 +186,99 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Timing checks — per-pipeline execution recency
+# Timing checks — did each pipeline run when a run was due
 # Generated from the pipeline registry so they stay in sync automatically.
 #
-# Pipelines excluded from timing checks:
-#   player_profiles   — manual ad-hoc via dashboard
-#   game_start_times  — manual ad-hoc via dashboard
+# What is due depends on what runs the pipeline (`timing_expectation`):
 #
-# All other pipelines are expected to have run within 24 hours.
-# WARNING severity — timing checks will fire on off-days (no games) which is
-# expected behaviour, not a data error. Investigate in context of game schedule.
+#   a run for the last game night   PRE_GAME, LIVE and POST_GAME. Their batches
+#       run for a night with games and not otherwise, at an hour that follows
+#       the tip times. Held to "within 24 hours" they fail after a day
+#       without games (all of them on 2026-11-27, after Thanksgiving) and can
+#       fail when one night's games tip later than the night before's.
+#   a run in the last 24 hours      SCHEDULED pipelines on a daily or faster
+#       cron job.
+#   nothing                         a pipeline no cron job runs (season_history:
+#       by hand, once a year), and the ones in NO_DAILY_RUN.
+#
+# WARNING severity: a late or missing run is something to look at, and the
+# tables it would have written are judged by their own checks.
 # ---------------------------------------------------------------------------
 
-_MANUAL_PIPELINES: frozenset[str] = frozenset({"player_profiles", "game_start_times"})
+# Scheduled, but with no run to expect on a given day.
+#   game_start_times   weekly (cron-runner's schedule-sync job, Mondays)
+#   scheduled_pickups  only when a user's pickup falls due: its route skips
+#   dime_asks          every other tick without a run row, so a day with no
+#                      run is a day nobody asked (dime_asks failed every day)
+# dime_checkins skips an idle tick the same way but stays watched: a team is
+# switched on, so a day without a run would be news.
+NO_DAILY_RUN: frozenset[str] = frozenset({"game_start_times", "scheduled_pickups", "dime_asks"})
+
+GAME_NIGHT = "game_night"
+DAILY = "daily"
+
+# Where a game night's runs begin, Eastern, on the night's own date. Pre-game
+# and live work starts with the NBA day (the earliest window opens 150 minutes
+# before a noon tip). A post-game run for the night cannot start before its
+# games do, and the night before's last retry is over by 9 AM.
+_NIGHT_RUNS_FROM = {"pre_game": "06:00", "live": "06:00", "post_game": "12:00"}
+
+
+def timing_expectation(config) -> str | None:
+    """What a pipeline's timing check expects of it: GAME_NIGHT, DAILY or None (no check)."""
+    if config.cron_job_name is None or config.name in NO_DAILY_RUN:
+        return None
+    return GAME_NIGHT if config.category.value in _NIGHT_RUNS_FROM else DAILY
+
+
+def timing_check_name(config) -> str | None:
+    """The name of a pipeline's timing check, or None when it has none."""
+    return {
+        GAME_NIGHT: f"{config.name}_ran_for_last_game_night",
+        DAILY: f"{config.name}_ran_within_24h",
+    }.get(timing_expectation(config))
 
 
 def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
-    """Generate one timing check per pipeline, excluding manual ad-hoc ones."""
+    """Generate one timing check per pipeline that has a run to expect."""
     # Import here to avoid circular imports at module load time.
     from pipelines import PIPELINE_REGISTRY
 
     checks = []
     for name, cls in PIPELINE_REGISTRY.items():
-        if name in _MANUAL_PIPELINES:
+        expectation = timing_expectation(cls.config)
+        if expectation is None:
             continue
 
         display_name = cls.config.display_name
         category = cls.config.category.value
 
-        checks.append(SQLQualityCheck(
-            name=f"{name}_ran_within_24h",
-            severity="warning",
-            table="nba.pipeline_runs",
-            group="timing",
-            pipeline=name,
-            sql=f"""
+        if expectation == GAME_NIGHT:
+            # The last night whose batch is due, as the consistency checks have
+            # it. No games that night: nothing was due, and the check passes.
+            # `started_at` is UTC without a zone, so the night's start is taken
+            # there from Eastern.
+            sql = f"""
+                SELECT CASE
+                    WHEN NOT EXISTS (
+                        SELECT 1 FROM nba.games
+                        WHERE game_date = {LAST_DUE_NIGHT_SQL}
+                    ) THEN 0
+                    WHEN EXISTS (
+                        SELECT 1 FROM nba.pipeline_runs
+                        WHERE pipeline_name = '{name}'
+                          AND status = 'success'
+                          AND started_at >= (
+                              (({LAST_DUE_NIGHT_SQL}) + TIME '{_NIGHT_RUNS_FROM[category]}')
+                              AT TIME ZONE 'America/New_York'
+                          ) AT TIME ZONE 'UTC'
+                    ) THEN 0 ELSE 1 END
+            """
+            failure_message = (
+                f"{display_name} ({category}) has no successful run for the last night with games"
+            )
+        else:
+            sql = f"""
                 SELECT CASE
                     WHEN EXISTS (
                         SELECT 1 FROM nba.pipeline_runs
@@ -228,11 +286,17 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
                           AND status = 'success'
                           AND started_at >= NOW() - INTERVAL '24 hours'
                     ) THEN 0 ELSE 1 END
-            """,
-            failure_message=(
-                f"{display_name} ({category}) has not run successfully in the last 24 hours"
-                " — expected on off-days or when no games were scheduled"
-            ),
+            """
+            failure_message = f"{display_name} ({category}) has not run successfully in the last 24 hours"
+
+        checks.append(SQLQualityCheck(
+            name=timing_check_name(cls.config),
+            severity="warning",
+            table="nba.pipeline_runs",
+            group="timing",
+            pipeline=name,
+            sql=sql,
+            failure_message=failure_message,
         ))
 
     return tuple(checks)

@@ -78,19 +78,23 @@ def _int(value: Any) -> Optional[int]:
     return int(round(number))
 
 
-def box_score_stats(row: Mapping[str, Any]) -> Optional[dict]:
-    """The stored stat line for one PlayerGameLogs row, or None if he did not play.
+def box_score_stats(row: Mapping[str, Any]) -> dict:
+    """The stored stat line for one PlayerGameLogs row.
 
-    A sub-minute appearance is a game played and is kept with `min` 0
-    (pipelines/transformers/minutes.py).
+    Every row is a game played: the log lists who took the floor and has no
+    rows for who sat (a night's payload is its appearances and nothing else).
+    So a row is kept whatever its minutes say. A sub-minute appearance has
+    `min` 0 (pipelines/transformers/minutes.py), and so does one with no time
+    on the clock at all, a player sent on for a dead ball: the NBA counts that
+    game in his season, and dropping the row left DeAndre Jordan's season one
+    game ahead of his log (NOP @ POR, 2026-11-29).
     """
     minutes = row.get("MIN")
-    if minutes is None or minutes == "" or seconds_played(minutes) <= 0:
-        return None
     stats = {col: _int(row.get(src)) or 0 for col, src in STAT_COLUMNS.items()}
     line = {
         "fpts": calculate_fantasy_points(stats),
-        "min": minutes_to_int(minutes),
+        # No readable time (None, NaN, "") is none played, not an error.
+        "min": minutes_to_int(minutes) if seconds_played(minutes) > 0 else 0,
         **stats,
     }
     for col, src in EXTRA_COLUMNS.items():

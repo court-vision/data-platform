@@ -53,8 +53,10 @@ class TestLines:
         assert "oreb" not in box_score_stats(_line())
 
     @pytest.mark.parametrize("minutes", [0, None, "", float("nan")])
-    def test_a_player_who_did_not_play_has_no_line(self, minutes):
-        assert box_score_stats(_line(minutes=minutes)) is None
+    def test_a_row_with_no_time_on_the_clock_is_still_a_game_played(self, minutes):
+        # The log has rows only for who played; this one came on for a dead ball.
+        line = box_score_stats(_line(minutes=minutes, pts=0))
+        assert (line["min"], line["pts"]) == (0, 0)
 
     def test_a_sub_minute_appearance_is_kept_with_zero_minutes(self):
         assert box_score_stats(_line(minutes=0.67))["min"] == 0
@@ -138,16 +140,25 @@ class TestBuildRows:
         _, lines, _, skipped = build_rows(rows, {"GSW", "LAL"}, run_id=None)
         assert [line["player"] for line in lines] == [1, 2] and skipped["duplicate_line"] == 1
 
-    def test_unknown_teams_and_players_who_did_not_play_are_counted_not_stored(self):
+    def test_a_game_with_an_unknown_team_is_counted_not_stored(self):
         rows = [
             _line(team="GSW", matchup="GSW vs. XYZ", player_id=1),
-            _line(game_id="0022500002", team="BOS", matchup="BOS vs. NYK", player_id=2, minutes=0),
+            _line(game_id="0022500002", team="BOS", matchup="BOS vs. NYK", player_id=2),
             _line(game_id="0022500002", team="NYK", matchup="NYK @ BOS", player_id=3),
         ]
         games, lines, _, skipped = build_rows(rows, {"GSW", "BOS", "NYK"}, run_id=None)
         assert [g["game_id"] for g in games] == ["0022500002"]
-        assert [line["player"] for line in lines] == [3]
-        assert skipped["game_unknown_team"] == 1 and skipped["no_game"] == 1 and skipped["did_not_play"] == 1
+        assert [line["player"] for line in lines] == [2, 3]
+        assert skipped["game_unknown_team"] == 1 and skipped["no_game"] == 1
+
+    def test_a_line_with_no_time_on_the_clock_is_stored_with_its_game(self):
+        rows = [
+            _line(team="BOS", matchup="BOS vs. NYK", player_id=2, minutes=0, pts=0),
+            _line(team="NYK", matchup="NYK @ BOS", player_id=3),
+        ]
+        _, lines, _, skipped = build_rows(rows, {"BOS", "NYK"}, run_id=None)
+        assert [(line["player"], line["min"]) for line in lines] == [(2, 0), (3, 34)]
+        assert not +skipped
 
 
 @pytest.mark.unit

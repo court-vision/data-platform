@@ -79,6 +79,43 @@ class NBAApiExtractor(BaseExtractor):
                 raise NetworkError(f"NBA API connection error: {e}")
             raise
 
+    def get_game_logs_through(self, season: str, through: date, timeout: int = 120) -> "pd.DataFrame":
+        """
+        Every player game line of a season up to and including a date, in one call.
+
+        Read by player_game_stats after the night's own lines, to find the
+        lines the NBA has corrected since they were stored
+        (pipelines/game_log_corrections.py). No SeasonType, like
+        `get_game_logs`: the caller keeps the games it stores by their ids.
+
+        One attempt, outside the retry and the circuit breaker: the caller
+        carries on without it and asks again the next night, and a bad night
+        for this call (the season's whole log, about 26,000 lines by April,
+        with `get_season_game_logs`' timeout) must not hold the batch up three
+        times over or open the circuit for the calls that follow.
+
+        Args:
+            season: Season string like "2025-26"
+            through: The last game date wanted
+
+        Returns:
+            DataFrame with one row per line, as PlayerGameLogs sends it
+        """
+        from nba_api.stats.endpoints import playergamelogs
+
+        date_to = through.strftime("%m/%d/%Y")
+        self.log.debug("game_logs_through_start", season=season, through=date_to)
+
+        game_logs = playergamelogs.PlayerGameLogs(
+            date_to_nullable=date_to,
+            season_nullable=season,
+            timeout=timeout,
+        )
+        stats = game_logs.player_game_logs.get_data_frame()
+
+        self.log.info("game_logs_through_complete", season=season, through=date_to, record_count=len(stats))
+        return stats
+
     @with_retry(
         max_attempts=settings.retry_max_attempts,
         base_delay=settings.retry_base_delay,
