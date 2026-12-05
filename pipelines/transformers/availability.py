@@ -2,10 +2,10 @@
 The availability resolver: what each source said about a player, in, one
 verdict out. Pure: no I/O, no ORM, no clock (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 2).
 
-Sources rank, highest first; a higher-ranked source always wins. Within one
-source the newest report wins: for the three snapshot sources (the box score
-and both ESPN feeds, read whole on every poll) the one we saw last, for the
-others the one written last (its own `source_time`, else when we saw it):
+Within one source the newest report is its word: for the three snapshot
+sources (the box score and both ESPN feeds, read whole on every poll) the one
+we saw last, for the others the one written last (its own `source_time`, else
+when we saw it):
 
     nba_boxscore    INACTIVE -> out, ACTIVE -> available; `final`, the inactive
                     list the teams hand the scorer
@@ -20,6 +20,24 @@ others the one written last (its own `source_time`, else when we saw it):
     espn_fantasy    already normalized by the extractor (OUT / SUSPENSION /
                     INJURY_RESERVE -> out, DOUBTFUL -> doubtful, ...)
     news_claim      a claim extracted from free text, at its own confidence
+
+Between sources (James, 2026-12-05: news often comes before the official
+report, so news moves the status first and the report is the real thing once
+it speaks):
+
+1. The box score is final and beats everything.
+2. The sources that say something about *this game* at a time of their own are
+   weighed by that time, and the latest word wins: the report (the stamp of the
+   report that first read that way), a news claim (when it was published), and
+   ESPN's list where it speaks for the game (when its note was written): an Out
+   that runs through the game, or a note that names the game's status. So the
+   report beats older news, newer news beats an older report, and the report
+   takes over again the next time its line changes. A tie goes to the
+   higher-ranked source (`SOURCE_RANK`).
+3. When none of them speaks for the game, the rest fall back in rank order:
+   ESPN's list (a bare Day-To-Day, or a player it stopped naming), then ESPN
+   fantasy's word. These say how he is, not what he is for this game, so they
+   never overrule a source that does, however late they were read.
 
 Floor (decision 3): until the box score has spoken, the verdict is never better
 than out while ESPN fantasy has the player out, because ESPN's own lineup rules
@@ -62,6 +80,9 @@ REACTION_VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "available"})
 # Read whole on every poll, so the last one seen is the source's current word.
 # The others are documents: a later-written one wins even if read first.
 SNAPSHOT_SOURCES: frozenset[str] = frozenset({"nba_boxscore", "espn_injuries", "espn_fantasy"})
+# Every row of these is about one game, at a time of its own. ESPN's list is
+# only sometimes (`espn_injuries_claim`); ESPN fantasy never is.
+GAME_SOURCES: frozenset[str] = frozenset({"nba_report", "news_claim"})
 
 # ESPN fantasy `injuryStatus` -> report status (plan § 2, step 4): cv-core's map.
 FANTASY_STATUSES: Mapping[str, str] = ESPN_INJURY_STATUSES
@@ -336,15 +357,23 @@ def espn_injuries_status(report: Report, game: GameContext) -> str:
     Out stands until ESPN's return date reaches the game; from then on, like
     Day-To-Day, he is in between until the blurb names his status for it.
     """
+    return espn_injuries_claim(report, game)[0]
+
+
+def espn_injuries_claim(report: Report, game: GameContext) -> tuple[str, bool]:
+    """`espn_injuries_status`, and whether ESPN's list speaks for this game: an Out
+    that runs through it, or a note that names its status. A bare Day-To-Day, and
+    a player the list stopped naming, say how he is, not what he is for the game."""
     game = game.next_game if not game.has_game and game.next_game is not None else game
     status = report.status
     if status == "out":
         if report.expected_return is None or report.expected_return > game.game_date:
-            return "out"
+            return "out", True
         status = "day_to_day"          # ESPN expects him back by then
     if status in ("day_to_day", "questionable"):
-        return blurb_status(report.detail, report.source_time, game) or status
-    return status
+        named = blurb_status(report.detail, report.source_time, game)
+        return (named, True) if named is not None else (status, False)
+    return status, False
 
 
 def _verdict_from(report: Report, status: str, game: GameContext, *, final: bool = False) -> Verdict:
@@ -369,15 +398,23 @@ def resolve(reports: Sequence[Report], game: GameContext) -> Optional[Verdict]:
     if box is not None and box.status in ("inactive", "active"):
         return _verdict_from(box, "out" if box.status == "inactive" else "available", game, final=True)
 
-    verdict: Optional[Verdict] = None
-    for source in SOURCE_RANK[1:]:
+    said: list[tuple[datetime, int, Verdict]] = []     # what speaks for this game: when, rank, verdict
+    fallback: Optional[Verdict] = None
+    for rank, source in enumerate(SOURCE_RANK[1:]):
         report = _newest(reports, source)
         if report is None:
             continue
-        status = espn_injuries_status(report, game) if source == "espn_injuries" else report.status
-        if status in VERDICTS:
-            verdict = _verdict_from(report, status, game)
-            break
+        if source == "espn_injuries":
+            status, for_game = espn_injuries_claim(report, game)
+        else:
+            status, for_game = report.status, source in GAME_SOURCES
+        if status not in VERDICTS:
+            continue
+        if for_game:
+            said.append((report.when, -rank, _verdict_from(report, status, game)))
+        elif fallback is None:
+            fallback = _verdict_from(report, status, game)
+    verdict = max(said, key=lambda s: s[:2])[2] if said else fallback
 
     fantasy = _newest(reports, "espn_fantasy")
     if fantasy is not None and fantasy.status == "out" and (verdict is None or verdict.verdict != "out"):
@@ -427,6 +464,7 @@ def next_row(
     *,
     verdict_at_previous_game: Optional[str] = None,
     previous_game_changed_at: Optional[datetime] = None,
+    written_ahead: bool = False,
 ) -> tuple[dict, bool]:
     """The verdict row's new values, and whether `verdict` changed.
 
@@ -440,6 +478,12 @@ def next_row(
     nothing listed him). A player ESPN has had out all week is not news at the
     6 AM rollover, so his new row keeps the time his verdict last moved
     (`previous_game_changed_at`) and the reactor never hears of it.
+
+    `written_ahead`: `current` was written before its date began, from the
+    NBA's report the evening before, and nobody has been told. The date's first
+    look at it is read as the date's first row, so a player the report ruled out
+    overnight is news at the rollover as he would be from any other source. The
+    row keeps the time the report said so when that is its last move.
     """
     row = {
         "game_id": new.game_id,
@@ -452,9 +496,13 @@ def next_row(
         "confidence": new.confidence,
         "updated_at": now,
     }
-    if current is None:
+    if current is None or written_ahead:
         changed = new.verdict != (verdict_at_previous_game or "available")
         changed_at = now if changed or previous_game_changed_at is None else previous_game_changed_at
+        if changed and current is not None and current.verdict == new.verdict and (
+            previous_game_changed_at is None or current.changed_at > previous_game_changed_at
+        ):
+            changed_at = current.changed_at
         return {**row, "previous_verdict": verdict_at_previous_game, "changed_at": changed_at}, changed
     if current.verdict != new.verdict:
         return {**row, "previous_verdict": current.verdict, "changed_at": now}, True

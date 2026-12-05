@@ -1,0 +1,247 @@
+"""
+The NBA injury report's parser and stamp rules (pipelines/extractors/nba_injury_report.py),
+against three real reports kept as they were published
+(tests/fixtures/nba_injury_report/):
+
+    2026-12-03 07:30 PM   every team filed; Caleb Martin is Doubtful for the next
+                          day's game, the line the lane of 2026-12-04 never saw
+    2026-12-04 05:00 PM   tomorrow's teams NOT YET SUBMITTED, and a game with one
+                          side (Boston) not in the table at all
+    2026-12-05 06:00 PM   five pages; reasons that wrap above and below a
+                          player's line, a block that runs over a page break,
+                          Probable, and a name the league lists family name first
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from pipelines.extractors.nba_injury_report import (
+    InjuryReport,
+    NbaInjuryReportExtractor,
+    ReportLayoutError,
+    ReportTeam,
+    parse_injury_report,
+    report_stamp,
+    report_url,
+)
+from pipelines.transformers.availability import ET
+
+pytestmark = pytest.mark.unit
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "nba_injury_report"
+
+
+def load(name: str) -> InjuryReport:
+    return parse_injury_report((FIXTURES / name).read_bytes())
+
+
+@pytest.fixture(scope="module")
+def dec3() -> InjuryReport:
+    return load("Injury-Report_2026-12-03_07_30PM.pdf")
+
+
+@pytest.fixture(scope="module")
+def dec4() -> InjuryReport:
+    return load("Injury-Report_2026-12-04_05_00PM.pdf")
+
+
+@pytest.fixture(scope="module")
+def dec5() -> InjuryReport:
+    return load("Injury-Report_2026-12-05_06_00PM.pdf")
+
+
+def team(report: InjuryReport, day: date, tricode: str) -> ReportTeam:
+    (found,) = [t for t in report.on(day) if t.team == tricode]
+    return found
+
+
+def lines(block: ReportTeam) -> list[tuple[str, str | None]]:
+    return [(e.name, e.status) for e in block.entries]
+
+
+# ---- the table ---------------------------------------------------------------------------
+
+
+def test_the_title_is_the_reports_own_stamp_in_eastern(dec3, dec5):
+    assert dec3.issued_at == datetime(2026, 12, 3, 19, 30, tzinfo=ET)
+    assert dec5.issued_at == datetime(2026, 12, 5, 18, 0, tzinfo=ET)
+    assert dec5.issued_at.astimezone(timezone.utc) == datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)
+
+
+def test_a_report_lists_todays_games_and_tomorrows(dec3, dec5):
+    assert dec3.game_dates == (date(2026, 12, 3), date(2026, 12, 4))
+    assert [(t.away, t.home, t.team) for t in dec3.on(date(2026, 12, 4))] == [
+        ("PHI", "ATL", "PHI"), ("PHI", "ATL", "ATL"), ("SAS", "DAL", "SAS"), ("SAS", "DAL", "DAL"),
+    ]
+    assert len(dec5.teams) == 17 and dec5.unparsed == 0
+
+
+def test_every_word_of_the_five_is_read_as_it_is(dec3, dec5):
+    dallas = team(dec3, date(2026, 12, 4), "DAL")
+    assert lines(dallas) == [
+        ("Tarik Biberovic", "out"), ("Sergio de Larrea", "out"), ("Tobi Lawal", "questionable"),
+        ("Dereck Lively II", "out"), ("Caleb Martin", "doubtful"), ("Marcus Sasser", "doubtful"),
+    ]
+    martin = dallas.entries[4]
+    assert (martin.listed_as, martin.status_text) == ("Martin, Caleb", "Doubtful")
+    assert (martin.reason, martin.detail) == ("Left Ankle Sprain", "Injury/Illness - Left Ankle Sprain")
+    thunder = team(dec5, date(2026, 12, 6), "OKC")
+    assert lines(thunder)[:4] == [
+        ("Brooks Barnhizer", "probable"), ("Nique Clifford", "probable"), ("Josh Dix", "probable"),
+        ("Chet Holmgren", "out"),
+    ]
+    assert ("Giannis Antetokounmpo", "available") in lines(team(dec3, date(2026, 12, 3), "MIA"))
+    statuses = {e.status for t in dec3.teams + dec5.teams for e in t.entries}
+    assert statuses == {"out", "doubtful", "questionable", "probable", "available"}
+
+
+def test_a_reason_that_wraps_around_the_players_line_stays_with_him(dec5):
+    """ "Injury/Illness - Right Knee" is drawn above Cunningham's line and "Tendinopathy"
+    below it, right before the next row's first reason line."""
+    pistons = team(dec5, date(2026, 12, 5), "DET")
+    assert [(e.name, e.reason) for e in pistons.entries] == [
+        ("Cade Cunningham", "Right Knee Tendinopathy"),
+        ("Jalen Duren", "Right Hamstring Strain, Left Ankle Sprain"),
+        ("Isaac Jones", "Coach's Decision"),
+        ("Ebuka Okorie", "Left Oblique Strain"),
+        ("Ugonna Onyenso", "G League - Two-Way"),
+        ("Taurean Prince", "Right Knee Arthroscopy"),
+    ]
+    assert pistons.entries[0].detail == "Injury/Illness - Right Knee Tendinopathy"
+    assert pistons.entries[4].detail == "G League - Two-Way"       # not an injury: reason and wording agree
+
+
+def test_a_team_block_runs_on_over_a_page_break(dec5):
+    """Portland starts at the foot of page 1 (Holiday) and goes on at the top of page 2."""
+    blazers = team(dec5, date(2026, 12, 5), "POR")
+    assert lines(blazers) == [
+        ("Jrue Holiday", "out"), ("Vit Krejci", "out"), ("Damian Lillard", "out"), ("Shaedon Sharpe", "out"),
+        ("Robert Williams III", "available"), ("Hansen Yang", "out"),
+    ]
+    assert blazers.entries[0].reason == "Left Shoulder Inflammation / Soreness"
+
+
+def test_names_come_out_first_name_first_with_their_suffix(dec5):
+    names = {e.listed_as: e.name for t in dec5.teams for e in t.entries}
+    assert names["Williams III, Robert"] == "Robert Williams III"
+    assert names["Pippen Jr., Scotty"] == "Scotty Pippen Jr."
+    assert names["Jackson, GG"] == "GG Jackson"
+    assert names["Niederhauser, Yanic Konan"] == "Yanic Konan Niederhauser"
+    assert names["Yang, Hansen"] == "Hansen Yang"                  # nba.players has "Yang Hansen"; the index matches it
+
+
+def test_a_team_that_has_not_filed_is_not_submitted_and_has_no_lines(dec4, dec5):
+    tomorrow = dec4.on(date(2026, 12, 5))
+    assert [(t.team, t.submitted, t.entries) for t in tomorrow] == [
+        ("DET", False, ()), ("MEM", False, ()), ("POR", False, ()),
+    ]
+    assert {t.team for t in dec5.teams if not t.submitted} == {"PHX", "MIL", "UTA", "SAC", "DEN"}
+    assert team(dec5, date(2026, 12, 6), "HOU").submitted            # the other side of PHX@HOU has filed
+
+
+def test_a_team_with_nobody_to_report_has_no_block_but_its_game_names_it(dec4, dec5):
+    """Boston is in neither report's table: BOS@DET shows only Detroit's rows."""
+    for report in (dec4, dec5):
+        game = [t for t in report.on(date(2026, 12, 5)) if "BOS" in (t.away, t.home)]
+        assert [(t.away, t.home, t.team) for t in game] == [("BOS", "DET", "DET")]
+
+
+def test_la_and_los_angeles_are_told_apart_by_the_matchup(dec5):
+    assert team(dec5, date(2026, 12, 6), "LAC").team_name == "LA Clippers"
+    assert team(dec5, date(2026, 12, 6), "LAL").team_name == "Los Angeles Lakers"
+
+
+@pytest.mark.parametrize("body, why", [
+    (b"<?xml version='1.0'?><Error><Code>AccessDenied</Code></Error>", "not a PDF"),
+    (b"", "not a PDF"),
+])
+def test_a_body_that_is_not_the_report_is_a_layout_error(body, why):
+    with pytest.raises(ReportLayoutError, match=why):
+        parse_injury_report(body)
+
+
+def test_a_pdf_that_is_not_the_report_is_a_layout_error():
+    blank = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+             b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+             b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n"
+             b"trailer<</Root 1 0 R>>\n%%EOF")
+    with pytest.raises(ReportLayoutError):
+        parse_injury_report(blank)
+
+
+# ---- the stamp ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("now, stamp", [
+    ("2026-12-05T23:00:00+00:00", "2026-12-05_06_00PM"),
+    ("2026-12-05T23:14:59+00:00", "2026-12-05_06_00PM"),
+    ("2026-12-05T23:15:00+00:00", "2026-12-05_06_15PM"),
+    ("2026-12-05T05:07:00+00:00", "2026-12-05_12_00AM"),     # midnight Eastern is 12, not 00
+    ("2026-12-05T17:31:00+00:00", "2026-12-05_12_30PM"),     # and so is noon
+    ("2026-12-06T04:59:00+00:00", "2026-12-05_11_45PM"),
+    ("2026-07-01T17:20:00+00:00", "2026-07-01_01_15PM"),     # daylight time
+])
+def test_a_report_is_stamped_with_its_quarter_hour_in_eastern(now, stamp):
+    at = datetime.fromisoformat(now)
+    assert report_url(report_stamp(at)) == (
+        f"https://ak-static.cms.nba.com/referee/injury/Injury-Report_{stamp}.pdf"
+    )
+    assert at - report_stamp(at) < timedelta(minutes=15)
+
+
+# ---- the fetch ---------------------------------------------------------------------------
+
+
+class _Response:
+    def __init__(self, status: int, content: bytes = b"", headers: dict | None = None):
+        self.status_code, self.content, self.headers = status, content, headers or {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+            raise requests.HTTPError(f"{self.status_code}")
+
+
+S3_DENIED = _Response(
+    403, b'<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>',
+    {"Server": "AmazonS3", "Content-Type": "application/xml"},
+)
+STAMP = datetime(2026, 12, 5, 18, 0, tzinfo=ET)
+
+
+def _fetch(monkeypatch, response: _Response, seen: list | None = None):
+    def get(url, **kwargs):
+        if seen is not None:
+            seen.append((url, kwargs))
+        return response
+    monkeypatch.setattr("pipelines.extractors.nba_injury_report.requests.get", get)
+    return NbaInjuryReportExtractor().fetch.__wrapped__(NbaInjuryReportExtractor(), STAMP)
+
+
+def test_a_stamp_not_published_yet_is_none(monkeypatch):
+    """S3 answers a key that is not there with 403 AccessDenied, not 404."""
+    assert _fetch(monkeypatch, S3_DENIED) is None
+    assert _fetch(monkeypatch, _Response(404)) is None
+
+
+def test_a_refusal_that_is_not_s3s_is_the_source_being_down(monkeypatch):
+    import requests
+    with pytest.raises(requests.HTTPError):
+        _fetch(monkeypatch, _Response(403, b"<html>Access Denied</html>", {"Server": "AkamaiGHost"}))
+
+
+def test_the_report_goes_direct_unless_the_proxy_is_asked_for(monkeypatch):
+    from core.settings import settings
+    pdf = (FIXTURES / "Injury-Report_2026-12-04_05_00PM.pdf").read_bytes()
+    monkeypatch.setattr(settings, "nba_api_proxy_url", "http://user:pw@proxy.example:1000")
+    seen: list = []
+    assert _fetch(monkeypatch, _Response(200, pdf), seen) == pdf
+    assert seen[0][0].endswith("Injury-Report_2026-12-05_06_00PM.pdf") and seen[0][1]["proxies"] is None
+    monkeypatch.setattr(settings, "nba_report_via_proxy", True)
+    _fetch(monkeypatch, _Response(200, pdf), seen)
+    assert seen[1][1]["proxies"] == {"http": "http://user:pw@proxy.example:1000",
+                                     "https": "http://user:pw@proxy.example:1000"}

@@ -35,6 +35,9 @@ tzdata==2025.3
 nba_api==1.9.0
 brotli==1.1.0
 curl_cffi==0.7.4
+# Reads the NBA's injury report PDFs (pipelines/extractors/nba_injury_report.py).
+# Pure Python; its own needs (charset-normalizer, cryptography) are pinned below.
+pdfminer.six==20260107
 
 # Resilience / Observability
 circuitbreaker==2.0.0

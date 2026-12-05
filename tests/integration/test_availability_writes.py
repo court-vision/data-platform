@@ -6,13 +6,16 @@ into nba.player_injuries.
 
 The extractors are faked; everything under them runs for real, one tick at a
 time under freeze_time. GAME_DAY is a Tuesday with Knicks-Celtics at 7:30 PM ET
-(23:30 UTC) and Lakers-Warriors at 10.
+(23:30 UTC) and Lakers-Warriors at 10. The NBA's report is a made one, or a
+real file from tests/fixtures/nba_injury_report/ read by the real parser.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
-from typing import NamedTuple, Optional
+from pathlib import Path
+from typing import NamedTuple, Optional, Union
+from unittest.mock import patch
 
 import psycopg2
 import pytest
@@ -28,11 +31,21 @@ from db.models.nba.players import Player
 from pipelines.availability import (
     WRITE_LOCK,
     AvailabilityPipeline,
+    mark_report_read,
     record_boxscore,
+    report_read,
     write_injuries_compat,
     write_transaction,
 )
 from pipelines.extractors.espn_injuries import EspnInjury
+from pipelines.extractors.nba_injury_report import (
+    InjuryReport,
+    ReportEntry,
+    ReportLayoutError,
+    ReportTeam,
+    parse_injury_report,
+)
+from pipelines.transformers.availability import ET
 from pipelines.live_game_stats import LiveGameStatsPipeline
 from pipelines.transformers import normalize_name
 from schemas.common import ApiStatus
@@ -53,6 +66,8 @@ PLAYERS = {
     CURRY: ("Stephen Curry", 3975, "GSW"),
 }
 BOTH_ESPN = ("espn_injuries", "espn_fantasy")
+REPORT = ("nba_report",)
+REPORT_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "nba_injury_report"
 
 
 def _utc(at: str) -> datetime:
@@ -70,6 +85,7 @@ def night(integration_db):
         PlayerProfile.create(player=pid, team=team, to_year=None)
     _game(KNICKS_CELTICS, GAME_DAY, "NYK", "BOS", time(19, 30))
     _game(LAKERS_WARRIORS, GAME_DAY, "LAL", "GSW", time(22, 0))
+    mark_report_read(None)       # a new process: no report read yet
     return Feeds()
 
 
@@ -87,21 +103,42 @@ class Feeds:
         self.fantasy: dict[str, dict] = {}
         self.boxes: dict[str, dict] = {}
         self.down: set[str] = set()
+        # The NBA's newest report: a made one, a real file's bytes, or None when none is up.
+        self.report: Union[InjuryReport, bytes, None] = None
+        self.report_requests: list[datetime] = []
+        self.reactions: list[tuple[int, date, str]] = []
 
     def tick(self, at: str, sources=BOTH_ESPN, boxscore_games: tuple[str, ...] = ()) -> Tick:
         pipeline = AvailabilityPipeline()
         pipeline.injuries_extractor.extract = self._feed("espn_injuries", lambda: (list(self.injuries), 0))
         pipeline.espn_extractor.get_player_data = self._feed("espn_fantasy", lambda: dict(self.fantasy))
         pipeline.nba_extractor.get_live_box_score = self._feed("nba_boxscore", self.boxes.get)
+        pipeline.report_extractor.fetch = self._feed("nba_report", self._report_pdf)
         seen = []
         pipeline.after_execute = seen.append
-        with freeze_time(at):
+        held = pipeline._post_reactions
+
+        def post_reactions(ctx, game_date, events):
+            self.reactions += [(e.player_id, game_date, e.verdict) for e in events]
+            return held(ctx, game_date, events)
+
+        pipeline._post_reactions = post_reactions
+        with freeze_time(at), patch("pipelines.availability.parse_injury_report", self._parse):
             result = pipeline._run_sync(
                 options={"sources": list(sources), "boxscore_games": list(boxscore_games)},
             )
         assert result.status == ApiStatus.SUCCESS, result.error
         ctx = seen[0]
         return Tick(result, dict(ctx.skip_reasons), dict(ctx.failure_reasons))
+
+    def _report_pdf(self, stamp: datetime) -> Optional[bytes]:
+        self.report_requests.append(stamp)
+        if self.report is None:
+            return None
+        return self.report if isinstance(self.report, bytes) else b"%PDF a made report"
+
+    def _parse(self, pdf: bytes) -> InjuryReport:
+        return self.report if isinstance(self.report, InjuryReport) else parse_injury_report(pdf)
 
     def _feed(self, source: str, read):
         def call(*args):
@@ -122,6 +159,26 @@ def listed(pid: int, status: str = "out", *, reason: str = "Knee", detail: Optio
         long_comment=None,
         expected_return=returns, source_time=_utc(written),
     )
+
+
+def line(pid: int, status: str = "out", reason: str = "Left Ankle Sprain") -> ReportEntry:
+    """A player's line on the NBA's report."""
+    first, family = PLAYERS[pid][0].split(" ", 1)
+    return ReportEntry(
+        name=f"{first} {family}", listed_as=f"{family}, {first}", status=status, status_text=status.title(),
+        reason=reason, detail=f"Injury/Illness - {reason}",
+    )
+
+
+def filed(team: str, *lines: ReportEntry, game=("BOS", "NYK"), day: date = GAME_DAY, submitted: bool = True) -> ReportTeam:
+    """A team's block on the NBA's report: its lines, or NOT YET SUBMITTED."""
+    return ReportTeam(game_date=day, away=game[0], home=game[1], team=team, team_name=team,
+                      submitted=submitted, entries=lines)
+
+
+def nba_report(stamp: str, *teams: ReportTeam) -> InjuryReport:
+    """The NBA's report with this Eastern stamp ("2026-10-27T13:30")."""
+    return InjuryReport(datetime.fromisoformat(stamp).replace(tzinfo=ET), teams)
 
 
 def fantasy(**statuses: str) -> dict[str, dict]:
@@ -473,6 +530,202 @@ def test_a_failed_injuries_copy_still_posts_the_swaps(night, monkeypatch):
     assert verdict(BRUNSON).verdict == "out"
     assert posted == [BRUNSON]
     assert tick.failures == {"injuries_write_failed": 1}
+
+
+# ---- the NBA's report -------------------------------------------------------------------
+
+
+def test_the_report_is_read_once_per_stamp_and_written_under_each_games_date(night):
+    """The real 7:30 PM report of 2026-12-03, through the real parser: Caleb Martin is
+    Doubtful for Dallas's game the next day, the line a lane picked him up without."""
+    thursday, friday = date(2026, 12, 3), date(2026, 12, 4)
+    MARTIN, SASSER, GIANNIS, MOBLEY = 1628997, 1631204, 203507, 1630596
+    for pid, name, team in ((MARTIN, "Caleb Martin", "DAL"), (SASSER, "Marcus Sasser", "DAL"),
+                            (GIANNIS, "Giannis Antetokounmpo", "MIA"), (MOBLEY, "Evan Mobley", "CLE")):
+        Player.create(id=pid, name=name, name_normalized=normalize_name(name), espn_id=pid + 7)
+        PlayerProfile.create(player=pid, team=team, to_year=None)
+    _game("0022600337", thursday, "MIA", "WAS", time(19, 30))
+    _game("0022600338", thursday, "CHI", "CLE", time(20, 0))
+    _game("0022600345", friday, "DAL", "SAS", time(21, 30))
+    night.report = (REPORT_FIXTURES / "Injury-Report_2026-12-03_07_30PM.pdf").read_bytes()
+
+    tick = night.tick("2026-12-04T00:32:00", sources=REPORT)          # 7:32 PM ET on the 3rd
+
+    stamp = datetime(2026, 12, 3, 19, 30, tzinfo=ET)
+    assert night.report_requests == [stamp] and report_read() == stamp
+    assert tick.result.records_processed == 4 and not tick.failures
+    # The report's other 44 lines: nobody seeded. Mobley's out has no backend to go to here.
+    assert tick.skips == {"nba_report_unmatched_player": 44, "reaction_not_posted": 1}
+    logged = {(r.player_id, r.game_date, r.game_id): r for r in AvailabilityReport.select()}
+    martin = logged[(MARTIN, friday, "0022600345")]
+    assert (martin.source, martin.status, martin.reason, martin.detail, martin.confidence) == (
+        "nba_report", "doubtful", "Left Ankle Sprain", "Injury/Illness - Left Ankle Sprain", 90)
+    assert aware(martin.source_time) == stamp and aware(martin.observed_at) == _utc("2026-12-04T00:32:00")
+    assert {(pid, day): r.status for (pid, day, _), r in logged.items()} == {
+        (MARTIN, friday): "doubtful", (SASSER, friday): "doubtful",
+        (GIANNIS, thursday): "available", (MOBLEY, thursday): "out",
+    }
+    # Friday's verdict exists on Thursday evening: the live prices cap Friday's game by it.
+    row = verdict(MARTIN, friday)
+    assert (row.verdict, row.decided_by, row.game_id, row.final) == ("doubtful", "nba_report", "0022600345", False)
+    assert verdict(MARTIN, thursday) is None                          # Dallas is off: nothing said about Thursday
+    assert (verdict(MOBLEY, thursday).verdict, verdict(GIANNIS, thursday).verdict) == ("out", "available")
+    # Only the day's own games are late-scratch news (Mobley's has not tipped; Miami's has).
+    assert night.reactions == [(MOBLEY, thursday, "out")]
+
+    again = night.tick("2026-12-04T00:34:00", sources=REPORT)         # the same stamp: not asked for again
+    assert night.report_requests == [stamp]
+    assert (again.result.records_processed, again.skips) == (0, {"nba_report_nothing_new": 1})
+
+    night.tick("2026-12-04T00:46:30", sources=REPORT)                 # 7:45's report says the same
+    assert night.report_requests[-1] == stamp + timedelta(minutes=15) and report_read() == stamp + timedelta(minutes=15)
+    assert AvailabilityReport.select().count() == 4
+    assert aware(AvailabilityReport.get(AvailabilityReport.player == MARTIN).source_time) == stamp
+
+
+def test_news_moves_the_verdict_first_and_the_report_takes_it_back_when_its_line_changes(night):
+    night.report = nba_report("2026-10-27T13:30", filed("NYK", line(BRUNSON, "questionable")))
+    night.tick("2026-10-27T17:32:00", sources=REPORT)                 # 1:32 PM ET
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.decided_by, row.reason) == ("questionable", "nba_report", "Left Ankle Sprain")
+
+    # 3 PM: Rotowire, through ESPN's list, rules him out. The report still reads Questionable.
+    ruled_out = "Brunson (ankle) has been ruled out for Tuesday's game against Boston."
+    night.injuries = [listed(BRUNSON, "day_to_day", reason="Ankle", written="2026-10-27T19:00:00", detail=ruled_out)]
+    night.report = nba_report("2026-10-27T15:00", filed("NYK", line(BRUNSON, "questionable")))
+    night.tick("2026-10-27T19:02:00", sources=("espn_injuries", "nba_report"))
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.previous_verdict, row.decided_by, row.detail) == (
+        "out", "questionable", "espn_injuries", ruled_out)
+    assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
+    assert [r for r in reports(BRUNSON) if r[1] == "nba_report"] == [(BRUNSON, "nba_report", "questionable")]
+
+    # 4:30 PM: the report catches up. Same verdict, now the report's; nothing new for the reactor.
+    night.report = nba_report("2026-10-27T16:30", filed("NYK", line(BRUNSON, "out")))
+    night.tick("2026-10-27T20:32:00", sources=REPORT)
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.decided_by, aware(row.changed_at)) == ("out", "nba_report", _utc("2026-10-27T19:02:00"))
+    assert len(night.reactions) == 1
+
+    # 6 PM: the team upgrades him on the report. The afternoon's note is older than that.
+    night.report = nba_report("2026-10-27T18:00", filed("NYK", line(BRUNSON, "available")))
+    night.tick("2026-10-27T22:02:00", sources=("espn_injuries", "nba_report"))
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.previous_verdict, row.decided_by) == ("available", "out", "nba_report")
+    assert night.reactions[-1] == (BRUNSON, GAME_DAY, "available")
+
+
+def test_a_player_taken_off_the_report_is_available_once_his_team_has_filed(night):
+    night.report = nba_report("2026-10-27T13:30",
+                              filed("NYK", line(BRUNSON, "questionable"), line(HART, "out")),
+                              filed("BOS", line(TATUM, "doubtful")))
+    night.tick("2026-10-27T17:32:00", sources=REPORT)
+    assert (verdict(BRUNSON).verdict, verdict(TATUM).verdict) == ("questionable", "doubtful")
+
+    # Brunson is off the Knicks' list; Boston's block reads NOT YET SUBMITTED for a moment.
+    night.report = nba_report("2026-10-27T17:30", filed("NYK", line(HART, "out")), filed("BOS", submitted=False))
+    tick = night.tick("2026-10-27T21:32:00", sources=REPORT)
+
+    assert tick.result.records_processed == 1
+    assert reports(BRUNSON) == [(BRUNSON, "nba_report", "questionable"), (BRUNSON, "nba_report", "available")]
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.previous_verdict, row.decided_by) == ("available", "questionable", "nba_report")
+    assert verdict(TATUM).verdict == "doubtful" and verdict(HART).verdict == "out"
+
+
+def test_tomorrows_game_gets_its_verdict_today_and_its_late_scratch_on_the_day(night):
+    wednesday = GAME_DAY + timedelta(days=1)
+    _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    night.report = nba_report(
+        "2026-10-27T17:30",
+        filed("NYK", line(HART, "probable", "Rest")),                                         # tonight
+        filed("NYK", line(BRUNSON, "doubtful"), game=("NYK", "LAL"), day=wednesday),          # tomorrow
+        filed("LAL", submitted=False, game=("NYK", "LAL"), day=wednesday),
+    )
+    tick = night.tick("2026-10-27T21:32:00", sources=REPORT)
+
+    assert tick.result.records_processed == 2
+    ahead = verdict(BRUNSON, wednesday)
+    assert (ahead.verdict, ahead.decided_by, ahead.game_id) == ("doubtful", "nba_report", "0022600110")
+    assert verdict(BRUNSON) is None and verdict(HART).verdict == "probable"
+    assert night.reactions == []                                      # probable is no scratch; tomorrow's is not today's
+
+    # Wednesday's first run, 6:02 AM ET, with nothing new to read: the line the report wrote
+    # last evening is news now, once, and keeps the time the report said it.
+    night.report = None
+    night.tick("2026-10-28T10:02:00", sources=REPORT)
+    assert night.reactions == [(BRUNSON, wednesday, "doubtful")]
+    row = verdict(BRUNSON, wednesday)
+    assert (row.verdict, row.previous_verdict, row.decided_by) == ("doubtful", "available", "nba_report")
+    assert aware(row.changed_at) == _utc("2026-10-27T21:32:00") and aware(row.updated_at) == _utc("2026-10-28T10:02:00")
+    night.tick("2026-10-28T10:04:00", sources=REPORT)
+    assert len(night.reactions) == 1
+
+    # ESPN's first read of the day joins the report's line in the day's own log.
+    night.injuries = [listed(BRUNSON, "day_to_day", reason="Ankle", written="2026-10-28T14:00:00",
+                             detail="Brunson (ankle) has been ruled out for Wednesday's game against the Lakers.")]
+    night.tick("2026-10-28T14:10:00", sources=("espn_injuries",))
+    row = verdict(BRUNSON, wednesday)
+    assert (row.verdict, row.previous_verdict, row.decided_by) == ("out", "doubtful", "espn_injuries")
+    assert night.reactions[-1] == (BRUNSON, wednesday, "out") and len(night.reactions) == 2
+
+
+def test_an_injury_the_report_repeats_for_tomorrow_is_not_news_on_the_day(night):
+    wednesday = GAME_DAY + timedelta(days=1)
+    _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    night.injuries = [listed(BRUNSON)]                                # out tonight, as ESPN has it
+    night.report = nba_report(
+        "2026-10-27T17:30",
+        filed("NYK", line(BRUNSON, "out")),
+        filed("NYK", line(BRUNSON, "out"), game=("NYK", "LAL"), day=wednesday),
+        filed("LAL", game=("NYK", "LAL"), day=wednesday),
+    )
+    night.tick("2026-10-27T21:32:00", sources=("espn_injuries", "nba_report"))
+    assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
+    went_out = aware(verdict(BRUNSON).changed_at)
+
+    night.report = None
+    night.tick("2026-10-28T10:02:00", sources=REPORT)                 # Wednesday's first run
+
+    row = verdict(BRUNSON, wednesday)
+    assert (row.verdict, row.previous_verdict, aware(row.changed_at)) == ("out", "out", went_out)
+    assert night.reactions == [(BRUNSON, GAME_DAY, "out")]            # still out: no second scratch
+
+
+def test_a_report_that_cannot_be_read_costs_only_itself(night, monkeypatch):
+    night.injuries = [listed(BRUNSON)]
+    night.down = {"nba_report"}
+    down = night.tick("2026-10-27T17:32:00", sources=("espn_injuries", "nba_report"))
+    assert down.failures == {"nba_report_unavailable": 1} and verdict(BRUNSON).verdict == "out"
+    assert report_read() is None                                      # asked for again on the next tick
+
+    # A file the parser does not know: one failure for that stamp, then it is left alone.
+    night.down = set()
+    night.report = b"%PDF a made report"
+
+    def unknown_layout(pdf):
+        raise ReportLayoutError("no header row (Game Date ... Reason)")
+
+    monkeypatch.setattr(night, "_parse", unknown_layout)
+    odd = night.tick("2026-10-27T17:34:00", sources=REPORT)
+    assert odd.failures == {"nba_report_unreadable": 1}
+    assert report_read() == datetime(2026, 10, 27, 13, 30, tzinfo=ET)
+    asked = len(night.report_requests)
+    quiet = night.tick("2026-10-27T17:36:00", sources=REPORT)
+    assert (quiet.failures, quiet.skips, len(night.report_requests)) == ({}, {"nba_report_nothing_new": 1}, asked)
+
+    # Nothing up yet at the new stamp, and the one before it is read: nothing to do.
+    monkeypatch.undo()
+    night.report = None
+    early = night.tick("2026-10-27T17:46:00", sources=REPORT)
+    assert early.skips == {"nba_report_nothing_new": 1} and not early.failures
+
+
+def test_with_the_report_switched_off_it_is_never_asked_for(night, monkeypatch):
+    monkeypatch.setattr(settings, "availability_reads_nba_report", False)
+    night.report = nba_report("2026-10-27T13:30", filed("NYK", line(BRUNSON, "questionable")))
+    tick = night.tick("2026-10-27T17:32:00", sources=REPORT)
+    assert night.report_requests == [] and reports() == [] and tick.skips == {}
 
 
 # ---- the write lock ---------------------------------------------------------------------

@@ -21,21 +21,32 @@ skips the tick, with no run row, when none is:
                    box score every poll and hands it here (`record_boxscore`),
                    which is also how DNPs reach the post-game view.
 
-The NBA's official report PDF joins once the spike has real files to parse.
+    nba_report     the NBA's official injury report (extractors/nba_injury_report.py),
+                   a new PDF each quarter hour: read once per stamp, on the
+                   first tick after it, while there is a game today or
+                   tomorrow. It is the one source with all five words, and it
+                   gives them per game for today's games and tomorrow's, so its
+                   rows and the verdicts they resolve to are written under each
+                   game's own date: tomorrow's verdict exists from the evening
+                   before. A player it named for a game and no longer does, on
+                   a team whose list it carries, gets an `available` row.
 
 Each poll is compared with what that source last said about the player that
 date: a report row (nba.availability_reports) is written only when its status,
 reason or wording changed, so a quiet poll writes nothing. ESPN's lists name only the
 hurt, so a player a list stops naming gets an `available` report; that is the
-only healthy row an ESPN source writes. Every player with a new report is
+only healthy row an ESPN source writes. A report row keeps the stamp of the
+report that first read that way, which is the time the resolver weighs it by. Every player with a new report is
 re-resolved (pipelines/transformers/availability.py) into his
 nba.player_availability row. The writes run under one transaction-scoped
 advisory lock, so this pipeline and live-stats never interleave a read of the
 latest reports with the writes that depend on it.
 
 A verdict change the late-scratch swap answers (out, doubtful or available, for
-a game not yet tipped; build step 3b) is posted to the backend once
-(POST /v1/internal/jobs/lineup/react, `post_availability_reactions`). It plans
+a game of the run's own date that has not tipped; build step 3b) is posted to the backend once
+(POST /v1/internal/jobs/lineup/react, `post_availability_reactions`). A verdict
+the report wrote for tomorrow's game is posted by the first run of that game's
+own date, if it differs from his last game's (`written_ahead`). The backend plans
 the one swap the change calls for on every team whose Late scratches level is
 notify or act, and makes it at act; the owner of each team it swapped or
 suggested a swap on is emailed what happened and why. The same changes go to
@@ -50,22 +61,24 @@ there (`write_injuries_compat`, settings.availability_writes_injuries), which
 gives off days and the offseason a status. The PRE_GAME espn_injury_status
 pipeline is retired after the parallel week (decision 9).
 
-Counters: records = report rows written. Skipped = an ESPN entry matched to no
-NBA player, a box score not up yet, a reaction not posted, an email not sent.
-Failed = a source that could not be read; the run goes on with the others.
+Counters: records = report rows written. Skipped = an entry matched to no NBA
+player, a box score or a report not up yet, a report row that made no sense, a
+reaction not posted, an email not sent. Failed = a source that could not be
+read (or a report laid out in a way the parser does not know); the run goes on
+with the others.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Iterator, Mapping, Optional, Sequence
 
 from core.locks import NAMESPACE, lock_key
 from core.logging import get_correlation_id
-from core.nba_calendar import nba_date_et
+from core.nba_calendar import DAY_ROLLOVER_HOUR_ET, nba_date_et
 from core.settings import settings
 from db.base import db
 from db.models.nba import (
@@ -82,6 +95,15 @@ from pipelines.context import PipelineContext
 from pipelines.extractors.espn import ESPNExtractor
 from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor, EspnInjury
 from pipelines.extractors.nba_api import NBAApiExtractor
+from pipelines.extractors.nba_injury_report import (
+    REPORT_EVERY,
+    InjuryReport,
+    NbaInjuryReportExtractor,
+    ReportLayoutError,
+    ReportTeam,
+    parse_injury_report,
+    report_stamp,
+)
 from pipelines.transformers import normalize_name
 from services.backend_client import ReactTeam, backend_client_from_settings
 from services.notification_service import NotificationResult, NotificationService
@@ -122,6 +144,24 @@ FANTASY_GAME_DAY_FROM = time(11, 0)
 # of the hour the box score can be read: 35 minutes is the earliest lift seen
 # plus two ticks, where the plan's 100 spent about 35 reads a game on 403s.
 BOXSCORE_PRE_TIP = timedelta(minutes=35)
+# A report's file is up four to nine seconds after its stamp (Last-Modified on
+# eleven of them, Dec 3-5 2026). A stamp is looked for once it is this old, so
+# the tick that fires on the quarter hour does not ask for a file not there yet.
+REPORT_UP_AFTER = timedelta(seconds=30)
+
+# The newest report stamp this process has read and written. A report is a
+# whole snapshot, so only the newest matters; after a restart the first tick
+# reads the current one again and writes nothing it already has.
+_report_read: Optional[datetime] = None
+
+
+def report_read() -> Optional[datetime]:
+    return _report_read
+
+
+def mark_report_read(stamp: Optional[datetime]) -> None:
+    global _report_read
+    _report_read = stamp
 
 
 def _slot_due(now_et: datetime, every: int) -> bool:
@@ -196,6 +236,12 @@ class Slate:
     def game_of(self, team: Optional[str]) -> Optional[SlateGame]:
         return next((g for g in self.games if team in (g.home, g.away)), None) if team else None
 
+    @property
+    def games_tomorrow(self) -> bool:
+        """Whether any team plays the day after this date."""
+        tomorrow = self.game_date + timedelta(days=1)
+        return any(g.game_date == tomorrow for g in self.next_games.values())
+
     def by_id(self, game_id: Optional[str]) -> Optional[SlateGame]:
         return next((g for g in self.games if g.game_id == game_id), None) if game_id else None
 
@@ -233,16 +279,18 @@ class Due:
     espn_injuries: bool = False
     espn_fantasy: bool = False
     boxscore_games: tuple[str, ...] = ()
+    nba_report: bool = False
 
     @property
     def any(self) -> bool:
-        return self.espn_injuries or self.espn_fantasy or bool(self.boxscore_games)
+        return self.espn_injuries or self.espn_fantasy or self.nba_report or bool(self.boxscore_games)
 
     def options(self) -> dict:
         """As the pipeline's run options."""
         return {
             "sources": [s for s, on in (("espn_injuries", self.espn_injuries),
-                                        ("espn_fantasy", self.espn_fantasy)) if on],
+                                        ("espn_fantasy", self.espn_fantasy),
+                                        ("nba_report", self.nba_report)) if on],
             "boxscore_games": list(self.boxscore_games),
         }
 
@@ -256,11 +304,25 @@ class Due:
             espn_injuries="espn_injuries" in sources,
             espn_fantasy="espn_fantasy" in sources,
             boxscore_games=tuple(options.get("boxscore_games") or ()),
+            nba_report="nba_report" in sources,
         )
 
 
+def report_due(now: datetime, slate: Slate, last_read: Optional[datetime]) -> bool:
+    """Whether the NBA's report has a stamp not read yet: pure.
+
+    It lists today's games and tomorrow's, so it is read only while there is
+    one; the newest stamp is due once, from `REPORT_UP_AFTER` past it, and
+    stays due until it has been read (`last_read`).
+    """
+    if not (slate.games or slate.games_tomorrow):
+        return False
+    return last_read is None or report_stamp(now - REPORT_UP_AFTER) > last_read
+
+
 def due_sources(now: datetime, slate: Slate) -> Due:
-    """The plan's due rules (§ 2) for a tick at `now`: pure, from the clock and the slate."""
+    """The plan's due rules (§ 2) for a tick at `now`: pure, from the clock and the slate.
+    The NBA's report is due by what has been read of it (`report_due`), which `due_now` adds."""
     now_et = now.astimezone(ET)
     tips = [g.tip for g in slate.games if g.tip is not None]
     pre_tip = any(tip - INJURIES_PRE_TIP <= now_et < tip for tip in tips)
@@ -278,12 +340,14 @@ def due_sources(now: datetime, slate: Slate) -> Due:
 
 
 def poll_everything(now: datetime, slate: Slate) -> Due:
-    """The dashboard's Run: every source, and the box score of every game not yet tipped."""
+    """The dashboard's Run: every source, and the box score of every game not yet tipped.
+    Of the NBA's report that is the newest stamp, if it has not been read."""
     now_et = now.astimezone(ET)
     return Due(
         espn_injuries=True,
         espn_fantasy=True,
         boxscore_games=tuple(g.game_id for g in slate.games if g.tip is None or now_et < g.tip),
+        nba_report=True,
     )
 
 
@@ -291,7 +355,10 @@ def due_now(force: bool = False, now: Optional[datetime] = None) -> Due:
     """What this tick should poll. Blocking DB (one read of nba.games)."""
     now = now or datetime.now(timezone.utc)
     slate = Slate.load(nba_date_et(now))
-    return poll_everything(now, slate) if force else due_sources(now, slate)
+    if force:
+        return poll_everything(now, slate)
+    report = settings.availability_reads_nba_report and report_due(now, slate, report_read())
+    return replace(due_sources(now, slate), nba_report=report)
 
 
 # ---- who is who ------------------------------------------------------------------------
@@ -304,31 +371,56 @@ class PlayerIndex:
     by_espn_id: dict[int, int] = field(default_factory=dict)
     by_name: dict[str, int] = field(default_factory=dict)
     team_of: dict[int, str] = field(default_factory=dict)
+    namesakes: dict[str, tuple[int, ...]] = field(default_factory=dict)
 
     @classmethod
     def load(cls) -> "PlayerIndex":
         """Blocking DB. Names are current players' only, and a name two of them
-        share maps to neither (as in espn_injury_status)."""
+        share maps to neither (as in espn_injury_status); `namesakes` keeps
+        those, for a source that also says which team he is on."""
         by_espn_id = {
             p.espn_id: p.id
             for p in Player.select(Player.id, Player.espn_id).where(Player.espn_id.is_null(False))
         }
-        names: dict[str, Optional[int]] = {}
+        names: dict[str, list[int]] = {}
         for p in Player.select(Player.id, Player.name_normalized).where(Player.in_play()):
             if p.name_normalized:
-                names[p.name_normalized] = None if p.name_normalized in names else p.id
+                names.setdefault(p.name_normalized, []).append(p.id)
         team_of = {
             row.player_id: row.team_id
             for row in PlayerProfile.select(PlayerProfile.player, PlayerProfile.team)
             .where(PlayerProfile.team.is_null(False))
         }
-        return cls(by_espn_id, {n: pid for n, pid in names.items() if pid is not None}, team_of)
+        return cls(
+            by_espn_id,
+            {n: ids[0] for n, ids in names.items() if len(ids) == 1},
+            team_of,
+            {n: tuple(ids) for n, ids in names.items() if len(ids) > 1},
+        )
 
     def match(self, espn_id: Optional[int], name: Optional[str]) -> Optional[int]:
         """The NBA id for an ESPN player: by ESPN id, else by name."""
         if espn_id is not None and espn_id in self.by_espn_id:
             return self.by_espn_id[espn_id]
         return self.by_name.get(normalize_name(name)) if name else None
+
+    def match_listed(self, name: str, listed_as: str, team: Optional[str]) -> Optional[int]:
+        """The NBA id for a line of the NBA's report, which gives a name and a team.
+
+        By name. Of two current players who share it, the one on that team. And a
+        name nba.players writes family name first ("Yang Hansen", which the report
+        lists as "Yang, Hansen"): the listed order, for a player on that team.
+        """
+        key = normalize_name(name)
+        if key in self.by_name:
+            return self.by_name[key]
+        on_team = [pid for pid in self.namesakes.get(key, ()) if team and self.team_of.get(pid) == team]
+        if len(on_team) == 1:
+            return on_team[0]
+        as_listed = self.by_name.get(normalize_name(" ".join(listed_as.replace(",", " ").split())))
+        if as_listed is not None and team and self.team_of.get(as_listed) == team:
+            return as_listed
+        return None
 
 
 # ---- the report log --------------------------------------------------------------------
@@ -500,6 +592,104 @@ def fantasy_observations(
     return observations
 
 
+def report_observations(
+    teams: Sequence[ReportTeam],
+    issued_at: datetime,
+    latest: Mapping[int, Report],
+    index: PlayerIndex,
+    slate: Slate,
+    now: datetime,
+    skips: Counter,
+) -> list[Observation]:
+    """One date's part of the NBA's report (`InjuryReport.on`) as observations: one
+    per listed player, and an `available` one for each player the report named
+    for this date earlier and no longer does.
+
+    A team is taken off the list only by a report that carries its list: one
+    with a block of its own that is not NOT YET SUBMITTED, or, having no block,
+    the other side of a game the report lists (a team with nobody to report has
+    no row). A game the report no longer lists says nothing: the report drops a
+    date's games at midnight Eastern.
+
+    Each row carries the report's own stamp as its `source_time`. The log keeps
+    a row only when it differs from the last, so the stored stamp is the first
+    report that read that way: when the team said it.
+    """
+    observations: list[Observation] = []
+    listed: set[int] = set()
+    sides: set[str] = set()
+    pending: set[str] = set()
+    for block in teams:
+        sides |= {block.away, block.home}
+        if block.team is None:
+            skips["nba_report_unknown_team"] += 1
+            continue
+        if not block.submitted:
+            pending.add(block.team)
+            continue
+        game = slate.game_of(block.team)
+        for entry in block.entries:
+            player_id = index.match_listed(entry.name, entry.listed_as, block.team)
+            if player_id is None:
+                skips["nba_report_unmatched_player"] += 1
+                continue
+            if player_id in listed:
+                continue
+            listed.add(player_id)
+            if entry.status is None:
+                skips["nba_report_unknown_status"] += 1
+                continue
+            observations.append(Observation(player_id, Report(
+                source="nba_report",
+                status=entry.status,
+                observed_at=now,
+                source_time=issued_at,
+                game_id=game.game_id if game else None,
+                reason=_reason(entry.reason),
+                detail=entry.detail,
+            ), team=block.team))
+
+    carried = sides - pending
+    for player_id, report in latest.items():
+        if player_id in listed or report.status == "available":
+            continue
+        team = index.team_of.get(player_id)
+        if team not in carried:
+            continue
+        observations.append(Observation(player_id, Report(
+            source="nba_report", status="available", observed_at=now, source_time=issued_at,
+            game_id=report.game_id,
+        ), team=team))
+    return observations
+
+
+def unmatched_names(report: InjuryReport, index: PlayerIndex) -> list[str]:
+    """The report's lines that match no player, as "Name (TEAM)", for the run's log."""
+    return sorted({
+        f"{entry.name} ({block.team})"
+        for block in report.teams if block.team is not None
+        for entry in block.entries
+        if index.match_listed(entry.name, entry.listed_as, block.team) is None
+    })
+
+
+def newest_report(extractor: NbaInjuryReportExtractor, now: datetime,
+                  last_read: Optional[datetime]) -> Optional[tuple[datetime, bytes]]:
+    """The newest report not read yet, as its stamp and the PDF: the current
+    quarter hour's, else the one before it (after a restart, or when the current
+    one is late). None when neither is both newer than `last_read` and up.
+    Raises what the fetch raises.
+    """
+    stamp = report_stamp(now - REPORT_UP_AFTER)
+    for candidate in (stamp, stamp - REPORT_EVERY):
+        if last_read is not None and candidate <= last_read:
+            return None
+        pdf = extractor.fetch(candidate)
+        if pdf is not None:
+            return candidate, pdf
+    return None
+
+
 def boxscore_observations(
     game_id: str,
     players: Sequence[BoxPlayer],
@@ -591,6 +781,24 @@ _VERDICT_FIELDS = (
 )
 
 
+def day_began(game_date: date) -> datetime:
+    """When `game_date` became the run's own date (`nba_date_et`): 6 AM Eastern on it."""
+    return datetime.combine(game_date, time(DAY_ROLLOVER_HOUR_ET), tzinfo=ET)
+
+
+def written_ahead(game_date: date) -> set[int]:
+    """The players whose verdict for `game_date` was last written before the date
+    began: from the NBA's report, the evening before, and not looked at since.
+    The date's first run resolves them (`write_observations`), which is when a
+    change among them is news. Blocking DB."""
+    began = day_began(game_date).astimezone(timezone.utc)
+    return {
+        row.player_id
+        for row in PlayerAvailability.select(PlayerAvailability.player)
+        .where((PlayerAvailability.game_date == game_date) & (PlayerAvailability.updated_at < began))
+    }
+
+
 def write_observations(
     game_date: date,
     observations: Sequence[Observation],
@@ -600,9 +808,11 @@ def write_observations(
     now: datetime,
     run_id,
     team_of: Optional[Mapping[int, str]] = None,
+    also: Iterable[int] = (),
 ) -> WriteResult:
     """Append the observations that are news, then re-resolve every player they
-    touched. Call inside `write_transaction()`, with `latest` read inside it."""
+    touched, and those in `also`. Call inside `write_transaction()`, with `latest`
+    read inside it."""
     result = WriteResult()
     known = _known_players({o.player_id for o in observations})
     teams: dict[int, str] = dict(team_of or {})
@@ -620,7 +830,7 @@ def write_observations(
     if rows:
         AvailabilityReport.insert_many(rows).execute()
     result.reports = len(rows)
-    touched = {row["player"] for row in rows}
+    touched = {row["player"] for row in rows} | set(also)
     if touched:
         result.verdicts = _resolve_verdicts(game_date, touched, teams=teams, slate=slate, now=now)
     return result
@@ -662,14 +872,22 @@ def _resolve_verdicts(
     reports: dict[int, list[Report]] = {}
     for pid, report in map(_stored_report, db.execute_sql(REPORTS_FOR_SQL, (game_date, ids)).fetchall()):
         reports.setdefault(pid, []).append(report)
-    current = {
-        row.player_id: StoredVerdict(row.verdict, row.previous_verdict, _aware(row.changed_at))
-        for row in PlayerAvailability.select(
-            PlayerAvailability.player, PlayerAvailability.verdict,
-            PlayerAvailability.previous_verdict, PlayerAvailability.changed_at,
-        ).where((PlayerAvailability.game_date == game_date) & PlayerAvailability.player.in_(ids))
-    }
-    previous = _previous_game_verdicts(game_date, [pid for pid in ids if pid not in current], teams)
+    current: dict[int, StoredVerdict] = {}
+    # Rows written before their date began (the NBA's report names tomorrow's game),
+    # looked at now for the first time on the date itself: `next_row` reads each as
+    # the date's first row, so what the report changed overnight is news once.
+    ahead: set[int] = set()
+    began = day_began(game_date)
+    for row in PlayerAvailability.select(
+        PlayerAvailability.player, PlayerAvailability.verdict, PlayerAvailability.previous_verdict,
+        PlayerAvailability.changed_at, PlayerAvailability.updated_at,
+    ).where((PlayerAvailability.game_date == game_date) & PlayerAvailability.player.in_(ids)):
+        current[row.player_id] = StoredVerdict(row.verdict, row.previous_verdict, _aware(row.changed_at))
+        if _aware(row.updated_at) < began <= now:
+            ahead.add(row.player_id)
+    previous = _previous_game_verdicts(
+        game_date, [pid for pid in ids if pid not in current or pid in ahead], teams,
+    )
 
     rows: list[dict] = []
     out: list[VerdictChange] = []
@@ -683,6 +901,7 @@ def _resolve_verdicts(
         row, changed = next_row(
             current.get(pid), verdict, now,
             verdict_at_previous_game=before, previous_game_changed_at=before_at,
+            written_ahead=pid in ahead,
         )
         rows.append({"player": pid, "game_date": game_date, **row})
         out.append(VerdictChange(pid, verdict.verdict, row["previous_verdict"], verdict.decided_by,
@@ -860,8 +1079,8 @@ class AvailabilityPipeline(BasePipeline):
     config = PipelineConfig(
         name="availability",
         display_name="Player Availability",
-        description="Who is out, doubtful or available for each game, from ESPN's injury list, "
-                    "ESPN fantasy and the NBA box score",
+        description="Who is out, doubtful or available for each game, from the NBA's injury report, "
+                    "ESPN's injury list, ESPN fantasy and the NBA box score",
         target_table="nba.player_availability",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="availability",
@@ -874,6 +1093,7 @@ class AvailabilityPipeline(BasePipeline):
     def __init__(self):
         super().__init__()
         self.injuries_extractor = ESPNInjuriesExtractor()
+        self.report_extractor = NbaInjuryReportExtractor()
         self.espn_extractor = ESPNExtractor()
         self.nba_extractor = NBAApiExtractor()
         self.backend_client = backend_client_from_settings()
@@ -889,6 +1109,7 @@ class AvailabilityPipeline(BasePipeline):
             game_date=str(game_date),
             espn_injuries=due.espn_injuries,
             espn_fantasy=due.espn_fantasy,
+            nba_report=due.nba_report,
             boxscore_games=list(due.boxscore_games),
         )
 
@@ -904,7 +1125,14 @@ class AvailabilityPipeline(BasePipeline):
                 ctx.increment_skipped(1, "boxscore_not_up")
                 continue
             boxes.append((game_id, game))
-        index = PlayerIndex.load() if injuries is not None or fantasy is not None else PlayerIndex()
+        reads_report = due.nba_report and settings.availability_reads_nba_report
+        stamp, report = self._read_report(ctx, now) if reads_report else (None, None)
+        # Verdicts the report wrote for today before today began: this run looks at them.
+        unseen = written_ahead(game_date)
+        index = (
+            PlayerIndex.load() if injuries is not None or fantasy is not None or report is not None or unseen
+            else PlayerIndex()
+        )
 
         skips: Counter = Counter()
         with write_transaction():
@@ -916,6 +1144,11 @@ class AvailabilityPipeline(BasePipeline):
                 observations += espn_injury_observations(entries, latest.of("espn_injuries"), index, now, skips)
             if fantasy is not None:
                 observations += fantasy_observations(fantasy, latest.of("espn_fantasy"), index, now, skips)
+            if report is not None:
+                skips["nba_report_unparsed"] += report.unparsed
+                observations += report_observations(
+                    report.on(game_date), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
+                )
             box_latest = latest.of("nba_boxscore")
             for game_id, game in boxes:
                 # Last, so the box score's team wins for the players it lists.
@@ -924,11 +1157,20 @@ class AvailabilityPipeline(BasePipeline):
                 )
             result = write_observations(
                 game_date, observations, latest=latest, slate=slate, now=now,
-                run_id=ctx.run_id, team_of=index.team_of,
+                run_id=ctx.run_id, team_of=index.team_of, also=unseen,
             )
 
-        ctx.increment_records(result.reports)
-        skips["unknown_player"] += result.unknown_players
+        ahead = self._write_report_ahead(ctx, report, game_date, index, now, skips) if report is not None else []
+        if report is not None:
+            # Read and written: this stamp is done. A run that fails before here reads it again.
+            mark_report_read(stamp)
+            missing = unmatched_names(report, index)
+            if missing:
+                ctx.log.warning("nba_report_unmatched_players", stamp=report.issued_at.isoformat(),
+                                count=len(missing), names=missing[:40])
+
+        ctx.increment_records(result.reports + sum(r.reports for r in ahead))
+        skips["unknown_player"] += result.unknown_players + sum(r.unknown_players for r in ahead)
         for reason, count in sorted(skips.items()):
             if count:
                 ctx.increment_skipped(count, reason)
@@ -956,10 +1198,67 @@ class AvailabilityPipeline(BasePipeline):
             reports_written=result.reports,
             verdicts_written=len(result.verdicts),
             verdicts_changed=len(result.changes),
+            report_stamp=report.issued_at.isoformat() if report is not None else None,
+            reports_written_ahead=sum(r.reports for r in ahead),
+            verdicts_changed_ahead=sum(len(r.changes) for r in ahead),
             reactions=len(held),
             swaps_applied=swaps,
             injuries_written=injuries_written,
         )
+
+    def _read_report(self, ctx: PipelineContext, now: datetime) -> tuple[Optional[datetime], Optional[InjuryReport]]:
+        """The newest report not read yet and its stamp, or (None, None): none newer than the
+        last one read is up (counted skipped), or it is not readable (counted failed, and the
+        run goes on without it).
+
+        A file the parser does not know will not read better two minutes later, so its
+        stamp is marked read: one failure a report, not one a tick."""
+        try:
+            found = newest_report(self.report_extractor, now, report_read())
+        except Exception as exc:
+            ctx.increment_failed(1, "nba_report_unavailable")
+            ctx.log.warning("availability_source_failed", source="nba_report", args=[],
+                            error=f"{type(exc).__name__}: {exc}")
+            return None, None
+        if found is None:
+            ctx.increment_skipped(1, "nba_report_nothing_new")
+            return None, None
+        stamp, pdf = found
+        try:
+            report = parse_injury_report(pdf)
+        except ReportLayoutError as exc:
+            mark_report_read(stamp)
+            ctx.increment_failed(1, "nba_report_unreadable")
+            ctx.log.error("availability_report_unreadable", stamp=stamp.isoformat(), error=str(exc))
+            return None, None
+        if report.issued_at != stamp:
+            ctx.log.warning("nba_report_stamp_mismatch", asked=stamp.isoformat(), titled=report.issued_at.isoformat())
+        return stamp, report
+
+    @staticmethod
+    def _write_report_ahead(
+        ctx: PipelineContext, report: InjuryReport, game_date: date, index: PlayerIndex, now: datetime,
+        skips: Counter,
+    ) -> list[WriteResult]:
+        """The report's games after the run's own date (tomorrow's, as a rule), each under its
+        own date: its rows, and the verdicts they resolve to, so a game has a verdict the
+        evening before. Nothing here is posted as a late scratch: the first run of the game's
+        own date looks at these rows (`written_ahead`) and posts what changed since his last game."""
+        results: list[WriteResult] = []
+        for day in report.game_dates:
+            if day <= game_date:
+                continue
+            slate = Slate.load(day)
+            with write_transaction():
+                latest = LatestReports.load(day, ("nba_report",))
+                observations = report_observations(
+                    report.on(day), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
+                )
+                results.append(write_observations(
+                    day, observations, latest=latest, slate=slate, now=now,
+                    run_id=ctx.run_id, team_of=index.team_of,
+                ))
+        return results
 
     @staticmethod
     def _write_injuries(ctx: PipelineContext, game_date: date) -> int:
