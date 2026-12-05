@@ -4,10 +4,11 @@ Daily Player Stats Pipeline
 Fetches yesterday's game stats from NBA API and ESPN ownership data,
 then inserts into the nba schema tables.
 
-Then it reads the season's log up to the night before and stores the lines the
-NBA has changed since they were written, or that the table is missing
-(pipelines/game_log_corrections.py). The rolling averages are built after this
-pipeline in the same batch, so they are built on the corrected lines.
+Then it reads the season's log up to the night before, a few nights at a time,
+and stores the lines the NBA has changed since they were written, or that the
+table is missing (pipelines/game_log_corrections.py). The rolling averages are
+built after this pipeline in the same batch, so they are built on the corrected
+lines.
 """
 
 from datetime import date, datetime, timedelta
@@ -24,7 +25,13 @@ from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor, NBAApiExtractor
-from pipelines.game_log_corrections import corrections, first_night, log_rows, stored_lines
+from pipelines.game_log_corrections import (
+    READ_TIMEOUT,
+    corrections,
+    first_game_night,
+    read_log_back,
+    stored_lines,
+)
 from pipelines.game_logs import box_score_stats
 from pipelines.transformers import normalize_name
 from services.alert_service import AlertEvent, get_alert_service
@@ -229,25 +236,39 @@ class PlayerGameStatsPipeline(BasePipeline):
         """Bring the season's stored lines up to date with the log, up to the night before.
 
         The night's own lines are stored by now, and they are what the night
-        is for: nothing here fails the run. A log that cannot be read, or a
-        line that cannot be written, makes the run partial and is tried again
-        by the next night's run, which compares the whole season again.
+        is for: nothing here fails the run. Nights whose log cannot be read,
+        or a line that cannot be written, make the run partial and are tried
+        again by the next night's run, which starts from the newest night
+        again. The nights that were read are compared whatever became of the
+        rest.
         """
         through = night - timedelta(days=1)
         try:
-            rows = log_rows(self.nba_extractor.get_game_logs_through(season, through))
-        except Exception as exc:
-            ctx.log.warning(
-                "season_game_log_unavailable",
-                season=season,
-                through=str(through),
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            ctx.increment_failed(1, SEASON_LOG_UNAVAILABLE)
-            return
+            since = first_game_night(season, through)
+            if since is None:
+                # The season's first night: nothing before it to compare.
+                ctx.log.info("season_game_log_compared", season=season, through=str(through), log_rows=0)
+                return
 
-        try:
-            self._store_corrections(ctx, season, through, rows, espn_data)
+            read = read_log_back(
+                lambda start, end: self.nba_extractor.get_game_logs_between(season, start, end, timeout=READ_TIMEOUT),
+                since,
+                through,
+                ctx.log,
+            )
+            if read.cut_short:
+                ctx.log.warning(
+                    "season_game_log_unavailable",
+                    season=season,
+                    since=str(since),
+                    through=str(through),
+                    read_back_to=str(read.reached) if read.reached else None,
+                    requests=read.requests,
+                    error=read.cut_short,
+                )
+                ctx.increment_failed(1, SEASON_LOG_UNAVAILABLE)
+            if read.reached is not None:
+                self._store_corrections(ctx, season, read.reached, through, read.rows, espn_data)
         except Exception as exc:
             # A fault in the comparison is ours to fix (so it goes to Sentry),
             # and still not a reason to run the night again.
@@ -260,14 +281,9 @@ class PlayerGameStatsPipeline(BasePipeline):
             ctx.increment_failed(1, COMPARISON_FAILED)
 
     def _store_corrections(
-        self, ctx: PipelineContext, season: str, through: date, rows: list[dict], espn_data: dict
+        self, ctx: PipelineContext, season: str, since: date, through: date, rows: list[dict], espn_data: dict
     ) -> None:
-        """Store the log's lines that the table has differently or not at all, and say which."""
-        since = first_night(rows, through)
-        if since is None:
-            # The season's first night: nothing before it to compare.
-            ctx.log.info("season_game_log_compared", season=season, through=str(through), log_rows=len(rows))
-            return
+        """Store the log's lines for `since`..`through` that the table has differently or not at all, and say which."""
         found, not_in_log = corrections(rows, stored_lines(since, through), through)
 
         for correction in found:
@@ -309,6 +325,7 @@ class PlayerGameStatsPipeline(BasePipeline):
         ctx.log.info(
             "season_game_log_compared",
             season=season,
+            since=str(since),
             through=str(through),
             log_rows=len(rows),
             corrected=sum(1 for c in found if not c.missing),

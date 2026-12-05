@@ -4,12 +4,15 @@ The comparison behind tests/integration/test_game_log_corrections_pipeline.py,
 on its own (pipelines/game_log_corrections.py).
 """
 
-from datetime import date
+from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+import structlog
 
-from pipelines.game_log_corrections import LOG_COLUMNS, changes, corrections, first_night, log_rows
+from pipelines import game_log_corrections
+from pipelines.game_log_corrections import LOG_COLUMNS, changes, corrections, log_rows, read_log_back
 from pipelines.game_logs import box_score_stats
 
 NOV_20 = date(2026, 11, 20)
@@ -145,20 +148,127 @@ class TestCorrections:
         assert found == []
 
 
-@pytest.mark.unit
-class TestFirstNight:
-    def test_the_earliest_fantasy_night_in_the_log(self):
-        rows = [
-            _row(game_id="0012600005", day="2026-10-08T00:00:00"),   # preseason
-            _row(day="2026-10-21T00:00:00"),
-            _row(player_id=2),
-            _row(player_id=3, day="2026-12-04T00:00:00"),            # after `through`
-        ]
-        assert first_night(rows, THROUGH) == date(2026, 10, 21)
+OPENING_NIGHT = date(2026, 10, 20)
+DEC_2 = date(2026, 12, 2)
 
-    def test_none_before_the_season_has_a_night(self):
-        assert first_night([], THROUGH) is None
-        assert first_night([_row(day="2026-12-04T00:00:00")], THROUGH) is None
+
+class _Log:
+    """The log as stats.nba.com would send it: a line a night, and the requests that were made for it."""
+
+    def __init__(self, fails=lambda start, end, asked: False):
+        self.asked: list[tuple[date, date]] = []
+        self.fails = fails
+
+    def __call__(self, start: date, end: date) -> pd.DataFrame:
+        self.asked.append((start, end))
+        if self.fails(start, end, len(self.asked)):
+            raise ConnectionError("Failed to perform, curl: (56) BoringSSL SSL_read: BAD_DECRYPT")
+        nights = [start + timedelta(days=n) for n in range((end - start).days + 1)]
+        return pd.DataFrame([_row(day=f"{night.isoformat()}T00:00:00") for night in nights])
+
+    def spans(self) -> list[int]:
+        return [(end - start).days + 1 for start, end in self.asked]
+
+
+def _read(log: _Log, since: date = OPENING_NIGHT, through: date = DEC_2):
+    return read_log_back(log, since, through, structlog.get_logger())
+
+
+def _nights(read) -> list[str]:
+    return [row["GAME_DATE"][:10] for row in read.rows]
+
+
+@pytest.mark.unit
+class TestReadLogBack:
+    def test_a_week_at_a_time_from_the_newest_night_to_the_seasons_first(self):
+        log = _Log()
+
+        read = _read(log)
+
+        assert log.asked[0] == (date(2026, 11, 26), DEC_2)
+        assert log.asked[1] == (date(2026, 11, 19), date(2026, 11, 25))
+        # 44 nights: six weeks and the two nights left at the season's start.
+        assert log.spans() == [7, 7, 7, 7, 7, 7, 2]
+        assert log.asked[-1] == (OPENING_NIGHT, date(2026, 10, 21))
+        assert (read.reached, read.cut_short, read.requests) == (OPENING_NIGHT, None, 7)
+        # Every night once, newest first.
+        assert len(read.rows) == 44 == len(set(_nights(read)))
+        assert _nights(read)[0] == "2026-11-26" and set(read.rows[0]) == set(LOG_COLUMNS)
+
+    def test_a_span_that_fails_is_asked_for_as_fewer_nights_from_then_on(self):
+        """A week is too much for the connection: what broke one week is not tried on the next."""
+        log = _Log(fails=lambda start, end, asked: (end - start).days + 1 > 3)
+
+        read = _read(log, since=date(2026, 11, 20))
+
+        assert log.spans() == [7, 3, 3, 3, 3, 1]
+        assert (read.reached, read.cut_short) == (date(2026, 11, 20), None)
+        assert len(read.rows) == 13 == len(set(_nights(read)))
+
+    def test_a_single_night_is_asked_for_twice(self):
+        log = _Log(fails=lambda start, end, asked: asked in (1, 2, 3))
+
+        read = _read(log, since=date(2026, 11, 29))
+
+        # A week of four nights, then two, then the newest night: the third
+        # failure is that night's first, and its second ask is answered.
+        assert log.asked == [
+            (date(2026, 11, 29), DEC_2), (date(2026, 12, 1), DEC_2), (DEC_2, DEC_2), (DEC_2, DEC_2),
+            (date(2026, 12, 1), date(2026, 12, 1)), (date(2026, 11, 30), date(2026, 11, 30)),
+            (date(2026, 11, 29), date(2026, 11, 29)),
+        ]
+        assert (read.reached, read.cut_short) == (date(2026, 11, 29), None)
+
+    def test_a_night_that_fails_twice_ends_the_pass_with_what_was_read(self):
+        """The newest week is read; nothing that reaches back before Nov 26 is."""
+        log = _Log(fails=lambda start, end, asked: start < date(2026, 11, 26))
+
+        read = _read(log)
+
+        assert log.spans() == [7, 7, 3, 1, 1]
+        assert read.reached == date(2026, 11, 26) and read.requests == 5
+        assert read.cut_short.startswith("ConnectionError: Failed to perform, curl: (56)")
+        assert sorted(_nights(read)) == [f"2026-11-{day}" for day in range(26, 31)] + ["2026-12-01", "2026-12-02"]
+
+    def test_an_api_that_answers_nothing_is_given_up_on_after_four_requests(self):
+        log = _Log(fails=lambda start, end, asked: True)
+
+        read = _read(log)
+
+        assert log.spans() == [7, 3, 1, 1]
+        assert (read.rows, read.reached) == ([], None) and read.cut_short
+
+    def test_no_request_is_made_once_the_time_is_spent(self, monkeypatch):
+        """Each answer takes 100 s: the third request would start after the 240 s the pass has."""
+        clock = iter(range(0, 10_000, 100))
+        monkeypatch.setattr(
+            game_log_corrections, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None)
+        )
+        log = _Log()
+
+        read = _read(log)
+
+        # Started at 0; asked at 100 and 200, and at 300 the time is spent.
+        assert log.spans() == [7, 7]
+        assert read.reached == date(2026, 11, 19)
+        assert read.cut_short == "out of time after 240 s"
+
+    def test_requests_are_spaced_out(self, monkeypatch):
+        pauses: list[float] = []
+        monkeypatch.setattr(game_log_corrections, "PAUSE_BETWEEN_READS", 0.6)
+        monkeypatch.setattr(game_log_corrections, "time", SimpleNamespace(monotonic=lambda: 0.0, sleep=pauses.append))
+
+        _read(_Log(fails=lambda start, end, asked: asked == 2), since=date(2026, 11, 20))
+
+        # Before every request but the first, a failed one's successor included.
+        assert pauses == [0.6, 0.6, 0.6]
+
+    def test_one_night_is_one_request(self):
+        log = _Log()
+
+        read = _read(log, since=DEC_2)
+
+        assert log.asked == [(DEC_2, DEC_2)] and read.reached == DEC_2
 
 
 @pytest.mark.unit

@@ -15,8 +15,10 @@ os.environ.setdefault("NBA_SEASON", "2025-26")
 # ---------------------------------------------------------------------------
 # The season's game log. player_game_stats reads it after every night's own
 # lines, to find the ones the NBA has corrected (pipelines/game_log_corrections.py).
-# A test that is not about that gets an empty log rather than a call to
-# stats.nba.com; one that is sets `pipeline.nba_extractor.get_game_logs_through`.
+# A test that is not about that gets an empty log rather than calls to
+# stats.nba.com; one that is sets `pipeline.nba_extractor.get_game_logs_between`.
+# The log is read a span of nights at a time with a pause between requests,
+# which no test waits for.
 # ---------------------------------------------------------------------------
 
 
@@ -30,9 +32,12 @@ def no_season_game_log():
     # set it up before every test module's own autouse fixtures, and so undo a
     # test's patches after theirs have finished (tests/api/test_pipeline_auth.py
     # reloads a module on the way out, and needs the environment back first).
+    real = NBAApiExtractor.get_game_logs_between
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(NBAApiExtractor, "get_game_logs_through", lambda self, *_a, **_k: pd.DataFrame())
-        yield
+        patch.setattr(NBAApiExtractor, "get_game_logs_between", lambda self, *_a, **_k: pd.DataFrame())
+        patch.setattr("pipelines.game_log_corrections.PAUSE_BETWEEN_READS", 0)
+        # The method itself, for the tests of it (tests/unit/test_nba_api_patch.py).
+        yield real
 
 
 # ---------------------------------------------------------------------------
