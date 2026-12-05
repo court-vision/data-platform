@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     # Format: http://username:password@host:port
     nba_api_proxy_url: Optional[str] = None
 
+    # ESPN's league-wide injury list (site.api.espn.com) goes through the same proxy when
+    # one is set: since 2026-12-02 17:50Z ESPN has answered this service's cloud egress
+    # with 403 on every poll, while the list loads fine from elsewhere. False = direct.
+    espn_injuries_via_proxy: bool = True
+
     # cdn.nba.com (the live scoreboard and box scores) over kept connections
     # rather than a new one per file (utils/patches.py). False is the old
     # behaviour, should the proxy or the CDN ever mishandle a reused connection.

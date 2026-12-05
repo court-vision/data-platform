@@ -143,6 +143,19 @@ def parse_espn_injuries(payload: dict) -> tuple[list[EspnInjury], int]:
     return out, skipped
 
 
+def injuries_proxies() -> Optional[dict[str, str]]:
+    """The proxy for the list (`requests` form), or None to go direct.
+
+    ESPN has answered the service's cloud egress with 403 since 2026-12-02 17:50Z,
+    so the list goes through the residential proxy the NBA calls use, when one is set
+    (settings.espn_injuries_via_proxy turns that off). About 50 KB a poll, gzipped.
+    """
+    url = settings.nba_api_proxy_url
+    if not url or not settings.espn_injuries_via_proxy:
+        return None
+    return {"http": url, "https": url}
+
+
 class ESPNInjuriesExtractor(BaseExtractor):
     """Fetches the league-wide injury list."""
 
@@ -165,6 +178,7 @@ class ESPNInjuriesExtractor(BaseExtractor):
                 ESPN_INJURIES_URL,
                 headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
                 timeout=settings.http_timeout,
+                proxies=injuries_proxies(),
             )
             if response.status_code == 429:
                 retry_after = int(response.headers.get("Retry-After", 60))
@@ -177,5 +191,6 @@ class ESPNInjuriesExtractor(BaseExtractor):
             raise NetworkError("ESPN request timed out")
         except requests.exceptions.ConnectionError:
             raise NetworkError("ESPN connection failed")
-        self.log.info("request_complete", teams=len(data.get("injuries") or []))
+        self.log.info("request_complete", teams=len(data.get("injuries") or []),
+                      via_proxy=injuries_proxies() is not None)
         return data
