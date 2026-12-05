@@ -79,41 +79,45 @@ class NBAApiExtractor(BaseExtractor):
                 raise NetworkError(f"NBA API connection error: {e}")
             raise
 
-    def get_game_logs_through(self, season: str, through: date, timeout: int = 120) -> "pd.DataFrame":
+    def get_game_logs_between(self, season: str, start: date, end: date, timeout: int = 30) -> "pd.DataFrame":
         """
-        Every player game line of a season up to and including a date, in one call.
+        Every player game line of a season's nights `start`..`end`, in one call.
 
-        Read by player_game_stats after the night's own lines, to find the
-        lines the NBA has corrected since they were stored
-        (pipelines/game_log_corrections.py). No SeasonType, like
-        `get_game_logs`: the caller keeps the games it stores by their ids.
+        Read by player_game_stats after the night's own lines, a few nights at
+        a time back through the season, to find the lines the NBA has corrected
+        since they were stored (pipelines/game_log_corrections.py). The same
+        request as `get_game_logs`, over more than one night; no SeasonType
+        either: the caller keeps the games it stores by their ids.
 
         One attempt, outside the retry and the circuit breaker: the caller
-        carries on without it and asks again the next night, and a bad night
-        for this call (the season's whole log, about 26,000 lines by April,
-        with `get_season_game_logs`' timeout) must not hold the batch up three
-        times over or open the circuit for the calls that follow.
+        asks for fewer nights when a span fails and carries on without the
+        rest when a single night does, and a bad night for these calls must
+        not open the circuit for the pipelines that follow.
 
         Args:
             season: Season string like "2025-26"
-            through: The last game date wanted
+            start: The first game date wanted
+            end: The last game date wanted
 
         Returns:
             DataFrame with one row per line, as PlayerGameLogs sends it
         """
         from nba_api.stats.endpoints import playergamelogs
 
-        date_to = through.strftime("%m/%d/%Y")
-        self.log.debug("game_logs_through_start", season=season, through=date_to)
+        date_from, date_to = start.strftime("%m/%d/%Y"), end.strftime("%m/%d/%Y")
+        self.log.debug("game_logs_between_start", season=season, start=date_from, end=date_to)
 
         game_logs = playergamelogs.PlayerGameLogs(
+            date_from_nullable=date_from,
             date_to_nullable=date_to,
             season_nullable=season,
             timeout=timeout,
         )
         stats = game_logs.player_game_logs.get_data_frame()
 
-        self.log.info("game_logs_through_complete", season=season, through=date_to, record_count=len(stats))
+        self.log.info(
+            "game_logs_between_complete", season=season, start=date_from, end=date_to, record_count=len(stats)
+        )
         return stats
 
     @with_retry(
