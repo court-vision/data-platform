@@ -137,6 +137,9 @@ def test_day_to_day_otherwise_stays_day_to_day(comment):
     ("Brunson missed Saturday's game. He's questionable for Tuesday's contest against the Knicks.", "questionable"),
     ("Brunson (ankle) is doubtful for Tuesday's game. He's probable for Thursday's game against the Bulls.",
      "doubtful"),
+    ("Brunson is doubtful for Tuesday's game but probable for Thursday's game.", "doubtful"),
+    ("Brunson is probable for Thursday's game but doubtful for Tuesday's game against the Knicks.", "doubtful"),
+    ("Against the Knicks on Tuesday, Brunson is questionable.", "questionable"),
     ("Brunson (ankle) is listed as questionable. He's been sidelined since Friday's game against the Knicks.",
      "day_to_day"),                                                     # names another day, not this one
     ("Brunson sprained his ankle ahead of Tuesday's game against Boston. He's questionable.", "questionable"),
@@ -146,6 +149,15 @@ def test_day_to_day_otherwise_stays_day_to_day(comment):
 ])
 def test_day_to_day_takes_the_status_the_blurb_gives_the_game(comment, status):
     assert verdict_of(rep("espn_injuries", "day_to_day", detail=comment)) == status
+
+
+def test_each_status_in_a_sentence_speaks_for_the_day_named_after_it():
+    blurb = "Brunson is doubtful for Tuesday's game but probable for Thursday's game."
+    written = T0 - timedelta(days=1)
+    thursday = GameContext(game_date=date(2026, 10, 22), game_id="0022600009", day_words=("Chicago", "Bulls"))
+    report = rep("espn_injuries", "day_to_day", detail=blurb, source_time=written)
+    assert verdict_of(report) == "doubtful"
+    assert verdict_of(report, game=thursday) == "probable"
 
 
 def test_a_blurbs_status_only_names_the_game_in_the_week_before_it():

@@ -237,31 +237,54 @@ def blurb_status(text: Optional[str], written_at: Optional[datetime], game: Game
     """The status a blurb gives this game, or None when it gives it none.
 
     He won't play it: out, first. Otherwise the sentences that use a status
-    word decide, each for the day it names: the last status word of the last
-    such sentence that names this game ("downgraded from questionable to
-    doubtful for Friday's game" is doubtful). When no status sentence names any
-    day or opponent, the whole blurb says which game ("Martin (ankle) is
-    questionable." under a blurb that names Friday). A status word for another
-    game, or one in a blurb too old to name this one, is None.
+    word decide, the last one that gives this game a status winning. Within a
+    sentence each status speaks for the day named after it, up to the next
+    status ("doubtful for Tuesday's game but probable for Thursday's" is
+    doubtful on Tuesday; "downgraded from questionable to doubtful for Friday's
+    game" is doubtful). A sentence whose statuses name no day of their own
+    gives its last status to the day it names ("Against the Knicks on Tuesday,
+    he's questionable."). When no status sentence names any day or opponent,
+    the whole blurb says which game ("Martin (ankle) is questionable." under a
+    blurb that names Friday). A status word for another game, or one in a blurb
+    too old to name this one, is None.
     """
     if not text:
         return None
     if _WONT_PLAY.search(text) and names_game_day(ruling_sentences(text, game), written_at, game):
         return "out"
-    sentences = [(part, words) for part in _SENTENCE_END.split(text) if (words := _status_words(part))]
-    dated = [(part, words) for part, words in sentences if _names_a_day(part, game)]
-    for part, words in reversed(dated):
-        if names_game_day(part, written_at, game):
-            return words[-1]
+    sentences = [(part, found) for part in _SENTENCE_END.split(text) if (found := _status_words(part))]
+    dated = [(part, found) for part, found in sentences if _names_a_day(part, game)]
+    for part, found in reversed(dated):
+        status = _sentence_status(part, found, written_at, game)
+        if status is not None:
+            return status
     if sentences and not dated and names_game_day(text, written_at, game):
-        return sentences[-1][1][-1]
+        return sentences[-1][1][-1][0]
     return None
 
 
-def _status_words(sentence: str) -> list[str]:
-    """The statuses a sentence gives, in order, recaps left out."""
+def _sentence_status(
+    sentence: str, found: Sequence[tuple[str, int]], written_at: Optional[datetime], game: GameContext,
+) -> Optional[str]:
+    """The status one sentence (which names a day) gives this game. `found` is its
+    statuses with where each starts; each runs until the next."""
+    spans = [
+        (status, sentence[start:(found[i + 1][1] if i + 1 < len(found) else len(sentence))])
+        for i, (status, start) in enumerate(found)
+    ]
+    own_day = [(status, span) for status, span in spans if _names_a_day(span, game)]
+    if not own_day:
+        return found[-1][0] if names_game_day(sentence, written_at, game) else None
+    for status, span in reversed(own_day):
+        if names_game_day(span, written_at, game):
+            return status
+    return None
+
+
+def _status_words(sentence: str) -> list[tuple[str, int]]:
+    """The statuses a sentence gives, in order, with where each starts; recaps left out."""
     return [
-        _GAME_STATUS_WORDS[m.group(1).lower()]
+        (_GAME_STATUS_WORDS[m.group(1).lower()], m.start())
         for m in _GAME_STATUS.finditer(sentence)
         if not _RECAP_BEFORE.search(sentence[:m.start()])
     ]
