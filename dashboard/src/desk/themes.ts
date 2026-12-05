@@ -20,6 +20,11 @@ export interface DeskThemeInfo {
   note: string;
   /** Fall leaves: a few resting on the bar's edge, and a short fall when the theme opens (FallLeaves.tsx). */
   leaves?: boolean;
+  /**
+   * Christmas trim (Christmas.tsx): lights and ornaments strung under the bar, snow falling over the
+   * desk, trees and presents in the snow above the status line, and a Santa hat on a player's portrait.
+   */
+  christmas?: boolean;
 }
 
 export const DESK_THEMES = [
@@ -31,6 +36,8 @@ export const DESK_THEMES = [
   { id: "blacktop", label: "Blacktop", scheme: "dark", pair: "chalk", note: "Asphalt grain, square corners and volt" },
   { id: "harvest", label: "Harvest", scheme: "light", pair: "hearth", note: "Linen, pumpkin and cranberry, a gingham today", leaves: true },
   { id: "hearth", label: "Hearth", scheme: "dark", pair: "harvest", note: "Cranberry and firelight, a flannel today", leaves: true },
+  { id: "peppermint", label: "Peppermint", scheme: "light", pair: "evergreen", note: "Snow, candy cane and pine, with lights and snowfall", christmas: true },
+  { id: "evergreen", label: "Evergreen", scheme: "dark", pair: "peppermint", note: "A pine-dark night, gold and red, lights and snowfall", christmas: true },
 ] as const satisfies readonly DeskThemeInfo[];
 
 export type DeskThemeId = (typeof DESK_THEMES)[number]["id"];
@@ -51,6 +58,10 @@ export function themeScheme(id: DeskThemeId): DeskScheme {
 
 export function themeLeaves(id: DeskThemeId): boolean {
   return BY_ID.get(id)?.leaves === true;
+}
+
+export function themeChristmas(id: DeskThemeId): boolean {
+  return BY_ID.get(id)?.christmas === true;
 }
 
 export function themePair(id: DeskThemeId): DeskThemeId {

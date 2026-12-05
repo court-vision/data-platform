@@ -34,7 +34,8 @@
  * the first desk palettes, at 1.2:1 and 1.4:1, lost every edge.
  *
  * Effects are tokens too: --glow lights the accent marks and --bar-bg paints
- * the bar (Noon, Midnight and Blacktop use both; Harvest and Hearth a texture).
+ * the bar (Noon, Midnight and Blacktop use both; Harvest, Hearth, Peppermint
+ * and Evergreen a texture).
  * The base block sets both to their plain values, so a swatch never inherits
  * the frame's.
  *
@@ -49,7 +50,12 @@
  * --figure-weight for the tape, --slot-* for the slot chips, --strip-w and
  * --strip-blur for the health strips, --today-head-image over the today
  * column's head and --today-edge-l and --today-edge-r down the focused day's
- * sides. A theme can also set --desk-sans to one of the faces in fonts.ts.
+ * sides. A theme can also set --desk-sans to one of the faces in fonts.ts,
+ * and a display face for the names and titles a desk is about (the team in
+ * the bar, a sheet's name, the player a pane is on): --display-face, with
+ * --display-scale, --display-weight and --display-track to fit it. A part
+ * reads them with fallbacks that leave every other theme as it was
+ * (.teamName here; the rest in the desks' own modules).
  * What tokens cannot carry follows the theme blocks as scoped rules.
  *
  * Chart series (the AI desk's blocks) are --series-1 to --series-4, in the
@@ -503,11 +509,188 @@
   color-scheme: dark;
 }
 
+/*
+ * Peppermint and Evergreen, the Christmas pair: a snowed-in morning, and the
+ * tree at night. Round ends everywhere (Nunito, --round at its roundest), a
+ * fir garland under the bar (--bar-rule as an image), a knit band over today's
+ * column with a candy cane down each side, and a flurry in the chrome. The knit
+ * is stitched away from the ink (white on Peppermint, pine on Evergreen), so no
+ * text over it loses contrast.
+ * --cane is the candy stripe: the wordmark, the tab mark and the main buttons
+ * wear it (scoped rules after the theme blocks). Both have Christmas trim
+ * (Christmas.tsx, turned on by `christmas` in themes.ts): lights and ornaments
+ * strung under the garland (--lights-wire), snow falling in --flake, trees and
+ * presents standing in the snow (--yard-bg, --drift) above the status line,
+ * and a Santa hat on the player's portrait.
+ */
+.tokens[data-theme="peppermint"] {
+  --bg: #fafcfb;
+  --surface: #eef4f1;
+  --surface-2: #e2ece7;
+  --raised: #ffffff;
+  --pill: #1c6b47;
+  --hover: #e8f0ec;
+  --hover-col: #f2f7f4;
+  --line: #c9d8d0;
+  --line-2: #93aa9e;
+  --text: #13241c;
+  --text-2: #364a40;
+  --text-3: #506359;
+  --accent: #c2122f;
+  --accent-soft: rgba(194, 18, 47, 0.1);
+  --accent-ink: #ffffff;
+  --up: #11734a;
+  --down: #b3261a;
+  --live: #11734a;
+  --warn: #855600;
+  --preview: #6a45c2;
+  --preview-soft: rgba(106, 69, 194, 0.08);
+  --today: #fdf1f1;
+  --today-head: #fbe1e3;
+  --shadow: 0 0 0 1.5px #1c5c40, 4px 5px 0 1px #c2122f, 0 18px 40px rgba(19, 36, 28, 0.14);
+  --overlay: rgba(19, 36, 28, 0.32);
+  --series-1: #c2122f;
+  --series-2: #2a78d6;
+  --series-3: #c98500;
+  --series-4: #6250d6;
+  --flurry: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='52' viewBox='0 0 68 52'%3E%3Ccircle cx='7' cy='9' r='1.1' fill='%234c8fb8' fill-opacity='0.14'/%3E%3Ccircle cx='31' cy='27' r='0.8' fill='%234c8fb8' fill-opacity='0.14'/%3E%3Ccircle cx='52' cy='6' r='0.9' fill='%234c8fb8' fill-opacity='0.14'/%3E%3Ccircle cx='18' cy='38' r='0.7' fill='%234c8fb8' fill-opacity='0.14'/%3E%3Ccircle cx='44' cy='44' r='1.2' fill='%234c8fb8' fill-opacity='0.14'/%3E%3Ccircle cx='61' cy='30' r='0.7' fill='%234c8fb8' fill-opacity='0.14'/%3E%3C/svg%3E");
+  --bar-bg: var(--flurry), #ffffff;
+  --bar-rule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8' viewBox='0 0 16 8'%3E%3Cpath d='M0 0h16v3l-2 5-2-5-2 5-2-5-2 5-2-5-2 5-2-5z' fill='%231f5a40'/%3E%3Cpath d='M0 0h16v5.5l-2-3.5-2 3.5-2-3.5-2 3.5-2-3.5-2 3.5-2-3.5-2 3.5z' fill='%232f8058'/%3E%3C/svg%3E") 0 0 8 0 / 0 0 1 0 / 0 round;
+  --bar-rule-w: 8px;
+  --round: 2;
+  --ctl-w: 1.5px;
+  --ctl-line: #3d7259;
+  --rail-line: #93aa9e;
+  --btn-bg: #ffffff;
+  --btn-shadow: 0 2px 0 #b5c9be;
+  --btn-press: translateY(1px);
+  --primary-bg: #c2122f;
+  --primary-hover: #d22a45;
+  --primary-ink: #ffffff;
+  --primary-line: #8a0c20;
+  --primary-shadow: 0 0 0 1px #8a0c20, 0 2px 0 1px #8a0c20;
+  --pill-ink: #ffffff;
+  --pill-shadow: 0 0 0 1px #114a30, 0 1px 0 1px #114a30;
+  --status-bg: var(--flurry), var(--surface);
+  --mark-h: 5px;
+  --label-weight: 500;
+  --today-head-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 9l4-4 4 4 4-4 4 4' fill='none' stroke='%23ffffff' stroke-opacity='0.8' stroke-width='1.6'/%3E%3Cpath d='M3 13h2v2h-2zM11 13h2v2h-2zM7 0h2v2h-2zM-1 0h2v2h-2zM15 0h2v2h-2z' fill='%23ffffff' fill-opacity='0.8'/%3E%3C/svg%3E");
+  --desk-sans: var(--face-rounded);
+  --display-face: var(--face-swash), var(--desk-sans), ui-sans-serif, system-ui, sans-serif;
+  --display-scale: 1.28;
+  --display-weight: 400;
+  --display-track: 0em;
+  --tape-bg: var(--flurry), #ffffff;
+  --figure-weight: 500;
+  --slot-bg: #1c5c40;
+  --slot-ink: #ffffff;
+  --slot-line: #1c5c40;
+  --strip-w: 4px;
+  --cane-red: #d01c3a;
+  --cane-white: #ffffff;
+  --cane-edge: #8a0c20;
+  --mark-edge: #8a0c20;
+  --cane: repeating-linear-gradient(-45deg, var(--cane-red) 0 4px, var(--cane-white) 4px 8px);
+  --today-edge-l: var(--cane) left / 3px 100% no-repeat;
+  --today-edge-r: var(--cane) right / 3px 100% no-repeat;
+  --lights-wire: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='20' viewBox='0 0 192 20'%3E%3Cpath d='M-36 1Q-12 9 12 1T60 1T108 1T156 1T204 1' fill='none' stroke='%231c4b37' stroke-width='1.1'/%3E%3Crect x='10.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%2326433a'/%3E%3Cpath d='M9.4 5.9C9.4 3.6 14.6 3.6 14.6 5.9C14.6 8.2 12.7 9.6 12 10.3C11.3 9.6 9.4 8.2 9.4 5.9z' fill='%23a3202e'/%3E%3Crect x='34.3' y='5.2' width='3.4' height='3' rx='0.8' fill='%2326433a'/%3E%3Cpath d='M33.4 9.9C33.4 7.6 38.6 7.6 38.6 9.9C38.6 12.2 36.7 13.6 36 14.3C35.3 13.6 33.4 12.2 33.4 9.9z' fill='%23a67c12'/%3E%3Crect x='58.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%2326433a'/%3E%3Cpath d='M57.4 5.9C57.4 3.6 62.6 3.6 62.6 5.9C62.6 8.2 60.7 9.6 60 10.3C59.3 9.6 57.4 8.2 57.4 5.9z' fill='%231c7f4a'/%3E%3Crect x='82.5' y='5.5' width='3' height='2.6' rx='0.6' fill='%23d9a521'/%3E%3Ccircle cx='84' cy='12.5' r='4.7' fill='%23d7263d'/%3E%3Cpath d='M79.5 13.8a4.7 4.7 0 0 0 9 0a8 8 0 0 1-9 0z' fill='%23a3172b'/%3E%3Cpath d='M79.4 11.6h9.2v1.9h-9.2z' fill='%23ffffff'/%3E%3Ccircle cx='82.3' cy='9.9' r='1' fill='%23ffffff' fill-opacity='0.75'/%3E%3Crect x='106.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%2326433a'/%3E%3Cpath d='M105.4 5.9C105.4 3.6 110.6 3.6 110.6 5.9C110.6 8.2 108.7 9.6 108 10.3C107.3 9.6 105.4 8.2 105.4 5.9z' fill='%231f6f9e'/%3E%3Crect x='130.3' y='5.2' width='3.4' height='3' rx='0.8' fill='%2326433a'/%3E%3Cpath d='M129.4 9.9C129.4 7.6 134.6 7.6 134.6 9.9C134.6 12.2 132.7 13.6 132 14.3C131.3 13.6 129.4 12.2 129.4 9.9z' fill='%23a3202e'/%3E%3Crect x='154.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%2326433a'/%3E%3Cpath d='M153.4 5.9C153.4 3.6 158.6 3.6 158.6 5.9C158.6 8.2 156.7 9.6 156 10.3C155.3 9.6 153.4 8.2 153.4 5.9z' fill='%23a67c12'/%3E%3Crect x='178.5' y='5.5' width='3' height='2.6' rx='0.6' fill='%23d9a521'/%3E%3Ccircle cx='180' cy='12.5' r='4.7' fill='%23f2b632'/%3E%3Cpath d='M175.5 13.8a4.7 4.7 0 0 0 9 0a8 8 0 0 1-9 0z' fill='%23c98a12'/%3E%3Cpath d='M175.4 11.6h9.2v1.9h-9.2z' fill='%23c2122f'/%3E%3Ccircle cx='178.3' cy='9.9' r='1' fill='%23ffffff' fill-opacity='0.75'/%3E%3C/svg%3E");
+  --flake: #9fc3e0;
+  --flake-alpha: 0.85;
+  --yard-bg: linear-gradient(180deg, #fafcfb, #e6f1f7);
+  --drift: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='14' viewBox='0 0 160 14'%3E%3Cpath d='M0 14V6.5Q12 1.5 26 5T54 4.5Q70 0.5 86 5T118 4T146 6.5Q154 4.5 160 6.5V14z' fill='%23ffffff'/%3E%3Cpath d='M0 6.5Q12 1.5 26 5T54 4.5Q70 0.5 86 5T118 4T146 6.5Q154 4.5 160 6.5' fill='none' stroke='%23c5d9e6' stroke-width='1'/%3E%3C/svg%3E");
+  --fir-1: #2f8058;
+  --fir-2: #1f5a40;
+  --fir-snow: #ffffff;
+  --fir-snow-line: #b9d2e2;
+}
+
+.tokens[data-theme="evergreen"] {
+  --bg: #0d1f17;
+  --surface: #13291f;
+  --surface-2: #1b3529;
+  --raised: #183124;
+  --pill: #7c1a28;
+  --hover: #172f24;
+  --hover-col: #10241b;
+  --line: #254536;
+  --line-2: #42705a;
+  --text: #f1f7f2;
+  --text-2: #bcd0c4;
+  --text-3: #93ab9e;
+  --accent: #f3c552;
+  --accent-soft: rgba(243, 197, 82, 0.15);
+  --accent-ink: #231a02;
+  --up: #5fe0a0;
+  --down: #ff7b74;
+  --live: #5fe0a0;
+  --warn: #ffa95c;
+  --preview: #cdb0ff;
+  --preview-soft: rgba(205, 176, 255, 0.1);
+  --today: #17301f;
+  --today-head: #1f3b25;
+  --shadow: 0 0 0 1px var(--line-2), 4px 5px 0 #050f0a, 0 24px 60px rgba(0, 0, 0, 0.6);
+  --overlay: rgba(3, 10, 7, 0.64);
+  --series-1: #c98500;
+  --series-2: #3987e5;
+  --series-3: #d55181;
+  --series-4: #9085e9;
+  --flurry: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='52' viewBox='0 0 68 52'%3E%3Ccircle cx='7' cy='9' r='1.1' fill='%23ffffff' fill-opacity='0.09'/%3E%3Ccircle cx='31' cy='27' r='0.8' fill='%23ffffff' fill-opacity='0.09'/%3E%3Ccircle cx='52' cy='6' r='0.9' fill='%23ffffff' fill-opacity='0.09'/%3E%3Ccircle cx='18' cy='38' r='0.7' fill='%23ffffff' fill-opacity='0.09'/%3E%3Ccircle cx='44' cy='44' r='1.2' fill='%23ffffff' fill-opacity='0.09'/%3E%3Ccircle cx='61' cy='30' r='0.7' fill='%23ffffff' fill-opacity='0.09'/%3E%3C/svg%3E");
+  --bar-bg: var(--flurry), #13291f;
+  --bar-rule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8' viewBox='0 0 16 8'%3E%3Cpath d='M0 0h16v3l-2 5-2-5-2 5-2-5-2 5-2-5-2 5-2-5z' fill='%231f6a48'/%3E%3Cpath d='M0 0h16v5.5l-2-3.5-2 3.5-2-3.5-2 3.5-2-3.5-2 3.5-2-3.5-2 3.5z' fill='%2335946a'/%3E%3C/svg%3E") 0 0 8 0 / 0 0 1 0 / 0 round;
+  --bar-rule-w: 8px;
+  --round: 2;
+  --ctl-w: 1.5px;
+  --ctl-line: #4d7d67;
+  --btn-bg: #183124;
+  --btn-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+  --btn-press: translateY(1px);
+  --primary-bg: #c81f38;
+  --primary-hover: #d7334b;
+  --primary-ink: #ffffff;
+  --primary-line: #5c0a17;
+  --primary-shadow: 0 0 0 1px #5c0a17, 0 2px 0 1px #5c0a17;
+  --pill-ink: #fff1ec;
+  --pill-shadow: 0 0 0 1px #c2485a;
+  --status-bg: var(--flurry), #13291f;
+  --mark-h: 5px;
+  --label-weight: 500;
+  --today-head-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 9l4-4 4 4 4-4 4 4' fill='none' stroke='%230d1f17' stroke-opacity='0.45' stroke-width='1.6'/%3E%3Cpath d='M3 13h2v2h-2zM11 13h2v2h-2zM7 0h2v2h-2zM-1 0h2v2h-2zM15 0h2v2h-2z' fill='%230d1f17' fill-opacity='0.45'/%3E%3C/svg%3E");
+  --desk-sans: var(--face-rounded);
+  --display-face: var(--face-swash), var(--desk-sans), ui-sans-serif, system-ui, sans-serif;
+  --display-scale: 1.28;
+  --display-weight: 400;
+  --display-track: 0em;
+  --tape-bg: var(--flurry), #13291f;
+  --figure-weight: 500;
+  --slot-bg: #f1f7f2;
+  --slot-ink: #0d1f17;
+  --slot-line: #f1f7f2;
+  --strip-w: 4px;
+  --cane-red: #e2334c;
+  --cane-white: #ffffff;
+  --cane-edge: #5c0a17;
+  --mark-edge: #ffffff;
+  --cane: repeating-linear-gradient(-45deg, var(--cane-red) 0 4px, var(--cane-white) 4px 8px);
+  --today-edge-l: var(--cane) left / 3px 100% no-repeat;
+  --today-edge-r: var(--cane) right / 3px 100% no-repeat;
+  --lights-wire: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='20' viewBox='0 0 192 20'%3E%3Cpath d='M-36 1Q-12 9 12 1T60 1T108 1T156 1T204 1' fill='none' stroke='%230a1711' stroke-width='1.1'/%3E%3Crect x='10.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%230a1711'/%3E%3Cpath d='M9.4 5.9C9.4 3.6 14.6 3.6 14.6 5.9C14.6 8.2 12.7 9.6 12 10.3C11.3 9.6 9.4 8.2 9.4 5.9z' fill='%23a3202e'/%3E%3Crect x='34.3' y='5.2' width='3.4' height='3' rx='0.8' fill='%230a1711'/%3E%3Cpath d='M33.4 9.9C33.4 7.6 38.6 7.6 38.6 9.9C38.6 12.2 36.7 13.6 36 14.3C35.3 13.6 33.4 12.2 33.4 9.9z' fill='%23a67c12'/%3E%3Crect x='58.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%230a1711'/%3E%3Cpath d='M57.4 5.9C57.4 3.6 62.6 3.6 62.6 5.9C62.6 8.2 60.7 9.6 60 10.3C59.3 9.6 57.4 8.2 57.4 5.9z' fill='%231c7f4a'/%3E%3Crect x='82.5' y='5.5' width='3' height='2.6' rx='0.6' fill='%23d9a521'/%3E%3Ccircle cx='84' cy='12.5' r='4.7' fill='%23d7263d'/%3E%3Cpath d='M79.5 13.8a4.7 4.7 0 0 0 9 0a8 8 0 0 1-9 0z' fill='%23a3172b'/%3E%3Cpath d='M79.4 11.6h9.2v1.9h-9.2z' fill='%23ffffff'/%3E%3Ccircle cx='82.3' cy='9.9' r='1' fill='%23ffffff' fill-opacity='0.75'/%3E%3Crect x='106.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%230a1711'/%3E%3Cpath d='M105.4 5.9C105.4 3.6 110.6 3.6 110.6 5.9C110.6 8.2 108.7 9.6 108 10.3C107.3 9.6 105.4 8.2 105.4 5.9z' fill='%231f6f9e'/%3E%3Crect x='130.3' y='5.2' width='3.4' height='3' rx='0.8' fill='%230a1711'/%3E%3Cpath d='M129.4 9.9C129.4 7.6 134.6 7.6 134.6 9.9C134.6 12.2 132.7 13.6 132 14.3C131.3 13.6 129.4 12.2 129.4 9.9z' fill='%23a3202e'/%3E%3Crect x='154.3' y='1.2' width='3.4' height='3' rx='0.8' fill='%230a1711'/%3E%3Cpath d='M153.4 5.9C153.4 3.6 158.6 3.6 158.6 5.9C158.6 8.2 156.7 9.6 156 10.3C155.3 9.6 153.4 8.2 153.4 5.9z' fill='%23a67c12'/%3E%3Crect x='178.5' y='5.5' width='3' height='2.6' rx='0.6' fill='%23d9a521'/%3E%3Ccircle cx='180' cy='12.5' r='4.7' fill='%23f2b632'/%3E%3Cpath d='M175.5 13.8a4.7 4.7 0 0 0 9 0a8 8 0 0 1-9 0z' fill='%23c98a12'/%3E%3Cpath d='M175.4 11.6h9.2v1.9h-9.2z' fill='%23c2122f'/%3E%3Ccircle cx='178.3' cy='9.9' r='1' fill='%23ffffff' fill-opacity='0.75'/%3E%3C/svg%3E");
+  --flake: #ffffff;
+  --flake-alpha: 0.7;
+  --yard-bg: linear-gradient(180deg, #0d1f17, #0a1711);
+  --drift: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='14' viewBox='0 0 160 14'%3E%3Cpath d='M0 14V6.5Q12 1.5 26 5T54 4.5Q70 0.5 86 5T118 4T146 6.5Q154 4.5 160 6.5V14z' fill='%23f3f8f6'/%3E%3Cpath d='M0 6.5Q12 1.5 26 5T54 4.5Q70 0.5 86 5T118 4T146 6.5Q154 4.5 160 6.5' fill='none' stroke='%23ffffff' stroke-width='1'/%3E%3C/svg%3E");
+  --fir-1: #2f9468;
+  --fir-2: #1f6a48;
+  --fir-snow: #f3f8f6;
+  --fir-snow-line: #f3f8f6;
+  color-scheme: dark;
+}
+
 /* The spectrum on a dark desk: the same six hues, bright. Chalk's edges are hard, so nothing glows there. */
 .tokens[data-theme="ember"],
 .tokens[data-theme="midnight"],
 .tokens[data-theme="blacktop"],
-.tokens[data-theme="hearth"] {
+.tokens[data-theme="hearth"],
+.tokens[data-theme="evergreen"] {
   --spectrum-1: #ff7ab8;
   --spectrum-2: #ff9f4a;
   --spectrum-3: #ffd95c;
@@ -541,6 +724,74 @@
 .tokens[data-theme="harvest"] .tab[aria-current="page"]::after,
 .tokens[data-theme="hearth"] .tab[aria-current="page"]::after {
   background: linear-gradient(90deg, #a01c48 0 25%, #e3762a 25% 50%, #e8b13a 50% 75%, #5f7f3a 75%);
+}
+
+/*
+ * Peppermint and Evergreen: the candy stripe on the wordmark's second word
+ * (.markCane: the bar's, the landing page's and the sign-in page's), on the tab
+ * you are on and around the main buttons. The stripe is never under text: a
+ * button keeps its plain fill and wears the stripe as its rim. The wordmark is
+ * the stripe itself, so it carries an outline (--mark-edge) that keeps its
+ * letters whole on either desk.
+ */
+.tokens[data-theme="peppermint"] .markCane,
+.tokens[data-theme="evergreen"] .markCane {
+  margin-left: 1.5px;
+  background: repeating-linear-gradient(-45deg, var(--cane-red) 0 4px, var(--cane-white) 4px 6.5px);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  letter-spacing: 0.02em;
+  filter: drop-shadow(0.6px 0.6px 0 var(--mark-edge)) drop-shadow(-0.6px -0.6px 0 var(--mark-edge));
+}
+
+/* The tab mark is a stick of candy, lifted clear of the garland. */
+.tokens[data-theme="peppermint"] .tab[aria-current="page"]::after,
+.tokens[data-theme="evergreen"] .tab[aria-current="page"]::after {
+  bottom: 2px;
+  border-radius: 3px;
+  background: var(--cane);
+  box-shadow: 0 0 0 1px var(--cane-edge);
+}
+
+/*
+ * The desks' names in the bar are set in the display face too, in their own
+ * case: a swash face has no small capitals to letter-space.
+ */
+.tokens[data-theme="peppermint"] .tab,
+.tokens[data-theme="evergreen"] .tab {
+  font-family: var(--display-face);
+  font-size: 16px;
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-track);
+  text-transform: none;
+}
+
+/* Phones: the six still fit beside the initials, as the small capitals did. */
+@media (max-width: 767.98px) {
+  .tokens[data-theme="peppermint"] .tab,
+  .tokens[data-theme="evergreen"] .tab {
+    padding: 0 6px;
+    font-size: 14.5px;
+  }
+
+  .tokens[data-theme="peppermint"] .tab[aria-current="page"]::after,
+  .tokens[data-theme="evergreen"] .tab[aria-current="page"]::after {
+    left: 6px;
+    right: 6px;
+  }
+}
+
+.tokens[data-theme="peppermint"] .btnPrimary,
+.tokens[data-theme="evergreen"] .btnPrimary {
+  border: 3px solid transparent;
+  background: linear-gradient(var(--primary-bg), var(--primary-bg)) padding-box, var(--cane) border-box;
+}
+
+.tokens[data-theme="peppermint"] .btnPrimary:hover:not(:disabled),
+.tokens[data-theme="evergreen"] .btnPrimary:hover:not(:disabled) {
+  background: linear-gradient(var(--primary-hover), var(--primary-hover)) padding-box, var(--cane) border-box;
 }
 
 /* A desk's own column: everything between the bar and the status line. */
@@ -603,6 +854,32 @@
 
 .link:hover {
   text-decoration: underline;
+}
+
+/* A player's name that opens him (PlayerLink): it looks as the name did, until hovered or focused. */
+.plink {
+  cursor: pointer;
+  text-align: inherit;
+}
+
+.plink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.plink:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+/* A row that opens its player (usePlayerRow) */
+.playerRow {
+  cursor: pointer;
+}
+
+.playerRow:hover > td {
+  background: var(--hover);
 }
 
 /* ---------------------------------------------------------------- bar */
@@ -749,6 +1026,15 @@
 
 .ghost:disabled {
   cursor: default;
+}
+
+/* The team a desk is on, in the bar (TeamSwitch): in the theme's display face when it has one. */
+.teamName {
+  font-family: var(--display-face, inherit);
+  font-size: calc(1em * var(--display-scale, 1));
+  font-weight: var(--display-weight, 500);
+  letter-spacing: var(--display-track, normal);
+  white-space: nowrap;
 }
 
 .chev {
@@ -948,6 +1234,213 @@
 @media (prefers-reduced-motion: reduce) {
   .leafFall {
     display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- Christmas trim (Christmas.tsx) */
+
+/*
+ * The light string: hung from the garland and sagging a little below the bar,
+ * taking no clicks. The base tile is the wire, the sockets, the bulbs unlit and
+ * an ornament on every fourth place; the two layers over it are the bulbs lit,
+ * every other one, taking turns.
+ */
+.lights {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -20px;
+  height: 20px;
+  z-index: 5;
+  pointer-events: none;
+  background: var(--lights-wire) 0 0 / 192px 20px repeat-x;
+}
+
+.lightsOn {
+  position: absolute;
+  inset: 0;
+  background: 0 0 / 192px 20px repeat-x;
+  animation: lightsTurn 3.2s ease-in-out infinite;
+}
+
+.lightsOn[data-set="a"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='20' viewBox='0 0 192 20'%3E%3Cdefs%3E%3CradialGradient id='g0' cx='12' cy='6.6' r='7.5' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0.25' stop-color='%23ff4f5e' stop-opacity='0.5'/%3E%3Cstop offset='1' stop-color='%23ff4f5e' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='g2' cx='60' cy='6.6' r='7.5' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0.25' stop-color='%233fdc85' stop-opacity='0.5'/%3E%3Cstop offset='1' stop-color='%233fdc85' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='g5' cx='132' cy='10.6' r='7.5' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0.25' stop-color='%23ff4f5e' stop-opacity='0.5'/%3E%3Cstop offset='1' stop-color='%23ff4f5e' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='12' cy='6.6' r='7.5' fill='url(%23g0)'/%3E%3Cpath d='M9.4 5.9C9.4 3.6 14.6 3.6 14.6 5.9C14.6 8.2 12.7 9.6 12 10.3C11.3 9.6 9.4 8.2 9.4 5.9z' fill='%23ff4f5e'/%3E%3Cellipse cx='11.2' cy='5.6' rx='0.7' ry='1.3' fill='%23ffffff' fill-opacity='0.7'/%3E%3Ccircle cx='60' cy='6.6' r='7.5' fill='url(%23g2)'/%3E%3Cpath d='M57.4 5.9C57.4 3.6 62.6 3.6 62.6 5.9C62.6 8.2 60.7 9.6 60 10.3C59.3 9.6 57.4 8.2 57.4 5.9z' fill='%233fdc85'/%3E%3Cellipse cx='59.2' cy='5.6' rx='0.7' ry='1.3' fill='%23ffffff' fill-opacity='0.7'/%3E%3Ccircle cx='132' cy='10.6' r='7.5' fill='url(%23g5)'/%3E%3Cpath d='M129.4 9.9C129.4 7.6 134.6 7.6 134.6 9.9C134.6 12.2 132.7 13.6 132 14.3C131.3 13.6 129.4 12.2 129.4 9.9z' fill='%23ff4f5e'/%3E%3Cellipse cx='131.2' cy='9.6' rx='0.7' ry='1.3' fill='%23ffffff' fill-opacity='0.7'/%3E%3C/svg%3E");
+}
+
+.lightsOn[data-set="b"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='20' viewBox='0 0 192 20'%3E%3Cdefs%3E%3CradialGradient id='g1' cx='36' cy='10.6' r='7.5' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0.25' stop-color='%23ffd24d' stop-opacity='0.5'/%3E%3Cstop offset='1' stop-color='%23ffd24d' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='g4' cx='108' cy='6.6' r='7.5' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0.25' stop-color='%2358c4ff' stop-opacity='0.5'/%3E%3Cstop offset='1' stop-color='%2358c4ff' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='g6' cx='156' cy='6.6' r='7.5' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0.25' stop-color='%23ffd24d' stop-opacity='0.5'/%3E%3Cstop offset='1' stop-color='%23ffd24d' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='36' cy='10.6' r='7.5' fill='url(%23g1)'/%3E%3Cpath d='M33.4 9.9C33.4 7.6 38.6 7.6 38.6 9.9C38.6 12.2 36.7 13.6 36 14.3C35.3 13.6 33.4 12.2 33.4 9.9z' fill='%23ffd24d'/%3E%3Cellipse cx='35.2' cy='9.6' rx='0.7' ry='1.3' fill='%23ffffff' fill-opacity='0.7'/%3E%3Ccircle cx='108' cy='6.6' r='7.5' fill='url(%23g4)'/%3E%3Cpath d='M105.4 5.9C105.4 3.6 110.6 3.6 110.6 5.9C110.6 8.2 108.7 9.6 108 10.3C107.3 9.6 105.4 8.2 105.4 5.9z' fill='%2358c4ff'/%3E%3Cellipse cx='107.2' cy='5.6' rx='0.7' ry='1.3' fill='%23ffffff' fill-opacity='0.7'/%3E%3Ccircle cx='156' cy='6.6' r='7.5' fill='url(%23g6)'/%3E%3Cpath d='M153.4 5.9C153.4 3.6 158.6 3.6 158.6 5.9C158.6 8.2 156.7 9.6 156 10.3C155.3 9.6 153.4 8.2 153.4 5.9z' fill='%23ffd24d'/%3E%3Cellipse cx='155.2' cy='5.6' rx='0.7' ry='1.3' fill='%23ffffff' fill-opacity='0.7'/%3E%3C/svg%3E");
+  animation-delay: -1.6s;
+}
+
+@keyframes lightsTurn {
+  0%, 42% { opacity: 1; }
+  50%, 92% { opacity: 0.12; }
+  100% { opacity: 1; }
+}
+
+/* The snow: flakes falling through the frame for as long as the theme is on, over the desk but under its menus. */
+.snow {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.flakeDrop {
+  position: absolute;
+  top: 0;
+  display: block;
+  line-height: 0;
+  color: var(--flake);
+  opacity: calc(var(--flake-alpha) * var(--flake-fade, 1));
+  animation: flakeDrop var(--flake-fall) linear var(--flake-wait) infinite;
+  will-change: transform;
+}
+
+.flakeSway {
+  display: block;
+  animation: flakeSway var(--flake-sway) ease-in-out var(--flake-wait) infinite alternate;
+}
+
+.flakeDot {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.flakeStar {
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  animation: spin var(--flake-spin, 14s) linear infinite;
+}
+
+/* A phone's frame is a third as wide, so it gets half the flakes. */
+@media (max-width: 767.98px) {
+  .flakeDrop:nth-child(even) {
+    display: none;
+  }
+}
+
+@keyframes flakeDrop {
+  from { transform: translateY(-24px); }
+  to { transform: translateY(calc(100dvh + 24px)); }
+}
+
+@keyframes flakeSway {
+  from { transform: translateX(calc(-1 * var(--flake-drift))); }
+  to { transform: translateX(var(--flake-drift)); }
+}
+
+/*
+ * The yard: a strip of its own between the desk and the status line, so the
+ * trees and presents stand in the snow without covering a row. Phones and
+ * short windows keep the room for the desk.
+ */
+.yard {
+  position: relative;
+  height: 34px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--yard-bg);
+  pointer-events: none;
+}
+
+.yard::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14px;
+  background: var(--drift) 0 0 / 160px 14px repeat-x;
+}
+
+.yardSpot {
+  position: absolute;
+  bottom: 5px;
+  display: block;
+  line-height: 0;
+}
+
+.yardSpot > svg,
+.barTrim svg,
+.hat {
+  display: block;
+  overflow: visible;
+}
+
+/* The status line sits under the yard's snow, so it draws no edge of its own there. */
+.yard + .status {
+  border-top-color: transparent;
+}
+
+@media (max-width: 767.98px), (max-height: 599.98px) {
+  .yard {
+    display: none;
+  }
+
+  .yard + .status {
+    border-top-color: var(--line);
+  }
+}
+
+/* A tree and a few presents on the bar, in the room the bar has spare: whole pieces only, none when there is no room. */
+.barTrim {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 0 5px;
+  height: 100%;
+  padding-right: 6px;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: inline-size;
+}
+
+.barTrim > span {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  line-height: 0;
+}
+
+/* Too little room for the tree: nothing, not a slice of it. */
+@container (max-width: 40px) {
+  .barTrim > span {
+    display: none;
+  }
+}
+
+/* A Santa hat on a portrait (Headshot's `hat`): it sits on the circle's top and takes no clicks. */
+.faceHat {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.hat {
+  position: absolute;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.28));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snow {
+    display: none;
+  }
+
+  .lightsOn {
+    animation: none;
   }
 }
 
