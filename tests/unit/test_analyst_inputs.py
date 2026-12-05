@@ -47,7 +47,7 @@ def body(**over) -> dict:
 class TestWhatAReadIsShown:
     @pytest.mark.parametrize("verdict, expected", [
         ("out", "out"), ("doubtful", "out"), ("questionable", "questionable"),
-        ("probable", "in"), ("available", "in"), (None, "in"),
+        ("day_to_day", "questionable"), ("probable", "in"), ("available", "in"), (None, "in"),
     ])
     def test_a_verdict_is_out_a_question_or_in(self, verdict, expected):
         assert inputs.status_class(verdict) == expected

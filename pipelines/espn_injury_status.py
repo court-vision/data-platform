@@ -17,12 +17,13 @@ from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor
 from pipelines.transformers import normalize_name
+from pipelines.transformers.availability import INJURY_LABELS
 from utils.espn_helpers import ESPN_INJURY_STATUSES
 
 
-# ESPN's injuryStatus -> nba.player_injuries' vocabulary: cv-core's tiers, capitalized
-# ("out" -> "Out"), the words this table has always stored.
-ESPN_STATUS_MAP: dict[str, str] = {raw: tier.capitalize() for raw, tier in ESPN_INJURY_STATUSES.items()}
+# ESPN's injuryStatus -> nba.player_injuries' vocabulary: cv-core's tiers in the words
+# this table has always stored ("out" -> "Out"; day-to-day stays "Questionable").
+ESPN_STATUS_MAP: dict[str, str] = {raw: INJURY_LABELS[tier] for raw, tier in ESPN_INJURY_STATUSES.items()}
 
 
 class ESPNInjuryStatusPipeline(BasePipeline):

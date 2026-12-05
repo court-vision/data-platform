@@ -11,7 +11,7 @@ time under freeze_time. GAME_DAY is a Tuesday with Knicks-Celtics at 7:30 PM ET
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import NamedTuple, Optional
 
 import psycopg2
@@ -189,7 +189,7 @@ def injury_rows(day: date = GAME_DAY) -> dict[int, tuple]:
 def test_a_tick_logs_what_the_feeds_say_and_a_quiet_one_writes_nothing(night):
     night.injuries = [
         listed(BRUNSON, "out", detail="Brunson (knee) will not play Tuesday against Boston."),
-        listed(TATUM, "questionable", reason="Ankle",
+        listed(TATUM, "day_to_day", reason="Ankle",
                detail="Tatum (ankle) is questionable for Tuesday's game against New York."),
     ]
     night.fantasy = fantasy(brunson="OUT", tatum="DAY_TO_DAY", hart="ACTIVE", curry="ACTIVE")
@@ -198,15 +198,15 @@ def test_a_tick_logs_what_the_feeds_say_and_a_quiet_one_writes_nothing(night):
 
     assert first.result.records_processed == 4
     assert sorted(reports()) == sorted([
-        (BRUNSON, "espn_injuries", "out"), (TATUM, "espn_injuries", "questionable"),
-        (BRUNSON, "espn_fantasy", "out"), (TATUM, "espn_fantasy", "questionable"),
+        (BRUNSON, "espn_injuries", "out"), (TATUM, "espn_injuries", "day_to_day"),
+        (BRUNSON, "espn_fantasy", "out"), (TATUM, "espn_fantasy", "day_to_day"),
     ])
     brunson, tatum = verdict(BRUNSON), verdict(TATUM)
     assert (brunson.verdict, brunson.decided_by, brunson.game_id, brunson.final) == (
         "out", "espn_injuries", KNICKS_CELTICS, False)
     assert (brunson.reason, brunson.detail, brunson.confidence) == (
         "Knee", "Brunson (knee) will not play Tuesday against Boston.", 80)
-    assert (tatum.verdict, tatum.game_id) == ("questionable", KNICKS_CELTICS)
+    assert (tatum.verdict, tatum.game_id) == ("questionable", KNICKS_CELTICS)   # the blurb's word for the game
     assert verdict(HART) is None and verdict(CURRY) is None  # healthy and never listed: no row
     # Brunson going out is what the reactor would hear; questionable is not (decision 8).
     assert first.skips == {"reaction_not_posted": 1}
@@ -220,14 +220,14 @@ def test_a_tick_logs_what_the_feeds_say_and_a_quiet_one_writes_nothing(night):
 
 
 def test_a_player_espn_stops_naming_is_available_again(night):
-    night.injuries = [listed(BRUNSON), listed(HART, "questionable", reason="Hamstring"),
+    night.injuries = [listed(BRUNSON), listed(HART, "day_to_day", reason="Hamstring"),
                       listed(TATUM, reason="Ankle")]
     night.fantasy = fantasy(brunson="OUT")
     night.tick("2026-10-27T16:00:00")
 
     # Brunson is off ESPN's list and healthy on fantasy. Hart keeps the Knicks on
     # a list this short; the Celtics are off it, so Tatum's absence proves nothing.
-    night.injuries = [listed(HART, "questionable", reason="Hamstring")]
+    night.injuries = [listed(HART, "day_to_day", reason="Hamstring")]
     night.fantasy = fantasy(brunson="ACTIVE")
     tick = night.tick("2026-10-27T17:00:00")
 
@@ -242,11 +242,11 @@ def test_a_player_espn_stops_naming_is_available_again(night):
 
 def test_a_new_note_is_logged_but_moves_changed_at_only_when_it_moves_the_verdict(night):
     note = "Hart (hamstring) is questionable for Tuesday's game against Boston."
-    night.injuries = [listed(HART, "questionable", reason="Hamstring", detail=note)]
+    night.injuries = [listed(HART, "day_to_day", reason="Hamstring", detail=note)]
     night.tick("2026-10-27T15:00:00")
     first_change = aware(verdict(HART).changed_at)
 
-    night.injuries = [listed(HART, "questionable", reason="Hamstring", written="2026-10-27T16:30:00",
+    night.injuries = [listed(HART, "day_to_day", reason="Hamstring", written="2026-10-27T16:30:00",
                              detail=note + " Coach Mike Brown called him a game-time decision.")]
     updated = night.tick("2026-10-27T16:40:00")
 
@@ -257,7 +257,7 @@ def test_a_new_note_is_logged_but_moves_changed_at_only_when_it_moves_the_verdic
     assert "game-time decision" in row.detail
 
     # Still Day-To-Day on ESPN, but the note now rules him out for tonight.
-    night.injuries = [listed(HART, "questionable", reason="Hamstring", written="2026-10-27T21:00:00",
+    night.injuries = [listed(HART, "day_to_day", reason="Hamstring", written="2026-10-27T21:00:00",
                              detail="Hart (hamstring) won't play Tuesday against Boston.")]
     ruled_out = night.tick("2026-10-27T21:10:00")
 
@@ -265,6 +265,29 @@ def test_a_new_note_is_logged_but_moves_changed_at_only_when_it_moves_the_verdic
     assert (row.verdict, row.previous_verdict, aware(row.changed_at)) == (
         "out", "questionable", _utc("2026-10-27T21:10:00"))
     assert ruled_out.skips == {"reaction_not_posted": 1}
+
+
+def test_day_to_day_takes_the_blurbs_word_for_his_next_game_on_an_off_day(night):
+    """The Caleb Martin read: the Knicks are off Wednesday and play Miami on Thursday.
+    Wednesday's verdict is the standing word on Thursday's game (the live prices
+    read it so), so the blurb is read against Thursday's game. A day-to-day
+    player whose blurb names no status stays day-to-day; player_injuries keeps
+    calling that Questionable."""
+    wednesday, thursday = GAME_DAY + timedelta(days=1), GAME_DAY + timedelta(days=2)
+    _game("0022600120", thursday, "MIA", "NYK", time(19, 30))
+    night.injuries = [
+        listed(HART, "day_to_day", reason="Hamstring", written="2026-10-28T15:00:00",
+               detail="Hart (hamstring) is doubtful for Thursday's game against Miami."),
+        listed(BRUNSON, "day_to_day", reason="Ankle", written="2026-10-28T15:00:00"),
+    ]
+    night.fantasy = fantasy(hart="DAY_TO_DAY", brunson="DAY_TO_DAY")
+
+    night.tick("2026-10-28T16:00:00")
+
+    hart, brunson = verdict(HART, wednesday), verdict(BRUNSON, wednesday)
+    assert (hart.verdict, hart.game_id, hart.decided_by) == ("doubtful", None, "espn_injuries")
+    assert (brunson.verdict, brunson.game_id) == ("day_to_day", None)
+    assert {pid: row[0] for pid, row in injury_rows(wednesday).items()} == {HART: "Doubtful", BRUNSON: "Questionable"}
 
 
 def test_an_injury_carried_over_from_the_last_game_is_not_news(night):
@@ -287,7 +310,7 @@ def test_an_injury_carried_over_from_the_last_game_is_not_news(night):
 
 
 def test_the_box_scores_inactive_list_is_final_before_the_tip(night):
-    night.injuries = [listed(HART, "questionable", reason="Hamstring")]
+    night.injuries = [listed(HART, "day_to_day", reason="Hamstring")]
     night.tick("2026-10-27T16:00:00")
 
     night.boxes[KNICKS_CELTICS] = box(1, [
@@ -301,7 +324,7 @@ def test_the_box_scores_inactive_list_is_final_before_the_tip(night):
     row = verdict(HART)
     assert (row.verdict, row.final, row.decided_by, row.game_id, row.confidence) == (
         "out", True, "nba_boxscore", KNICKS_CELTICS, 100)
-    assert (row.reason, row.detail, row.previous_verdict) == ("INACTIVE_INJURY", "Left Hamstring; Strain", "questionable")
+    assert (row.reason, row.detail, row.previous_verdict) == ("INACTIVE_INJURY", "Left Hamstring; Strain", "day_to_day")
     assert verdict(BRUNSON) is None and verdict(TATUM) is None
     assert tick.skips == {"reaction_not_posted": 1}
     # player_injuries gets the box score's word, not its code for a body part.
