@@ -90,3 +90,54 @@ def test_the_towns_blurb_recaps_monday_and_rules_him_out_for_tuesday_only(parsed
     tuesday = GameContext(game_date=date(2026, 10, 13), day_words=("Toronto", "Raptors"))
     assert resolve([report], monday).verdict == "day_to_day"
     assert resolve([report], tuesday).verdict == "out"
+
+
+# ---- fetching through the proxy ---------------------------------------------------------
+
+class _Answer:
+    status_code = 200
+    headers: dict = {}
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"injuries": []}
+
+
+def _capture_get(monkeypatch):
+    import pipelines.extractors.espn_injuries as espn_injuries
+
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(kwargs)
+        return _Answer()
+
+    monkeypatch.setattr(espn_injuries.requests, "get", fake_get)
+    return calls
+
+
+def test_the_list_goes_through_the_proxy_when_one_is_set(monkeypatch):
+    """ESPN answers the service's cloud egress with 403 (since 2026-12-02), so the list takes the NBA calls' proxy."""
+    from core.settings import settings
+    from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
+
+    monkeypatch.setattr(settings, "nba_api_proxy_url", "http://user:pass@proxy.test:8000")
+    monkeypatch.setattr(settings, "espn_injuries_via_proxy", True)
+    calls = _capture_get(monkeypatch)
+    ESPNInjuriesExtractor().fetch()
+    assert calls[0]["proxies"] == {"http": "http://user:pass@proxy.test:8000",
+                                   "https": "http://user:pass@proxy.test:8000"}
+
+
+@pytest.mark.parametrize("proxy_url, via_proxy", [(None, True), ("http://proxy.test:8000", False)])
+def test_the_list_goes_direct_without_a_proxy_or_when_turned_off(monkeypatch, proxy_url, via_proxy):
+    from core.settings import settings
+    from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
+
+    monkeypatch.setattr(settings, "nba_api_proxy_url", proxy_url)
+    monkeypatch.setattr(settings, "espn_injuries_via_proxy", via_proxy)
+    calls = _capture_get(monkeypatch)
+    ESPNInjuriesExtractor().fetch()
+    assert calls[0]["proxies"] is None
