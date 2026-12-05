@@ -32,13 +32,13 @@ def by_name(entries, name):
 def test_every_entry_parses(parsed):
     entries, skipped = parsed
     assert (len(entries), skipped) == (135, 0)
-    assert {e.status for e in entries} == {"out", "questionable"}
+    assert {e.status for e in entries} == {"out", "day_to_day"}
     assert sum(e.status == "out" for e in entries) == 22
 
 
 def test_a_day_to_day_entry(parsed):
     gilbert = by_name(parsed[0], "Keshon Gilbert")
-    assert (gilbert.espn_id, gilbert.team, gilbert.status, gilbert.fantasy_status) == (4585618, "ATL", "questionable", "GTD")
+    assert (gilbert.espn_id, gilbert.team, gilbert.status, gilbert.fantasy_status) == (4585618, "ATL", "day_to_day", "GTD")
     assert (gilbert.reason, gilbert.expected_return) == ("Knee", date(2026, 10, 16))
     assert gilbert.source_time == datetime(2026, 10, 12, 21, 36, tzinfo=timezone.utc)
     assert gilbert.detail.startswith("Gilbert (knee) won't play in Monday's preseason game")
@@ -67,26 +67,26 @@ def test_an_entry_names_its_player_by_id_or_name_and_keeps_a_status_it_cannot_re
     ]}]}
     entries, skipped = parse_espn_injuries(payload)
     assert [(e.espn_id, e.name, e.status, e.espn_status) for e in entries] == [
-        (None, "No Id", "questionable", "Day-To-Day"), (9, "", None, "Suspended"), (77, "", "out", "Out")]
+        (None, "No Id", "day_to_day", "Day-To-Day"), (9, "", None, "Suspended"), (77, "", "out", "Out")]
     assert skipped == 1
 
 
 def test_the_monday_blurb_makes_gilbert_out_for_monday_only(parsed):
-    """Day-To-Day plus "won't play in Monday's ... game" -> out on Monday 10/12, questionable on Friday."""
+    """Day-To-Day plus "won't play in Monday's ... game" -> out on Monday 10/12, day-to-day on Friday."""
     g = by_name(parsed[0], "Keshon Gilbert")
     report = Report(source="espn_injuries", status=g.status, observed_at=g.source_time, source_time=g.source_time,
                     reason=g.reason, detail=g.detail, expected_return=g.expected_return)
     assert resolve([report], GameContext(game_date=date(2026, 10, 12))).verdict == "out"
-    assert resolve([report], GameContext(game_date=date(2026, 10, 16))).verdict == "questionable"
+    assert resolve([report], GameContext(game_date=date(2026, 10, 16))).verdict == "day_to_day"
 
 
 def test_the_towns_blurb_recaps_monday_and_rules_him_out_for_tuesday_only(parsed):
     """"...in Monday's 122-104 preseason loss to Minnesota. He won't play Tuesday against Toronto"
-    written Monday night: questionable for Monday's game (he played it), out for Tuesday's."""
+    written Monday night: day-to-day for Monday's game (he played it), out for Tuesday's."""
     t = by_name(parsed[0], "Karl-Anthony Towns")
     report = Report(source="espn_injuries", status=t.status, observed_at=t.source_time, source_time=t.source_time,
                     reason=t.reason, detail=t.detail, expected_return=t.expected_return)
     monday = GameContext(game_date=date(2026, 10, 12), day_words=("Minnesota", "Timberwolves"))
     tuesday = GameContext(game_date=date(2026, 10, 13), day_words=("Toronto", "Raptors"))
-    assert resolve([report], monday).verdict == "questionable"
+    assert resolve([report], monday).verdict == "day_to_day"
     assert resolve([report], tuesday).verdict == "out"

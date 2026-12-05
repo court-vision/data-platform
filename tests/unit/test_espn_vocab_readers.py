@@ -23,7 +23,7 @@ def test_player_injuries_keeps_its_words():
         "INJURY_RESERVE": "Out",
         "DOUBTFUL": "Doubtful",
         "QUESTIONABLE": "Questionable",
-        "DAY_TO_DAY": "Questionable",
+        "DAY_TO_DAY": "Questionable",                 # the table has no day-to-day
         "PROBABLE": "Probable",
         "ACTIVE": "Available",
     }
@@ -36,7 +36,7 @@ def test_the_availability_report_keeps_its_statuses():
         "INJURY_RESERVE": "out",
         "DOUBTFUL": "doubtful",
         "QUESTIONABLE": "questionable",
-        "DAY_TO_DAY": "questionable",
+        "DAY_TO_DAY": "day_to_day",
         "PROBABLE": "probable",
         "ACTIVE": "available",
     }
