@@ -261,8 +261,15 @@
   margin-bottom: 12px;
 }
 
-.bad {
+/* In a table cell too: the sheet's `.table td` colour would otherwise win. */
+.bad,
+tr > td.bad {
   color: var(--down);
+}
+
+.warn,
+tr > td.warn {
+  color: var(--warn);
 }
 
 /* ---------------------------------------------------------------- time charts */

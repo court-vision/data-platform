@@ -193,6 +193,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard/latency/shadow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Shadow
+         * @description The Rust optimizer shadow over the window, from ops.optimizer_shadows: for
+         *     each question the backend asks the features service in shadow (stream_plan,
+         *     stream_line, trades_find), how often the answers were the same, tied or
+         *     different, how often the call failed or was skipped, Python's and Rust's
+         *     p50/p95 over the compared rows and the median speedup; and the newest
+         *     mismatches and failures.
+         */
+        get: operations["get_shadow_v1_dashboard_latency_shadow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dashboard/pipelines/{name}/runs": {
         parameters: {
             query?: never;
@@ -4387,6 +4412,181 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * ShadowEndpoint
+         * @description One question the shadow asks (stream_plan, stream_line, trades_find) over the window.
+         */
+        ShadowEndpoint: {
+            /**
+             * Answered
+             * @description Rows by the side whose answer the user got
+             */
+            answered: {
+                [key: string]: number;
+            };
+            /**
+             * Compared
+             * @description same + tie + mismatch: the rows with both sides' times
+             * @default 0
+             */
+            compared: number;
+            /** Endpoint */
+            endpoint: string;
+            /**
+             * Failed
+             * @description The Rust call failed (down, slow or refusing)
+             * @default 0
+             */
+            failed: number;
+            /** Last At */
+            last_at: string | null;
+            /**
+             * Mismatch
+             * @default 0
+             */
+            mismatch: number;
+            /** @description Python's time, over the compared rows */
+            python: components["schemas"]["ShadowTimes"];
+            /**
+             * Runs
+             * @description Every row: comparisons, failures and skips
+             */
+            runs: number;
+            /** @description Rust's time as the api saw it (its round trip), over the compared rows */
+            rust: components["schemas"]["ShadowTimes"];
+            /**
+             * Same
+             * @default 0
+             */
+            same: number;
+            /** @description The service's own time, where it reported one */
+            service: components["schemas"]["ShadowTimes"];
+            /**
+             * Skipped
+             * @description Not asked: the shadow's queue was full
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Speedup
+             * @description Median of Python's time over Rust's, per comparison
+             */
+            speedup: number | null;
+            /**
+             * Tie
+             * @description Other holders, equal on every level the planner ranks plans by
+             * @default 0
+             */
+            tie: number;
+        };
+        /**
+         * ShadowIssue
+         * @description A comparison that came out different, or a Rust call that failed.
+         */
+        ShadowIssue: {
+            /** Answered */
+            answered: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Context
+             * @description The caller, league, team and window
+             */
+            context: {
+                [key: string]: unknown;
+            };
+            /**
+             * Detail
+             * @description The rest of the log line: sizes, both answers' numbers, a message
+             */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Endpoint */
+            endpoint: string;
+            /**
+             * Error
+             * @description A failure's exception type
+             */
+            error: string | null;
+            /**
+             * Fields
+             * @description What differed
+             */
+            fields: string[];
+            /**
+             * Outcome
+             * @description mismatch or failed
+             */
+            outcome: string;
+            /** Python Ms */
+            python_ms: number | null;
+            /** Rust Ms */
+            rust_ms: number | null;
+            /** Service Ms */
+            service_ms: number | null;
+            /** Version */
+            version: string | null;
+        };
+        /** ShadowOverview */
+        ShadowOverview: {
+            /**
+             * Available
+             * @description False until the backend's migration has created ops.optimizer_shadows
+             */
+            available: boolean;
+            /**
+             * Endpoints
+             * @description stream_plan, stream_line and trades_find, then any other
+             */
+            endpoints: components["schemas"]["ShadowEndpoint"][];
+            /**
+             * Issues
+             * @description The newest mismatches and failures, newest first
+             */
+            issues: components["schemas"]["ShadowIssue"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "1h" | "24h" | "7d" | "30d";
+        };
+        /**
+         * ShadowResponse
+         * @description Response for GET /v1/dashboard/latency/shadow.
+         */
+        ShadowResponse: {
+            data: components["schemas"]["ShadowOverview"];
+            /** Message */
+            message: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * ShadowTimes
+         * @description One side's times over the window's comparisons. None with no comparisons.
+         */
+        ShadowTimes: {
+            /** Mean Ms */
+            mean_ms: number | null;
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+        };
         /** SlowRequest */
         SlowRequest: {
             /** Calls */
@@ -4736,6 +4936,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RouteLatencyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_shadow_v1_dashboard_latency_shadow_get: {
+        parameters: {
+            query?: {
+                /** @description How far back: 1h, 24h, 7d or 30d */
+                window?: "1h" | "24h" | "7d" | "30d";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShadowResponse"];
                 };
             };
             /** @description Validation Error */

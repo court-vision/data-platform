@@ -4,10 +4,12 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 
-import { latencyQuery, routeLatencyQuery } from "@/hooks/useLatency"
+import { ShadowBlocks } from "@/components/ShadowBlocks"
+import { latencyQuery, routeLatencyQuery, shadowQuery } from "@/hooks/useLatency"
 import type { LatencyBin, LatencyOverview, LatencyWindow, RouteLatency, RouteLatencyDetail } from "@/lib/latency"
 import { Latency } from "@/routes/Latency"
 import { LatencyRoute } from "@/routes/LatencyRoute"
+import type { ShadowEndpoint, ShadowOverview } from "@/lib/shadow"
 import { pressed } from "@/test-helpers"
 
 // No DOM and no network: each page renders to markup from a query cache filled
@@ -127,6 +129,129 @@ describe("Latency", () => {
     )
     expect(html).toContain("No request timings yet.")
     expect(routeNames(html)).toEqual([])
+  })
+})
+
+const TIMES = { p50_ms: null, p95_ms: null, mean_ms: null }
+
+function question(endpoint: string, overrides: Partial<ShadowEndpoint> = {}): ShadowEndpoint {
+  return {
+    endpoint, runs: 0, same: 0, tie: 0, mismatch: 0, failed: 0, skipped: 0, compared: 0,
+    python: TIMES, rust: TIMES, service: TIMES, speedup: null, answered: {}, last_at: null, ...overrides,
+  }
+}
+
+function shadow(overrides: Partial<ShadowOverview> = {}): ShadowOverview {
+  return {
+    window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
+    endpoints: [
+      question("stream_plan", {
+        runs: 40, same: 38, tie: 2, compared: 40, python: { p50_ms: 410, p95_ms: 900, mean_ms: 450 },
+        rust: { p50_ms: 60, p95_ms: 120, mean_ms: 70 }, speedup: 6.8, answered: { python: 40 },
+        last_at: "2026-10-20T17:55:00Z",
+      }),
+      question("stream_line", {
+        runs: 12, same: 9, mismatch: 1, failed: 1, skipped: 1, compared: 10,
+        python: { p50_ms: 2400, p95_ms: 5800, mean_ms: 2600 }, rust: { p50_ms: 610, p95_ms: 1400, mean_ms: 700 },
+        service: { p50_ms: 540, p95_ms: 1300, mean_ms: 600 }, speedup: 3.9, answered: { python: 12 },
+        last_at: "2026-10-20T17:40:00Z",
+      }),
+      question("trades_find"),
+    ],
+    issues: [
+      {
+        at: "2026-10-20T17:40:00Z", endpoint: "stream_line", outcome: "mismatch", answered: "python", fields: ["base"],
+        python_ms: 2500, rust_ms: 640, service_ms: 580, error: null, context: { league_id: 1234, window: "6-9" },
+        detail: { python_lines: [41.2, 38.6], rust_lines: [41.2, 38.7] }, version: "abc1234def",
+      },
+      {
+        at: "2026-10-20T16:10:00Z", endpoint: "trades_find", outcome: "failed", answered: "python", fields: [],
+        python_ms: 900, rust_ms: null, service_ms: null, error: "ReadTimeout", context: { league_id: 1234, team_id: 7 },
+        detail: { message: "timed out" }, version: null,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe("Latency's Rust shadow", () => {
+  function page(data: ShadowOverview | null, window: LatencyWindow = "24h"): string {
+    return render(<Latency />, window === "24h" ? "/latency" : `/latency?window=${window}`, (client) => {
+      client.setQueryData(latencyQuery(window).queryKey, overview({ window }))
+      if (data) client.setQueryData(shadowQuery(window).queryKey, data)
+    })
+  }
+
+  test("each question's verdicts, both sides' times and the speedup, above the routes", () => {
+    const html = page(shadow())
+    expect(html.indexOf("Rust shadow")).toBeLessThan(html.indexOf("aria-label=\"Routes\""))
+    expect(html).toContain("1 mismatched")
+    expect(html).toContain("50 compared in the last 24h")
+    const line = html.split("<tr").find((row) => row.includes("Streaming line"))!
+    expect(line).toContain("stream_line")
+    expect(line).toContain(">2.40 s → 610 ms</td>")
+    expect(line).toContain(">5.80 s → 1.40 s</td>")
+    expect(line).toContain(">3.9×</td>")
+    expect(line).toMatch(/class="num bad">1</)
+    expect(line).toMatch(/class="num warn">1</)
+    expect(line).toContain("The service&#x27;s own time: 540 ms at p50")
+    expect(line).toContain("<td>Python</td>")
+    const plan = html.split("<tr").find((row) => row.includes("Stream planner"))!
+    expect(plan).toContain(">410 ms → 60 ms</td>")
+    expect(plan).toContain(">6.8×</td>")
+    // A question with no runs in the window keeps its row.
+    const trades = html.split("<tr").find((row) => row.includes("Trade finder") && row.includes("trades_find"))!
+    expect(trades).toContain(">0</td>")
+  })
+
+  test("the newest mismatches and failures, with what differed and where", () => {
+    const html = page(shadow())
+    expect(html).toContain("Shadow mismatches and failures")
+    expect(html).toContain("differs: base · lines 41.2, 38.6 vs 41.2, 38.7 (Python vs Rust)")
+    expect(html).toContain("league 1234 · matchups 6-9")
+    expect(html).toContain("ReadTimeout: timed out")
+    expect(html).toContain("league 1234 · team 7")
+    expect(html).toContain(">Mismatch<")
+    expect(html).toContain(">Failed<")
+  })
+
+  test("a quiet window says so in both blocks", () => {
+    const quiet = [question("stream_plan"), question("stream_line"), question("trades_find")]
+    const html = page(shadow({ window: "1h", endpoints: quiet, issues: [] }), "1h")
+    expect(html).toContain("No shadow comparisons in the last 1h.")
+    expect(html).toContain("None in the last 1h.")
+    expect(html).not.toContain("0 mismatched")
+  })
+
+  test("before the backend keeps comparisons, and while they load", () => {
+    expect(page(shadow({ available: false, endpoints: [], issues: [] }))).toContain("No shadow comparisons yet.")
+    expect(page(null)).toContain("Loading the shadow")
+  })
+
+  test("a failed refresh says so even before the backend keeps comparisons", () => {
+    const html = render(
+      <ShadowBlocks data={shadow({ available: false, endpoints: [], issues: [] })} error={new Error("Bad gateway.")} window="24h" right={null} now={0} />,
+      "/latency",
+      () => {},
+    )
+    expect(html).toContain("Could not refresh the shadow: Bad gateway.")
+    expect(html).toContain("No shadow comparisons yet.")
+  })
+
+  test("the shadow shows whatever the timings' state", () => {
+    const withoutTimings = render(<Latency />, "/latency", (client) => {
+      client.setQueryData(latencyQuery("24h").queryKey, overview({ available: false, routes: [] }))
+      client.setQueryData(shadowQuery("24h").queryKey, shadow())
+    })
+    expect(withoutTimings).toContain("No request timings yet.")
+    expect(withoutTimings).toContain("50 compared in the last 24h")
+    expect(withoutTimings.indexOf("Rust shadow")).toBeLessThan(withoutTimings.indexOf("No request timings yet."))
+
+    const timingsLoading = render(<Latency />, "/latency", (client) =>
+      client.setQueryData(shadowQuery("24h").queryKey, shadow()),
+    )
+    expect(timingsLoading).toContain("Loading latency")
+    expect(timingsLoading).toContain("50 compared in the last 24h")
   })
 })
 

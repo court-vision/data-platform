@@ -2,9 +2,10 @@ import { Link, useSearchParams } from "react-router"
 
 import { AnatomyBar, AnatomyKey } from "@/components/Anatomy"
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, SortHead, Tiles, type Tone } from "@/components/blocks"
+import { ShadowBlocks } from "@/components/ShadowBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
-import { LATENCY_REFETCH_MS, useLatency } from "@/hooks/useLatency"
+import { LATENCY_REFETCH_MS, useLatency, useShadow } from "@/hooks/useLatency"
 import {
   defaultDirection,
   externalShare,
@@ -44,6 +45,7 @@ export function Latency() {
   const sort = parseSort(params.get("sort"))
   const direction = parseDirection(params.get("dir"), sort)
   const query = useLatency(window)
+  const shadow = useShadow(window)
   const now = useNow()
   const data = query.data
 
@@ -102,13 +104,21 @@ export function Latency() {
 
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading latency" />
-      ) : !data.available ? (
-        <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
-          <p className={s.empty}>No request timings yet. The backend starts writing them once its request timing is deployed.</p>
-        </Block>
       ) : (
-        <>
-          <TotalsTiles totals={data.totals} window={data.window} />
+        data.available && <TotalsTiles totals={data.totals} window={data.window} />
+      )}
+
+      {/* The shadow has its own query, so it shows whatever the timings' state. */}
+      <ShadowBlocks
+        data={shadow.data}
+        error={shadow.error}
+        window={shadow.data?.window ?? window}
+        now={now}
+        right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}
+      />
+
+      {data &&
+        (data.available ? (
           <RoutesBlock
             data={data}
             window={window}
@@ -117,8 +127,11 @@ export function Latency() {
             onWindow={(value) => update("window", value, "24h")}
             onSort={orderBy}
           />
-        </>
-      )}
+        ) : (
+          <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
+            <p className={s.empty}>No request timings yet. The backend starts writing them once its request timing is deployed.</p>
+          </Block>
+        ))}
     </Page>
   )
 }

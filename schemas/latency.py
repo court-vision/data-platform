@@ -11,7 +11,7 @@ request, so a route's parts add up to its mean.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import Field
 
@@ -98,3 +98,72 @@ class RouteLatencyResponse(ApiModel):
     status: str
     message: str
     data: RouteLatencyDetail
+
+
+# ------------------------------- the Rust shadow ------------------------------- #
+#
+# Rows from ops.optimizer_shadows, which the backend writes one per comparison
+# (backend/services/optimizer_shadows.py): each time Python answers the stream
+# planner, the streaming line or the trade finder, the Rust service on features
+# is asked the same question on the side and the two answers compared.
+
+
+class ShadowTimes(ApiModel):
+    """One side's times over the window's comparisons. None with no comparisons."""
+
+    p50_ms: Optional[float] = None
+    p95_ms: Optional[float] = None
+    mean_ms: Optional[float] = None
+
+
+class ShadowEndpoint(ApiModel):
+    """One question the shadow asks (stream_plan, stream_line, trades_find) over the window."""
+
+    endpoint: str
+    runs: int = Field(description="Every row: comparisons, failures and skips")
+    same: int = 0
+    tie: int = Field(default=0, description="Other holders, equal on every level the planner ranks plans by")
+    mismatch: int = 0
+    failed: int = Field(default=0, description="The Rust call failed (down, slow or refusing)")
+    skipped: int = Field(default=0, description="Not asked: the shadow's queue was full")
+    compared: int = Field(default=0, description="same + tie + mismatch: the rows with both sides' times")
+    python: ShadowTimes = Field(description="Python's time, over the compared rows")
+    rust: ShadowTimes = Field(description="Rust's time as the api saw it (its round trip), over the compared rows")
+    service: ShadowTimes = Field(description="The service's own time, where it reported one")
+    speedup: Optional[float] = Field(default=None, description="Median of Python's time over Rust's, per comparison")
+    answered: dict[str, int] = Field(default_factory=dict, description="Rows by the side whose answer the user got")
+    last_at: Optional[datetime] = None
+
+
+class ShadowIssue(ApiModel):
+    """A comparison that came out different, or a Rust call that failed."""
+
+    at: datetime
+    endpoint: str
+    outcome: str = Field(description="mismatch or failed")
+    answered: str
+    fields: list[str] = Field(description="What differed")
+    python_ms: Optional[float] = None
+    rust_ms: Optional[float] = None
+    service_ms: Optional[float] = None
+    error: Optional[str] = Field(default=None, description="A failure's exception type")
+    context: dict[str, Any] = Field(description="The caller, league, team and window")
+    detail: dict[str, Any] = Field(description="The rest of the log line: sizes, both answers' numbers, a message")
+    version: Optional[str] = None
+
+
+class ShadowOverview(ApiModel):
+    window: LatencyWindow
+    since: datetime
+    until: datetime
+    available: bool = Field(description="False until the backend's migration has created ops.optimizer_shadows")
+    endpoints: list[ShadowEndpoint] = Field(description="stream_plan, stream_line and trades_find, then any other")
+    issues: list[ShadowIssue] = Field(description="The newest mismatches and failures, newest first")
+
+
+class ShadowResponse(ApiModel):
+    """Response for GET /v1/dashboard/latency/shadow."""
+
+    status: str
+    message: str
+    data: ShadowOverview

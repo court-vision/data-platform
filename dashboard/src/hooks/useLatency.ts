@@ -51,3 +51,19 @@ export function useRouteLatency(method: string, route: string, window: LatencyWi
   const token = useToken()
   return useQuery({ ...routeLatencyQuery(method, route, window), enabled: token !== null && route !== "" })
 }
+
+export function shadowQuery(window: LatencyWindow) {
+  return queryOptions({
+    queryKey: [...KEY, "shadow", window] as const,
+    queryFn: async () => (await apiFetch<Schemas["ShadowResponse"]>(`${BASE}/shadow?window=${window}`)).data,
+    refetchInterval: LATENCY_REFETCH_MS,
+    placeholderData: (previous) => previous,
+    retry: (failures, error) => giveUpOn(error, failures),
+  })
+}
+
+/** The Rust optimizer shadow over the window: each question's verdicts and both sides' times. */
+export function useShadow(window: LatencyWindow) {
+  const token = useToken()
+  return useQuery({ ...shadowQuery(window), enabled: token !== null })
+}
