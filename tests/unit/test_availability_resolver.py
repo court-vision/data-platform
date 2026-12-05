@@ -146,6 +146,11 @@ def test_day_to_day_otherwise_stays_day_to_day(comment):
     ("Brunson was questionable before Saturday's game and played 30 minutes. He'll face the Knicks Tuesday.",
      "day_to_day"),                                                     # a recap
     ("Brunson had been listed as doubtful. He faces the Knicks Tuesday.", "day_to_day"),
+    ("Brunson was initially listed as probable for Tuesday's game.", "day_to_day"),        # a recap
+    ("Brunson was previously considered doubtful for Tuesday's game.", "day_to_day"),
+    ("Brunson has been upgraded to probable for Tuesday's game.", "probable"),
+    ("Brunson is doubtful against Boston. He could return Tuesday against the Knicks.", "day_to_day"),
+    ("Brunson is doubtful. He could return Tuesday against the Knicks.", "doubtful"),
 ])
 def test_day_to_day_takes_the_status_the_blurb_gives_the_game(comment, status):
     assert verdict_of(rep("espn_injuries", "day_to_day", detail=comment)) == status

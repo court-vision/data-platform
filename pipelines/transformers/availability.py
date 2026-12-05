@@ -131,9 +131,12 @@ _WONT_PLAY = re.compile(
 # The status a blurb gives a game, as Rotowire writes it: listed, upgraded or
 # downgraded to doubtful, questionable or probable, or a game-time decision
 # (questionable). Said in the past tense it is a recap ("was questionable before
-# the game", "had been listed as doubtful"); an upgrade stays news in any tense.
+# the game", "had been listed as doubtful", "was initially listed as probable");
+# an upgrade stays news in any tense.
 _GAME_STATUS = re.compile(r"\b(doubtful|questionable|game[- ]time decision|probable)\b", re.IGNORECASE)
-_RECAP_BEFORE = re.compile(r"\b(?:was|were|had been)\s+(?:listed\s+as\s+|considered\s+)?(?:an?\s+)?$", re.IGNORECASE)
+_RECAP_BEFORE = re.compile(
+    r"\b(?:was|were|had been)\s+(?:\w+ly\s+)?(?:listed\s+as\s+|considered\s+)?(?:an?\s+)?$", re.IGNORECASE,
+)
 _GAME_STATUS_WORDS: Mapping[str, str] = {
     "doubtful": "doubtful", "questionable": "questionable", "probable": "probable",
     "game-time decision": "questionable", "game time decision": "questionable",
@@ -245,8 +248,9 @@ def blurb_status(text: Optional[str], written_at: Optional[datetime], game: Game
     gives its last status to the day it names ("Against the Knicks on Tuesday,
     he's questionable."). When no status sentence names any day or opponent,
     the whole blurb says which game ("Martin (ankle) is questionable." under a
-    blurb that names Friday). A status word for another game, or one in a blurb
-    too old to name this one, is None.
+    blurb that names Friday), unless the status sentence names another team. A
+    status word for another game, or one in a blurb too old to name this one,
+    is None.
     """
     if not text:
         return None
@@ -258,9 +262,20 @@ def blurb_status(text: Optional[str], written_at: Optional[datetime], game: Game
         status = _sentence_status(part, found, written_at, game)
         if status is not None:
             return status
-    if sentences and not dated and names_game_day(text, written_at, game):
-        return sentences[-1][1][-1][0]
+    undated = [found for part, found in sentences if not _names_another_team(part, game)]
+    if undated and not dated and names_game_day(text, written_at, game):
+        return undated[-1][-1][0]
     return None
+
+
+def _names_another_team(text: str, game: GameContext) -> bool:
+    """Whether `text` names a team other than this game's opponent ("doubtful against
+    Boston" is about the Boston game). Names are matched as written, capitalized."""
+    mine = set(game.day_words)
+    return any(
+        word not in mine and re.search(rf"\b{re.escape(word)}\b", text)
+        for words in TEAM_WORDS.values() for word in words
+    )
 
 
 def _sentence_status(
