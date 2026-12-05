@@ -11,8 +11,9 @@ absent; the ESPN id is in the player-card link (`/id/4585618/`).
 `parse_espn_injuries` is pure and fixture-tested against a real payload
 (tests/fixtures/espn_injuries_2026-10-15.json). Statuses are mapped into the
 availability vocabulary the resolver reads (pipelines/transformers/availability.py):
-Out -> out, Day-To-Day -> questionable; the resolver decides per game whether a
-won't-play blurb makes a Day-To-Day player out for that game.
+Out -> out, Day-To-Day -> day_to_day; the resolver decides per game what the
+blurb says of a Day-To-Day player's game (out, doubtful, questionable, probable,
+or nothing, which leaves him day_to_day).
 
 A player missing from the list is not injured. The list carries no "Available"
 rows, so the pipeline records a return to health itself when a listed player
@@ -52,7 +53,7 @@ ESPN_TO_NBA_TRICODE: dict[str, str] = ESPN_SITE_ABBREVS
 # ESPN `status` -> availability report status.
 STATUS_MAP: dict[str, str] = {
     "out": "out",
-    "day-to-day": "questionable",
+    "day-to-day": "day_to_day",
 }
 
 
@@ -62,7 +63,7 @@ class EspnInjury:
     espn_id: Optional[int]           # None when the entry has no player link or headshot
     name: str
     team: Optional[str]              # NBA tricode
-    status: Optional[str]            # out | questionable (the availability vocabulary); None for a word STATUS_MAP lacks
+    status: Optional[str]            # out | day_to_day (the availability vocabulary); None for a word STATUS_MAP lacks
     espn_status: str                 # "Out" / "Day-To-Day" as ESPN wrote it
     fantasy_status: Optional[str]    # GTD / OUT / OFS
     reason: Optional[str]            # body part, "Rest", "Illness", ...

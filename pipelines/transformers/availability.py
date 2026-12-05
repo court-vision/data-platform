@@ -10,9 +10,13 @@ others the one written last (its own `source_time`, else when we saw it):
     nba_boxscore    INACTIVE -> out, ACTIVE -> available; `final`, the inactive
                     list the teams hand the scorer
     nba_report      the official report's status for that game, as is
-    espn_injuries   Out -> out (questionable when ESPN's return date is on or
-                    before the game); Day-To-Day -> questionable, upgraded to out
-                    when the blurb says he won't play *and* names the game day
+    espn_injuries   Out -> out; Day-To-Day -> day_to_day, ESPN's word for a
+                    player between out and playing. Either one, once ESPN's
+                    return date is on or before the game, takes the status the
+                    blurb gives *this* game (`blurb_status`): out when he won't
+                    play, else the last of doubtful, questionable (or a
+                    game-time decision) or probable; day_to_day when it names
+                    none for the game
     espn_fantasy    already normalized by the extractor (OUT / SUSPENSION /
                     INJURY_RESERVE -> out, DOUBTFUL -> doubtful, ...)
     news_claim      a claim extracted from free text, at its own confidence
@@ -52,7 +56,7 @@ CONFIDENCE: Mapping[str, int] = {
     "espn_injuries": 80,
     "espn_fantasy": 70,
 }
-VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "questionable", "probable", "available", "unknown"})
+VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "questionable", "day_to_day", "probable", "available", "unknown"})
 # Verdict changes the reactor acts on (decision 8); the rest only update the row.
 REACTION_VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "available"})
 # Read whole on every poll, so the last one seen is the source's current word.
@@ -61,6 +65,18 @@ SNAPSHOT_SOURCES: frozenset[str] = frozenset({"nba_boxscore", "espn_injuries", "
 
 # ESPN fantasy `injuryStatus` -> report status (plan § 2, step 4): cv-core's map.
 FANTASY_STATUSES: Mapping[str, str] = ESPN_INJURY_STATUSES
+
+# A verdict as nba.player_injuries words it, the words that table has always
+# stored (ESPN's tiers, capitalized). It has no day-to-day: its readers take one
+# as questionable, as they always have.
+INJURY_LABELS: Mapping[str, str] = {
+    "out": "Out",
+    "doubtful": "Doubtful",
+    "questionable": "Questionable",
+    "day_to_day": "Questionable",
+    "probable": "Probable",
+    "available": "Available",
+}
 
 # notPlayingReason prefixes for a player on the active list who is not playing:
 # did not dress, not with the team, out hurt or ill. INACTIVE_* comes with status
@@ -112,6 +128,19 @@ _WONT_PLAY = re.compile(
     r"|(?<!could )(?<!may )(?<!might )sits? out|will sit|will miss|will be rested|to be rested)\b",
     re.IGNORECASE,
 )
+# The status a blurb gives a game, as Rotowire writes it: listed, upgraded or
+# downgraded to doubtful, questionable or probable, or a game-time decision
+# (questionable). Said in the past tense it is a recap ("was questionable before
+# the game", "had been listed as doubtful", "was initially listed as probable");
+# an upgrade stays news in any tense.
+_GAME_STATUS = re.compile(r"\b(doubtful|questionable|game[- ]time decision|probable)\b", re.IGNORECASE)
+_RECAP_BEFORE = re.compile(
+    r"\b(?:was|were|had been)\s+(?:\w+ly\s+)?(?:listed\s+as\s+|considered\s+)?(?:an?\s+)?$", re.IGNORECASE,
+)
+_GAME_STATUS_WORDS: Mapping[str, str] = {
+    "doubtful": "doubtful", "questionable": "questionable", "probable": "probable",
+    "game-time decision": "questionable", "game time decision": "questionable",
+}
 # A weekday names this game only in a blurb written in the week before it.
 _WEEKDAY_WINDOW_DAYS = 6
 _SAME_DAY_WORDS: tuple[str, ...] = ("tonight", "today", "this evening")
@@ -124,7 +153,7 @@ class Report:
     """One stored observation (a row of nba.availability_reports)."""
 
     source: str
-    status: str                              # out | doubtful | questionable | probable | available | inactive | active
+    status: str                              # out | doubtful | questionable | day_to_day | probable | available | inactive | active
     observed_at: datetime
     source_time: Optional[datetime] = None
     game_id: Optional[str] = None
@@ -158,12 +187,17 @@ class GameContext:
     ("Tuesday") and the opponent ("Lakers", "Los Angeles"), both only in a blurb
     written in the six days before the game. "Tonight" and "today" name it only when
     the blurb was written on the game's ET date.
+
+    `next_game` is set on a date his team is off: his team's next game, the one
+    a verdict written that day speaks for (`cv_core.availability.verdict_game`),
+    so a blurb is read against it.
     """
 
     game_date: date
     has_game: bool = True
     game_id: Optional[str] = None
     day_words: Sequence[str] = field(default_factory=tuple)
+    next_game: Optional["GameContext"] = None
 
 
 # ------------------------------- helpers ------------------------------- #
@@ -202,6 +236,75 @@ def names_game_day(text: str, written_at: Optional[datetime], game: GameContext)
     return False
 
 
+def blurb_status(text: Optional[str], written_at: Optional[datetime], game: GameContext) -> Optional[str]:
+    """The status a blurb gives this game, or None when it gives it none.
+
+    He won't play it: out, first. Otherwise the sentences that use a status
+    word decide, the last one that gives this game a status winning. Within a
+    sentence each status speaks for the day named after it, up to the next
+    status ("doubtful for Tuesday's game but probable for Thursday's" is
+    doubtful on Tuesday; "downgraded from questionable to doubtful for Friday's
+    game" is doubtful). A sentence whose statuses name no day of their own
+    gives its last status to the day it names ("Against the Knicks on Tuesday,
+    he's questionable."). When no status sentence names any day or opponent,
+    the whole blurb says which game ("Martin (ankle) is questionable." under a
+    blurb that names Friday), unless the status sentence names another team. A
+    status word for another game, or one in a blurb too old to name this one,
+    is None.
+    """
+    if not text:
+        return None
+    if _WONT_PLAY.search(text) and names_game_day(ruling_sentences(text, game), written_at, game):
+        return "out"
+    sentences = [(part, found) for part in _SENTENCE_END.split(text) if (found := _status_words(part))]
+    dated = [(part, found) for part, found in sentences if _names_a_day(part, game)]
+    for part, found in reversed(dated):
+        status = _sentence_status(part, found, written_at, game)
+        if status is not None:
+            return status
+    undated = [found for part, found in sentences if not _names_another_team(part, game)]
+    if undated and not dated and names_game_day(text, written_at, game):
+        return undated[-1][-1][0]
+    return None
+
+
+def _names_another_team(text: str, game: GameContext) -> bool:
+    """Whether `text` names a team other than this game's opponent ("doubtful against
+    Boston" is about the Boston game). Names are matched as written, capitalized."""
+    mine = set(game.day_words)
+    return any(
+        word not in mine and re.search(rf"\b{re.escape(word)}\b", text)
+        for words in TEAM_WORDS.values() for word in words
+    )
+
+
+def _sentence_status(
+    sentence: str, found: Sequence[tuple[str, int]], written_at: Optional[datetime], game: GameContext,
+) -> Optional[str]:
+    """The status one sentence (which names a day) gives this game. `found` is its
+    statuses with where each starts; each runs until the next."""
+    spans = [
+        (status, sentence[start:(found[i + 1][1] if i + 1 < len(found) else len(sentence))])
+        for i, (status, start) in enumerate(found)
+    ]
+    own_day = [(status, span) for status, span in spans if _names_a_day(span, game)]
+    if not own_day:
+        return found[-1][0] if names_game_day(sentence, written_at, game) else None
+    for status, span in reversed(own_day):
+        if names_game_day(span, written_at, game):
+            return status
+    return None
+
+
+def _status_words(sentence: str) -> list[tuple[str, int]]:
+    """The statuses a sentence gives, in order, with where each starts; recaps left out."""
+    return [
+        (_GAME_STATUS_WORDS[m.group(1).lower()], m.start())
+        for m in _GAME_STATUS.finditer(sentence)
+        if not _RECAP_BEFORE.search(sentence[:m.start()])
+    ]
+
+
 def ruling_sentences(text: str, game: GameContext) -> str:
     """The part of a blurb that says which game he will miss.
 
@@ -227,15 +330,20 @@ def team_day_words(tricode: Optional[str]) -> tuple[str, ...]:
 
 
 def espn_injuries_status(report: Report, game: GameContext) -> str:
-    """ESPN's injury list says Out or Day-To-Day; turn that into a status for this game."""
+    """ESPN's injury list says Out or Day-To-Day; turn that into a status for this game.
+
+    On a date his team is off, the game is his next one (`GameContext.next_game`).
+    Out stands until ESPN's return date reaches the game; from then on, like
+    Day-To-Day, he is in between until the blurb names his status for it.
+    """
+    game = game.next_game if not game.has_game and game.next_game is not None else game
     status = report.status
     if status == "out":
-        if report.expected_return is not None and report.expected_return <= game.game_date:
-            return "questionable"      # ESPN expects him back by then
-        return "out"
-    if status == "questionable" and report.detail and _WONT_PLAY.search(report.detail):
-        if names_game_day(ruling_sentences(report.detail, game), report.source_time, game):
+        if report.expected_return is None or report.expected_return > game.game_date:
             return "out"
+        status = "day_to_day"          # ESPN expects him back by then
+    if status in ("day_to_day", "questionable"):
+        return blurb_status(report.detail, report.source_time, game) or status
     return status
 
 

@@ -88,6 +88,7 @@ from services.notification_service import NotificationResult, NotificationServic
 from pipelines.transformers.availability import (
     CONFIDENCE,
     ET,
+    INJURY_LABELS,
     BoxPlayer,
     GameContext,
     Report,
@@ -144,21 +145,44 @@ class SlateGame:
         return self.away if team == self.home else self.home
 
 
+# How far ahead an off day looks for a team's next game (the All-Star break is the longest gap)
+NEXT_GAME_REACH = timedelta(days=8)
+
+
+@dataclass(frozen=True)
+class NextGame:
+    """A team's next game after an off day."""
+
+    game_date: date
+    game_id: str
+    opponent: str
+
+
 @dataclass(frozen=True)
 class Slate:
-    """One NBA date's games, as nba.games has them."""
+    """One NBA date's games, as nba.games has them, and each team's next game after it."""
 
     game_date: date
     games: tuple[SlateGame, ...] = ()
+    next_games: Mapping[str, NextGame] = field(default_factory=dict)
 
     @classmethod
     def load(cls, game_date: date) -> "Slate":
-        """Blocking DB: one read of nba.games."""
+        """Blocking DB: two reads of nba.games."""
         rows = (
             Game.select(Game.game_id, Game.home_team, Game.away_team, Game.start_time_et)
             .where(Game.game_date == game_date)
             .order_by(Game.game_id)
         )
+        later = (
+            Game.select(Game.game_id, Game.game_date, Game.home_team, Game.away_team)
+            .where((Game.game_date > game_date) & (Game.game_date <= game_date + NEXT_GAME_REACH))
+            .order_by(Game.game_date, Game.game_id)
+        )
+        next_games: dict[str, NextGame] = {}
+        for g in later:
+            for team, opponent in ((g.home_team_id, g.away_team_id), (g.away_team_id, g.home_team_id)):
+                next_games.setdefault(team, NextGame(g.game_date, g.game_id, opponent))
         return cls(game_date, tuple(
             SlateGame(
                 game_id=g.game_id,
@@ -167,7 +191,7 @@ class Slate:
                 tip=datetime.combine(game_date, g.start_time_et, tzinfo=ET) if g.start_time_et else None,
             )
             for g in rows
-        ))
+        ), next_games)
 
     def game_of(self, team: Optional[str]) -> Optional[SlateGame]:
         return next((g for g in self.games if team in (g.home, g.away)), None) if team else None
@@ -180,10 +204,17 @@ class Slate:
 
         `game_id` is the box score's, for a game nba.games does not have (an
         unscheduled playoff round): the player has that game, opponent unknown.
+        On a date his team is off, the context carries its next game, the one a
+        blurb written that day is about.
         """
         game = self.game_of(team)
         if game is None:
-            return GameContext(self.game_date, has_game=game_id is not None, game_id=game_id)
+            if game_id is not None:
+                return GameContext(self.game_date, has_game=True, game_id=game_id)
+            ahead = self.next_games.get(team) if team else None
+            return GameContext(self.game_date, has_game=False, next_game=None if ahead is None else GameContext(
+                ahead.game_date, has_game=True, game_id=ahead.game_id, day_words=team_day_words(ahead.opponent),
+            ))
         return GameContext(
             self.game_date, has_game=True, game_id=game.game_id,
             day_words=team_day_words(game.opponent(team)),
@@ -756,13 +787,6 @@ def record_boxscore(
 
 # ---- nba.player_injuries ---------------------------------------------------------------
 
-INJURY_LABELS: Mapping[str, str] = {
-    "out": "Out",
-    "doubtful": "Doubtful",
-    "questionable": "Questionable",
-    "probable": "Probable",
-    "available": "Available",
-}
 # The backend reads a player's latest record from the last 7 days; an older one
 # is not his status anyway.
 INJURY_LOOKBACK = timedelta(days=8)

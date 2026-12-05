@@ -88,6 +88,7 @@ CITABLE_KINDS = frozenset({"injury", "availability", "lineup", "transaction"})
 # The box score's own reports are facts the projection already reads, not news
 REPORT_SOURCES = ("nba_report", "espn_injuries", "espn_fantasy", "news_claim")
 OUT_VERDICTS = frozenset({"out", "doubtful"})
+QUESTION_VERDICTS = frozenset({"questionable", "day_to_day"})
 
 
 def aware(value: Optional[datetime]) -> Optional[datetime]:
@@ -242,7 +243,7 @@ def status_class(verdict: Optional[str]) -> str:
     """Out, a question, or in: a move between these is a change of status."""
     if verdict in OUT_VERDICTS:
         return "out"
-    return "questionable" if verdict == "questionable" else "in"
+    return "questionable" if verdict in QUESTION_VERDICTS else "in"
 
 
 def load_feed(as_of: date) -> dict[int, Feed]:

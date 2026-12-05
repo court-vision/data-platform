@@ -13,6 +13,7 @@ import pytest
 
 from pipelines.availability import (
     Due,
+    NextGame,
     PlayerIndex,
     Slate,
     SlateGame,
@@ -145,7 +146,7 @@ def test_due_round_trips_through_the_run_options():
 @pytest.mark.parametrize("raw,injured,expected", [
     ("OUT", True, "out"), ("SUSPENSION", False, "out"), ("INJURY_RESERVE", True, "out"),
     ("DOUBTFUL", True, "doubtful"), ("QUESTIONABLE", True, "questionable"),
-    ("DAY_TO_DAY", True, "questionable"), ("PROBABLE", True, "probable"), ("ACTIVE", False, "available"),
+    ("DAY_TO_DAY", True, "day_to_day"), ("PROBABLE", True, "probable"), ("ACTIVE", False, "available"),
     (None, True, "out"), (None, False, "available"), ("WEIRD_NEW_WORD", True, None),
 ])
 def test_fantasy_status(raw, injured, expected):
@@ -201,10 +202,10 @@ def test_the_opponent_names_the_game_unless_the_blurb_names_another_day():
     written = NOW - timedelta(days=1)
 
     def verdict(blurb):
-        return resolve([Report("espn_injuries", "questionable", NOW, source_time=written, detail=blurb)], game).verdict
+        return resolve([Report("espn_injuries", "day_to_day", NOW, source_time=written, detail=blurb)], game).verdict
 
     assert verdict("Brunson won't play against Boston.") == "out"
-    assert verdict("Brunson won't play Thursday against the Celtics.") == "questionable"
+    assert verdict("Brunson won't play Thursday against the Celtics.") == "day_to_day"
     assert verdict("Brunson won't play Tuesday or Thursday against the Celtics.") == "out"
 
 
@@ -285,7 +286,7 @@ def test_fantasy_observes_the_hurt_and_only_a_return_for_the_healthy():
     earlier = {1629011: Report("espn_fantasy", "out", NOW - timedelta(hours=1))}
     skips = Counter()
     observed = fantasy_observations(players, earlier, INDEX, NOW, skips)
-    assert [(o.player_id, o.report.status) for o in observed] == [(1628973, "questionable"), (1629011, "available")]
+    assert [(o.player_id, o.report.status) for o in observed] == [(1628973, "day_to_day"), (1629011, "available")]
     assert skips == Counter({"unmatched_player": 1, "espn_fantasy_unknown_status": 1})
 
 
@@ -369,6 +370,17 @@ def test_slate_context_names_the_opponent():
     assert NIGHT.context("MIA").has_game is False
     box_only = NIGHT.context("MIA", game_id="0042600101")   # a playoff game nba.games does not have yet
     assert (box_only.has_game, box_only.game_id) == (True, "0042600101")
+
+
+def test_an_off_days_context_carries_the_teams_next_game():
+    thursday = date(2026, 12, 3)
+    off = Slate(thursday, (), {"DAL": NextGame(date(2026, 12, 4), "0022600350", "SAS")})
+    ctx = off.context("DAL")
+    assert (ctx.has_game, ctx.game_id, ctx.game_date) == (False, None, thursday)
+    assert (ctx.next_game.game_date, ctx.next_game.game_id, ctx.next_game.day_words) == (
+        date(2026, 12, 4), "0022600350", ("San Antonio", "Spurs"))
+    assert off.context("BOS").next_game is None and off.context(None).next_game is None
+    assert NIGHT.context("BOS").next_game is None              # a game today is the game
 
 
 # ---- posting reactions and emailing what they did ----------------------------------------------
