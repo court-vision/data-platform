@@ -2,8 +2,9 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, XCircle } from "lucide-reac
 import { createContext, useContext, useEffect, useState } from "react"
 import { Toaster } from "sonner"
 
+import { Snowfall } from "./Christmas"
 import { LeafFall } from "./FallLeaves"
-import { themeLeaves, themeScheme } from "./themes"
+import { themeChristmas, themeLeaves, themeScheme } from "./themes"
 import { useDeskTheme } from "./useDeskTheme"
 import dk from "./desk.module.css"
 
@@ -36,6 +37,7 @@ export function DeskFrame({ children }: { children: React.ReactNode }) {
       <PortalContext.Provider value={el}>{children}</PortalContext.Provider>
       {/* Keyed by theme, so switching to a theme with leaves plays its fall again. */}
       {themeLeaves(theme) ? <LeafFall key={theme} /> : null}
+      {themeChristmas(theme) ? <Snowfall /> : null}
       <Toaster
         theme={themeScheme(theme)}
         position="bottom-right"

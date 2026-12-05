@@ -47,7 +47,7 @@ export function TokenGate() {
       <form onSubmit={submit} className={s.gateCard} aria-labelledby="gate-title">
         <div className={s.gateMark} aria-hidden>
           <span className={dk.mark}>
-            COURT<span className={dk.markAccent}>VISION</span>
+            COURT<span className={`${dk.markAccent} ${dk.markCane}`}>VISION</span>
           </span>
           <span className={dk.label}>Data platform</span>
         </div>

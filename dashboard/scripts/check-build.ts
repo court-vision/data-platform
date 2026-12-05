@@ -8,7 +8,9 @@
  *    missing from the stylesheet (a stale copy, a block lost in a re-sync)
  *    paints the page in the base theme's colours, without an error. The fonts'
  *    variables are checked the same way: without them every desk face falls
- *    back to the system's.
+ *    back to the system's. The faces are read from the stylesheet itself, so
+ *    a re-sync that brings a theme with a new face fails here until index.css
+ *    names it.
  * 2. No dev token reached the bundle (src/lib/token.ts). `bun run build` sets
  *    VITE_DEV_TOKEN to a sentinel, so a lost `import.meta.env.DEV` guard puts
  *    that string in the JS. Looking for identifiers could not catch it: the
@@ -19,7 +21,8 @@ import { join } from "node:path"
 
 import { DESK_THEMES } from "../src/desk/themes"
 
-const assets = join(import.meta.dir, "..", "dist", "assets")
+const root = join(import.meta.dir, "..")
+const assets = join(root, "dist", "assets")
 const files = readdirSync(assets)
 const read = (ext: string) =>
   files.filter((file) => file.endsWith(ext)).map((file) => readFileSync(join(assets, file), "utf8")).join("\n")
@@ -36,7 +39,10 @@ for (const theme of DESK_THEMES) {
   }
 }
 if (!/--bg:\s*#/.test(css)) failures.push("no `--bg` token in the built CSS: is desk/desk.module.css still imported?")
-for (const variable of ["--desk-sans", "--desk-mono", "--font-outfit", "--face-grotesk", "--face-condensed", "--face-serif"]) {
+// Every face a theme draws with (var(--face-x) in the copied stylesheet), and the desk's own three.
+const deskCss = readFileSync(join(root, "src", "desk", "desk.module.css"), "utf8")
+const faces = [...new Set(deskCss.match(/var\(--face-[a-z0-9-]+/g)?.map((use) => use.slice(4)) ?? [])].sort()
+for (const variable of ["--desk-sans", "--desk-mono", "--font-outfit", ...faces]) {
   if (!new RegExp(`${variable}:`).test(css)) failures.push(`\`${variable}\` is never defined: index.css must name the desk's fonts`)
 }
 
@@ -48,4 +54,4 @@ if (failures.length > 0) {
   console.error("build check failed:\n" + failures.map((failure) => `  - ${failure}`).join("\n"))
   process.exit(1)
 }
-console.log(`build check ok: ${DESK_THEMES.length} desk themes and the desk fonts in the CSS; no dev token in the bundle`)
+console.log(`build check ok: ${DESK_THEMES.length} desk themes and the desk fonts (${faces.length} theme faces) in the CSS; no dev token in the bundle`)

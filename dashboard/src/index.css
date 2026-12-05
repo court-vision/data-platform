@@ -9,8 +9,9 @@
 
 @layer base {
   /* The frontend sets these with next/font (fonts.ts); desk.module.css reads
-     them by name, the --face-* ones as a theme's --desk-sans. Families come
-     from @fontsource (imported in main.tsx). */
+     them by name, the --face-* ones as a theme's --desk-sans or, for
+     --face-swash, its --display-face. Families come from @fontsource
+     (imported in main.tsx). */
   :root {
     --desk-sans: "Geist Variable";
     --desk-mono: "Geist Mono Variable";
@@ -18,6 +19,8 @@
     --face-grotesk: "Space Grotesk Variable";
     --face-condensed: "Barlow Semi Condensed";
     --face-serif: "Fraunces Variable";
+    --face-rounded: "Nunito Variable";
+    --face-swash: "Berkshire Swash";
   }
 
   *,
