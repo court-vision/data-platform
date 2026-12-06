@@ -81,7 +81,7 @@ def _game(game_id: str, day: date, home: str, away: str, tip: time) -> None:
 @pytest.fixture
 def night(integration_db):
     for pid, (name, espn_id, team) in PLAYERS.items():
-        Player.create(id=pid, name=name, name_normalized=normalize_name(name), espn_id=espn_id)
+        Player.create(id=pid, name=name, name_normalized=name.lower().strip(), espn_id=espn_id)
         PlayerProfile.create(player=pid, team=team, to_year=None)
     _game(KNICKS_CELTICS, GAME_DAY, "NYK", "BOS", time(19, 30))
     _game(LAKERS_WARRIORS, GAME_DAY, "LAL", "GSW", time(22, 0))
@@ -631,6 +631,33 @@ def test_a_player_taken_off_the_report_is_available_once_his_team_has_filed(nigh
     row = verdict(BRUNSON)
     assert (row.verdict, row.previous_verdict, row.decided_by) == ("available", "questionable", "nba_report")
     assert verdict(TATUM).verdict == "doubtful" and verdict(HART).verdict == "out"
+
+
+def test_a_name_stored_with_its_accents_is_matched_by_the_reports_plain_spelling(night):
+    """nba.players has "Nikola Jokić" and, as its writers store it, name_normalized
+    "nikola jokić". The report prints "Jokic, Nikola"; ESPN's list, read here with an id we
+    do not have, "Nikola Jokic"."""
+    JOKIC = 203999
+    Player.create(id=JOKIC, name="Nikola Jokić", name_normalized="nikola jokić", espn_id=3112335)
+    PlayerProfile.create(player=JOKIC, team="DEN", to_year=None)
+    _game("0022600103", GAME_DAY, "DEN", "UTA", time(21, 0))
+    listed_as = ReportEntry(name="Nikola Jokic", listed_as="Jokic, Nikola", status="questionable",
+                            status_text="Questionable", reason="Left Wrist Sprain",
+                            detail="Injury/Illness - Left Wrist Sprain")
+    night.report = nba_report("2026-10-27T13:30", filed("DEN", listed_as, game=("UTA", "DEN")))
+    tick = night.tick("2026-10-27T17:32:00", sources=REPORT)
+
+    assert tick.skips == {} and tick.result.records_processed == 1
+    row = verdict(JOKIC)
+    assert (row.verdict, row.decided_by, row.game_id) == ("questionable", "nba_report", "0022600103")
+
+    night.injuries = [EspnInjury(
+        item_id="note-jokic", espn_id=999999, name="Nikola Jokic", team="DEN", status="out", espn_status="Out",
+        fantasy_status=None, reason="Wrist", detail="Jokic (wrist) is out.", long_comment=None,
+        expected_return=None, source_time=_utc("2026-10-27T18:00:00"),
+    )]
+    night.tick("2026-10-27T18:10:00", sources=("espn_injuries",))
+    assert (verdict(JOKIC).verdict, verdict(JOKIC).decided_by) == ("out", "espn_injuries")
 
 
 def test_tomorrows_game_gets_its_verdict_today_and_its_late_scratch_on_the_day(night):
