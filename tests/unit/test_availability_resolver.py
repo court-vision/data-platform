@@ -49,8 +49,14 @@ def test_box_score_active_is_final_available_and_overrides_the_espn_floor():
     assert (v.verdict, v.final) == ("available", True)
 
 
-def test_nba_report_beats_espn_even_when_older():
-    assert verdict_of(rep("nba_report", "doubtful", minutes=-120), rep("espn_injuries", "questionable")) == "doubtful"
+def test_the_report_beats_what_does_not_speak_for_the_game_even_when_it_is_older():
+    """ESPN's bare Day-To-Day and ESPN fantasy's word say how he is, not what he is for
+    this game: however late they were read, the report's line for the game stands."""
+    report = rep("nba_report", "doubtful", minutes=-120)
+    assert verdict_of(report, rep("espn_injuries", "day_to_day")) == "doubtful"
+    assert verdict_of(report, rep("espn_injuries", "questionable")) == "doubtful"
+    assert verdict_of(report, rep("espn_fantasy", "day_to_day")) == "doubtful"
+    assert verdict_of(report, rep("espn_fantasy", "available")) == "doubtful"
 
 
 def test_within_a_source_the_newest_source_time_wins():
@@ -64,10 +70,128 @@ def test_espn_fantasy_maps_through_when_it_is_the_only_source():
     assert verdict_of(rep("espn_fantasy", "available")) == "available"
 
 
-def test_news_claim_is_the_last_resort():
+def test_a_news_claim_keeps_its_own_confidence_and_speaks_for_the_game():
     v = resolve([rep("news_claim", "out", confidence=55)], GAME)
-    assert (v.verdict, v.confidence) == ("out", 55)
-    assert verdict_of(rep("news_claim", "out"), rep("espn_fantasy", "questionable")) == "questionable"
+    assert (v.verdict, v.confidence, v.decided_by) == ("out", 55, "news_claim")
+    # ESPN fantasy's word is not about this game, so a claim that is overrules it.
+    assert verdict_of(rep("news_claim", "out"), rep("espn_fantasy", "questionable")) == "out"
+
+
+# ---- the latest word wins (James, 2026-12-05) -----------------------------------------------
+
+WONT_PLAY = "Brunson (ankle) has been ruled out for Tuesday's game against the Knicks."
+LISTED_QUESTIONABLE = "Brunson (ankle) is listed as questionable for Tuesday's game against the Knicks."
+
+
+def test_the_report_beats_older_news():
+    """The note that ruled him out was written before the report's line read Questionable."""
+    news = rep("espn_injuries", "day_to_day", minutes=-30, detail=WONT_PLAY)
+    v = resolve([news, rep("nba_report", "questionable", minutes=-10)], GAME)
+    assert (v.verdict, v.decided_by, v.confidence) == ("questionable", "nba_report", 90)
+
+
+def test_newer_news_beats_an_older_report():
+    """The report still reads Questionable from this morning; the note is from this afternoon."""
+    report = rep("nba_report", "questionable", minutes=-180, reason="Left Ankle Sprain")
+    v = resolve([report, rep("espn_injuries", "day_to_day", minutes=-20, detail=WONT_PLAY)], GAME)
+    assert (v.verdict, v.decided_by, v.confidence) == ("out", "espn_injuries", 80)
+    assert v.detail == WONT_PLAY
+
+
+def test_the_report_takes_over_again_when_its_line_changes():
+    morning = rep("nba_report", "questionable", minutes=-180)
+    news = rep("espn_injuries", "day_to_day", minutes=-20, detail=WONT_PLAY)
+    v = resolve([morning, news, rep("nba_report", "out", minutes=-5, reason="Left Ankle Sprain")], GAME)
+    assert (v.verdict, v.decided_by, v.reason) == ("out", "nba_report", "Left Ankle Sprain")
+    # ...and an upgrade on the report after the news is the report's to make.
+    assert verdict_of(morning, news, rep("nba_report", "probable", minutes=-5)) == "probable"
+
+
+def test_news_is_weighed_by_when_it_was_written_not_when_we_read_it():
+    """ESPN's list is read every ten minutes; its note carries the time Rotowire wrote it."""
+    report = rep("nba_report", "questionable", minutes=-60)
+    read_late = rep("espn_injuries", "day_to_day", minutes=-1, source_time=T0 - timedelta(minutes=90), detail=WONT_PLAY)
+    assert verdict_of(report, read_late) == "questionable"
+
+
+def test_the_report_is_weighed_by_the_stamp_its_line_first_read_that_way():
+    """The log keeps a report row only when the line changes, so a line that has stood
+    since the morning is as old as the morning, whatever the newest stamp is."""
+    stood = rep("nba_report", "questionable", minutes=-5, source_time=T0 - timedelta(hours=5))
+    news = rep("espn_injuries", "day_to_day", minutes=-60, detail=WONT_PLAY)
+    assert verdict_of(stood, news) == "out"
+
+
+def test_a_tie_goes_to_the_report():
+    news = rep("espn_injuries", "day_to_day", minutes=-30, detail=WONT_PLAY)
+    v = resolve([news, rep("nba_report", "questionable", minutes=-30)], GAME)
+    assert (v.verdict, v.decided_by) == ("questionable", "nba_report")
+
+
+def test_news_that_agrees_with_the_report_leaves_the_verdict_where_it_is():
+    """Rotowire relays the report a few minutes after it: the same word, from the later source."""
+    v = resolve([rep("nba_report", "questionable", minutes=-30),
+                 rep("espn_injuries", "day_to_day", minutes=-10, detail=LISTED_QUESTIONABLE)], GAME)
+    assert (v.verdict, v.decided_by) == ("questionable", "espn_injuries")
+
+
+def test_espns_out_through_the_game_is_news_as_old_as_its_note():
+    out_all_month = dict(expected_return=date(2026, 11, 1))
+    assert verdict_of(rep("nba_report", "questionable", minutes=-60),
+                      rep("espn_injuries", "out", minutes=-10, **out_all_month)) == "out"
+    assert verdict_of(rep("nba_report", "questionable", minutes=-10),
+                      rep("espn_injuries", "out", minutes=-60, **out_all_month)) == "questionable"
+
+
+def test_an_espn_note_with_no_date_never_outranks_a_word_that_has_a_time():
+    """All an undated note has is when it was polled, and each date's first poll is new:
+    it would beat last evening's report every morning. It is the fallback instead."""
+    out_all_month = dict(expected_return=date(2026, 11, 1))
+    undated = rep("espn_injuries", "out", minutes=-2, source_time=None, **out_all_month)
+    v = resolve([rep("nba_report", "questionable", minutes=-600), undated], GAME)
+    assert (v.verdict, v.decided_by) == ("questionable", "nba_report")
+    assert verdict_of(undated) == "out"                                  # alone, it still says what it says
+    ruled_out = rep("espn_injuries", "day_to_day", minutes=-2, source_time=None,
+                    detail="Brunson has been ruled out for Tuesday's game.")
+    assert verdict_of(rep("nba_report", "probable", minutes=-600), ruled_out) == "probable"
+
+
+def test_a_player_espn_stops_naming_does_not_clear_the_reports_out():
+    """Dropping off ESPN's list is not a word about this game, however fresh."""
+    v = resolve([rep("nba_report", "out", minutes=-240), rep("espn_injuries", "available", minutes=-2)], GAME)
+    assert (v.verdict, v.decided_by) == ("out", "nba_report")
+
+
+def test_the_report_clears_a_player_espn_still_has_between():
+    """Listed Available on the report (or taken off it): ESPN's lingering Day-To-Day gives way."""
+    v = resolve([rep("espn_injuries", "day_to_day", minutes=-5), rep("espn_fantasy", "day_to_day", minutes=-5),
+                 rep("nba_report", "available", minutes=-90)], GAME)
+    assert (v.verdict, v.decided_by) == ("available", "nba_report")
+
+
+def test_a_news_claim_and_the_report_are_weighed_the_same_way():
+    assert verdict_of(rep("nba_report", "probable", minutes=-60), rep("news_claim", "out", minutes=-10)) == "out"
+    assert verdict_of(rep("nba_report", "probable", minutes=-10), rep("news_claim", "out", minutes=-60)) == "probable"
+    # Of two kinds of news, the later one too.
+    assert verdict_of(rep("espn_injuries", "day_to_day", minutes=-40, detail=LISTED_QUESTIONABLE),
+                      rep("news_claim", "out", minutes=-10)) == "out"
+
+
+def test_with_nothing_said_about_the_game_the_sources_fall_back_in_rank_order():
+    assert verdict_of(rep("espn_fantasy", "out", minutes=-1) , rep("espn_injuries", "day_to_day", minutes=-50)) == "out"   # the floor
+    assert verdict_of(rep("espn_fantasy", "available", minutes=-1), rep("espn_injuries", "day_to_day", minutes=-50)) == "day_to_day"
+    assert verdict_of(rep("espn_fantasy", "day_to_day", minutes=-1), rep("espn_injuries", "available", minutes=-50)) == "available"
+
+
+def test_the_box_score_is_final_over_the_latest_news_and_report():
+    v = resolve([rep("nba_report", "out", minutes=-5), rep("espn_injuries", "day_to_day", minutes=-1, detail=WONT_PLAY),
+                 rep("nba_boxscore", "active", minutes=-120)], GAME)
+    assert (v.verdict, v.final, v.decided_by) == ("available", True, "nba_boxscore")
+
+
+def test_espn_fantasys_out_is_still_the_floor_under_the_latest_word():
+    v = resolve([rep("nba_report", "probable", minutes=-5), rep("espn_fantasy", "out", minutes=-300)], GAME)
+    assert (v.verdict, v.decided_by) == ("out", "espn_fantasy")
 
 
 def test_no_report_with_a_game_is_no_row():
@@ -311,6 +435,50 @@ def test_same_verdict_with_new_detail_is_an_update_not_a_change():
     assert not changed
     assert (row["previous_verdict"], row["changed_at"], row["updated_at"]) == ("questionable", T0, later)
     assert row["detail"] == "Left Knee; Sprain"
+
+
+# A row the NBA's report wrote for tomorrow's game, at the first look on the game's own date.
+
+
+def test_a_row_written_the_evening_before_is_news_on_the_day_and_keeps_its_time():
+    evening = T0 - timedelta(hours=13)
+    ahead = StoredVerdict(verdict="doubtful", previous_verdict="available", changed_at=evening)
+    v = resolve([rep("nba_report", "doubtful")], GAME)
+    row, changed = next_row(ahead, v, T0, verdict_at_previous_game="available", written_ahead=True)
+    assert changed and (row["previous_verdict"], row["changed_at"], row["updated_at"]) == ("available", evening, T0)
+    # Looked at once: the next resolve is an ordinary one, and no change.
+    seen = StoredVerdict(row["verdict"], row["previous_verdict"], row["changed_at"])
+    assert next_row(seen, v, T0 + timedelta(minutes=2), verdict_at_previous_game="available")[1] is False
+
+
+def test_a_row_written_ahead_that_repeats_his_last_games_verdict_is_not_news():
+    week_ago = T0 - timedelta(days=7)
+    ahead = StoredVerdict(verdict="out", previous_verdict="out", changed_at=week_ago)
+    row, changed = next_row(ahead, resolve([rep("nba_report", "out")], GAME), T0,
+                            verdict_at_previous_game="out", previous_game_changed_at=week_ago, written_ahead=True)
+    assert not changed and (row["previous_verdict"], row["changed_at"]) == ("out", week_ago)
+
+
+def test_a_row_written_ahead_that_moved_again_by_the_first_look_changes_now():
+    ahead = StoredVerdict(verdict="doubtful", previous_verdict="available", changed_at=T0 - timedelta(hours=13))
+    row, changed = next_row(ahead, resolve([rep("nba_report", "out")], GAME), T0,
+                            verdict_at_previous_game="available", written_ahead=True)
+    assert changed and (row["verdict"], row["previous_verdict"], row["changed_at"]) == ("out", "available", T0)
+    # Upgraded overnight to what he was at his last game: nobody was told, and there is nothing to tell.
+    row, changed = next_row(ahead, resolve([rep("nba_report", "available")], GAME), T0,
+                            verdict_at_previous_game="available", written_ahead=True)
+    assert not changed and row["verdict"] == "available"
+
+
+def test_a_row_written_ahead_before_his_last_games_verdict_moved_changes_now():
+    # Out for tomorrow at 5 PM while still out tonight (no change then); cleared and played
+    # tonight at 6:30. Tomorrow's out is news at the rollover, as of the rollover.
+    listed_at, cleared_at = T0 - timedelta(hours=13), T0 - timedelta(hours=11, minutes=30)
+    ahead = StoredVerdict(verdict="out", previous_verdict="out", changed_at=listed_at - timedelta(days=7))
+    row, changed = next_row(ahead, resolve([rep("nba_report", "out")], GAME), T0,
+                            verdict_at_previous_game="available", previous_game_changed_at=cleared_at,
+                            written_ahead=True)
+    assert changed and (row["previous_verdict"], row["changed_at"]) == ("available", T0)
 
 
 @pytest.mark.parametrize("verdict,expected", [

@@ -685,9 +685,10 @@ export interface paths {
         put?: never;
         /**
          * Trigger Availability
-         * @description Trigger the availability pipeline: ESPN's injury list, ESPN fantasy's injury
-         *     statuses and pre-tip box scores into nba.availability_reports, resolved into
-         *     one verdict per player and game date in nba.player_availability.
+         * @description Trigger the availability pipeline: the NBA's injury report, ESPN's injury
+         *     list, ESPN fantasy's injury statuses and pre-tip box scores into
+         *     nba.availability_reports, resolved into one verdict per player and game date
+         *     in nba.player_availability.
          *
          *     Called every 2 minutes by the 'availability' cron job. Decides from the clock
          *     and the date's nba.games which sources are due (one query, no run row when

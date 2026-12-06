@@ -12,6 +12,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import pytest
 
 from pipelines.availability import (
+    REPORT_UP_AFTER,
     Due,
     NextGame,
     PlayerIndex,
@@ -22,10 +23,15 @@ from pipelines.availability import (
     due_sources,
     espn_injury_observations,
     fantasy_observations,
+    newest_report,
     poll_everything,
     reaction_events,
+    report_due,
+    report_observations,
+    unmatched_names,
 )
 from pipelines.extractors.espn_injuries import EspnInjury
+from pipelines.extractors.nba_injury_report import InjuryReport, ReportEntry, ReportTeam, report_stamp
 from pipelines.transformers.availability import (
     ET,
     GameContext,
@@ -138,6 +144,192 @@ def test_due_round_trips_through_the_run_options():
     assert due.options() == {"sources": ["espn_injuries"], "boxscore_games": ["0022600101"]}
     assert Due.from_options(due.options()) == due
     assert Due.from_options({}) is None
+    report = Due(nba_report=True)
+    assert report.any and report.options() == {"sources": ["nba_report"], "boxscore_games": []}
+    assert Due.from_options(report.options()) == report
+
+
+# ---- the NBA's report: when it is due ------------------------------------------------------
+
+
+def test_the_report_is_due_once_per_stamp_from_half_a_minute_after_it():
+    """A file is up four to nine seconds after its stamp, so the tick on the quarter hour
+    waits for the next one; the stamp then stays due until it has been read."""
+    read_545 = et(GAME_DAY, 17, 45)
+    assert not report_due(et(GAME_DAY, 17, 58), NIGHT, read_545)
+    assert not report_due(et(GAME_DAY, 18, 0), NIGHT, read_545)         # 6:00's file may not be up
+    assert report_due(et(GAME_DAY, 18, 2), NIGHT, read_545)
+    assert report_due(et(GAME_DAY, 18, 4), NIGHT, read_545)             # still not read: still due
+    assert not report_due(et(GAME_DAY, 18, 4), NIGHT, et(GAME_DAY, 18, 0))
+    assert report_due(et(GAME_DAY, 18, 16), NIGHT, et(GAME_DAY, 18, 0))
+    assert report_due(et(GAME_DAY, 3, 10), NIGHT, None)                 # a new process has read nothing
+
+
+def test_a_day_of_ticks_reads_each_of_the_ninety_six_reports_once():
+    read = et(GAME_DAY, 0, 0) - timedelta(minutes=15)          # last night's 11:45 PM
+    reads = []
+    for tick in _ticks(GAME_DAY):
+        if report_due(tick, NIGHT, read):
+            read = report_stamp(tick - REPORT_UP_AFTER)
+            reads.append(tick.time())
+    assert len(reads) == 96
+    assert reads[:5] == [time(0, 2), time(0, 16), time(0, 32), time(0, 46), time(1, 2)]
+
+
+def test_the_report_is_read_only_while_there_is_a_game_today_or_tomorrow():
+    eve = Slate(OFF_DAY, (), {"NYK": NextGame(OFF_DAY + timedelta(days=1), "0022600110", "BOS")})
+    idle = Slate(OFF_DAY, (), {"NYK": NextGame(OFF_DAY + timedelta(days=3), "0022600120", "BOS")})
+    assert report_due(et(OFF_DAY, 18, 2), eve, None)                    # tomorrow's games are on it
+    assert not report_due(et(OFF_DAY, 18, 2), idle, None)
+    assert not report_due(et(OFF_DAY, 18, 2), Slate(OFF_DAY), None)     # the offseason
+
+
+class _Reports:
+    """The report host: which stamps are up."""
+
+    def __init__(self, *up: datetime):
+        self.up = set(up)
+        self.asked: list[datetime] = []
+
+    def fetch(self, stamp: datetime):
+        self.asked.append(stamp)
+        return f"pdf {stamp:%H:%M}".encode() if stamp in self.up else None
+
+
+def test_the_newest_report_is_this_quarter_hours_else_the_one_before():
+    six, quarter_to = et(GAME_DAY, 18, 0), et(GAME_DAY, 17, 45)
+    host = _Reports(six, quarter_to)
+    assert newest_report(host, et(GAME_DAY, 18, 2), quarter_to) == (six, b"pdf 18:00")
+    assert newest_report(host, et(GAME_DAY, 18, 4), six) is None and host.asked == [six]   # read: no request
+    late = _Reports(quarter_to)                                         # 6:00's is late
+    assert newest_report(late, et(GAME_DAY, 18, 2), None) == (quarter_to, b"pdf 17:45")
+    assert late.asked == [six, quarter_to]
+    assert newest_report(late, et(GAME_DAY, 18, 2), quarter_to) is None                    # nothing new yet
+    assert newest_report(_Reports(), et(GAME_DAY, 18, 2), None) is None
+
+
+# ---- the NBA's report: its lines as observations -------------------------------------------
+
+BRUNSON, HART, ROBINSON, MCBRIDE, TATUM, YANG = 1628973, 1628404, 1629011, 1630173, 1628369, 1642905
+STAMP = et(GAME_DAY, 13, 30)
+REPORT_INDEX = PlayerIndex(
+    by_name={"jalen brunson": BRUNSON, "josh hart": HART, "mitchell robinson": ROBINSON,
+             "jayson tatum": TATUM, "yang hansen": YANG},
+    team_of={BRUNSON: "NYK", HART: "NYK", ROBINSON: "NYK", MCBRIDE: "NYK", TATUM: "BOS", YANG: "NYK",
+             11: "NYK", 12: "BOS"},
+    namesakes={"jalen williams": (11, 12)},
+)
+
+
+def _line(listed_as: str, status: str | None = "out", reason: str | None = "Left Ankle Sprain") -> ReportEntry:
+    last, _, first = listed_as.partition(", ")
+    return ReportEntry(
+        name=f"{first} {last}", listed_as=listed_as, status=status, status_text=(status or "Suspended").title(),
+        reason=reason, detail=f"Injury/Illness - {reason}" if reason else None,
+    )
+
+
+def _block(team: str | None, *entries: ReportEntry, submitted: bool = True, game=("BOS", "NYK")) -> ReportTeam:
+    return ReportTeam(game_date=GAME_DAY, away=game[0], home=game[1], team=team, team_name=team or "Somebody",
+                      submitted=submitted, entries=entries)
+
+
+def _observed(blocks, earlier=None, skips=None):
+    return report_observations(blocks, STAMP, earlier or {}, REPORT_INDEX, NIGHT, NOW, skips if skips is not None else Counter())
+
+
+def test_the_report_observes_each_listed_player_for_his_game_at_its_stamp():
+    skips = Counter()
+    observed = _observed([
+        _block("NYK", _line("Brunson, Jalen", "doubtful"), _line("Hart, Josh", "probable", "Rest"),
+               _line("Nobody, Known"), _line("Brunson, Jalen", "out")),
+        _block("BOS", _line("Tatum, Jayson", "available", "Right Achilles Injury Management")),
+    ], skips=skips)
+    assert [(o.player_id, o.report.status, o.team, o.report.game_id) for o in observed] == [
+        (BRUNSON, "doubtful", "NYK", "0022600101"), (HART, "probable", "NYK", "0022600101"),
+        (TATUM, "available", "BOS", "0022600101"),
+    ]
+    first = observed[0].report
+    assert (first.source, first.source_time, first.observed_at) == ("nba_report", STAMP, NOW)
+    assert (first.reason, first.detail) == ("Left Ankle Sprain", "Injury/Illness - Left Ankle Sprain")
+    assert skips == Counter({"nba_report_unmatched_player": 1})
+
+
+def test_a_report_line_is_matched_by_name_and_team():
+    index = REPORT_INDEX
+    assert index.match_listed("Jalen Brunson", "Brunson, Jalen", "NYK") == BRUNSON
+    assert index.match_listed("Jalen Brunson", "Brunson, Jalen", "DAL") == BRUNSON     # traded: the name is his alone
+    # Two current players share the name: the one on the report's team.
+    assert index.match_listed("Jalen Williams", "Williams, Jalen", "BOS") == 12
+    assert index.match_listed("Jalen Williams", "Williams, Jalen", "MIA") is None
+    # nba.players writes his family name first, as the report lists it.
+    assert index.match_listed("Hansen Yang", "Yang, Hansen", "NYK") == YANG
+    assert index.match_listed("Hansen Yang", "Yang, Hansen", "BOS") is None
+    report = InjuryReport(STAMP, (_block("NYK", _line("Yang, Hansen"), _line("Nobody, Known")),
+                                  _block(None, _line("Ghost, A"))))
+    assert unmatched_names(report, index) == ["Known Nobody (NYK)"]
+
+
+def test_a_player_the_report_stops_naming_is_available_once_his_teams_list_is_there():
+    earlier = {ROBINSON: Report("nba_report", "questionable", NOW - timedelta(hours=2), game_id="0022600101"),
+               MCBRIDE: Report("nba_report", "available", NOW - timedelta(hours=2), game_id="0022600101")}
+    observed = _observed([_block("NYK", _line("Brunson, Jalen"))], earlier)
+    cleared = [o for o in observed if o.report.status == "available"]
+    assert [(o.player_id, o.report.source_time, o.report.game_id, o.team) for o in cleared] == [
+        (ROBINSON, STAMP, "0022600101", "NYK")]                      # McBride was already available
+
+
+def test_a_team_with_no_block_in_a_listed_game_has_nobody_to_report():
+    """Boston has no rows under BOS@NYK: its list is empty, so Tatum is off it."""
+    earlier = {TATUM: Report("nba_report", "questionable", NOW - timedelta(hours=2), game_id="0022600101")}
+    observed = _observed([_block("NYK", _line("Brunson, Jalen"))], earlier)
+    assert (TATUM, "available") in [(o.player_id, o.report.status) for o in observed]
+
+
+def test_not_yet_submitted_or_a_game_the_report_dropped_clears_nobody():
+    earlier = {TATUM: Report("nba_report", "questionable", NOW - timedelta(hours=2), game_id="0022600101"),
+               ROBINSON: Report("nba_report", "out", NOW - timedelta(hours=2), game_id="0022600101")}
+    pending = _observed([_block("NYK", _line("Robinson, Mitchell")), _block("BOS", submitted=False)], earlier)
+    assert [o.player_id for o in pending] == [ROBINSON]
+    assert _observed([], earlier) == []                               # after midnight: the date is off the report
+    other_game = _observed([_block("LAL", _line("Nobody, Known"), game=("GSW", "LAL"))], earlier)
+    assert other_game == []
+
+
+def test_a_line_under_an_unknown_word_or_team_says_nothing_but_keeps_him_listed():
+    earlier = {ROBINSON: Report("nba_report", "out", NOW - timedelta(hours=2), game_id="0022600101")}
+    skips = Counter()
+    observed = _observed([_block("NYK", _line("Robinson, Mitchell", status=None)),
+                          _block(None, _line("Tatum, Jayson"))], earlier, skips)
+    assert observed == []
+    assert skips == Counter({"nba_report_unknown_status": 1, "nba_report_unknown_team": 1})
+
+
+def test_a_block_whose_team_is_unknown_clears_neither_side_of_its_game():
+    """The rows under a name that fits neither side are somebody's list: with
+    them unread, neither Boston's nor New York's is known to be whole."""
+    earlier = {TATUM: Report("nba_report", "questionable", NOW - timedelta(hours=2), game_id="0022600101"),
+               ROBINSON: Report("nba_report", "out", NOW - timedelta(hours=2), game_id="0022600101")}
+    skips = Counter()
+    assert _observed([_block(None, _line("Somebody, Else"))], earlier, skips) == []
+    assert skips == Counter({"nba_report_unknown_team": 1})
+    # The other side's own block still speaks for the players it names, and clears nobody.
+    observed = _observed([_block(None, _line("Somebody, Else")), _block("NYK", _line("Brunson, Jalen"))], earlier)
+    assert [(o.player_id, o.report.status) for o in observed] == [(BRUNSON, "out")]
+
+
+def test_a_team_nba_games_has_in_another_game_is_neither_written_nor_cleared():
+    """The report lists LAL@NYK where nba.games has BOS@NYK and GSW@LAL: its
+    lines are about a game we cannot name, so they are left out and counted."""
+    earlier = {ROBINSON: Report("nba_report", "out", NOW - timedelta(hours=2), game_id="0022600101")}
+    skips = Counter()
+    observed = _observed([_block("NYK", _line("Brunson, Jalen"), game=("LAL", "NYK"))], earlier, skips)
+    assert observed == []
+    assert skips == Counter({"nba_report_other_game": 1})
+    # A game nba.games has no row for yet is still read, with no game id to carry.
+    unlisted = report_observations([_block("NYK", _line("Brunson, Jalen"))], STAMP, {}, REPORT_INDEX, slate(),
+                                   NOW, Counter())
+    assert [(o.player_id, o.report.status, o.report.game_id) for o in unlisted] == [(BRUNSON, "out", None)]
 
 
 # ---- feed vocabulary -------------------------------------------------------------------------

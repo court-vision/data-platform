@@ -53,6 +53,18 @@ class Settings(BaseSettings):
     # with 403 on every poll, while the list loads fine from elsewhere. False = direct.
     espn_injuries_via_proxy: bool = True
 
+    # The NBA's official injury report (ak-static.cms.nba.com, one PDF each quarter
+    # hour; pipelines/extractors/nba_injury_report.py) loads from a cloud host as it
+    # is, so it goes direct. True sends it through the proxy above, should the host
+    # ever turn this service's egress away: about 90 KB a report, 96 a day.
+    nba_report_via_proxy: bool = False
+
+    # The availability pipeline reads that report (source `nba_report`). False stops
+    # reading it and takes what it already said out of every verdict: its stored lines
+    # stay in the log, a verdict it decided is resolved again from ESPN's two feeds and
+    # the box score, and one that only the report spoke for stays until its date passes.
+    availability_reads_nba_report: bool = True
+
     # cdn.nba.com (the live scoreboard and box scores) over kept connections
     # rather than a new one per file (utils/patches.py). False is the old
     # behaviour, should the proxy or the CDN ever mishandle a reused connection.
