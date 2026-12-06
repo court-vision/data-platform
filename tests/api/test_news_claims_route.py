@@ -75,7 +75,8 @@ def test_a_news_tick_starts_the_reader_when_an_item_is_unread(runs, monkeypatch)
 
 
 @pytest.mark.api
-@pytest.mark.parametrize("reason", ["no_key", "switched_off", "month_cap_reached", "nothing_unread", "table_missing"])
+@pytest.mark.parametrize("reason", ["no_key", "switched_off", "month_cap_reached", "nothing_unread", "table_missing",
+                                    "held_after_http_402"])
 def test_a_news_tick_starts_nothing_when_the_reader_is_idle(runs, monkeypatch, reason):
     _idle(monkeypatch, reason)
     res = _client().post(NEWS, headers=_auth())

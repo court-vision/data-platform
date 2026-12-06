@@ -1,8 +1,8 @@
 """
 The news-claims reader against Postgres (pipelines/news_claims.py): which stored items
 it asks about and against which game, what it stores of each answer, what a second run
-leaves alone, how a failed request and the month's cap stop it, and that nothing it
-writes reaches a verdict.
+leaves alone, how a failed request and the month's cap stop it, how long the trigger holds
+off after the provider refuses the account, and that nothing it writes reaches a verdict.
 
 Jev is faked (`FakeJev` answers from a script, by player); everything under it runs for
 real under freeze_time. The night is Thursday Dec 3, 2026, 7:40 PM ET: Dallas hosts San
@@ -114,6 +114,7 @@ def night(integration_db, monkeypatch):
     monkeypatch.setattr(settings, "news_claims_max_per_run", 40)
     monkeypatch.setattr(settings, "news_claims_lookback_hours", 12)
     monkeypatch.setattr(settings, "news_claims_monthly_cap_usd", 2.0)
+    monkeypatch.setattr(news_claims, "_hold", news_claims._Hold())               # none left by another test
     return Reader()
 
 
@@ -282,19 +283,71 @@ def test_a_failed_request_ends_the_run_and_the_next_run_asks_again(night):
     item("Nikola Jokic: Probable for Friday", players=(JOKIC,))
     item("Nikola Jokic: Starting Friday", players=(JOKIC,), kind="lineup", fetched="2026-12-04T00:34:00")
     night.jev.script["Caleb Martin"] = answered("doubtful")
-    night.jev.script["Nikola Jokić"] = Decision.failed("http_402", detail="Insufficient credits", status_code=402)
+    night.jev.script["Nikola Jokić"] = Decision.failed("http_502", detail="Bad gateway", status_code=502)
 
     result, skips, failures = night.run()
 
     assert night.jev.asked == ["Caleb Martin", "Nikola Jokić"]                   # the third is never sent
     assert (result.records_processed, result.records_failed) == (1, 1)
-    assert failures == {"jev_http_402": 1} and skips == {"not_asked": 1}
+    assert failures == {"jev_http_502": 1} and skips == {"not_asked": 1}
     assert [c.player_id for c in claims()] == [MARTIN]
 
     night.jev.script["Nikola Jokić"] = answered("probable")
+    with freeze_time("2026-12-04T00:45:00"):
+        assert idle_reason() is None                                             # the next tick starts a run
     again, skips, failures = night.run("2026-12-04T00:45:00")
     assert (again.records_processed, skips, failures) == (2, {}, {})
     assert sorted(c.player_id for c in claims()) == [JOKIC, JOKIC, MARTIN]
+
+
+@pytest.mark.parametrize("status_code", [401, 402, 403])
+def test_after_the_provider_refuses_the_account_the_trigger_holds_off_for_half_an_hour(night, status_code):
+    doubtful_note()
+    refusal = Decision.failed(f"http_{status_code}", detail="Insufficient credits", status_code=status_code)
+    night.jev.script["Caleb Martin"] = refusal
+    with freeze_time(NOW):
+        assert idle_reason() is None
+
+    _, _, failures = night.run()                                                 # 00:40: refused
+
+    assert failures == {f"jev_http_{status_code}": 1} and claims() == []
+    for at, reason in (
+        ("2026-12-04T00:45:00", f"held_after_http_{status_code}"),               # the next news tick starts nothing
+        ("2026-12-04T01:09:59", f"held_after_http_{status_code}"),
+        ("2026-12-04T01:10:00", None),                                           # half an hour on, it asks again
+    ):
+        with freeze_time(at):
+            assert idle_reason() == reason, at
+
+
+def test_a_run_someone_forces_is_not_held_and_its_first_answer_ends_the_hold(night):
+    doubtful_note()
+    night.jev.script["Caleb Martin"] = Decision.failed("http_402", detail="Insufficient credits", status_code=402)
+    night.run()
+    night.run("2026-12-04T00:44:00")                                             # forced, refused again
+    assert night.jev.asked == ["Caleb Martin", "Caleb Martin"]
+    with freeze_time("2026-12-04T01:12:00"):
+        assert idle_reason() == "held_after_http_402"                            # held from the later refusal
+
+    night.jev.script["Caleb Martin"] = answered("doubtful")                      # the credits are there
+    result, _, failures = night.run("2026-12-04T00:50:00")                       # the dashboard's Run
+
+    assert (result.records_processed, failures) == (1, {})
+    item("Nikola Jokic: Probable for Friday", players=(JOKIC,), fetched="2026-12-04T00:51:00")
+    with freeze_time("2026-12-04T00:55:00"):
+        assert idle_reason() is None                                             # the next tick starts a run
+
+
+@pytest.mark.parametrize("reason, status_code", [("http_429", 429), ("http_502", 502), ("timeout", None)])
+def test_a_failure_that_is_not_about_the_account_holds_nothing(night, reason, status_code):
+    doubtful_note()
+    night.jev.script["Caleb Martin"] = Decision.failed(reason, detail="try later", status_code=status_code)
+
+    _, _, failures = night.run()
+
+    assert failures == {f"jev_{reason}": 1}
+    with freeze_time("2026-12-04T00:45:00"):
+        assert idle_reason() is None
 
 
 def test_a_run_asks_about_the_newest_first_and_no_more_than_its_cap(night, monkeypatch):

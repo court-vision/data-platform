@@ -47,7 +47,9 @@ One run:
 3. The request, one per (item, player), one after another. The first that
    fails ends the run: a bad key, no credits and a provider that is down would
    fail the rest the same way, and the next run asks again. Nothing is stored
-   for a request that failed.
+   for a request that failed. When the provider refused the account itself (a
+   key it does not know, nothing left to spend, a key not allowed the model),
+   the news trigger starts no run for `HOLD_AFTER_REFUSAL`: see `hold`.
 4. The row, written as soon as its answer is in: the answers as given, the
    resolver's own reading of the text, the model that answered and what the
    request cost.
@@ -102,6 +104,14 @@ PAGE = 60
 # toward stopping early. The run says how many it counted this way.
 UNKNOWN_COST_USD = 0.0001
 
+# The answers that refuse the account and not the request: a key the provider does not
+# know (401), an account with nothing left to spend (402), a key not allowed the model
+# (403). Every request is refused the same way until someone changes that.
+ACCOUNT_REFUSALS = frozenset({401, 402, 403})
+# How long the news trigger then starts no run, in place of one refused request and one
+# partial run every five minutes for as long as it takes someone to notice.
+HOLD_AFTER_REFUSAL = timedelta(minutes=30)
+
 # The table is the backend's (migration 0062); until that has run, nothing is asked
 TABLE_SQL = "SELECT to_regclass('nba.news_claims') IS NOT NULL"
 # A player with no team has no game to be asked about, so he never comes up here.
@@ -145,6 +155,39 @@ class Ask:
     def state(self) -> dict[str, str]:
         return state_for(player=self.player, team=self.team, game=self.game, written_at=self.claimed_at,
                          headline=self.headline, body=self.body)
+
+
+@dataclass
+class _Hold:
+    until: Optional[datetime] = None
+    reason: Optional[str] = None
+
+
+# In the process, like the availability job's last report stamp: a deploy starts with
+# none, which is right, since a new key arrives as one.
+_hold = _Hold()
+
+
+def hold(reason: str, now: datetime) -> datetime:
+    """Keep the news trigger from starting a run for a while after the provider refused
+    the account (`reason`: the failed request's own, such as http_402). Returns when it
+    ends. A run someone forces is not held, and its first answer ends the hold."""
+    _hold.until = now + HOLD_AFTER_REFUSAL
+    _hold.reason = reason
+    return _hold.until
+
+
+def release() -> None:
+    """End the hold: the provider answered a request."""
+    _hold.until = None
+    _hold.reason = None
+
+
+def held(now: datetime) -> Optional[str]:
+    """The refusal the reader is holding off after, or None when it is not."""
+    if _hold.until is None or now >= _hold.until:
+        return None
+    return _hold.reason
 
 
 def table_ready() -> bool:
@@ -224,9 +267,12 @@ def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
         return "switched_off"
     if settings.openrouter_api_key is None or not settings.openrouter_api_key.get_secret_value().strip():
         return "no_key"
+    now = now or datetime.now(timezone.utc)
+    refusal = held(now)
+    if refusal:
+        return f"held_after_{refusal}"
     if not table_ready():
         return "table_missing"
-    now = now or datetime.now(timezone.utc)
     if month_spend(now) >= settings.news_claims_monthly_cap_usd:
         return "month_cap_reached"
     if not unread(now, 1):
@@ -316,10 +362,15 @@ class NewsClaimsPipeline(BasePipeline):
                 stopped = f"jev_{decision.reason}"
                 ctx.increment_failed(1, stopped)
                 ctx.increment_skipped(len(asks) - n - 1, "not_asked")
+                held_until = None
+                if decision.status_code in ACCOUNT_REFUSALS:
+                    held_until = hold(decision.reason, datetime.now(timezone.utc)).isoformat()
                 ctx.log.warning("news_claims_request_failed", reason=decision.reason,
                                 status_code=decision.status_code, detail=decision.detail,
-                                news_item_id=ask.news_item_id, player_id=ask.player_id)
+                                news_item_id=ask.news_item_id, player_id=ask.player_id,
+                                held_until=held_until)
                 break
+            release()
             charged = decision.cost_usd
             if charged is None:
                 charged = UNKNOWN_COST_USD
