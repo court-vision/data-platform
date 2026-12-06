@@ -40,7 +40,7 @@ BALL_NEWS = json.loads((FIXTURES / "espn_player_news_4432816.json").read_text())
 BALL, KREJCI, KNUEPPEL, GILBERT, YOUNG = 1630163, 1630249, 1642851, 1642354, 1629027
 PLAYERS = {
     BALL: ("LaMelo Ball", 4432816, "CHA"),
-    KREJCI: ("Vit Krejci", 4592402, "ATL"),
+    KREJCI: ("Vít Krejčí", 4592402, "ATL"),          # as nba.players has him; the feeds write "Vit Krejci"
     KNUEPPEL: ("Kon Knueppel", 5104157, "CHA"),
     GILBERT: ("Keshon Gilbert", 4585618, "ATL"),
     YOUNG: ("Trae Young", 4277905, "WAS"),
@@ -96,7 +96,8 @@ class FakeClient:
 @pytest.fixture
 def feeds(integration_db, monkeypatch):
     for pid, (name, espn_id, team) in PLAYERS.items():
-        Player.create(id=pid, name=name, name_normalized=normalize_name(name), espn_id=espn_id)
+        # name_normalized as the writers of nba.players store it: lowercased, accents kept.
+        Player.create(id=pid, name=name, name_normalized=name.lower().strip(), espn_id=espn_id)
         PlayerProfile.create(player=pid, team=team, to_year=None)
     # Ball is on a tracked roster; Young is the one most-rostered other.
     snap = LineupSnapshot.create(provider="espn", provider_league_id="552315826", season=2027, provider_team_id=1,

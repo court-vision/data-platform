@@ -377,7 +377,11 @@ class PlayerIndex:
     def load(cls) -> "PlayerIndex":
         """Blocking DB. Names are current players' only, and a name two of them
         share maps to neither (as in espn_injury_status); `namesakes` keeps
-        those, for a source that also says which team he is on."""
+        those, for a source that also says which team he is on.
+
+        The keys are folded with `normalize_name`, as every lookup's name is:
+        nba.players keeps a name's accents in `name_normalized` ("nikola jokić"),
+        and the NBA's report, ESPN and the news feeds mostly write none."""
         by_espn_id = {
             p.espn_id: p.id
             for p in Player.select(Player.id, Player.espn_id).where(Player.espn_id.is_null(False))
@@ -385,7 +389,7 @@ class PlayerIndex:
         names: dict[str, list[int]] = {}
         for p in Player.select(Player.id, Player.name_normalized).where(Player.in_play()):
             if p.name_normalized:
-                names.setdefault(p.name_normalized, []).append(p.id)
+                names.setdefault(normalize_name(p.name_normalized), []).append(p.id)
         team_of = {
             row.player_id: row.team_id
             for row in PlayerProfile.select(PlayerProfile.player, PlayerProfile.team)
