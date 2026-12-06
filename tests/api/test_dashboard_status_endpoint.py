@@ -138,9 +138,9 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks() -
     # The Overview's Run button posts what its row says. The scheduled-pickups
     # route skips a tick with no pickup due, the availability route one with
     # no source due, the dime-checkins route one with no team switched on, the
-    # dime-asks route one with no ask due, and the daily-rankings route one whose
-    # day is stored, so without ?force=true
-    # Run did nothing.
+    # dime-asks route one with no ask due, the news-claims route one with no item
+    # unread, and the daily-rankings route one whose day is stored, so without
+    # ?force=true Run did nothing.
     # The run tables are bound to in-memory SQLite (schema stripped), empty.
     models = [PipelineRun, CronJobRun]
     saved = {model: model._meta.schema for model in models}
@@ -156,7 +156,8 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks() -
             model._meta.schema = schema
 
     assert [row.name for row in rows if row.force_on_run] == [
-        "scheduled_pickups", "availability", "dime_checkins", "dime_asks", "live_projection", "daily_rankings",
+        "scheduled_pickups", "availability", "dime_checkins", "dime_asks", "news_claims", "live_projection",
+        "daily_rankings",
     ]
 
 

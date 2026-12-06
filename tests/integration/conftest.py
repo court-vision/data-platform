@@ -9,6 +9,7 @@ from db.models.nba.games import Game
 from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 from db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
+from db.models.nba.news_claims import NewsClaim
 from db.models.nba.player_ownership import PlayerOwnership
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.player_injuries import PlayerInjury
@@ -49,6 +50,9 @@ INTEGRATION_MODELS = [
     # which reads player_ownership for its watch set.
     NewsItemPlayer,
     NewsItemTeam,
+    # What the news-claims reader stores of each item it asked about
+    # (tests/integration/test_news_claims_pipeline.py).
+    NewsClaim,
     PlayerOwnership,
     AvailabilityReport,
     PlayerAvailability,
@@ -118,6 +122,7 @@ def clean_integration_tables(integration_db):
           nba.availability_reports,
           nba.player_availability,
           nba.player_injuries,
+          nba.news_claims,
           nba.news_item_players,
           nba.news_item_teams,
           nba.news_items,

@@ -1297,8 +1297,41 @@ export interface paths {
          *
          *     Called every 5 minutes by the 'news' cron job. No gate: each tick reads its
          *     share of the sources (pipelines/news_feed.py).
+         *
+         *     Then starts the news-claims reader in the background when the feed left it
+         *     something to read (`_start_news_claims_if_due`): a decision model's reading
+         *     of each new item, in shadow. The response is the feed's own result.
          */
         post: operations["trigger_news_v1_internal_pipelines_news_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/internal/pipelines/news-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger News Claims
+         * @description Trigger the news-claims reader, in shadow: a decision model (Jev, through
+         *     OpenRouter) is asked what each new injury, availability or lineup item says
+         *     about each of its players' next game, and the answers are stored in
+         *     nba.news_claims, which no verdict reads (pipelines/news_claims.py).
+         *
+         *     No cron job of its own: the news trigger starts it after each feed run that
+         *     leaves an item unread. Each request costs a little, and nothing is asked
+         *     without an OpenRouter key, with the reader switched off, or once the
+         *     month's cap is spent; `force` runs it anyway, and the run then says why it
+         *     asked nothing.
+         */
+        post: operations["trigger_news_claims_v1_internal_pipelines_news_claims_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6270,6 +6303,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineResponse"];
+                };
+            };
+        };
+    };
+    trigger_news_claims_v1_internal_pipelines_news_claims_post: {
+        parameters: {
+            query?: {
+                /** @description Run even when nothing is unread (the dashboard's Run button). */
+                force?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

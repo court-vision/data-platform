@@ -9768,7 +9768,7 @@
     },
     "/v1/internal/pipelines/news": {
       "post": {
-        "description": "Trigger the news feed pipeline: ESPN's injury notes and per-player news,\nRotowire and RealGM into nba.news_items, linked to the players and teams\neach item is about; new items about players go to Dime's event check-ins.\n\nCalled every 5 minutes by the 'news' cron job. No gate: each tick reads its\nshare of the sources (pipelines/news_feed.py).",
+        "description": "Trigger the news feed pipeline: ESPN's injury notes and per-player news,\nRotowire and RealGM into nba.news_items, linked to the players and teams\neach item is about; new items about players go to Dime's event check-ins.\n\nCalled every 5 minutes by the 'news' cron job. No gate: each tick reads its\nshare of the sources (pipelines/news_feed.py).\n\nThen starts the news-claims reader in the background when the feed left it\nsomething to read (`_start_news_claims_if_due`): a decision model's reading\nof each new item, in shadow. The response is the feed's own result.",
         "operationId": "trigger_news_v1_internal_pipelines_news_post",
         "responses": {
           "200": {
@@ -9788,6 +9788,57 @@
           }
         ],
         "summary": "Trigger News",
+        "tags": [
+          "pipelines"
+        ]
+      }
+    },
+    "/v1/internal/pipelines/news-claims": {
+      "post": {
+        "description": "Trigger the news-claims reader, in shadow: a decision model (Jev, through\nOpenRouter) is asked what each new injury, availability or lineup item says\nabout each of its players' next game, and the answers are stored in\nnba.news_claims, which no verdict reads (pipelines/news_claims.py).\n\nNo cron job of its own: the news trigger starts it after each feed run that\nleaves an item unread. Each request costs a little, and nothing is asked\nwithout an OpenRouter key, with the reader switched off, or once the\nmonth's cap is spent; `force` runs it anyway, and the run then says why it\nasked nothing.",
+        "operationId": "trigger_news_claims_v1_internal_pipelines_news_claims_post",
+        "parameters": [
+          {
+            "description": "Run even when nothing is unread (the dashboard's Run button).",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Run even when nothing is unread (the dashboard's Run button).",
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trigger News Claims",
         "tags": [
           "pipelines"
         ]
