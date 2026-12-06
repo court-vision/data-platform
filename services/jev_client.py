@@ -21,8 +21,11 @@ side and cannot see each other. Input tokens are billed ($0.042 a million when
 this was written) and output is free; `usage.cost` is what the request cost in
 dollars, and is what the caller keeps. The response's `model` names the dated
 snapshot that answered. The API is in alpha and its shape may change, so
-nothing here trusts a field to be there: anything unexpected is a failed call
-with a reason, and the answers are read by the caller (it knows its questions).
+nothing here trusts a field to be there: a body without answers is a failed
+call with a reason, and the answers are read by the caller (it knows its
+questions). Answers that come without a usable `usage.cost` are still answers,
+and were still paid for: `cost_usd` is then None, never zero, and the caller
+decides what an unpriced request counts as.
 
 Never raises. A failed call comes back with `ok` false and why: `no_key`,
 `timeout`, `unreachable`, `http_<status>` (401 a bad key, 402 no credits, 429
@@ -33,6 +36,7 @@ logged.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
@@ -54,10 +58,19 @@ def _excerpt(text: Optional[str]) -> str:
     return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
 
 
-def _number(value: Any) -> float:
+# The largest count nba.news_claims.input_tokens (an integer column) can hold
+_MAX_TOKENS = 2_147_483_647
+
+
+def _amount(value: Any) -> Optional[float]:
+    """A count or a cost as given; None for anything that is not a finite number from 0 up."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
-    return float(value) if value >= 0 else 0.0
+        return None
+    try:
+        number = float(value)
+    except OverflowError:               # an integer no float can hold
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 @dataclass(frozen=True)
@@ -68,14 +81,15 @@ class Decision:
     answers: Mapping[str, Any] = field(default_factory=dict)
     model: Optional[str] = None             # the dated snapshot that answered
     input_tokens: int = 0
-    cost_usd: float = 0.0
+    cost_usd: Optional[float] = None        # None: answers whose response did not say what they cost
     reason: Optional[str] = None            # why a failed call failed
     detail: Optional[str] = None            # the start of an error response's body
     status_code: Optional[int] = None
 
     @classmethod
     def failed(cls, reason: str, *, detail: Optional[str] = None, status_code: Optional[int] = None) -> "Decision":
-        return cls(ok=False, reason=reason, detail=detail, status_code=status_code)
+        # Nothing was answered, so nothing is counted as spent
+        return cls(ok=False, cost_usd=0.0, reason=reason, detail=detail, status_code=status_code)
 
     @classmethod
     def from_payload(cls, payload: Any, asked_model: str) -> "Decision":
@@ -84,12 +98,13 @@ class Decision:
             return cls.failed("malformed_response", status_code=200)
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         model = payload.get("model")
+        tokens = _amount(usage.get("input_tokens"))
         return cls(
             ok=True,
             answers=payload["answers"],
             model=model if isinstance(model, str) and model else asked_model,
-            input_tokens=int(_number(usage.get("input_tokens"))),
-            cost_usd=_number(usage.get("cost")),
+            input_tokens=int(tokens) if tokens is not None and tokens <= _MAX_TOKENS else 0,
+            cost_usd=_amount(usage.get("cost")),
             status_code=200,
         )
 
@@ -121,19 +136,23 @@ class JevClient:
                 timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS),
             )
             if response.status_code == 200:
-                result = Decision.from_payload(response.json(), self.model)
+                try:
+                    payload = response.json()
+                except ValueError:
+                    # A 200 whose body is not JSON. requests raises its own JSONDecodeError here,
+                    # which is a RequestException too: read it before the handlers below can.
+                    payload = None
+                result = Decision.from_payload(payload, self.model)
             else:
                 error = _excerpt(response.text)
                 result = Decision.failed(f"http_{response.status_code}", detail=error,
                                          status_code=response.status_code)
         except requests.Timeout:
             result = Decision.failed("timeout")
-        except requests.RequestException as exc:
+        except (requests.RequestException, ValueError) as exc:
+            # ValueError: a request that could not be built, such as a key no header can carry
             error = type(exc).__name__
             result = Decision.failed("unreachable", detail=error)
-        except ValueError:
-            # A 200 whose body is not JSON
-            result = Decision.failed("malformed_response", status_code=200)
         if not result.ok:
             self._log.warning(
                 "jev_call_failed", reason=result.reason, status_code=result.status_code, error=error,

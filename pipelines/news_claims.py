@@ -24,7 +24,9 @@ cent per hundred items. Three things bound it: no OpenRouter key, no call
 (`OPENROUTER_API_KEY`; `NEWS_CLAIMS_ENABLED=false` stops it with the key in
 place); at most `news_claims_max_per_run` requests a run; and nothing is asked
 once the calendar month's requests have cost `news_claims_monthly_cap_usd`
-(summed from the rows, which keep what each request cost).
+(summed from the rows, which keep what each request cost). An answer that
+comes without its cost is counted as `UNKNOWN_COST_USD`, several times a usual
+request, so a change in the API's shape cannot quietly switch the cap off.
 
 It has no cron job of its own: the news trigger starts it in the background
 after each feed run that leaves something unread (`idle_reason`), so an item is
@@ -39,7 +41,9 @@ One run:
    `MAX_PLAYERS` players is left out: it is not a note about anyone.
 2. The game: his team's first game still ahead when the item was written
    (`claimed_at`: its published time, else when we fetched it). A player with
-   no team, or a team with no game in the next eight days, is not asked about.
+   no team, or a team with no game in the next eight days, is not asked about,
+   and is passed over however many there are: the unread are read a page at a
+   time until a run has its fill or none are left.
 3. The request, one per (item, player), one after another. The first that
    fails ends the run: a bad key, no credits and a provider that is down would
    fail the rest the same way, and the next run asks again. Nothing is stored
@@ -88,8 +92,15 @@ NAME = "news_claims"
 MAX_PLAYERS = 4
 # Seconds a run may spend asking (its timeout is 180); what is left waits for the next run.
 ASK_BUDGET_SECONDS = 120
-# Read a few more pairs than a run asks about: a team can have no game in the days ahead.
-_CANDIDATE_FACTOR = 3
+# Unread pairs read from the table at a time. A pair whose team has no game in the days
+# ahead stays unread for as long as its item is in the lookback, so the newest page can
+# hold none worth asking about while an older one does.
+PAGE = 60
+
+# What a request is counted as when its answer does not say what it cost: about five
+# usual requests (400 tokens at $0.042 a million is $0.000017), so the month's cap errs
+# toward stopping early. The run says how many it counted this way.
+UNKNOWN_COST_USD = 0.0001
 
 # The table is the backend's (migration 0062); until that has run, nothing is asked
 TABLE_SQL = "SELECT to_regclass('nba.news_claims') IS NOT NULL"
@@ -105,7 +116,7 @@ UNREAD_SQL = """
       AND c.id IS NULL
       AND (SELECT count(*) FROM nba.news_item_players n WHERE n.news_item_id = i.id) <= %s
     ORDER BY i.fetched_at DESC, i.id DESC, l.player_id
-    LIMIT %s
+    LIMIT %s OFFSET %s
 """
 MONTH_SPEND_SQL = "SELECT COALESCE(SUM(cost_usd), 0) FROM nba.news_claims WHERE created_at >= %s"
 
@@ -136,6 +147,11 @@ class Ask:
                          headline=self.headline, body=self.body)
 
 
+def table_ready() -> bool:
+    """Whether nba.news_claims exists yet. Blocking DB."""
+    return bool(db.execute_sql(TABLE_SQL).fetchone()[0])
+
+
 def month_start(now: datetime) -> datetime:
     return datetime(now.year, now.month, 1, tzinfo=timezone.utc)
 
@@ -160,14 +176,8 @@ def _schedules(since: date, until: date) -> dict[str, list[TeamGame]]:
     return schedules
 
 
-def unread(now: datetime, limit: int) -> list[Ask]:
-    """The (item, player) pairs to ask about, newest first, at most `limit`. Blocking DB."""
-    if limit <= 0:
-        return []
-    since = now - timedelta(hours=max(1, settings.news_claims_lookback_hours))
-    rows = db.execute_sql(
-        UNREAD_SQL, (since, sorted(CLAIM_KINDS), MAX_PLAYERS, limit * _CANDIDATE_FACTOR),
-    ).fetchall()
+def _with_a_game(rows) -> list[Ask]:
+    """The pairs among `rows` whose team has a game ahead and in reach, in their order. Blocking DB."""
     if not rows:
         return []
     player_ids = sorted({row[6] for row in rows})
@@ -186,9 +196,25 @@ def unread(now: datetime, limit: int) -> list[Ask]:
             news_item_id=item_id, player_id=player_id, player=names.get(player_id, str(player_id)), team=team,
             source=source, headline=headline, body=body, claimed_at=claimed_at, game=game,
         ))
-        if len(asks) >= limit:
-            break
     return asks
+
+
+def unread(now: datetime, limit: int) -> list[Ask]:
+    """The (item, player) pairs to ask about, newest first, at most `limit`. The unread
+    are read a page at a time until that many have a game to be asked against or none
+    are left, so pairs without one never hide an older pair that has. Blocking DB."""
+    if limit <= 0:
+        return []
+    since = now - timedelta(hours=max(1, settings.news_claims_lookback_hours))
+    asks: list[Ask] = []
+    offset = 0
+    while len(asks) < limit:
+        rows = db.execute_sql(UNREAD_SQL, (since, sorted(CLAIM_KINDS), MAX_PLAYERS, PAGE, offset)).fetchall()
+        asks += _with_a_game(rows)
+        if len(rows) < PAGE:
+            break
+        offset += PAGE
+    return asks[:limit]
 
 
 def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
@@ -198,7 +224,7 @@ def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
         return "switched_off"
     if settings.openrouter_api_key is None or not settings.openrouter_api_key.get_secret_value().strip():
         return "no_key"
-    if not db.execute_sql(TABLE_SQL).fetchone()[0]:
+    if not table_ready():
         return "table_missing"
     now = now or datetime.now(timezone.utc)
     if month_spend(now) >= settings.news_claims_monthly_cap_usd:
@@ -208,9 +234,10 @@ def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
     return None
 
 
-def store(ask: Ask, reading: Reading, decision: Decision, now: datetime, *,
+def store(ask: Ask, reading: Reading, decision: Decision, now: datetime, *, cost_usd: float,
           resolver_reads: Optional[str] = None, run_id=None) -> bool:
-    """Write one answer's row. False when the pair already has one. Blocking DB."""
+    """Write one answer's row, with what its request is counted as having cost.
+    False when the pair already has one. Blocking DB."""
     return bool(NewsClaim.insert(
         news_item=ask.news_item_id,
         player=ask.player_id,
@@ -224,7 +251,7 @@ def store(ask: Ask, reading: Reading, decision: Decision, now: datetime, *,
         blurb_status=resolver_reads,
         model=(decision.model or "")[:64],
         input_tokens=decision.input_tokens,
-        cost_usd=decision.cost_usd,
+        cost_usd=cost_usd,
         created_at=now,
         pipeline_run_id=run_id,
     ).on_conflict_ignore().execute())
@@ -256,6 +283,10 @@ class NewsClaimsPipeline(BasePipeline):
         if not settings.news_claims_enabled or not self.client.enabled:
             ctx.log.info("news_claims_off", reason="switched_off" if self.client.enabled else "no_key")
             return
+        if not table_ready():
+            # A run forced before the backend's migration: idle, not a failure
+            ctx.log.warning("news_claims_off", reason="table_missing")
+            return
         cap = settings.news_claims_monthly_cap_usd
         spent = month_spend(now)
         if spent >= cap:
@@ -267,6 +298,7 @@ class NewsClaimsPipeline(BasePipeline):
         claims: Counter = Counter()
         agree = differ = 0
         cost = 0.0
+        unpriced = 0
         tokens = 0
         model: Optional[str] = None
         stopped: Optional[str] = None
@@ -288,13 +320,17 @@ class NewsClaimsPipeline(BasePipeline):
                                 status_code=decision.status_code, detail=decision.detail,
                                 news_item_id=ask.news_item_id, player_id=ask.player_id)
                 break
-            cost += decision.cost_usd
+            charged = decision.cost_usd
+            if charged is None:
+                charged = UNKNOWN_COST_USD
+                unpriced += 1
+            cost += charged
             tokens += decision.input_tokens
             model = decision.model or model
             reading = read_answers(decision.answers)
             theirs = resolver_reading(ask.source, ask.headline, ask.body, ask.claimed_at, ask.game)
-            if not store(ask, reading, decision, datetime.now(timezone.utc), resolver_reads=theirs,
-                         run_id=ctx.run_id):
+            if not store(ask, reading, decision, datetime.now(timezone.utc), cost_usd=charged,
+                         resolver_reads=theirs, run_id=ctx.run_id):
                 continue
             ctx.increment_records(1)
             claim = claim_of(reading)
@@ -312,6 +348,8 @@ class NewsClaimsPipeline(BasePipeline):
                     resolver_reads=theirs, source=ask.source,
                 )
 
+        if unpriced:
+            ctx.log.warning("news_claims_cost_unknown", requests=unpriced, counted_as_usd=UNKNOWN_COST_USD)
         ctx.log.info(
             "news_claims_complete",
             asked=sum(outcomes.values()),
@@ -324,6 +362,7 @@ class NewsClaimsPipeline(BasePipeline):
             resolver_differs=differ,
             input_tokens=tokens,
             cost_usd=round(cost, 8),
+            cost_unknown=unpriced,
             month_spent_usd=round(spent + cost, 6),
             month_cap_usd=cap,
             model=model,

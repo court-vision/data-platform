@@ -39,8 +39,13 @@ def runs(monkeypatch):
     def fake_background(coro):
         calls["background"].append(coro)
 
+    async def thread_hop(fn, *args, **kwargs):
+        # run_in_db_thread without the connection: the gate is faked, and these tests have no database
+        return fn(*args, **kwargs)
+
     monkeypatch.setattr(pipelines_api, "run_pipeline", fake_run_pipeline)
     monkeypatch.setattr(pipelines_api, "_start_in_background", fake_background)
+    monkeypatch.setattr(pipelines_api, "run_in_db_thread", thread_hop)
     return calls
 
 

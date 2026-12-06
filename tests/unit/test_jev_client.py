@@ -34,7 +34,8 @@ class Response:
 
     def json(self):
         if self._body is None:
-            raise ValueError("not JSON")
+            # As requests raises it: a RequestException and a ValueError at once
+            raise requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
         return self._body
 
 
@@ -110,11 +111,40 @@ def test_a_200_without_answers_is_malformed(monkeypatch, body):
     assert (decision.ok, decision.reason) == (False, "malformed_response")
 
 
+def test_a_body_that_is_not_json_is_malformed_not_unreachable(monkeypatch):
+    _calls(monkeypatch, Response(body=None))
+    decision = client().decide(STATE, QUESTIONS)
+    assert (decision.reason, decision.status_code, decision.detail) == ("malformed_response", 200, None)
+
+
+def test_a_request_that_cannot_be_built_is_a_failed_call(monkeypatch):
+    _calls(monkeypatch, UnicodeEncodeError("latin-1", "sk-or-\u2603", 6, 7, "ordinal not in range(256)"))
+    decision = client().decide(STATE, QUESTIONS)
+    assert (decision.ok, decision.reason, decision.detail) == (False, "unreachable", "UnicodeEncodeError")
+
+
+@pytest.mark.parametrize("given", [float("nan"), float("inf"), -1, True, "0.01", None, 10 ** 400])
+def test_usage_that_is_no_amount_leaves_the_cost_unknown_and_keeps_the_answers(monkeypatch, given):
+    body = {"answers": {"is_out": {"type": "noul", "noul": 0.5}}, "usage": {"input_tokens": given, "cost": given}}
+    _calls(monkeypatch, Response(body=body))
+    decision = client().decide(STATE, QUESTIONS)
+    # Unknown is not free: the caller decides what an unpriced request counts as.
+    assert decision.ok and decision.answers == body["answers"]
+    assert (decision.input_tokens, decision.cost_usd) == (0, None)
+
+
+def test_a_token_count_no_integer_column_can_hold_is_dropped_and_a_zero_cost_is_a_cost(monkeypatch):
+    body = {"answers": {"is_out": {"type": "noul", "noul": 0.5}}, "usage": {"input_tokens": 1e300, "cost": 0}}
+    _calls(monkeypatch, Response(body=body))
+    decision = client().decide(STATE, QUESTIONS)
+    assert decision.ok and (decision.input_tokens, decision.cost_usd) == (0, 0.0)
+
+
 def test_a_200_with_no_usage_or_model_still_answers(monkeypatch):
     _calls(monkeypatch, Response(body={"answers": {"is_out": {"type": "refusal"}}, "usage": {"cost": "free"}}))
     decision = client().decide(STATE, QUESTIONS)
     assert decision.ok and decision.answers == {"is_out": {"type": "refusal"}}
-    assert (decision.model, decision.input_tokens, decision.cost_usd) == ("typesafe/jev-1.14", 0, 0.0)
+    assert (decision.model, decision.input_tokens, decision.cost_usd) == ("typesafe/jev-1.14", 0, None)
 
 
 def test_the_key_is_never_logged(monkeypatch, capsys):

@@ -25,7 +25,7 @@ from db.models.nba.news_claims import NewsClaim
 from db.models.nba.player_profiles import PlayerProfile
 from db.models.nba.players import Player
 from pipelines import news_claims
-from pipelines.news_claims import NewsClaimsPipeline, idle_reason, month_spend, unread
+from pipelines.news_claims import UNKNOWN_COST_USD, NewsClaimsPipeline, idle_reason, month_spend, unread
 from pipelines.transformers.news_claims import QUESTIONS, STATUSES
 from schemas.common import ApiStatus
 from services.jev_client import Decision
@@ -202,6 +202,27 @@ def test_a_player_with_no_game_ahead_or_no_team_is_not_asked_about(night):
         assert idle_reason() == "nothing_unread"
 
 
+def test_notes_about_players_with_no_game_ahead_never_hide_an_older_note_that_has_one(night, monkeypatch):
+    # Such a pair is never asked about, so it stays unread for as long as its item is in
+    # the lookback. Three of them newer than Martin's note fill the first pages of the unread.
+    monkeypatch.setattr(news_claims, "PAGE", 2)
+    note = doubtful_note()
+    for n in range(3):
+        item(f"Luka Doncic: Out again ({n})", "Doncic (calf) will not play.", players=(DONCIC,),
+             published=f"2026-12-04T00:3{3 + n}:00", fetched=f"2026-12-04T00:3{6 + n}:00")
+    night.jev.script["Caleb Martin"] = answered("doubtful")
+
+    with freeze_time(NOW):
+        assert idle_reason() is None
+        assert [(ask.news_item_id, ask.player_id) for ask in unread(_utc(NOW), 1)] == [(note.id, MARTIN)]
+    result, skipped, failed = night.run()
+
+    assert night.jev.asked == ["Caleb Martin"]
+    assert result.records_processed == 1 and not skipped and not failed
+    with freeze_time(NOW):
+        assert idle_reason() == "nothing_unread"
+
+
 def test_a_roundup_that_names_many_players_and_an_item_past_the_lookback_are_left_out(night):
     Player.create(id=1, name="A One", name_normalized="a one")
     Player.create(id=2, name="B Two", name_normalized="b two")
@@ -306,6 +327,39 @@ def test_nothing_is_asked_once_the_months_requests_have_cost_the_cap(night, monk
     # Last month's spend is last month's: January has room again.
     with freeze_time("2027-01-01T00:10:00"):
         assert month_spend(datetime.now(timezone.utc)) == 0
+
+
+def test_an_answer_that_comes_without_its_cost_still_counts_toward_the_months_cap(night, monkeypatch):
+    # The API is in alpha: were `usage.cost` to go missing, every request would read as free
+    # and the cap would never be reached. An unpriced request counts as several usual ones.
+    monkeypatch.setattr(settings, "news_claims_monthly_cap_usd", UNKNOWN_COST_USD * 1.5)
+    for n in range(3):
+        item(f"Caleb Martin: note {n}", fetched=f"2026-12-04T00:3{n}:00")
+    unpriced = answered("doubtful")
+    night.jev.script["Caleb Martin"] = Decision(ok=True, model=MODEL, input_tokens=0, cost_usd=None,
+                                                status_code=200, answers=unpriced.answers)
+
+    result, skips, failures = night.run()
+
+    assert (result.records_processed, skips, failures) == (2, {"month_cap_reached": 1}, {})
+    assert [row.cost_usd for row in claims()] == [UNKNOWN_COST_USD, UNKNOWN_COST_USD]
+    assert [row.status for row in claims()] == ["doubtful", "doubtful"]      # the answers are kept
+    with freeze_time(NOW):
+        assert month_spend(_utc(NOW)) == pytest.approx(UNKNOWN_COST_USD * 2)
+        assert idle_reason() == "month_cap_reached"
+
+
+def test_a_run_forced_before_the_table_exists_asks_nothing_and_does_not_fail(night, monkeypatch):
+    # The dashboard's Run skips the gate; with the backend's migration not applied yet the run is idle.
+    doubtful_note()
+    monkeypatch.setattr(news_claims, "TABLE_SQL", "SELECT to_regclass('nba.not_migrated_yet') IS NOT NULL")
+    spent = []
+    monkeypatch.setattr(news_claims, "month_spend", lambda now: spent.append(now) or 0.0)
+
+    result, skips, failures = night.run()
+
+    assert (result.records_processed, skips, failures) == (0, {}, {})
+    assert night.jev.states == [] and spent == []        # the table was never read
 
 
 def test_the_trigger_is_idle_without_a_key_when_switched_off_or_with_nothing_unread(night, monkeypatch):
