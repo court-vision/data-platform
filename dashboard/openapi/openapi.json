@@ -8596,7 +8596,7 @@
     },
     "/v1/internal/pipelines/availability": {
       "post": {
-        "description": "Trigger the availability pipeline: ESPN's injury list, ESPN fantasy's injury\nstatuses and pre-tip box scores into nba.availability_reports, resolved into\none verdict per player and game date in nba.player_availability.\n\nCalled every 2 minutes by the 'availability' cron job. Decides from the clock\nand the date's nba.games which sources are due (one query, no run row when\nnone is) and polls only those; the rules are `due_sources` in\npipelines/availability.py.",
+        "description": "Trigger the availability pipeline: the NBA's injury report, ESPN's injury\nlist, ESPN fantasy's injury statuses and pre-tip box scores into\nnba.availability_reports, resolved into one verdict per player and game date\nin nba.player_availability.\n\nCalled every 2 minutes by the 'availability' cron job. Decides from the clock\nand the date's nba.games which sources are due (one query, no run row when\nnone is) and polls only those; the rules are `due_sources` in\npipelines/availability.py.",
         "operationId": "trigger_availability_v1_internal_pipelines_availability_post",
         "parameters": [
           {
