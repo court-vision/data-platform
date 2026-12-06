@@ -173,6 +173,76 @@ def test_a_pdf_that_is_not_the_report_is_a_layout_error():
         parse_injury_report(blank)
 
 
+# ---- a table that is not as the league draws it ------------------------------------------
+
+# Where each column starts on the made page, and the header that says so.
+_X = {"date": 20, "time": 90, "matchup": 150, "team": 220, "player": 330, "status": 450, "reason": 520}
+_HEADER = {"date": "GameDate", "time": "GameTime", "matchup": "Matchup", "team": "Team",
+           "player": "PlayerName", "status": "CurrentStatus", "reason": "Reason"}
+
+
+def _made_page(monkeypatch, *rows: dict[str, str]) -> None:
+    """The parser's page, made by hand: a title, the header, then one table row per dict
+    (column -> its cell's text), each with its rule under it."""
+    from pipelines.extractors import nba_injury_report as module
+
+    def word(text: str, x: float, top: float) -> module._Word:
+        return module._Word(text, x, x + 4.0 * len(text), top, top + 8)
+
+    words = [word("InjuryReport:12/05/2606:00PM", 20, 10)]
+    words += [word(label, _X[column], 30) for column, label in _HEADER.items()]
+    rules = []
+    for i, row in enumerate(rows):
+        top = 50 + 20 * i
+        words += [word(text.replace(" ", ""), _X[column], top) for column, text in row.items()]
+        rules.append(module._Rule(_X["player"], 700, top + 12))
+    monkeypatch.setattr(module, "_pages", lambda pdf: [(words, rules)])
+
+
+TATUM_ROW = {"date": "12/05/2026", "time": "07:00(ET)", "matchup": "BOS@NYK", "team": "Boston Celtics",
+             "player": "Tatum,Jayson", "status": "Out", "reason": "Injury/Illness-RightAchilles"}
+
+
+def test_a_made_page_reads_like_a_real_one(monkeypatch):
+    _made_page(monkeypatch, TATUM_ROW, {"player": "Brown,Jaylen", "status": "Probable", "reason": "Rest"})
+    report = parse_injury_report(b"%PDF-made")
+    assert report.issued_at == datetime(2026, 12, 5, 18, 0, tzinfo=ET) and report.unparsed == 0
+    [celtics] = report.teams
+    assert (celtics.game_date, celtics.away, celtics.home, celtics.team) == (date(2026, 12, 5), "BOS", "NYK", "BOS")
+    assert lines(celtics) == [("Jayson Tatum", "out"), ("Jaylen Brown", "probable")]
+
+
+def test_a_new_game_without_its_team_is_not_filed_under_the_team_above(monkeypatch):
+    _made_page(monkeypatch, TATUM_ROW,
+               {"matchup": "LAL@GSW", "player": "James,LeBron", "status": "Questionable"},
+               {"player": "Reaves,Austin", "status": "Out"})
+    report = parse_injury_report(b"%PDF-made")
+    [celtics] = report.teams
+    assert lines(celtics) == [("Jayson Tatum", "out")]                # neither Laker is a Celtic
+    assert report.unparsed == 2
+
+
+def test_a_date_that_is_no_day_costs_its_rows_not_the_report(monkeypatch):
+    _made_page(monkeypatch, TATUM_ROW,
+               {"date": "02/30/2026", "matchup": "LAL@GSW", "team": "Los Angeles Lakers",
+                "player": "James,LeBron", "status": "Out"},
+               {"player": "Reaves,Austin", "status": "Out"})
+    report = parse_injury_report(b"%PDF-made")
+    assert [t.team for t in report.teams] == ["BOS"] and lines(report.teams[0]) == [("Jayson Tatum", "out")]
+    assert report.unparsed == 2            # the row with that date and the one under it: neither under Dec 5
+
+
+def test_whatever_goes_wrong_in_the_parse_is_a_layout_error(monkeypatch):
+    from pipelines.extractors import nba_injury_report as module
+
+    def broken(pdf):
+        raise RuntimeError("a page the reader choked on")
+
+    monkeypatch.setattr(module, "_pages", broken)
+    with pytest.raises(ReportLayoutError, match="could not be read: RuntimeError"):
+        parse_injury_report(b"%PDF-made")
+
+
 # ---- the stamp ---------------------------------------------------------------------------
 
 

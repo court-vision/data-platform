@@ -365,14 +365,18 @@ def espn_injuries_claim(report: Report, game: GameContext) -> tuple[str, bool]:
     that runs through it, or a note that names its status. A bare Day-To-Day, and
     a player the list stopped naming, say how he is, not what he is for the game."""
     game = game.next_game if not game.has_game and game.next_game is not None else game
+    # A note ESPN gives no date has only the time it was polled, which is new at
+    # every date's first poll: nothing to weigh it by against a source that does
+    # say when it spoke, so it never speaks for the game ahead of one.
+    dated = report.source_time is not None
     status = report.status
     if status == "out":
         if report.expected_return is None or report.expected_return > game.game_date:
-            return "out", True
+            return "out", dated
         status = "day_to_day"          # ESPN expects him back by then
     if status in ("day_to_day", "questionable"):
         named = blurb_status(report.detail, report.source_time, game)
-        return (named, True) if named is not None else (status, False)
+        return (named, dated) if named is not None else (status, False)
     return status, False
 
 

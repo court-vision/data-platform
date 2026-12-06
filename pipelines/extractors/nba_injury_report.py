@@ -276,8 +276,22 @@ def _issued_at(first_page: Sequence[_Word]) -> datetime:
         if match:
             month, day, year, hour, minute, half = match.groups()
             hour24 = int(hour) % 12 + (12 if half.upper() == "PM" else 0)
-            return datetime(2000 + int(year), int(month), int(day), hour24, int(minute), tzinfo=ET)
+            try:
+                return datetime(2000 + int(year), int(month), int(day), hour24, int(minute), tzinfo=ET)
+            except ValueError as exc:
+                raise ReportLayoutError(f"the title's stamp is not a time: {match.group(0)!r}") from exc
     raise ReportLayoutError("no 'Injury Report: MM/DD/YY HH:MM AM' title")
+
+
+def _game_date(cell: str) -> Optional[date]:
+    """A Game Date cell (MM/DD/YYYY) as a date, or None when it is not one."""
+    match = _GAME_DATE.match(cell)
+    if not match:
+        return None
+    try:
+        return date(int(match.group(3)), int(match.group(1)), int(match.group(2)))
+    except ValueError:               # 02/30/2026 fits the pattern and is no day
+        return None
 
 
 def _team_tricode(team_name: str, away: str, home: str) -> Optional[str]:
@@ -312,11 +326,21 @@ def _entry(player: str, status: str, reason: str) -> ReportEntry:
 def parse_injury_report(pdf: bytes) -> InjuryReport:
     """The report as team blocks, each with its player lines.
 
-    Raises `ReportLayoutError` for a file that is not the report or is laid out
-    in a way this does not know. A row that holds text and fits nothing (a
-    player with no game above him, a date that is not a date) is counted in
-    `unparsed` and left out.
+    Raises `ReportLayoutError`, and nothing else, for a file that is not the
+    report or is laid out in a way this does not know: the caller reads other
+    sources in the same run, and one odd file must cost only itself. A row that
+    holds text and fits nothing (a player with no game above him, a date that
+    is not a date) is counted in `unparsed` and left out.
     """
+    try:
+        return _parse(pdf)
+    except ReportLayoutError:
+        raise
+    except Exception as exc:
+        raise ReportLayoutError(f"could not be read: {type(exc).__name__}: {exc}") from exc
+
+
+def _parse(pdf: bytes) -> InjuryReport:
     if not pdf.startswith(b"%PDF"):
         raise ReportLayoutError("not a PDF")
     pages = _pages(pdf)
@@ -326,6 +350,10 @@ def parse_injury_report(pdf: bytes) -> InjuryReport:
 
     starts: Optional[list[float]] = None
     blocks: list[dict[str, Any]] = []       # team blocks in order, entries filled as rows come
+    # The block the next player row belongs to. A row that starts a new game (a date
+    # or a matchup of its own) without a team of its own ends it, so that game's
+    # players are never filed under the team above; a page break does not.
+    active: Optional[dict[str, Any]] = None
     game_date: Optional[date] = None
     matchup: Optional[tuple[str, str]] = None
     unparsed = 0
@@ -362,12 +390,13 @@ def parse_injury_report(pdf: bytes) -> InjuryReport:
         for band in sorted(rows):
             cells = {name: _text(found) for name, found in rows[band].items()}
             if "date" in cells:
-                match = _GAME_DATE.match(cells["date"])
-                if not match:
+                active = matchup = None            # a new date's games: nothing above carries over
+                game_date = _game_date(cells["date"])
+                if game_date is None:
                     unparsed += 1
                     continue
-                game_date = date(int(match.group(3)), int(match.group(1)), int(match.group(2)))
             if "matchup" in cells:
+                active = None
                 match = _MATCHUP.match(cells["matchup"].replace(" ", ""))
                 if not match:
                     unparsed += 1
@@ -377,19 +406,21 @@ def parse_injury_report(pdf: bytes) -> InjuryReport:
             if "team" in cells:
                 if game_date is None or matchup is None:
                     unparsed += 1
+                    active = None
                     continue
-                blocks.append({
+                active = {
                     "game_date": game_date, "away": matchup[0], "home": matchup[1],
                     "team": _team_tricode(cells["team"], *matchup), "team_name": cells["team"],
                     "submitted": True, "entries": [],
-                })
+                }
+                blocks.append(active)
             player, status, reason = cells.get("player", ""), cells.get("status", ""), cells.get("reason", "")
             if not (player or status or reason):
                 continue
-            if not blocks or game_date is None or matchup is None:
+            if active is None:
                 unparsed += 1
                 continue
-            block = blocks[-1]
+            block = active
             if not player and not status and reason.upper() == NOT_YET_SUBMITTED:
                 block["submitted"] = False
             elif player and status:

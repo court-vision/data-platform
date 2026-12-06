@@ -59,8 +59,10 @@ class Settings(BaseSettings):
     # ever turn this service's egress away: about 90 KB a report, 96 a day.
     nba_report_via_proxy: bool = False
 
-    # The availability pipeline reads that report (source `nba_report`). False leaves
-    # the verdicts to ESPN's two feeds and the box score, as before the report.
+    # The availability pipeline reads that report (source `nba_report`). False stops
+    # reading it and takes what it already said out of every verdict: its stored lines
+    # stay in the log, a verdict it decided is resolved again from ESPN's two feeds and
+    # the box score, and one that only the report spoke for stays until its date passes.
     availability_reads_nba_report: bool = True
 
     # cdn.nba.com (the live scoreboard and box scores) over kept connections

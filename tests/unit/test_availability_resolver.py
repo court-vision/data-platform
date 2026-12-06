@@ -143,6 +143,19 @@ def test_espns_out_through_the_game_is_news_as_old_as_its_note():
                       rep("espn_injuries", "out", minutes=-60, **out_all_month)) == "questionable"
 
 
+def test_an_espn_note_with_no_date_never_outranks_a_word_that_has_a_time():
+    """All an undated note has is when it was polled, and each date's first poll is new:
+    it would beat last evening's report every morning. It is the fallback instead."""
+    out_all_month = dict(expected_return=date(2026, 11, 1))
+    undated = rep("espn_injuries", "out", minutes=-2, source_time=None, **out_all_month)
+    v = resolve([rep("nba_report", "questionable", minutes=-600), undated], GAME)
+    assert (v.verdict, v.decided_by) == ("questionable", "nba_report")
+    assert verdict_of(undated) == "out"                                  # alone, it still says what it says
+    ruled_out = rep("espn_injuries", "day_to_day", minutes=-2, source_time=None,
+                    detail="Brunson has been ruled out for Tuesday's game.")
+    assert verdict_of(rep("nba_report", "probable", minutes=-600), ruled_out) == "probable"
+
+
 def test_a_player_espn_stops_naming_does_not_clear_the_reports_out():
     """Dropping off ESPN's list is not a word about this game, however fresh."""
     v = resolve([rep("nba_report", "out", minutes=-240), rep("espn_injuries", "available", minutes=-2)], GAME)

@@ -728,6 +728,87 @@ def test_with_the_report_switched_off_it_is_never_asked_for(night, monkeypatch):
     assert night.report_requests == [] and reports() == [] and tick.skips == {}
 
 
+def test_switched_off_what_the_report_said_leaves_the_verdicts_and_switched_on_it_is_back(night, monkeypatch):
+    night.injuries = [listed(BRUNSON, "day_to_day", reason="Ankle")]
+    night.report = nba_report("2026-10-27T13:30", filed("NYK", line(BRUNSON, "out"), line(HART, "doubtful")))
+    night.tick("2026-10-27T17:32:00", sources=("espn_injuries", "nba_report"))
+    assert (verdict(BRUNSON).verdict, verdict(BRUNSON).decided_by) == ("out", "nba_report")
+    asked = len(night.report_requests)
+
+    # Off: the next tick, with no feed of ESPN's read, resolves him again from what ESPN last said.
+    monkeypatch.setattr(settings, "availability_reads_nba_report", False)
+    off = night.tick("2026-10-27T17:34:00", sources=REPORT)
+    assert len(night.report_requests) == asked and off.result.records_processed == 0
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.previous_verdict, row.decided_by) == ("day_to_day", "out", "espn_injuries")
+    assert (BRUNSON, "nba_report", "out") in reports(BRUNSON)         # its lines stay in the log
+    # Nothing else speaks for Hart, so there is nothing to resolve him from: his row stays.
+    assert (verdict(HART).verdict, verdict(HART).decided_by) == ("doubtful", "nba_report")
+    night.tick("2026-10-27T17:36:00", sources=REPORT)
+    assert verdict(BRUNSON).decided_by == "espn_injuries"
+
+    # On again, which takes a restart: the first report the new process reads resolves everyone
+    # it names, though its lines are the ones already in the log and nothing new is written.
+    monkeypatch.setattr(settings, "availability_reads_nba_report", True)
+    mark_report_read(None)
+    on = night.tick("2026-10-27T17:38:00", sources=REPORT)
+    assert on.result.records_processed == 0
+    row = verdict(BRUNSON)
+    assert (row.verdict, row.previous_verdict, row.decided_by) == ("out", "day_to_day", "nba_report")
+
+
+def test_a_traded_players_line_keeps_the_reports_game_on_the_day(night):
+    """Curry is listed with the Lakers for tomorrow while his profile still says Golden
+    State, which is off tomorrow. The day's first look has only his id to go on: the
+    game is the one the report named him for, and his scratch is posted."""
+    wednesday = GAME_DAY + timedelta(days=1)
+    _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    night.report = nba_report(
+        "2026-10-27T17:30",
+        filed("LAL", line(CURRY, "doubtful"), game=("NYK", "LAL"), day=wednesday),
+        filed("NYK", game=("NYK", "LAL"), day=wednesday),
+    )
+    night.tick("2026-10-27T21:32:00", sources=REPORT)
+    ahead = verdict(CURRY, wednesday)
+    assert (ahead.verdict, ahead.game_id) == ("doubtful", "0022600110") and night.reactions == []
+
+    night.report = None
+    night.tick("2026-10-28T10:02:00", sources=REPORT)                 # Wednesday's first run
+
+    row = verdict(CURRY, wednesday)
+    assert (row.verdict, row.decided_by, row.game_id) == ("doubtful", "nba_report", "0022600110")
+    assert night.reactions == [(CURRY, wednesday, "doubtful")]
+
+
+def test_a_failed_write_of_tomorrows_games_still_posts_todays_scratch_and_is_tried_again(night, monkeypatch):
+    wednesday = GAME_DAY + timedelta(days=1)
+    _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    night.report = nba_report(
+        "2026-10-27T17:30",
+        filed("NYK", line(HART, "out")),
+        filed("NYK", line(BRUNSON, "doubtful"), game=("NYK", "LAL"), day=wednesday),
+        filed("LAL", submitted=False, game=("NYK", "LAL"), day=wednesday),
+    )
+
+    def connection_lost(*args, **kwargs):
+        raise psycopg2.OperationalError("server closed the connection unexpectedly")
+
+    monkeypatch.setattr(AvailabilityPipeline, "_write_report_ahead", staticmethod(connection_lost))
+    failed = night.tick("2026-10-27T21:32:00", sources=REPORT)
+
+    assert failed.failures == {"nba_report_ahead_failed": 1} and failed.result.records_processed == 1
+    assert verdict(HART).verdict == "out" and night.reactions == [(HART, GAME_DAY, "out")]
+    assert verdict(BRUNSON, wednesday) is None
+    assert report_read() is None                                      # so the next tick reads it again
+
+    monkeypatch.undo()
+    again = night.tick("2026-10-27T21:34:00", sources=REPORT)
+    assert report_read() == datetime(2026, 10, 27, 17, 30, tzinfo=ET) and not again.failures
+    assert again.result.records_processed == 1                        # tomorrow's line; today's is not written twice
+    assert verdict(BRUNSON, wednesday).verdict == "doubtful"
+    assert night.reactions == [(HART, GAME_DAY, "out")]               # and not posted twice
+
+
 # ---- the write lock ---------------------------------------------------------------------
 
 

@@ -609,7 +609,11 @@ def report_observations(
     with a block of its own that is not NOT YET SUBMITTED, or, having no block,
     the other side of a game the report lists (a team with nobody to report has
     no row). A game the report no longer lists says nothing: the report drops a
-    date's games at midnight Eastern.
+    date's games at midnight Eastern. Nor does a game with a block whose team
+    name fits neither side (whose players those are is unknown, so neither
+    side's are cleared), or one nba.games has differently: a team it has in
+    another game that date is not written at all, since the line is about a
+    game we cannot attach it to.
 
     Each row carries the report's own stamp as its `source_time`. The log keeps
     a row only when it differs from the last, so the stored stamp is the first
@@ -618,14 +622,21 @@ def report_observations(
     observations: list[Observation] = []
     listed: set[int] = set()
     sides: set[str] = set()
-    pending: set[str] = set()
+    unsettled: set[str] = set()      # teams whose list this report does not settle
     for block in teams:
-        sides |= {block.away, block.home}
+        matchup = {block.away, block.home}
+        sides |= matchup
+        elsewhere = {t for t in matchup if (g := slate.game_of(t)) is not None and {g.home, g.away} != matchup}
+        unsettled |= elsewhere
         if block.team is None:
             skips["nba_report_unknown_team"] += 1
+            unsettled |= matchup
+            continue
+        if block.team in elsewhere:
+            skips["nba_report_other_game"] += 1
             continue
         if not block.submitted:
-            pending.add(block.team)
+            unsettled.add(block.team)
             continue
         game = slate.game_of(block.team)
         for entry in block.entries:
@@ -649,7 +660,7 @@ def report_observations(
                 detail=entry.detail,
             ), team=block.team))
 
-    carried = sides - pending
+    carried = sides - unsettled
     for player_id, report in latest.items():
         if player_id in listed or report.status == "available":
             continue
@@ -786,6 +797,16 @@ def day_began(game_date: date) -> datetime:
     return datetime.combine(game_date, time(DAY_ROLLOVER_HOUR_ET), tzinfo=ET)
 
 
+def decided_by_report(game_date: date) -> set[int]:
+    """The players whose verdict for `game_date` the NBA's report decided. With the
+    report switched off they are resolved again without it. Blocking DB."""
+    return {
+        row.player_id
+        for row in PlayerAvailability.select(PlayerAvailability.player)
+        .where((PlayerAvailability.game_date == game_date) & (PlayerAvailability.decided_by == "nba_report"))
+    }
+
+
 def written_ahead(game_date: date) -> set[int]:
     """The players whose verdict for `game_date` was last written before the date
     began: from the NBA's report, the evening before, and not looked at since.
@@ -893,8 +914,14 @@ def _resolve_verdicts(
     out: list[VerdictChange] = []
     for pid in ids:
         mine = reports.get(pid, [])
-        box_game = next((r.game_id for r in mine if r.source == "nba_boxscore" and r.game_id), None)
-        verdict = resolve(mine, slate.context(teams.get(pid), game_id=box_game))
+        if not settings.availability_reads_nba_report:
+            # Switched off: what the report already said stays in the log and out of the verdict.
+            mine = [r for r in mine if r.source != "nba_report"]
+        # The game a source named him for, where his team as we have it has none that date:
+        # the box score's, else the report's (a player just traded is listed with his new team).
+        named_game = next((r.game_id for r in mine if r.source == "nba_boxscore" and r.game_id), None) or next(
+            (r.game_id for r in mine if r.source == "nba_report" and r.game_id), None)
+        verdict = resolve(mine, slate.context(teams.get(pid), game_id=named_game))
         if verdict is None:
             continue
         before, before_at = previous.get(pid, (None, None))
@@ -1129,6 +1156,12 @@ class AvailabilityPipeline(BasePipeline):
         stamp, report = self._read_report(ctx, now) if reads_report else (None, None)
         # Verdicts the report wrote for today before today began: this run looks at them.
         unseen = written_ahead(game_date)
+        if not settings.availability_reads_nba_report:
+            unseen |= decided_by_report(game_date)
+        # A new process has read no report yet: its first read resolves every player the
+        # report names, not only the lines that changed, so a restart (a deploy, the switch
+        # turned back on) leaves no verdict resolved under the rules of the process before.
+        first_read = report_read() is None
         index = (
             PlayerIndex.load() if injuries is not None or fantasy is not None or report is not None or unseen
             else PlayerIndex()
@@ -1146,9 +1179,12 @@ class AvailabilityPipeline(BasePipeline):
                 observations += fantasy_observations(fantasy, latest.of("espn_fantasy"), index, now, skips)
             if report is not None:
                 skips["nba_report_unparsed"] += report.unparsed
-                observations += report_observations(
+                from_report = report_observations(
                     report.on(game_date), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
                 )
+                observations += from_report
+                if first_read:
+                    unseen |= {o.player_id for o in from_report}
             box_latest = latest.of("nba_boxscore")
             for game_id, game in boxes:
                 # Last, so the box score's team wins for the players it lists.
@@ -1160,10 +1196,20 @@ class AvailabilityPipeline(BasePipeline):
                 run_id=ctx.run_id, team_of=index.team_of, also=unseen,
             )
 
-        ahead = self._write_report_ahead(ctx, report, game_date, index, now, skips) if report is not None else []
+        ahead: list[WriteResult] = []
         if report is not None:
-            # Read and written: this stamp is done. A run that fails before here reads it again.
-            mark_report_read(stamp)
+            try:
+                ahead = self._write_report_ahead(ctx, report, game_date, index, now, skips, everyone=first_read)
+            except Exception as exc:
+                # Today's rows are committed and their changes are posted below. The stamp
+                # stays unread, so the next tick reads this report again: today's part
+                # writes nothing twice, and the games ahead are written then.
+                ctx.increment_failed(1, "nba_report_ahead_failed")
+                ctx.log.warning("availability_report_ahead_failed", stamp=report.issued_at.isoformat(),
+                                error=f"{type(exc).__name__}: {exc}")
+            else:
+                # Read and written: this stamp is done. A run that fails before here reads it again.
+                mark_report_read(stamp)
             missing = unmatched_names(report, index)
             if missing:
                 ctx.log.warning("nba_report_unmatched_players", stamp=report.issued_at.isoformat(),
@@ -1238,12 +1284,13 @@ class AvailabilityPipeline(BasePipeline):
     @staticmethod
     def _write_report_ahead(
         ctx: PipelineContext, report: InjuryReport, game_date: date, index: PlayerIndex, now: datetime,
-        skips: Counter,
+        skips: Counter, *, everyone: bool = False,
     ) -> list[WriteResult]:
         """The report's games after the run's own date (tomorrow's, as a rule), each under its
         own date: its rows, and the verdicts they resolve to, so a game has a verdict the
         evening before. Nothing here is posted as a late scratch: the first run of the game's
-        own date looks at these rows (`written_ahead`) and posts what changed since his last game."""
+        own date looks at these rows (`written_ahead`) and posts what changed since his last game.
+        `everyone`: resolve every player the report names, not only the lines that changed."""
         results: list[WriteResult] = []
         for day in report.game_dates:
             if day <= game_date:
@@ -1257,6 +1304,7 @@ class AvailabilityPipeline(BasePipeline):
                 results.append(write_observations(
                     day, observations, latest=latest, slate=slate, now=now,
                     run_id=ctx.run_id, team_of=index.team_of,
+                    also={o.player_id for o in observations} if everyone else (),
                 ))
         return results
 

@@ -305,6 +305,33 @@ def test_a_line_under_an_unknown_word_or_team_says_nothing_but_keeps_him_listed(
     assert skips == Counter({"nba_report_unknown_status": 1, "nba_report_unknown_team": 1})
 
 
+def test_a_block_whose_team_is_unknown_clears_neither_side_of_its_game():
+    """The rows under a name that fits neither side are somebody's list: with
+    them unread, neither Boston's nor New York's is known to be whole."""
+    earlier = {TATUM: Report("nba_report", "questionable", NOW - timedelta(hours=2), game_id="0022600101"),
+               ROBINSON: Report("nba_report", "out", NOW - timedelta(hours=2), game_id="0022600101")}
+    skips = Counter()
+    assert _observed([_block(None, _line("Somebody, Else"))], earlier, skips) == []
+    assert skips == Counter({"nba_report_unknown_team": 1})
+    # The other side's own block still speaks for the players it names, and clears nobody.
+    observed = _observed([_block(None, _line("Somebody, Else")), _block("NYK", _line("Brunson, Jalen"))], earlier)
+    assert [(o.player_id, o.report.status) for o in observed] == [(BRUNSON, "out")]
+
+
+def test_a_team_nba_games_has_in_another_game_is_neither_written_nor_cleared():
+    """The report lists LAL@NYK where nba.games has BOS@NYK and GSW@LAL: its
+    lines are about a game we cannot name, so they are left out and counted."""
+    earlier = {ROBINSON: Report("nba_report", "out", NOW - timedelta(hours=2), game_id="0022600101")}
+    skips = Counter()
+    observed = _observed([_block("NYK", _line("Brunson, Jalen"), game=("LAL", "NYK"))], earlier, skips)
+    assert observed == []
+    assert skips == Counter({"nba_report_other_game": 1})
+    # A game nba.games has no row for yet is still read, with no game id to carry.
+    unlisted = report_observations([_block("NYK", _line("Brunson, Jalen"))], STAMP, {}, REPORT_INDEX, slate(),
+                                   NOW, Counter())
+    assert [(o.player_id, o.report.status, o.report.game_id) for o in unlisted] == [(BRUNSON, "out", None)]
+
+
 # ---- feed vocabulary -------------------------------------------------------------------------
 
 
