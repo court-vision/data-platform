@@ -757,12 +757,15 @@ def test_switched_off_what_the_report_said_leaves_the_verdicts_and_switched_on_i
     assert (row.verdict, row.previous_verdict, row.decided_by) == ("out", "day_to_day", "nba_report")
 
 
-def test_a_traded_players_line_keeps_the_reports_game_on_the_day(night):
+@pytest.mark.parametrize("old_team_plays", [False, True], ids=["old team off", "old team plays another game"])
+def test_a_traded_players_line_keeps_the_reports_game_on_the_day(night, old_team_plays):
     """Curry is listed with the Lakers for tomorrow while his profile still says Golden
-    State, which is off tomorrow. The day's first look has only his id to go on: the
-    game is the one the report named him for, and his scratch is posted."""
+    State. The day's first look has only his id to go on: the game is the one the report
+    named him for, whatever Golden State does that night, and his scratch is posted."""
     wednesday = GAME_DAY + timedelta(days=1)
     _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    if old_team_plays:
+        _game("0022600111", wednesday, "GSW", "BOS", time(19, 0))
     night.report = nba_report(
         "2026-10-27T17:30",
         filed("LAL", line(CURRY, "doubtful"), game=("NYK", "LAL"), day=wednesday),
