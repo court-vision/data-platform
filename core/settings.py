@@ -198,6 +198,26 @@ class Settings(BaseSettings):
     # RealGM's Wiretap moves hourly: read it on one tick in this many
     news_realgm_every: int = 3
 
+    # OpenRouter (https://openrouter.ai/settings/keys): the key the news-claims reader
+    # asks Jev with. Unset -> the reader never runs and nothing is spent.
+    openrouter_api_key: Optional[SecretStr] = None
+
+    # The news-claims reader (pipelines/news_claims.py), in shadow: after each news tick
+    # it asks a decision model what the new injury, availability and lineup items say
+    # about each player's next game, and stores the answers in nba.news_claims, which no
+    # verdict reads. It spends money: each request is billed for its input (about 400
+    # tokens, at $0.042 a million on 2026-12-06). false stops the requests with the key
+    # still in place.
+    news_claims_enabled: bool = True
+    # Pinned, not `~typesafe/jev-latest`: thresholds drawn on one release do not carry to the next.
+    news_claims_model: str = "typesafe/jev-1.14"
+    # At most this many requests a run (one per item and player, every 5 minutes)
+    news_claims_max_per_run: int = 40
+    # How far back an unread item is still read: what a first run, or one after an outage, catches up on
+    news_claims_lookback_hours: int = 12
+    # Nothing more is asked once a calendar month's (UTC) requests have cost this many dollars
+    news_claims_monthly_cap_usd: float = 2.0
+
     # Development mode
     development_mode: bool = False
 

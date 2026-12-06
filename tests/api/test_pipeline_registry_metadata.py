@@ -180,6 +180,8 @@ class TestForceOnRun:
         # Run click means.
         # daily-rankings skips once the day is stored; its forced Run rebuilds the day,
         # and so does live-projection's, the first link of the same morning.
+        # news-claims skips while no item is unread; its forced Run says why it asked nothing.
         assert [name for name, _ in FORCED] == [
-            "availability", "daily_rankings", "dime_asks", "dime_checkins", "live_projection", "scheduled_pickups",
+            "availability", "daily_rankings", "dime_asks", "dime_checkins", "live_projection", "news_claims",
+            "scheduled_pickups",
         ]

@@ -58,6 +58,7 @@ from pipelines.gates import (
     post_game_window,
     pre_game_window,
 )
+from pipelines.news_claims import idle_reason as news_claims_idle_reason
 from schemas.pipeline import (
     PipelineResponse,
     AllPipelinesResponse,
@@ -1397,8 +1398,61 @@ async def trigger_news(
 
     Called every 5 minutes by the 'news' cron job. No gate: each tick reads its
     share of the sources (pipelines/news_feed.py).
+
+    Then starts the news-claims reader in the background when the feed left it
+    something to read (`_start_news_claims_if_due`): a decision model's reading
+    of each new item, in shadow. The response is the feed's own result.
     """
     result = await run_pipeline("news_feed")
+    await _start_news_claims_if_due()
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+async def _news_claims_idle() -> Optional[str]:
+    """Why the news-claims reader has nothing to ask, or None when it should run."""
+    return await run_in_db_thread(news_claims_idle_reason)
+
+
+async def _start_news_claims_if_due() -> bool:
+    """Start the news-claims reader in the background when it has something to ask:
+    it is switched on with a key, the month's cap has room and an item is unread.
+    Its requests go to an outside API one after another, so the run is not awaited:
+    it has its own row in nba.pipeline_runs. Whatever goes wrong deciding that is
+    logged and never the news tick's failure: the reader is in shadow, the feed is not."""
+    try:
+        reason = await _news_claims_idle()
+    except Exception as exc:
+        log.warning("news_claims_gate_failed", error=f"{type(exc).__name__}: {exc}")
+        return False
+    if reason:
+        log.debug("news_claims_not_started", reason=reason)
+        return False
+    _start_in_background(run_pipeline("news_claims"))
+    return True
+
+
+@router.post("/news-claims", response_model=PipelineResponse)
+async def trigger_news_claims(
+    _: str = Security(verify_pipeline_token),
+    force: bool = Query(False, description="Run even when nothing is unread (the dashboard's Run button)."),
+) -> PipelineResponse:
+    """
+    Trigger the news-claims reader, in shadow: a decision model (Jev, through
+    OpenRouter) is asked what each new injury, availability or lineup item says
+    about each of its players' next game, and the answers are stored in
+    nba.news_claims, which no verdict reads (pipelines/news_claims.py).
+
+    No cron job of its own: the news trigger starts it after each feed run that
+    leaves an item unread. Each request costs a little, and nothing is asked
+    without an OpenRouter key, with the reader switched off, or once the
+    month's cap is spent; `force` runs it anyway, and the run then says why it
+    asked nothing.
+    """
+    if not force:
+        reason = await _news_claims_idle()
+        if reason:
+            return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Nothing to ask ({reason})")
+    result = await run_pipeline("news_claims")
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
