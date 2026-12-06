@@ -3638,6 +3638,709 @@
         "title": "LiveStretch",
         "type": "object"
       },
+      "NewsClaimAgreementRow": {
+        "description": "The readings where the two readers stood one way to each other.",
+        "properties": {
+          "agreement": {
+            "enum": [
+              "same",
+              "differ",
+              "jev_only",
+              "resolver_only",
+              "neither"
+            ],
+            "title": "Agreement",
+            "type": "string"
+          },
+          "jev": {
+            "$ref": "#/components/schemas/NewsClaimTally"
+          },
+          "readings": {
+            "default": 0,
+            "title": "Readings",
+            "type": "integer"
+          },
+          "resolver": {
+            "$ref": "#/components/schemas/NewsClaimTally"
+          }
+        },
+        "required": [
+          "agreement",
+          "readings",
+          "jev",
+          "resolver"
+        ],
+        "title": "NewsClaimAgreementRow",
+        "type": "object"
+      },
+      "NewsClaimCall": {
+        "description": "One stored reading, as the scorecard judges it.",
+        "properties": {
+          "agreement": {
+            "enum": [
+              "same",
+              "differ",
+              "jev_only",
+              "resolver_only",
+              "neither"
+            ],
+            "title": "Agreement",
+            "type": "string"
+          },
+          "chance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's probability for that status",
+            "title": "Chance"
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The status, when both of the reader's floors are met: what a verdict would take",
+            "title": "Claim"
+          },
+          "game_date": {
+            "format": "date",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "string"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "enum": [
+                  "right",
+                  "wrong",
+                  "open",
+                  "pending"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The claim against the result; None with no claim",
+            "title": "Grade"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "lead_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "report_at minus read_at; positive when the news said it before the report",
+            "title": "Lead Minutes"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "news_item_id": {
+            "title": "News Item Id",
+            "type": "integer"
+          },
+          "played": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether he played the game (a line in nba.player_game_stats); None until its stats are in",
+            "title": "Played"
+          },
+          "player_id": {
+            "title": "Player Id",
+            "type": "integer"
+          },
+          "read_at": {
+            "description": "When the model's answer was stored",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          },
+          "report_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When we first read the NBA's injury report giving him the claim's word for this game",
+            "title": "Report At"
+          },
+          "resolver": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What our own text reader (the resolver's regular expressions) read from the same words",
+            "title": "Resolver"
+          },
+          "resolver_grade": {
+            "anyOf": [
+              {
+                "enum": [
+                  "right",
+                  "wrong",
+                  "open",
+                  "pending"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Our reader's status against the result; None when it read none",
+            "title": "Resolver Grade"
+          },
+          "source": {
+            "description": "The news item's source: espn_injuries, rotowire_rss, ...",
+            "title": "Source",
+            "type": "string"
+          },
+          "states_status": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's probability that the text gives the game a status; None = refused",
+            "title": "States Status"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The status the model picked, however sure it was",
+            "title": "Status"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          },
+          "tip": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tip"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "written_at": {
+            "description": "When the item said it: its published time, else when we fetched it",
+            "format": "date-time",
+            "title": "Written At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "news_item_id",
+          "player_id",
+          "name",
+          "team",
+          "game_date",
+          "game_id",
+          "tip",
+          "source",
+          "headline",
+          "url",
+          "written_at",
+          "read_at",
+          "states_status",
+          "status",
+          "chance",
+          "claim",
+          "resolver",
+          "agreement",
+          "played",
+          "grade",
+          "resolver_grade",
+          "report_at",
+          "lead_minutes"
+        ],
+        "title": "NewsClaimCall",
+        "type": "object"
+      },
+      "NewsClaimFloor": {
+        "description": "What the model's claims would have been at another floor for states_status.",
+        "properties": {
+          "accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy"
+          },
+          "claims": {
+            "default": 0,
+            "title": "Claims",
+            "type": "integer"
+          },
+          "current": {
+            "description": "The floor the reader uses today",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "right": {
+            "default": 0,
+            "title": "Right",
+            "type": "integer"
+          },
+          "states_min": {
+            "title": "States Min",
+            "type": "number"
+          },
+          "wrong": {
+            "default": 0,
+            "title": "Wrong",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "states_min",
+          "current",
+          "claims",
+          "right",
+          "wrong",
+          "accuracy"
+        ],
+        "title": "NewsClaimFloor",
+        "type": "object"
+      },
+      "NewsClaimSource": {
+        "description": "One news source's readings.",
+        "properties": {
+          "jev": {
+            "$ref": "#/components/schemas/NewsClaimTally"
+          },
+          "readings": {
+            "default": 0,
+            "title": "Readings",
+            "type": "integer"
+          },
+          "resolver": {
+            "$ref": "#/components/schemas/NewsClaimTally"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "readings",
+          "jev",
+          "resolver"
+        ],
+        "title": "NewsClaimSource",
+        "type": "object"
+      },
+      "NewsClaimTally": {
+        "description": "One reader's statuses over a set of readings, against who played.",
+        "properties": {
+          "accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "right / (right + wrong); None with neither",
+            "title": "Accuracy"
+          },
+          "open": {
+            "default": 0,
+            "description": "Questionable, graded neither way",
+            "title": "Open",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 0,
+            "description": "The game's stats are not in",
+            "title": "Pending",
+            "type": "integer"
+          },
+          "read": {
+            "default": 0,
+            "description": "Readings it gave a status for",
+            "title": "Read",
+            "type": "integer"
+          },
+          "right": {
+            "default": 0,
+            "title": "Right",
+            "type": "integer"
+          },
+          "wrong": {
+            "default": 0,
+            "title": "Wrong",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "read",
+          "right",
+          "wrong",
+          "open",
+          "pending",
+          "accuracy"
+        ],
+        "title": "NewsClaimTally",
+        "type": "object"
+      },
+      "NewsClaimWord": {
+        "description": "One of the five words, as the model claimed it.",
+        "properties": {
+          "claims": {
+            "default": 0,
+            "title": "Claims",
+            "type": "integer"
+          },
+          "graded": {
+            "default": 0,
+            "description": "Claims whose game has been played",
+            "title": "Graded",
+            "type": "integer"
+          },
+          "play_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "played / graded; None with nothing graded",
+            "title": "Play Share"
+          },
+          "played": {
+            "default": 0,
+            "description": "Graded claims whose player played",
+            "title": "Played",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "claims",
+          "graded",
+          "played",
+          "play_share"
+        ],
+        "title": "NewsClaimWord",
+        "type": "object"
+      },
+      "NewsClaimsResponse": {
+        "description": "Response for GET /v1/dashboard/availability/news-claims.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/NewsClaimsScorecard"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "title": "NewsClaimsResponse",
+        "type": "object"
+      },
+      "NewsClaimsScorecard": {
+        "properties": {
+          "available": {
+            "description": "False until the reader has stored an answer in the window",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "calls": {
+            "description": "Newest reading first; at most `calls_limit`",
+            "items": {
+              "$ref": "#/components/schemas/NewsClaimCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "calls_limit": {
+            "title": "Calls Limit",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/NewsClaimsSummary"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "until",
+          "generated_at",
+          "available",
+          "summary",
+          "calls",
+          "calls_limit"
+        ],
+        "title": "NewsClaimsScorecard",
+        "type": "object"
+      },
+      "NewsClaimsSummary": {
+        "properties": {
+          "agreements": {
+            "description": "One row per way the two readers can stand",
+            "items": {
+              "$ref": "#/components/schemas/NewsClaimAgreementRow"
+            },
+            "title": "Agreements",
+            "type": "array"
+          },
+          "claims": {
+            "default": 0,
+            "description": "Readings the model gave a status, both floors met",
+            "title": "Claims",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "default": 0,
+            "description": "What the window's requests cost",
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "floors": {
+            "description": "Ascending by states_min",
+            "items": {
+              "$ref": "#/components/schemas/NewsClaimFloor"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "input_tokens": {
+            "default": 0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "jev": {
+            "$ref": "#/components/schemas/NewsClaimTally"
+          },
+          "median_lead_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Over the matched claims; positive when the news came first",
+            "title": "Median Lead Minutes"
+          },
+          "month_cap_usd": {
+            "default": 0,
+            "title": "Month Cap Usd",
+            "type": "number"
+          },
+          "month_spent_usd": {
+            "default": 0,
+            "description": "This calendar month's requests (UTC)",
+            "title": "Month Spent Usd",
+            "type": "number"
+          },
+          "news_first": {
+            "default": 0,
+            "description": "Matched claims stored before the report said so",
+            "title": "News First",
+            "type": "integer"
+          },
+          "no_claim": {
+            "default": 0,
+            "description": "Answered, and below a floor",
+            "title": "No Claim",
+            "type": "integer"
+          },
+          "readings": {
+            "default": 0,
+            "title": "Readings",
+            "type": "integer"
+          },
+          "refused": {
+            "default": 0,
+            "description": "The model refused the questions",
+            "title": "Refused",
+            "type": "integer"
+          },
+          "report_covered": {
+            "default": 0,
+            "description": "Claims about a game date the NBA report was read for",
+            "title": "Report Covered",
+            "type": "integer"
+          },
+          "report_first": {
+            "default": 0,
+            "description": "Matched claims stored after it did",
+            "title": "Report First",
+            "type": "integer"
+          },
+          "report_matched": {
+            "default": 0,
+            "description": "Of those, claims the report gave the same word at some point",
+            "title": "Report Matched",
+            "type": "integer"
+          },
+          "resolver": {
+            "$ref": "#/components/schemas/NewsClaimTally"
+          },
+          "sources": {
+            "description": "Most readings first",
+            "items": {
+              "$ref": "#/components/schemas/NewsClaimSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "states_min": {
+            "description": "The reader's floor for states_status",
+            "title": "States Min",
+            "type": "number"
+          },
+          "status_min": {
+            "description": "The reader's floor for the status's own probability",
+            "title": "Status Min",
+            "type": "number"
+          },
+          "words": {
+            "description": "The five words, in the report's order",
+            "items": {
+              "$ref": "#/components/schemas/NewsClaimWord"
+            },
+            "title": "Words",
+            "type": "array"
+          }
+        },
+        "required": [
+          "readings",
+          "claims",
+          "no_claim",
+          "refused",
+          "jev",
+          "resolver",
+          "agreements",
+          "words",
+          "sources",
+          "floors",
+          "report_covered",
+          "report_matched",
+          "news_first",
+          "report_first",
+          "median_lead_minutes",
+          "input_tokens",
+          "cost_usd",
+          "month_spent_usd",
+          "month_cap_usd",
+          "states_min",
+          "status_min"
+        ],
+        "title": "NewsClaimsSummary",
+        "type": "object"
+      },
       "NoteChange": {
         "additionalProperties": false,
         "description": "What a season note states. Minutes and usage are targets, in force while\nthe role part holds; a return date says he is out until then.",
@@ -7375,6 +8078,59 @@
           }
         ],
         "summary": "Get Availability",
+        "tags": [
+          "availability"
+        ]
+      }
+    },
+    "/v1/dashboard/availability/news-claims": {
+      "get": {
+        "description": "The shadow news reader, graded: each stored reading of a news item about a\nplayer's next game, with what our own text reader made of the same words,\nwhether he played, and when the NBA's injury report first said the same.\nRead by no verdict; this is what its floors are set from.",
+        "operationId": "get_news_claims_v1_dashboard_availability_news_claims_get",
+        "parameters": [
+          {
+            "description": "Game dates to score, today's included",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "description": "Game dates to score, today's included",
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsClaimsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get News Claims",
         "tags": [
           "availability"
         ]

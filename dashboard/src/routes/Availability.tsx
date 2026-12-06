@@ -2,8 +2,10 @@ import type { ReactNode } from "react"
 import { useSearchParams } from "react-router"
 
 import { Block, Chip, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles, type Tone } from "@/components/blocks"
+import { NewsClaimsBlocks } from "@/components/NewsClaimsBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { AVAILABILITY_REFETCH_MS, useAvailability } from "@/hooks/useAvailability"
+import { useNewsClaims } from "@/hooks/useNewsClaims"
 import { useNow } from "@/hooks/useNow"
 import {
   DAYS,
@@ -24,6 +26,7 @@ import {
   type Outcome,
   type Show,
 } from "@/lib/availability"
+import { parseReadingsShow } from "@/lib/newsClaims"
 import { formatCentral, formatClockCentral, formatDay, parseUtc } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 
@@ -31,14 +34,17 @@ import s from "@/components/sheet.module.css"
  * The availability pipeline's dark-week scorecard: for each scratch, whether
  * our verdict or ESPN fantasy said out first, and every player out at his tip
  * who played. The gate for letting the verdicts drive anything is read from
- * the tiles. The window and the rows shown live in the URL.
+ * the tiles. Under it, the shadow news reader's answers over the same window,
+ * graded (NewsClaimsBlocks). The window and the rows shown live in the URL.
  */
 export function Availability() {
   usePageContext("Availability")
   const [params, setParams] = useSearchParams()
   const days = parseDays(params.get("days"))
   const show = parseShow(params.get("show"))
+  const readings = parseReadingsShow(params.get("readings"))
   const query = useAvailability(days)
+  const claims = useNewsClaims(days)
   const now = useNow()
   const data = query.data
 
@@ -99,6 +105,13 @@ export function Availability() {
           <DatesBlock dates={data.dates} />
         </>
       )}
+
+      <NewsClaimsBlocks
+        data={claims.data}
+        error={claims.error}
+        show={readings}
+        onShow={(value) => update("readings", value, "look")}
+      />
     </Page>
   )
 }
