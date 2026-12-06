@@ -114,6 +114,14 @@ def _season_gaps() -> str:
     got) whose season row then falls that many games behind reads as zero and
     is missed.
 
+    The totals check lets a zero gap be as well, for a reason of its own. The
+    game log is rewritten when the NBA corrects a line (the nightly pass in
+    `pipelines.game_log_corrections`), and `_gap_before` is measured against
+    the log as it reads today. A baseline row written before a correction then
+    disagrees with a log that has since taken it, while the newest row and the
+    log agree to the unit: a gap that "moved" only because both were put right.
+    Totals that equal the log are never the failure.
+
     Comparing gaps rather than values is what lets old history be: a player
     whose totals have disagreed with his log since November (a stat correction,
     a game the log never got) carries the same gap all season, and only a gap
@@ -192,6 +200,10 @@ def _fragments(window: str) -> dict[str, str]:
     def new_gap(stat: str) -> str:
         return f"g.{stat}_gap <> g.{stat}_gap_before"
 
+    def open_gap(stat: str) -> str:
+        """The stat's gap is new and still there: see `_season_gaps` on zero."""
+        return f"({new_gap(stat)} AND g.{stat}_gap <> 0)"
+
     return {
         "win": window,
         "season_gaps": _season_gaps(),
@@ -199,10 +211,10 @@ def _fragments(window: str) -> dict[str, str]:
         "slack": ROUNDING_SLACK,
         # The gap is not what it was before the window.
         "new_games_gap": new_gap("gp"),
-        "new_stat_gap": "\nOR ".join(new_gap(stat) for stat in COUNTING_STATS),
+        "new_stat_gap": "\nOR ".join(open_gap(stat) for stat in COUNTING_STATS),
         # A readable list of the stats that moved apart: "pts +1, ftm +1".
         "stat_list": ",\n".join(
-            f"CASE WHEN {new_gap(stat)} THEN '{stat} '"
+            f"CASE WHEN {open_gap(stat)} THEN '{stat} '"
             f" || TO_CHAR(g.{stat}_gap - g.{stat}_gap_before, 'FMSG999990') END"
             for stat in COUNTING_STATS
         ),

@@ -266,6 +266,41 @@ class TestSeasonTotalsAgainstTheGameLog:
         a_week_on = failing(date(2026, 1, 21))
         assert GAMES not in a_week_on and TOTALS not in a_week_on
 
+    def test_a_correction_both_tables_took_is_not_held_against_a_row_from_before_it(self, integration_db):
+        # The NBA takes a rebound off the 10th's game on the 11th. The log is
+        # rewritten (the nightly correction pass), and the 13th's season row
+        # is written with the league's present totals. The 10th's row is from
+        # before the correction and still counts the rebound.
+        Player.create(id=CURRY, name="Stephen Curry", name_normalized="stephen curry")
+        for day in (8, 10, 13):
+            _played(CURRY, "GSW", pts=30, night=date(2026, 1, day), game_id=None)
+        PlayerGameStats.update(reb=LINE["reb"] - 1).where(
+            PlayerGameStats.game_date == date(2026, 1, 10)
+        ).execute()
+        for day, games, taken_back in ((8, 1, 0), (10, 2, 0), (13, 3, 1)):
+            PlayerSeasonStats.create(
+                player_id=CURRY, team_id="GSW", as_of_date=date(2026, 1, day), season=SEASON,
+                gp=games, pts=30 * games, fpts=0, min=0,
+                **{stat: games * value for stat, value in LINE.items()} | {"reb": games * LINE["reb"] - taken_back},
+            )
+
+        # With the 10th's row as the baseline, the gap "moved" by a rebound.
+        # The newest row and the log agree to the unit: nothing is wrong.
+        for day in (13, 16, 17, 19):
+            found = failing(date(2026, 1, day))
+            assert GAMES not in found and TOTALS not in found, day
+
+    def test_season_totals_a_correction_behind_the_log(self, world):
+        # The log took a correction (a turnover fewer) that the season row,
+        # written on the night, has not.
+        PlayerGameStats.update(tov=PlayerGameStats.tov - 1).where(
+            PlayerGameStats.player_id == CURRY, PlayerGameStats.game_date == NIGHT
+        ).execute()
+
+        assert failing() == {TOTALS: 1}
+        row, = sample(TOTALS)
+        assert (row["player"], row["season_moved_vs_game_log"]) == ("Stephen Curry", "tov +1")
+
 
 class TestRollingAveragesAgainstTheGameLog:
     def test_a_window_that_was_not_recomputed(self, world):

@@ -3,6 +3,17 @@ Cumulative Player Stats Pipeline
 
 Updates cumulative season stats for players who played, then refreshes the
 materialized rankings copy the public API reads.
+
+A season row is written when a player's games played move, so a player has one
+row per game. The NBA also edits a line after the game (a turnover taken back,
+a steal given to someone else), and the leaders feed and the game log do not
+take an edit at the same moment: a row written on the night can hold a total
+his game lines no longer add up to (2026-12-06: Ty Jerome and Walter Clayton
+Jr., a turnover more than their lines), and nothing read the feed for him again
+until his next game. So each night the players whose games played did not move
+are compared too, and one whose totals did has his newest row rewritten where
+it stands (`_follow_corrections`): the same night, the same games, the league's
+present word on them.
 """
 
 from datetime import date, datetime
@@ -26,6 +37,20 @@ from pipelines.readiness import REGULAR_SEASON_PREFIX, regular_season_game_rows
 from pipelines.transformers import normalize_name, calculate_fantasy_points
 
 
+# The counting totals a season row holds, by the leaders feed's column. These
+# are what a correction is recognised by. Minutes are stored beside them and
+# rewritten with them, but do not start a rewrite on their own.
+TOTALS = {
+    "pts": "PTS", "reb": "REB", "ast": "AST", "stl": "STL", "blk": "BLK", "tov": "TOV",
+    "fgm": "FGM", "fga": "FGA", "fg3m": "FG3M", "fg3a": "FG3A", "ftm": "FTM", "fta": "FTA",
+}
+
+
+def season_totals(player: dict) -> dict:
+    """A leaders-feed row's counting totals, under the season table's column names."""
+    return {column: player[key] for column, key in TOTALS.items()}
+
+
 class PlayerSeasonStatsPipeline(BasePipeline):
     """
     Update cumulative season stats for players who played.
@@ -35,7 +60,8 @@ class PlayerSeasonStatsPipeline(BasePipeline):
     2. Fetches NBA league leaders with season totals
     3. Compares with previous records to find players who played
     4. Inserts new season stats records
-    5. Refreshes the nba.rankings materialized view the API reads
+    5. Rewrites the newest row of a player whose totals moved without a game
+    6. Refreshes the nba.rankings materialized view the API reads
     """
 
     config = PipelineConfig(
@@ -105,6 +131,100 @@ class PlayerSeasonStatsPipeline(BasePipeline):
             .where(PlayerSeasonStats.season == season)
         )
         return {record.player_id: record.gp for record in latest_records}
+
+    def _latest_rows(self, season: str, player_ids: set[int]) -> list[PlayerSeasonStats]:
+        """These players' newest season rows this season, with the totals they hold."""
+        if not player_ids:
+            return []
+        newest = (
+            PlayerSeasonStats.select(
+                PlayerSeasonStats.player_id,
+                fn.MAX(PlayerSeasonStats.as_of_date).alias("max_date"),
+            )
+            .where(
+                (PlayerSeasonStats.season == season)
+                & PlayerSeasonStats.player_id.in_(list(player_ids))
+            )
+            .group_by(PlayerSeasonStats.player_id)
+        )
+        return list(
+            PlayerSeasonStats.select(
+                PlayerSeasonStats.id,
+                PlayerSeasonStats.player_id,
+                PlayerSeasonStats.as_of_date,
+                PlayerSeasonStats.gp,
+                *(getattr(PlayerSeasonStats, column) for column in TOTALS),
+            )
+            .join(
+                newest,
+                on=(
+                    (PlayerSeasonStats.player_id == newest.c.player_id)
+                    & (PlayerSeasonStats.as_of_date == newest.c.max_date)
+                ),
+            )
+            .where(PlayerSeasonStats.season == season)
+        )
+
+    def _rewrite_totals(self, row_id: int, values: dict) -> None:
+        """Put new totals on one season row, leaving its night, team and ownership."""
+        (
+            PlayerSeasonStats.update(**values, updated_at=datetime.utcnow())
+            .where(PlayerSeasonStats.id == row_id)
+            .execute()
+        )
+
+    def _follow_corrections(self, ctx: PipelineContext, season: str, unchanged: dict[int, dict]) -> None:
+        """Rewrite the newest row of each player whose totals moved without a game.
+
+        `unchanged` is the leaders feed's row for every player whose games
+        played equal his newest season row's. Same games, different totals: the
+        NBA has edited one of them since the row was written. The row keeps its
+        night, its team and its ownership figure (all three are facts about
+        that night) and takes the feed's totals and the fantasy points they
+        make. Who it was and what moved is logged, a line per player.
+
+        Only the nightly batch does this, after its own inserts. The batch
+        starts once every game of the night is final and runs this pipeline
+        after the night's game lines are stored, and that matters: the
+        readiness check reads which rows were written before the night's first
+        tip-off (`_gp_before_tip_off`), and a rewrite is a write. Made during
+        the slate, by a backfill or a run asked for by hand, it would take a
+        player's newest row out of that reading for the rest of the night, and
+        a player the feed had not caught up on would pass as caught up.
+        """
+        corrected = 0
+        for row in self._latest_rows(season, set(unchanged)):
+            player = unchanged[row.player_id]
+            if row.gp != player["GP"]:
+                continue
+            totals = season_totals(player)
+            changed = {
+                column: f"{getattr(row, column)} -> {now}"
+                for column, now in totals.items()
+                if getattr(row, column) != now
+            }
+            if not changed:
+                continue
+            self._rewrite_totals(
+                row.id,
+                {
+                    **totals,
+                    "min": player["MIN"],
+                    "fpts": calculate_fantasy_points(totals),
+                    "pipeline_run_id": ctx.run_id,
+                },
+            )
+            ctx.increment_records()
+            corrected += 1
+            ctx.log.info(
+                "season_totals_corrected",
+                player_id=row.player_id,
+                player=player["PLAYER"],
+                as_of_date=str(row.as_of_date),
+                gp=row.gp,
+                changed=changed,
+            )
+        ctx.log.info("season_totals_compared", players=len(unchanged), corrected=corrected)
 
     def _played_on(self, game_date: date) -> set[int]:
         """Players with a regular-season game row that night."""
@@ -262,14 +382,17 @@ class PlayerSeasonStatsPipeline(BasePipeline):
 
         # Find players who played (GP changed) and prepare entries
         entries = {}
+        unchanged: dict[int, dict] = {}
         api_gp: dict[int, int] = {}
         for player in api_data:
             player_id = player["PLAYER_ID"]
             current_gp = player["GP"]
             api_gp[player_id] = max(current_gp, api_gp.get(player_id, 0))
 
-            # Skip if player hasn't played new games
+            # No new game, so no new row. His totals may still have moved
+            # (a correction): settled below, once the night is complete.
             if player_id in db_gp_map and current_gp == db_gp_map[player_id]:
+                unchanged[player_id] = player
                 continue
 
             player_name = player["PLAYER"]
@@ -281,20 +404,7 @@ class PlayerSeasonStatsPipeline(BasePipeline):
             )
             team_abbrev = player["TEAM"]
 
-            player_stats = {
-                "pts": player["PTS"],
-                "reb": player["REB"],
-                "ast": player["AST"],
-                "stl": player["STL"],
-                "blk": player["BLK"],
-                "tov": player["TOV"],
-                "fgm": player["FGM"],
-                "fga": player["FGA"],
-                "fg3m": player["FG3M"],
-                "fg3a": player["FG3A"],
-                "ftm": player["FTM"],
-                "fta": player["FTA"],
-            }
+            player_stats = season_totals(player)
             fpts = calculate_fantasy_points(player_stats)
 
             # Keep only the entry with highest GP for each player
@@ -366,6 +476,20 @@ class PlayerSeasonStatsPipeline(BasePipeline):
                 ctx.increment_records()
 
             ctx.log.info("records_inserted", count=len(entries))
+
+        # The nightly batch only (it names its night; a backfill overrides the
+        # date): see _follow_corrections. A player the feed lists twice is
+        # judged on the row with more games, which made him an entry above.
+        if ctx.nba_date and not ctx.date_override:
+            self._follow_corrections(
+                ctx,
+                season,
+                {
+                    player_id: player
+                    for player_id, player in unchanged.items()
+                    if player_id not in entries
+                },
+            )
 
     def after_execute(self, ctx: PipelineContext) -> None:
         """Refresh the materialized rankings copy the public API reads.

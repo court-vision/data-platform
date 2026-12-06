@@ -4,8 +4,9 @@ The season's stored box scores, compared with the NBA's game log as it is now.
 player_game_stats reads a night once, an hour or two after its last game. The
 NBA goes on editing after that: a steal re-credited the next afternoon, a shot
 moved from one player to another, a turnover added. Season totals
-(player_season_stats) are read again every night and follow those edits; the
-stored lines never did. By 2026-12-03 fourteen players' season totals had moved
+(player_season_stats) are read again every night and follow those edits (at a
+player's next game, and since 2026-12-06 between his games too); the stored
+lines never did. By 2026-12-03 fourteen players' season totals had moved
 away from their game rows (Devin Booker, 2026-11-20 against Utah: stored with
 3 turnovers and 22 shots, the log now has 4 and 21), and a line a night's run
 did not store was never looked for again.
