@@ -10,6 +10,7 @@ export const QUESTIONS: Record<string, { label: string; where: string }> = {
   stream_plan: { label: "Stream planner", where: "Week desk stream lanes and Dime's plan_streams" },
   stream_line: { label: "Streaming line", where: "Team desk streaming line" },
   trades_find: { label: "Trade finder", where: "Team desk trade finder" },
+  engine_lines: { label: "Pricing engine", where: "Live price reads (Week desk decisions), one a minute" },
 }
 
 export function questionLabel(endpoint: string): string {
@@ -88,6 +89,9 @@ export function issueWhat(issue: ShadowIssue): string {
     answers = `lines ${d.python_lines.map(round1).join(", ")} vs ${d.rust_lines.map(round1).join(", ")}`
   } else if (issue.endpoint === "trades_find" && (d.python_trades != null || d.rust_trades != null)) {
     answers = `trades ${round1(d.python_trades)} vs ${round1(d.rust_trades)}`
+  } else if (issue.endpoint === "engine_lines" && d.mismatched != null) {
+    const first = Array.isArray(d.examples) && typeof d.examples[0] === "string" ? `, e.g. player ${d.examples[0]}` : ""
+    return `${differs} · ${round1(d.mismatched)} of ${round1(d.players)} players${first}`
   }
   return answers ? `${differs} · ${answers} (Python vs Rust)` : differs
 }
@@ -100,5 +104,6 @@ export function issueWhere(issue: ShadowIssue): string {
   if (c.team_id != null) parts.push(`team ${String(c.team_id)}`)
   if (typeof c.window === "string") parts.push(`matchups ${c.window}`)
   if (typeof c.caller === "string" && parts.length === 0) parts.push(c.caller)
+  if (typeof c.today === "string" && parts.length === 0) parts.push(`priced from ${c.today}`)
   return parts.length > 0 ? parts.join(" · ") : "—"
 }

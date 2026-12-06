@@ -33,6 +33,7 @@ describe("shadow", () => {
   test("questions go by the names the screens use, an unknown one by its own", () => {
     expect(questionLabel("stream_plan")).toBe("Stream planner")
     expect(questionLabel("trades_find")).toBe("Trade finder")
+    expect(questionLabel("engine_lines")).toBe("Pricing engine")
     expect(questionLabel("lineup_find")).toBe("lineup_find")
   })
 
@@ -69,6 +70,9 @@ describe("shadow", () => {
       .toBe("differs: trades · trades 5 vs 4 (Python vs Rust)")
     expect(issueWhat(issue({ endpoint: "stream_line", fields: [], detail: { python_lines: [1], rust_lines: [null] } })))
       .toBe("differs · lines 1 vs — (Python vs Rust)")
+    expect(issueWhat(issue({ endpoint: "engine_lines", fields: ["chance"],
+      detail: { players: 40, mismatched: 2, examples: ["1641705: chance", "1630162: chance"] } })))
+      .toBe("differs: chance · 2 of 40 players, e.g. player 1641705: chance")
   })
 
   test("a failure says its error and message", () => {
@@ -84,6 +88,7 @@ describe("shadow", () => {
       "league 1234 · matchups 6-9",
     )
     expect(issueWhere(issue({ context: { caller: "stream_lanes" } }))).toBe("stream_lanes")
+    expect(issueWhere(issue({ context: { today: "2026-12-07" } }))).toBe("priced from 2026-12-07")
     expect(issueWhere(issue({ context: {} }))).toBe("—")
   })
 })
