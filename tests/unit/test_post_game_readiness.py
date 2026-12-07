@@ -14,7 +14,8 @@ of the decision, not of Peewee. The queries themselves run against Postgres in
 """
 
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,8 @@ from db.models.nba import Player, PlayerSeasonStats
 from db.models.nba.team_stats import TeamStats
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
-from pipelines.player_season_stats import PlayerSeasonStatsPipeline
+from pipelines.player_season_stats import PlayerSeasonStatsPipeline, season_totals
+from pipelines.transformers import calculate_fantasy_points
 from pipelines.team_stats import TeamStatsPipeline
 
 NIGHT = date(2026, 4, 8)
@@ -47,6 +49,8 @@ def season(monkeypatch):
     game row for the night, `written` who already has a season row dated it.
     `before_tip_off` is his GP on the rows written before the night began:
     the same as `stored` unless a test says a backfill ran during the slate.
+    `newest` is the newest season rows a test wants compared with the feed
+    (none unless it says so), `rewrites` the rows whose totals were rewritten.
     """
     pipeline = PlayerSeasonStatsPipeline()
     pipeline.stored = {EARLY: 63, LATE: 63}
@@ -64,6 +68,12 @@ def season(monkeypatch):
     )
     pipeline.logged_before = {}
     pipeline._games_logged_before = lambda game_date, season, player_ids: dict(pipeline.logged_before)
+    pipeline.newest = []
+    pipeline.rewrites = []
+    pipeline._latest_rows = lambda season, player_ids: [
+        row for row in pipeline.newest if row.player_id in player_ids
+    ]
+    pipeline._rewrite_totals = lambda row_id, values: pipeline.rewrites.append((row_id, values))
 
     monkeypatch.setattr(Player, "upsert_player", classmethod(lambda cls, **kw: None))
     monkeypatch.setattr(
@@ -82,6 +92,18 @@ def _leaders(pipeline, gp_by_player: dict[int, int]) -> None:
 
 def _ctx(name: str, **kwargs) -> PipelineContext:
     return PipelineContext(name, **({"nba_date": NIGHT} | kwargs))
+
+
+RESTED = 3  # last played two nights ago
+ROW_ID = 77
+
+
+def _newest_row(player_id: int, gp: int, **held) -> SimpleNamespace:
+    """His newest season row: the feed's totals as `_leader` gives them, but for `held`."""
+    return SimpleNamespace(
+        id=ROW_ID, player_id=player_id, as_of_date=NIGHT - timedelta(days=2), gp=gp,
+        **(season_totals(_leader(player_id, gp)) | held),
+    )
 
 
 @pytest.mark.unit
@@ -272,6 +294,91 @@ def _dashboard(pipeline, gp_by_team: dict[str, int]) -> None:
 
 CAUGHT_UP = {"BOS": 79, "NYK": 79, "PHX": 80, "LAL": 79, "DEN": 79}
 
+
+
+@pytest.mark.unit
+class TestSeasonTotalsFollowACorrectionBetweenGames:
+    """A row is written when the games played move; the NBA edits a line after that."""
+
+    @pytest.fixture
+    def rested(self, season):
+        """A third player who did not play tonight, on the same totals the feed gives."""
+        season.stored[RESTED] = 50
+        _leaders(season, {EARLY: 64, LATE: 64, RESTED: 50})
+        return season
+
+    def test_totals_that_moved_without_a_game_are_rewritten_on_his_newest_row(self, rested):
+        # Stored with 16 turnovers on the night; the league has since taken one back.
+        rested.newest = [_newest_row(RESTED, 50, tov=16)]
+        ctx = _ctx("player_season_stats")
+
+        rested.execute(ctx)
+
+        (row_id, values), = rested.rewrites
+        totals = season_totals(_leader(RESTED, 50))
+        assert row_id == ROW_ID
+        assert values == {
+            **totals, "min": 300, "fpts": calculate_fantasy_points(totals), "pipeline_run_id": ctx.run_id,
+        }
+        # No new row for him: the night he last played is still his newest.
+        assert {u["player_id"] for u in rested.upserts} == {EARLY, LATE}
+        assert ctx.records_processed == 3
+
+    def test_totals_that_agree_are_left_alone(self, rested):
+        rested.newest = [_newest_row(RESTED, 50)]
+        ctx = _ctx("player_season_stats")
+
+        rested.execute(ctx)
+
+        assert rested.rewrites == []
+        assert ctx.records_processed == 2
+
+    def test_minutes_alone_do_not_start_a_rewrite(self, rested):
+        rested.newest = [_newest_row(RESTED, 50)]
+        rested.nba_extractor.get_league_leaders = lambda *_: [
+            _leader(EARLY, 64), _leader(LATE, 64), _leader(RESTED, 50) | {"MIN": 301},
+        ]
+
+        rested.execute(_ctx("player_season_stats"))
+
+        assert rested.rewrites == []
+
+    def test_nothing_is_rewritten_on_a_night_that_is_not_ready(self, rested):
+        rested.newest = [_newest_row(RESTED, 50, tov=16)]
+        _leaders(rested, {EARLY: 64, LATE: 63, RESTED: 50})
+
+        with pytest.raises(DataNotReady):
+            rested.execute(_ctx("player_season_stats"))
+
+        assert rested.rewrites == []
+
+    def test_a_backfill_rewrites_nothing(self, rested):
+        """Run during a slate, a rewrite would hide his newest row from the readiness check."""
+        rested.newest = [_newest_row(RESTED, 50, tov=16)]
+
+        rested.execute(_ctx("player_season_stats", date_override=NIGHT))
+
+        assert rested.rewrites == []
+
+    def test_a_run_asked_for_by_hand_rewrites_nothing(self, rested):
+        """Only the batch names its night, and only the batch waits for the last game."""
+        rested.newest = [_newest_row(RESTED, 50, tov=16)]
+
+        rested.execute(_ctx("player_season_stats", nba_date=None))
+
+        assert rested.rewrites == []
+
+    def test_a_player_the_feed_lists_twice_is_judged_on_the_row_with_more_games(self, season):
+        """The lesser row matches his stored games played, and is not a correction."""
+        season.newest = [_newest_row(EARLY, 63, tov=99)]
+        season.nba_extractor.get_league_leaders = lambda *_: [
+            _leader(EARLY, 63), _leader(EARLY, 64), _leader(LATE, 64),
+        ]
+
+        season.execute(_ctx("player_season_stats"))
+
+        assert season.rewrites == []
+        assert {u["player_id"]: u["stats"]["gp"] for u in season.upserts} == {EARLY: 64, LATE: 64}
 
 @pytest.mark.unit
 class TestTeamStatsWaitForTheNight:

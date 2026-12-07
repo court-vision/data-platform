@@ -11,8 +11,9 @@ from db.models.nba.player_season_stats import PlayerSeasonStats
 from db.models.nba.players import Player
 from db.models.nba.team_stats import TeamStats
 from pipelines.player_rolling_stats import PlayerRollingStatsPipeline
-from pipelines.player_season_stats import PlayerSeasonStatsPipeline
+from pipelines.player_season_stats import PlayerSeasonStatsPipeline, season_totals
 from pipelines.team_stats import TeamStatsPipeline
+from pipelines.transformers import calculate_fantasy_points
 from schemas.common import ApiStatus
 
 
@@ -350,6 +351,53 @@ def test_season_stats_wait_for_every_player_in_the_nights_game_log(integration_d
     assert rows == {1: 64, 2: 64}
 
     # A re-run of a night already written finds nothing new and is not held.
+    result = pipeline._run_sync(nba_date=NIGHT)
+    assert result.status == ApiStatus.SUCCESS
+    assert result.records_processed == 0
+
+
+@pytest.mark.integration
+def test_season_totals_follow_a_correction_between_games(integration_db) -> None:
+    """The NBA takes a turnover back after his row was written: the row is put right where it stands."""
+    _game("0022501180", NIGHT, "BOS", "NYK")
+    _played(1, "BOS", "0022501180")
+    _season_row(1, "BOS", 63, NIGHT - timedelta(days=2))
+
+    # Player 2 last played two nights ago, for PHX, and has been traded since.
+    Player.upsert_player(player_id=2, name="Player 2")
+    feed = _leader(2, "LAL", 40)
+    totals = season_totals(feed)
+    last_played, the_game_before = NIGHT - timedelta(days=2), NIGHT - timedelta(days=5)
+    _season_row(2, "PHX", 39, the_game_before)
+    PlayerSeasonStats.upsert_season_stats(
+        player_id=2, as_of_date=last_played, season=SEASON, team_id="PHX",
+        stats={**totals, "tov": totals["tov"] + 1, "gp": 40, "min": 299, "fpts": 1, "rost_pct": 10.0},
+    )
+    written_at = PlayerSeasonStats.get(
+        PlayerSeasonStats.player_id == 2, PlayerSeasonStats.as_of_date == last_played
+    ).updated_at
+
+    pipeline = PlayerSeasonStatsPipeline()
+    pipeline.espn_extractor.get_player_data = lambda: {"player 2": {"rost_pct": 55.0}}
+    pipeline.nba_extractor.get_league_leaders = lambda *_: [_leader(1, "BOS", 64), feed]
+    result = pipeline._run_sync(nba_date=NIGHT)
+
+    assert result.status == ApiStatus.SUCCESS
+    assert result.records_processed == 2  # player 1's new row, player 2's rewritten one
+    newest, older = (
+        PlayerSeasonStats.select()
+        .where(PlayerSeasonStats.player_id == 2)
+        .order_by(PlayerSeasonStats.as_of_date.desc())
+    )
+    # Still the night he last played, his team that night and its ownership figure.
+    assert (newest.as_of_date, newest.team_id, float(newest.rost_pct)) == (last_played, "PHX", 10.0)
+    assert {column: getattr(newest, column) for column in totals} == totals
+    assert (newest.gp, newest.min, newest.fpts) == (40, 300, calculate_fantasy_points(totals))
+    assert newest.updated_at > written_at
+    # The row before it is history: whatever it held, it holds.
+    assert (older.as_of_date, older.gp, older.tov) == (the_game_before, 39, _ZERO_LINE["tov"])
+
+    # The next night finds the two agreeing and writes nothing.
     result = pipeline._run_sync(nba_date=NIGHT)
     assert result.status == ApiStatus.SUCCESS
     assert result.records_processed == 0
