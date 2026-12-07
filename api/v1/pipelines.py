@@ -1415,7 +1415,8 @@ async def _news_claims_idle() -> Optional[str]:
 
 async def _start_news_claims_if_due() -> bool:
     """Start the news-claims reader in the background when it has something to ask:
-    it is switched on with a key, the month's cap has room and an item is unread.
+    it is switched on with a key, the provider has not just refused the account,
+    the month's cap has room and an item is unread.
     Its requests go to an outside API one after another, so the run is not awaited:
     it has its own row in nba.pipeline_runs. Whatever goes wrong deciding that is
     logged and never the news tick's failure: the reader is in shadow, the feed is not."""
