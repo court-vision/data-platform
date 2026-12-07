@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 
 import { availabilityQuery } from "@/hooks/useAvailability"
+import { newsClaimsQuery } from "@/hooks/useNewsClaims"
 import type { AvailabilityCall, AvailabilityScorecard, AvailabilitySummary, Days } from "@/lib/availability"
 import { Availability } from "@/routes/Availability"
 import { pressed } from "@/test-helpers"
@@ -17,6 +18,8 @@ const SUMMARY: AvailabilitySummary = {
   first_share: 0.75, median_lead_minutes: 45, first_by: { espn_injuries: 3 },
   false_outs: 1, false_outs_floor: 1, espn_false_outs: 1, gate_met: true,
 }
+
+const NO_TALLY = { read: 0, right: 0, wrong: 0, open: 0, pending: 0, accuracy: null }
 
 function call(overrides: Partial<AvailabilityCall>): AvailabilityCall {
   return {
@@ -112,5 +115,39 @@ describe("Availability", () => {
 
     expect(html).toContain("No availability reports in the last 7 days.")
     expect(players(html)).toEqual([])
+  })
+
+  test("when the scorecard does not load, the news claims still carry the window choice", () => {
+    const client = new QueryClient()
+    const failed = client.getQueryCache().build(client, { queryKey: availabilityQuery("14").queryKey })
+    failed.setState({ status: "error", error: new Error("502 Bad Gateway"), fetchStatus: "idle" })
+    client.setQueryData(newsClaimsQuery("14").queryKey, {
+      days: 14, since: "2026-10-22", until: "2026-11-04", generated_at: "2026-11-05T01:00:00Z", available: false,
+      calls: [], calls_limit: 1000,
+      summary: {
+        readings: 0, claims: 0, no_claim: 0, refused: 0,
+        jev: NO_TALLY, resolver: NO_TALLY, agreements: [], words: [], sources: [], floors: [],
+        report_covered: 0, report_matched: 0, news_first: 0, report_first: 0, median_lead_minutes: null,
+        input_tokens: 0, cost_usd: 0, month_spent_usd: 0, month_cap_usd: 2, states_min: 0.7, status_min: 0.5,
+      },
+    })
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/availability?days=14"]}>
+          <Availability />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(html).toContain("Could not load the scorecard: 502 Bad Gateway")
+    expect(html).toContain("No news readings about the last 14 days.")
+    expect(html).toMatch(pressed("14d"))
+  })
+
+  test("with the scorecard on screen the window choice is shown once, on its own block", () => {
+    const html = render("/availability", "7", scorecard())
+
+    expect(html.match(pressed("7d"))).not.toBeNull()
+    expect(html.split(">30d<").length - 1).toBe(1)
   })
 })

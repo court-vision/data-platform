@@ -127,6 +127,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard/availability/news-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get News Claims
+         * @description The shadow news reader, graded: each stored reading of a news item about a
+         *     player's next game, with what our own text reader made of the same words,
+         *     whether he played, and when the NBA's injury report first said the same.
+         *     Read by no verdict; this is what its floors are set from.
+         */
+        get: operations["get_news_claims_v1_dashboard_availability_news_claims_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dashboard/freshness": {
         parameters: {
             query?: never;
@@ -3289,6 +3312,390 @@ export interface components {
             usage: number;
         };
         /**
+         * NewsClaimAgreementRow
+         * @description The readings where the two readers stood one way to each other.
+         */
+        NewsClaimAgreementRow: {
+            /**
+             * Agreement
+             * @enum {string}
+             */
+            agreement: "same" | "differ" | "jev_only" | "resolver_only" | "neither";
+            jev: components["schemas"]["NewsClaimTally"];
+            /**
+             * Readings
+             * @default 0
+             */
+            readings: number;
+            resolver: components["schemas"]["NewsClaimTally"];
+        };
+        /**
+         * NewsClaimCall
+         * @description One stored reading, as the scorecard judges it.
+         */
+        NewsClaimCall: {
+            /**
+             * Agreement
+             * @enum {string}
+             */
+            agreement: "same" | "differ" | "jev_only" | "resolver_only" | "neither";
+            /**
+             * Chance
+             * @description The model's probability for that status
+             */
+            chance: number | null;
+            /**
+             * Claim
+             * @description The status, when both of the reader's floors are met: what a verdict would take
+             */
+            claim: string | null;
+            /**
+             * Game Date
+             * Format: date
+             */
+            game_date: string;
+            /** Game Id */
+            game_id: string;
+            /**
+             * Grade
+             * @description The claim against the result; None with no claim
+             */
+            grade: ("right" | "wrong" | "open" | "pending") | null;
+            /** Headline */
+            headline: string;
+            /**
+             * Lead Minutes
+             * @description report_at minus when we stored the news item (not read_at: a backlog can store the answer later), in minutes, unrounded; positive when the news said it before the report. None without a report_at
+             */
+            lead_minutes: number | null;
+            /** Name */
+            name: string;
+            /** News Item Id */
+            news_item_id: number;
+            /**
+             * Played
+             * @description Whether he played the game (a line in nba.player_game_stats); None until its stats are in
+             */
+            played: boolean | null;
+            /** Player Id */
+            player_id: number;
+            /**
+             * Read At
+             * Format: date-time
+             * @description When the model's answer was stored
+             */
+            read_at: string;
+            /**
+             * Report At
+             * @description When we first read the NBA's injury report giving him the claim's word for this game, before its tip. None when we stored the item after the tip, or the game has no start time yet
+             */
+            report_at: string | null;
+            /**
+             * Resolver
+             * @description What our own text reader (the resolver's regular expressions) read from the same words
+             */
+            resolver: string | null;
+            /**
+             * Resolver Grade
+             * @description Our reader's status against the result; None when it read none
+             */
+            resolver_grade: ("right" | "wrong" | "open" | "pending") | null;
+            /**
+             * Source
+             * @description The news item's source: espn_injuries, rotowire_rss, ...
+             */
+            source: string;
+            /**
+             * States Status
+             * @description The model's probability that the text gives the game a status; None = refused
+             */
+            states_status: number | null;
+            /**
+             * Status
+             * @description The status the model picked, however sure it was
+             */
+            status: string | null;
+            /** Team */
+            team: string | null;
+            /** Tip */
+            tip: string | null;
+            /** Url */
+            url: string | null;
+            /**
+             * Written At
+             * Format: date-time
+             * @description When the item said it: its published time, else when we fetched it
+             */
+            written_at: string;
+        };
+        /**
+         * NewsClaimFloor
+         * @description What the model's claims would have been at another floor for states_status.
+         */
+        NewsClaimFloor: {
+            /** Accuracy */
+            accuracy: number | null;
+            /**
+             * Claims
+             * @default 0
+             */
+            claims: number;
+            /**
+             * Current
+             * @description The floor the reader uses today
+             */
+            current: boolean;
+            /**
+             * Right
+             * @default 0
+             */
+            right: number;
+            /** States Min */
+            states_min: number;
+            /**
+             * Wrong
+             * @default 0
+             */
+            wrong: number;
+        };
+        /**
+         * NewsClaimSource
+         * @description One news source's readings.
+         */
+        NewsClaimSource: {
+            jev: components["schemas"]["NewsClaimTally"];
+            /**
+             * Readings
+             * @default 0
+             */
+            readings: number;
+            resolver: components["schemas"]["NewsClaimTally"];
+            /** Source */
+            source: string;
+        };
+        /**
+         * NewsClaimTally
+         * @description One reader's statuses over a set of readings, against who played.
+         */
+        NewsClaimTally: {
+            /**
+             * Accuracy
+             * @description right / (right + wrong); None with neither
+             */
+            accuracy: number | null;
+            /**
+             * Open
+             * @description Questionable, graded neither way
+             * @default 0
+             */
+            open: number;
+            /**
+             * Pending
+             * @description The game's stats are not in
+             * @default 0
+             */
+            pending: number;
+            /**
+             * Read
+             * @description Readings it gave a status for
+             * @default 0
+             */
+            read: number;
+            /**
+             * Right
+             * @default 0
+             */
+            right: number;
+            /**
+             * Wrong
+             * @default 0
+             */
+            wrong: number;
+        };
+        /**
+         * NewsClaimWord
+         * @description One of the five words, as the model claimed it.
+         */
+        NewsClaimWord: {
+            /**
+             * Claims
+             * @default 0
+             */
+            claims: number;
+            /**
+             * Graded
+             * @description Claims whose game has been played
+             * @default 0
+             */
+            graded: number;
+            /**
+             * Play Share
+             * @description played / graded; None with nothing graded
+             */
+            play_share: number | null;
+            /**
+             * Played
+             * @description Graded claims whose player played
+             * @default 0
+             */
+            played: number;
+            /** Status */
+            status: string;
+        };
+        /**
+         * NewsClaimsResponse
+         * @description Response for GET /v1/dashboard/availability/news-claims.
+         */
+        NewsClaimsResponse: {
+            data: components["schemas"]["NewsClaimsScorecard"];
+            /** Message */
+            message: string;
+            /** Status */
+            status: string;
+        };
+        /** NewsClaimsScorecard */
+        NewsClaimsScorecard: {
+            /**
+             * Available
+             * @description False until the reader has stored an answer in the window
+             */
+            available: boolean;
+            /**
+             * Calls
+             * @description Newest reading first; at most `calls_limit`
+             */
+            calls: components["schemas"]["NewsClaimCall"][];
+            /** Calls Limit */
+            calls_limit: number;
+            /** Days */
+            days: number;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            summary: components["schemas"]["NewsClaimsSummary"];
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
+        /** NewsClaimsSummary */
+        NewsClaimsSummary: {
+            /**
+             * Agreements
+             * @description One row per way the two readers can stand
+             */
+            agreements: components["schemas"]["NewsClaimAgreementRow"][];
+            /**
+             * Claims
+             * @description Readings the model gave a status, both floors met
+             * @default 0
+             */
+            claims: number;
+            /**
+             * Cost Usd
+             * @description What the window's requests cost
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Floors
+             * @description Ascending by states_min
+             */
+            floors: components["schemas"]["NewsClaimFloor"][];
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            jev: components["schemas"]["NewsClaimTally"];
+            /**
+             * Median Lead Minutes
+             * @description Over the matched claims; positive when the news came first
+             */
+            median_lead_minutes: number | null;
+            /**
+             * Month Cap Usd
+             * @default 0
+             */
+            month_cap_usd: number;
+            /**
+             * Month Spent Usd
+             * @description This calendar month's requests (UTC)
+             * @default 0
+             */
+            month_spent_usd: number;
+            /**
+             * News First
+             * @description Matched claims stored before the report said so
+             * @default 0
+             */
+            news_first: number;
+            /**
+             * No Claim
+             * @description Answered, and below a floor
+             * @default 0
+             */
+            no_claim: number;
+            /**
+             * Readings
+             * @default 0
+             */
+            readings: number;
+            /**
+             * Refused
+             * @description The model refused the questions
+             * @default 0
+             */
+            refused: number;
+            /**
+             * Report Covered
+             * @description Claims about a game date the NBA report was read for
+             * @default 0
+             */
+            report_covered: number;
+            /**
+             * Report First
+             * @description Matched claims stored after it did
+             * @default 0
+             */
+            report_first: number;
+            /**
+             * Report Matched
+             * @description Of those, claims the report gave the same word at some point
+             * @default 0
+             */
+            report_matched: number;
+            resolver: components["schemas"]["NewsClaimTally"];
+            /**
+             * Sources
+             * @description Most readings first
+             */
+            sources: components["schemas"]["NewsClaimSource"][];
+            /**
+             * States Min
+             * @description The reader's floor for states_status
+             */
+            states_min: number;
+            /**
+             * Status Min
+             * @description The reader's floor for the status's own probability
+             */
+            status_min: number;
+            /**
+             * Words
+             * @description The five words, in the report's order
+             */
+            words: components["schemas"]["NewsClaimWord"][];
+        };
+        /**
          * NoteChange
          * @description What a season note states. Minutes and usage are targets, in force while
          *     the role part holds; a return date says he is out until then.
@@ -4879,6 +5286,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AvailabilityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_news_claims_v1_dashboard_availability_news_claims_get: {
+        parameters: {
+            query?: {
+                /** @description Game dates to score, today's included */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsClaimsResponse"];
                 };
             };
             /** @description Validation Error */

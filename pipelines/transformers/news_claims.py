@@ -21,7 +21,9 @@ Nothing here decides what is done with an answer. Both are stored as given
 (nba.news_claims), and `claim_of` is the reading a verdict would take: the
 status, when the model is sure enough the text gives one and sure enough which.
 Its two thresholds are a first guess, to be drawn again from what the shadow
-weeks show; the stored numbers let that be done without asking again.
+weeks show; the stored numbers let that be done without asking again. `grade`
+is how a status is judged once the game has been played
+(services/news_claims_scorecard.py).
 
 `resolver_reading` is the availability resolver's own reader (`blurb_status`,
 regular expressions over Rotowire's wording) on the same text, kept beside the
@@ -198,15 +200,36 @@ def read_answers(answers: Optional[Mapping[str, Any]]) -> Reading:
     )
 
 
-def claim_of(reading: Reading) -> Optional[str]:
+def claim_of(reading: Reading, *, states_min: float = STATES_MIN, status_min: float = STATUS_MIN) -> Optional[str]:
     """The status a verdict would take from this reading, or None: the model must
-    be sure enough the text gives the game a status, and sure enough which."""
-    if not reading.answered or reading.states_status < STATES_MIN:
+    be sure enough the text gives the game a status, and sure enough which. The
+    two floors can be passed, to see what another pair would have claimed."""
+    if not reading.answered or reading.states_status < states_min:
         return None
     chance = (reading.probabilities or {}).get(reading.status)
-    if chance is None or chance < STATUS_MIN:
+    if chance is None or chance < status_min:
         return None
     return reading.status
+
+
+# Which way each word leans: True, he plays; False, he sits. Questionable leans
+# neither way, so a questionable claim is never right or wrong by itself: what it
+# is worth shows in how often such players played.
+LEANS: Mapping[str, bool] = {"out": False, "doubtful": False, "probable": True, "available": True}
+
+
+def grade(status: Optional[str], played: Optional[bool]) -> Optional[str]:
+    """A status against the result: "right" or "wrong" when the word leans one way
+    and he did or did not play, "open" for a word that leans neither way,
+    "pending" until the game's stats say who played. None for no status."""
+    if status is None:
+        return None
+    if played is None:
+        return "pending"
+    lean = LEANS.get(status)
+    if lean is None:
+        return "open"
+    return "right" if lean == played else "wrong"
 
 
 def resolver_reading(source: str, headline: Optional[str], body: Optional[str],

@@ -7,8 +7,14 @@ out against when ESPN fantasy's own status flipped, and every false out.
 Replayed from nba.availability_reports (services/availability_scorecard.py).
 Takes the pipeline bearer token.
 
+The page's second half is the shadow news reader's scorecard: what a decision
+model read each stored news item as saying about a player's next game, against
+who played, against our own text reader and against the NBA's injury report
+(services/news_claims_scorecard.py).
+
 Routes:
-    GET /v1/dashboard/availability  — the last `days` game dates, today's included
+    GET /v1/dashboard/availability              — the last `days` game dates, today's included
+    GET /v1/dashboard/availability/news-claims  — the news reader's answers about those dates, graded
 """
 
 from __future__ import annotations
@@ -18,7 +24,9 @@ from fastapi import APIRouter, Query, Security
 from core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.availability import AvailabilityResponse
+from schemas.news_claims import NewsClaimsResponse
 from services.availability_scorecard import MAX_DAYS, build_scorecard
+from services.news_claims_scorecard import build_news_claims_scorecard
 
 router = APIRouter(
     prefix="/dashboard/availability",
@@ -51,3 +59,25 @@ async def get_availability(
             f"over {_count(covered, 'covered date')}"
         )
     return AvailabilityResponse(status="success", message=message, data=data)
+
+
+@router.get("/news-claims", response_model=NewsClaimsResponse)
+async def get_news_claims(
+    days: int = Query(7, ge=1, le=MAX_DAYS, description="Game dates to score, today's included"),
+) -> NewsClaimsResponse:
+    """
+    The shadow news reader, graded: each stored reading of a news item about a
+    player's next game, with what our own text reader made of the same words,
+    whether he played, and when the NBA's injury report first said the same.
+    Read by no verdict; this is what its floors are set from.
+    """
+    data = await run_in_db_thread(build_news_claims_scorecard, days)
+    if not data.available:
+        message = f"No news readings about the last {_count(days, 'day')}"
+    else:
+        s = data.summary
+        message = (
+            f"{_count(s.claims, 'claim')} in {_count(s.readings, 'reading')}: "
+            f"{s.jev.right} right and {s.jev.wrong} wrong so far"
+        )
+    return NewsClaimsResponse(status="success", message=message, data=data)
