@@ -1,5 +1,7 @@
+import type { ReactNode } from "react"
+
 import { Block, Chip, Choice, Notice, SheetSkeleton, Tiles } from "@/components/blocks"
-import { formatLead, formatPercent } from "@/lib/availability"
+import { formatLead, formatPercent, type Days } from "@/lib/availability"
 import {
   AGREEMENTS,
   decided,
@@ -26,21 +28,29 @@ const TITLE = "News claims"
  * news item as saying about a player's next game, against who played, against
  * our own text reader and against the NBA's injury report. Nothing here moves a
  * verdict; the reader's floors are set from it.
+ *
+ * `days` is the window the page asks for. While it loads, `data` can still be
+ * another window's scorecard, and the head says whose counts these are. `right`
+ * is the page's window choice, given when no block above this one carries it.
  */
 export function NewsClaimsBlocks({
   data,
+  days,
   error,
   show,
   onShow,
+  right,
 }: {
   data: NewsClaimsScorecard | undefined
+  days: Days
   error: Error | null
   show: ReadingsShow
   onShow: (value: ReadingsShow) => void
+  right?: ReactNode
 }) {
   if (!data) {
     return (
-      <Block title={TITLE} text={intro()}>
+      <Block title={TITLE} text={intro()} right={right}>
         {error ? (
           <Notice>Could not load the news claims: {error.message}</Notice>
         ) : (
@@ -51,7 +61,7 @@ export function NewsClaimsBlocks({
   }
   if (!data.available) {
     return (
-      <Block title={TITLE} text={intro(data.summary)}>
+      <Block title={TITLE} text={intro(data.summary)} right={right}>
         {error && <Notice>Could not refresh the news claims: {error.message}</Notice>}
         <p className={s.empty}>
           No news readings about the last {data.days} days. The reader stores one after each news tick that brings an
@@ -61,13 +71,16 @@ export function NewsClaimsBlocks({
     )
   }
   const summary = data.summary
+  // Another window's scorecard, kept on screen until the one asked for lands
+  const other = data.days === Number(days) ? "" : `the last ${data.days} days, while the last ${days} load · `
   return (
     <>
       <Block
         title={TITLE}
         count={summary.claims}
-        note={`in ${summary.readings.toLocaleString()} readings · ${formatUsd(summary.cost_usd)} asked · ${formatUsd(summary.month_spent_usd)} of ${formatUsd(summary.month_cap_usd)} this month`}
+        note={`${other}in ${summary.readings.toLocaleString()} readings · ${formatUsd(summary.cost_usd)} asked · ${formatUsd(summary.month_spent_usd)} of ${formatUsd(summary.month_cap_usd)} this month`}
         text={intro(summary)}
+        right={right}
       >
         {error && <Notice>Could not refresh the news claims: {error.message} Showing the last good data.</Notice>}
         <ClaimTiles summary={summary} />

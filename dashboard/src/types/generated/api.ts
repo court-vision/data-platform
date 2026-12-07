@@ -3365,7 +3365,7 @@ export interface components {
             headline: string;
             /**
              * Lead Minutes
-             * @description report_at minus read_at; positive when the news said it before the report
+             * @description report_at minus when we stored the news item (not read_at: a backlog can store the answer later), in minutes, unrounded; positive when the news said it before the report. None without a report_at
              */
             lead_minutes: number | null;
             /** Name */
@@ -3387,7 +3387,7 @@ export interface components {
             read_at: string;
             /**
              * Report At
-             * @description When we first read the NBA's injury report giving him the claim's word for this game
+             * @description When we first read the NBA's injury report giving him the claim's word for this game, before its tip. None when we stored the item after the tip, or the game has no start time yet
              */
             report_at: string | null;
             /**

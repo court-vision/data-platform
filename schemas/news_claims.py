@@ -57,10 +57,18 @@ class NewsClaimCall(ApiModel):
         default=None, description="Our reader's status against the result; None when it read none",
     )
     report_at: Optional[datetime] = Field(
-        default=None, description="When we first read the NBA's injury report giving him the claim's word for this game",
+        default=None,
+        description=(
+            "When we first read the NBA's injury report giving him the claim's word for this game, before its tip. "
+            "None when we stored the item after the tip, or the game has no start time yet"
+        ),
     )
     lead_minutes: Optional[float] = Field(
-        default=None, description="report_at minus read_at; positive when the news said it before the report",
+        default=None,
+        description=(
+            "report_at minus when we stored the news item (not read_at: a backlog can store the answer later), "
+            "in minutes, unrounded; positive when the news said it before the report. None without a report_at"
+        ),
     )
 
 

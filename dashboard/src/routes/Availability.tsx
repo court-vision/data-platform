@@ -108,9 +108,12 @@ export function Availability() {
 
       <NewsClaimsBlocks
         data={claims.data}
+        days={days}
         error={claims.error}
         show={readings}
         onShow={(value) => update("readings", value, "look")}
+        // The window choice sits on the scorecard's own blocks. When that one did not load there are none
+        right={!data && query.error ? daysChoice : undefined}
       />
     </Page>
   )

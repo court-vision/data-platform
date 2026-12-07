@@ -158,8 +158,12 @@ def test_the_lead_is_measured_from_the_item_and_only_for_claims_we_had_before_th
     assert leads[("Nikola Jokić", FRIDAY, "espn_injuries")] == (None, None)         # the report never named him
 
     s = card.summary
-    # Martin twice, Davis's pre-game note and Jokić; not the recap
-    assert (s.report_covered, s.report_matched, s.news_first, s.report_first, s.median_lead_minutes) == (4, 1, 1, 0, 55.0)
+    # Martin's Friday note, Davis's pre-game note and Jokić. Not the recap, and not Martin's
+    # Sunday claim: its game has no start time yet, so nothing says it came ahead of the tip
+    assert (s.report_covered, s.report_matched, s.news_first, s.report_first, s.median_lead_minutes) == (3, 1, 1, 0, 55.0)
+
+    Game.update(start_time_et=time(19, 0)).where(Game.game_id == DAL_HOU).execute()
+    assert build_news_claims_scorecard(3, now=NOW).summary.report_covered == 4       # with a tip, it counts
 
 
 def test_a_date_the_report_was_not_read_for_counts_toward_no_lead(week):
@@ -167,7 +171,7 @@ def test_a_date_the_report_was_not_read_for_counts_toward_no_lead(week):
 
     tuesday = card.calls[-1]
     assert (tuesday.game_date, tuesday.claim, tuesday.played, tuesday.grade) == (TUESDAY, "out", None, "pending")
-    assert card.summary.readings == 8 and card.summary.report_covered == 4
+    assert card.summary.readings == 8 and card.summary.report_covered == 3
 
 
 def test_the_result_waits_for_the_tip_and_for_the_games_stats(week):

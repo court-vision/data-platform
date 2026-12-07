@@ -34,7 +34,9 @@ reader asks within the tick that stores an item, so the item's time is the
 claim's; a reading stored later than that (the first run's backlog, a run after
 an outage) is still timed from its item. Only game dates the report was read
 for count, only what the report said before the tip, and a claim the report
-never gave the same word is counted apart.
+never gave the same word is counted apart. A game with no start time yet has
+no "before the tip" to hold either side to, so its claims get no lead until
+nba.games has one; they are graded all the same.
 
 The floors table says what the claims would have been at other floors for
 `states_status`, the status's own floor kept, from the stored probabilities:
@@ -146,6 +148,13 @@ def first_said(report: Sequence[tuple[str, datetime]], status: str,
     return next((at for word, at in report if word == status and (before is None or at < before)), None)
 
 
+def had_before_tip(fetched_at: datetime, tip: Optional[datetime]) -> bool:
+    """Whether we held the item before its game's tip: what a claim needs to be timed
+    against the report. An unknown tip is no: nothing says the item, or the report's
+    row, came ahead of the game."""
+    return tip is not None and fetched_at < tip
+
+
 def _clip(text: str, limit: int = HEADLINE_CHARS) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -168,8 +177,10 @@ def score_reading(
     """
     reading = stored.reading
     claim = claim_of(reading)
-    in_time = tip is None or stored.fetched_at < tip
+    in_time = had_before_tip(stored.fetched_at, tip)
     report_at = first_said(report, claim, tip) if claim and report is not None and in_time else None
+    # Kept whole: the summary reads who was first from its sign, and a few seconds
+    # either way would round to a tie. The page rounds what it prints.
     lead = (report_at - stored.fetched_at).total_seconds() / 60 if report_at else None
     return NewsClaimCall(
         news_item_id=stored.news_item_id,
@@ -194,7 +205,7 @@ def score_reading(
         grade=grade(claim, played),
         resolver_grade=grade(stored.resolver, played),
         report_at=report_at,
-        lead_minutes=round(lead, 1) if lead is not None else None,
+        lead_minutes=lead,
     )
 
 
@@ -367,7 +378,7 @@ def build_news_claims_scorecard(days: int = 7, now: Optional[datetime] = None) -
             report=report.get((row.player_id, row.game_date), ()) if watched else None,
             name=names.get(row.player_id, str(row.player_id)), team=teams.get(row.player_id),
         )
-        if call.claim and watched and (tip is None or row.fetched_at < tip):
+        if call.claim and watched and had_before_tip(row.fetched_at, tip):
             covered += 1
         calls.append(call)
         readings.append((row.reading, played))

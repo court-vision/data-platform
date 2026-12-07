@@ -18,7 +18,7 @@ export function newsClaimsQuery(days: Days) {
     queryFn: async () =>
       (await apiFetch<Schemas["NewsClaimsResponse"]>("/v1/dashboard/availability/news-claims?days=" + days)).data,
     refetchInterval: NEWS_CLAIMS_REFETCH_MS,
-    // Another window's scorecard stays on screen while this one loads.
+    // Another window's scorecard stays on screen while this one loads; the block says whose it is (its `days`).
     placeholderData: (previous) => previous,
     retry: (failures, error) => giveUpOn(error, failures),
   })

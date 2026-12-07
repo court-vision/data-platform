@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import { NewsClaimsBlocks } from "@/components/NewsClaimsBlocks"
+import type { Days } from "@/lib/availability"
 import type { NewsClaimCall, NewsClaimsScorecard, NewsClaimsSummary, NewsClaimTally, ReadingsShow } from "@/lib/newsClaims"
 import { pressed } from "@/test-helpers"
 
@@ -79,8 +81,16 @@ function scorecard(overrides: Partial<NewsClaimsScorecard> = {}): NewsClaimsScor
   }
 }
 
-function render(data: NewsClaimsScorecard | undefined, show: ReadingsShow = "look", error: Error | null = null): string {
-  return renderToStaticMarkup(<NewsClaimsBlocks data={data} error={error} show={show} onShow={() => {}} />)
+function render(
+  data: NewsClaimsScorecard | undefined,
+  show: ReadingsShow = "look",
+  error: Error | null = null,
+  days: Days = "7",
+  right?: ReactNode,
+): string {
+  return renderToStaticMarkup(
+    <NewsClaimsBlocks data={data} days={days} error={error} show={show} onShow={() => {}} right={right} />,
+  )
 }
 
 function readings(html: string): string[] {
@@ -159,5 +169,20 @@ describe("NewsClaimsBlocks", () => {
     expect(render(undefined)).toContain("Loading the news claims")
     expect(render(undefined, "look", new Error("502 from the api"))).toContain("Could not load the news claims: 502 from the api")
     expect(render(scorecard(), "look", new Error("timeout"))).toContain("Could not refresh the news claims: timeout Showing the last good data.")
+  })
+
+  test("another window's scorecard, kept while the one asked for loads, says whose counts it shows", () => {
+    expect(render(scorecard(), "look", null, "14")).toContain("the last 7 days, while the last 14 load · in 40 readings")
+    expect(render(scorecard())).not.toContain("while the last")
+  })
+
+  test("the page's window choice goes on the block's head in every state, when it is given", () => {
+    const choice = <button type="button">window choice</button>
+    const empty = scorecard({ available: false, calls: [], summary: { ...SUMMARY, readings: 0, claims: 0 } })
+
+    for (const data of [undefined, empty, scorecard()]) {
+      expect(render(data, "look", null, "7", choice)).toContain(">window choice</button>")
+    }
+    expect(render(scorecard())).not.toContain("window choice")
   })
 })

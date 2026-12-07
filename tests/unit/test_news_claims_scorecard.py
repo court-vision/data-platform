@@ -19,6 +19,7 @@ from services.news_claims_scorecard import (
     Stored,
     agreement,
     first_said,
+    had_before_tip,
     score_reading,
     summarize,
     tally,
@@ -147,6 +148,17 @@ def test_no_lead_without_a_claim_we_had_in_time_and_a_report_that_said_the_same(
     assert (call.report_at, call.lead_minutes) == (None, None)
 
 
+def test_a_game_with_no_start_time_gets_no_lead_and_is_graded_all_the_same():
+    # Nothing says the item, or the report's row, came ahead of a tip nobody knows.
+    assert had_before_tip(FETCHED, TIP) and not had_before_tip(TIP, TIP)
+    assert not had_before_tip(FETCHED, None)
+
+    report = [("doubtful", FETCHED + timedelta(minutes=55))]
+    call = score_reading(stored("doubtful"), played=False, tip=None, report=report, name="Caleb Martin")
+
+    assert (call.report_at, call.lead_minutes, call.grade) == (None, None, "right")
+
+
 # ---- the page's counts ---------------------------------------------------------------------
 
 
@@ -239,6 +251,18 @@ def test_the_lead_counts_who_said_it_first_over_the_claims_the_report_matched():
 
     assert (s.report_covered, s.report_matched, s.news_first, s.report_first) == (3, 2, 1, 1)
     assert s.median_lead_minutes == 10.0                                          # of +40 and -20
+
+
+def test_a_lead_of_seconds_keeps_its_side():
+    # Rounded to a tenth of a minute both would read 0.0, and count for the report.
+    said = [("doubtful", FETCHED + timedelta(seconds=2))]
+    rows = [stored("doubtful", item=1), stored("doubtful", fetched=FETCHED + timedelta(seconds=4), item=2)]
+    calls = [scored(row, False, report=said) for row in rows]
+
+    s = summarize(calls, [(row.reading, False) for row in rows], report_covered=2)
+
+    assert [call.lead_minutes for call in calls] == [pytest.approx(2 / 60), pytest.approx(-2 / 60)]
+    assert (s.report_matched, s.news_first, s.report_first, s.median_lead_minutes) == (2, 1, 1, 0.0)
 
 
 def test_an_empty_summary_has_every_row_and_no_rates():
