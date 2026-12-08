@@ -95,7 +95,7 @@ def _window(through: date | None, days: int) -> str:
 def _season_gaps() -> str:
     """CTEs ending in `gaps`: season totals minus the game log, now and before.
 
-    One row per player whose game log or season row moved inside the window.
+    One row per player with a game line or a season row dated inside the window.
     A gap is the season row's value minus the same thing summed from the game
     log. `_gap` is where the two stand at the end of the window. `_gap_before`
     is where they stood at the player's last season row before the window,

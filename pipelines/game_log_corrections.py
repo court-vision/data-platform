@@ -29,6 +29,14 @@ nightly read asks for.
 What was read is compared even when the pass stops short of the season's first
 night, so a bad night for the NBA's API costs the oldest nights their turn,
 which they get on the next night's run.
+
+One kind of difference is not the NBA changing its mind. A line can hold a
+number from the game's box score, where the log and the season totals disagreed
+and the box score sided with the totals (pipelines/box_score_settlement.py);
+the line then notes the log's number for that stat in `game_log_says`. While
+the log goes on saying the noted number, that stat is left as it stands
+(`kept_from_box_score`), whatever else on the line is rewritten. The night the
+log says another number, the line takes the log's again and the note goes.
 """
 
 from __future__ import annotations
@@ -84,6 +92,8 @@ class Correction:
     game_date: date
     # column -> (stored, logged)
     changed: dict[str, tuple] = field(default_factory=dict)
+    # stat -> the stored number that stays, for a stat the line holds at the box score's
+    kept: dict[str, int] = field(default_factory=dict)
 
     @property
     def missing(self) -> bool:
@@ -97,9 +107,30 @@ def log_rows(frame) -> list[dict]:
     return frame[[column for column in LOG_COLUMNS if column in frame.columns]].to_dict("records")
 
 
+def kept_from_box_score(line: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, int]:
+    """The stats a stored line keeps as the box score has them: stat -> the stored number.
+
+    A stat is kept while the log still says the number the line noted for it
+    when it took the box score's (`game_log_says`). A log that has moved since
+    is the NBA correcting the log, and the line follows it like any other.
+    """
+    note = stored.get("game_log_says") or {}
+    return {stat: stored[stat] for stat, logged in note.items() if stat in STAT_COLUMNS and line[stat] == logged}
+
+
 def changes(line: Mapping[str, Any], team: Optional[str], stored: Mapping[str, Any]) -> dict[str, tuple]:
-    """Where the log's line differs from the stored one: column -> (stored, logged)."""
-    changed = {col: (stored[col], line[col]) for col in COMPARED if stored[col] != line[col]}
+    """Where the log's line differs from the stored one: column -> (stored, logged).
+
+    Not a stat the line keeps from the box score. A note the log has outgrown
+    is a difference of its own, `game_log_says`: (the note, what is left of
+    it), so the line is written again without it even when the log has only
+    come round to the number the line already held.
+    """
+    kept = kept_from_box_score(line, stored)
+    changed = {col: (stored[col], line[col]) for col in COMPARED if col not in kept and stored[col] != line[col]}
+    note = stored.get("game_log_says") or {}
+    if set(note) - set(kept):
+        changed["game_log_says"] = (note, {stat: note[stat] for stat in kept} or None)
     for col in EXTRA_COLUMNS:
         # Only a value against a value. NULL is a row from before the column
         # existed, or a payload without it: neither is the NBA changing its mind.
@@ -227,13 +258,14 @@ def corrections(
             found.append(Correction(row, player_id, game_id, game_date))
             continue
         matched.add(held["id"])
-        changed = changes(box_score_stats(row), team_id(row.get("TEAM_ABBREVIATION")), held)
+        line = box_score_stats(row)
+        changed = changes(line, team_id(row.get("TEAM_ABBREVIATION")), held)
         if held["game_date"] != game_date:
             # Found by its game under another night: the upsert finds it the
             # same way and moves it, rather than storing the game twice.
             changed["game_date"] = (held["game_date"], game_date)
         if changed:
-            found.append(Correction(row, player_id, game_id, game_date, changed))
+            found.append(Correction(row, player_id, game_id, game_date, changed, kept_from_box_score(line, held)))
 
     return found, [line for line in stored if line["id"] not in matched]
 
@@ -245,7 +277,7 @@ def stored_lines(since: date, through: date) -> list[dict]:
     """
     columns = [
         PlayerGameStats.id, PlayerGameStats.player, PlayerGameStats.game,
-        PlayerGameStats.game_date, PlayerGameStats.team,
+        PlayerGameStats.game_date, PlayerGameStats.team, PlayerGameStats.game_log_says,
         *(getattr(PlayerGameStats, col) for col in (*COMPARED, *EXTRA_COLUMNS)),
     ]
     return list(

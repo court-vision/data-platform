@@ -18,7 +18,7 @@ os.environ.setdefault("NBA_SEASON", "2025-26")
 # A test that is not about that gets an empty log rather than calls to
 # stats.nba.com; one that is sets `pipeline.nba_extractor.get_game_logs_between`.
 # The log is read a span of nights at a time with a pause between requests,
-# which no test waits for.
+# which no test waits for. Nor does a test read a box score off the network.
 # ---------------------------------------------------------------------------
 
 
@@ -36,6 +36,11 @@ def no_season_game_log():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(NBAApiExtractor, "get_game_logs_between", lambda self, *_a, **_k: pd.DataFrame())
         patch.setattr("pipelines.game_log_corrections.PAUSE_BETWEEN_READS", 0)
+        # The season stats' nightly batch run ends by asking box scores about
+        # lines the totals disagree with (pipelines/box_score_settlement.py).
+        # No test asks a real one: a test of that pass gives its pipeline the
+        # box scores it means (tests/integration/test_box_score_settlement_pipeline.py).
+        patch.setattr("pipelines.player_season_stats.PlayerSeasonStatsPipeline._box_scores", lambda self, ctx: [])
         # The method itself, for the tests of it (tests/unit/test_nba_api_patch.py).
         yield real
 

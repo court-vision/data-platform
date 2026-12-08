@@ -32,8 +32,8 @@ from pipelines.game_log_corrections import (
     read_log_back,
     stored_lines,
 )
-from pipelines.game_logs import box_score_stats
-from pipelines.transformers import normalize_name
+from pipelines.game_logs import STAT_COLUMNS, box_score_stats
+from pipelines.transformers import calculate_fantasy_points, normalize_name
 from services.alert_service import AlertEvent, get_alert_service
 
 # One alert per clashing ESPN id per day: the post-game job retries every
@@ -199,9 +199,28 @@ class PlayerGameStatsPipeline(BasePipeline):
 
         self._correct_earlier_nights(ctx, season, game_date, espn_data)
 
-    def _store_line(self, ctx: PipelineContext, row: Mapping[str, Any], game_date: date, espn_data: dict) -> None:
-        """Store one PlayerGameLogs row: the player, his ESPN id, and the line."""
+    def _store_line(
+        self,
+        ctx: PipelineContext,
+        row: Mapping[str, Any],
+        game_date: date,
+        espn_data: dict,
+        kept: Mapping[str, int] | None = None,
+    ) -> None:
+        """Store one PlayerGameLogs row: the player, his ESPN id, and the line.
+
+        `kept` is the stats the stored line holds at the box score's number and
+        keeps (game_log_corrections.kept_from_box_score): the rest of the line
+        is the log's, its fantasy points are of the line as stored, and its
+        note says what the log has for each kept stat. Without `kept` the line
+        is the log's throughout and is stored with no note, which is every
+        night's own read and every backfill.
+        """
         line = box_score_stats(row)
+        line["game_log_says"] = {stat: line[stat] for stat in kept} if kept else None
+        if kept:
+            line.update(kept)
+            line["fpts"] = calculate_fantasy_points({stat: line[stat] for stat in STAT_COLUMNS})
 
         player_id = int(row["PLAYER_ID"])
         player_name = row["PLAYER_NAME"]
@@ -297,7 +316,7 @@ class PlayerGameStatsPipeline(BasePipeline):
                 # A savepoint: one line the table refuses (a team it does not
                 # have) costs that line, not the ones after it.
                 with db.atomic():
-                    self._store_line(ctx, correction.row, correction.game_date, espn_data)
+                    self._store_line(ctx, correction.row, correction.game_date, espn_data, correction.kept)
             except Exception as exc:
                 ctx.log.warning("game_line_correction_failed", error=f"{type(exc).__name__}: {exc}", **detail)
                 ctx.increment_failed(1, CORRECTION_FAILED)
