@@ -6698,8 +6698,16 @@
             "additionalProperties": {
               "type": "number"
             },
-            "description": "Mean connections opened per request, by bucket",
+            "description": "Mean connections opened per request, by bucket (6 decimals: a busy route opens few)",
             "title": "New Connections",
+            "type": "object"
+          },
+          "open_ms": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "What opening one connection cost, by bucket: its Connect and TLS time over the connections it opened, from the window's totals",
+            "title": "Open Ms",
             "type": "object"
           },
           "p50_ms": {
@@ -6767,7 +6775,8 @@
           "calls",
           "network_requests",
           "network",
-          "new_connections"
+          "new_connections",
+          "open_ms"
         ],
         "title": "RouteLatency",
         "type": "object"

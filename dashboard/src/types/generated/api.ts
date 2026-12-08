@@ -4669,9 +4669,16 @@ export interface components {
             network_requests: number;
             /**
              * New Connections
-             * @description Mean connections opened per request, by bucket
+             * @description Mean connections opened per request, by bucket (6 decimals: a busy route opens few)
              */
             new_connections: {
+                [key: string]: number;
+            };
+            /**
+             * Open Ms
+             * @description What opening one connection cost, by bucket: its Connect and TLS time over the connections it opened, from the window's totals
+             */
+            open_ms: {
                 [key: string]: number;
             };
             /** P50 Ms */

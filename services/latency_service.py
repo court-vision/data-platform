@@ -159,6 +159,18 @@ def per_request(sums: dict[str, float], requests: int, digits: int = 1) -> dict[
     return {key: round(total / requests, digits) for key, total in sums.items() if total > 0}
 
 
+def opening(network: dict[str, float], opened: dict[str, float]) -> dict[str, float]:
+    """What opening one connection cost each bucket: its Connect and TLS time over the connections it
+    opened, from the window's totals. A mean of the rounded per-request means would lose it on a busy
+    route, which opens a connection in thousands of requests."""
+    cost = {}
+    for bucket, count in opened.items():
+        if count > 0:
+            ms = network.get(f"{bucket}.connect", 0.0) + network.get(f"{bucket}.tls", 0.0)
+            cost[bucket] = round(ms / count, 1)
+    return cost
+
+
 def total_time(route: RouteLatency) -> float:
     """What the page orders routes by: the time they cost the service in the window."""
     return route.requests * (route.mean_ms or 0.0)
@@ -198,7 +210,8 @@ def _routes(
             calls=per_request(sums["calls"].get(key, {}), base.requests, digits=2),
             network_requests=timed,
             network=nest(per_request(sums.get("network", {}).get(key, {}), timed)),
-            new_connections=per_request(sums.get("new_connections", {}).get(key, {}), timed, digits=3),
+            new_connections=per_request(sums.get("new_connections", {}).get(key, {}), timed, digits=6),
+            open_ms=opening(sums.get("network", {}).get(key, {}), sums.get("new_connections", {}).get(key, {})),
         ))
     routes.sort(key=lambda r: (-total_time(r), r.route, r.method))
     return routes

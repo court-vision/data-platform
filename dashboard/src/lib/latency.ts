@@ -297,24 +297,27 @@ export interface NetworkRow {
   phases: Record<string, number>
   /** Connections it opened per request. */
   newConnections: number
-  /** What opening one cost: Connect and TLS per new connection. */
+  /** What opening one cost: Connect and TLS per new connection, worked out by the server from the window's totals. */
   openMs: number | null
 }
 
 /** A route's outside calls with their phases on the wire, the costliest first. */
-export function networkRows(network: Network, newConnections: Record<string, number>): NetworkRow[] {
+export function networkRows(
+  network: Network,
+  newConnections: Record<string, number>,
+  openMs: Record<string, number> = {},
+): NetworkRow[] {
   const groups = new Map(GROUPS.map((group) => [group.key, group]))
   return Object.entries(network)
     .map(([bucket, phases]) => {
       const opened = newConnections[bucket] ?? 0
-      const open = (phases.connect ?? 0) + (phases.tls ?? 0)
       return {
         bucket,
         group: groups.get(groupOf(bucket)) as Group,
         ms: Object.values(phases).reduce((sum, ms) => sum + ms, 0),
         phases,
         newConnections: opened,
-        openMs: opened > 0 ? open / opened : null,
+        openMs: opened > 0 ? (openMs[bucket] ?? null) : null,
       }
     })
     .filter((row) => row.ms > 0)

@@ -147,7 +147,8 @@ def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorde
     assert (matchup.requests, matchup.network_requests) == (4, 3)
     assert matchup.network == {"espn": {"connect": 13.3, "tls": 26.7, "reply": 126.7, "receive": 11.7,
                                         "other": 5.0}}
-    assert matchup.new_connections == {"espn": 0.333}
+    assert matchup.new_connections == {"espn": 0.333333}
+    assert matchup.open_ms == {"espn": 120.0}  # (40 + 80) ms over the one connection
     # The three requests' ESPN time, (400 + 150 + 0) / 3; the parts still count all four.
     assert sum(matchup.network["espn"].values()) == pytest.approx(183.3, abs=0.2)
     assert matchup.parts["espn"] == 337.5
@@ -161,12 +162,28 @@ def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorde
     assert cold.new_connections == {"espn": 1}
 
 
+def test_a_busy_route_keeps_the_one_connection_it_opened(timings):
+    # One cold read among 2,500 warm ones: per request that is 0.0004 connections and 0.05 ms of
+    # Connect and TLS, which rounding per request would lose.
+    timings(MATCHUP, 10, 500.0, {"espn": 400.0, "app": 100.0}, calls={"espn": 1},
+            wire={"espn.connect": 100.0, "espn.tls": 200.0, "espn.reply": 100.0}, connections={"espn": 1})
+    for i in range(2499):
+        timings(MATCHUP, 11 + i * 0.01, 100.0, {"espn": 90.0, "app": 10.0}, calls={"espn": 1},
+                wire={"espn.reply": 90.0})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+
+    assert matchup.network_requests == 2500
+    assert matchup.new_connections == {"espn": 0.0004}
+    assert matchup.open_ms == {"espn": 300.0}
+
+
 def test_before_the_backends_migration_0064_routes_have_no_phases(timings_before_0064):
     timings_before_0064(MATCHUP, 10, 500.0, {"espn": 400.0, "app": 100.0}, calls={"espn": 1})
 
     [matchup] = build_overview("24h", now=NOW).routes
     assert matchup.parts == {"espn": 400.0, "app": 100.0}
-    assert (matchup.network_requests, matchup.network, matchup.new_connections) == (0, {}, {})
+    assert (matchup.network_requests, matchup.network, matchup.new_connections, matchup.open_ms) == (0, {}, {}, {})
 
     detail = build_route("GET", MATCHUP, "24h", now=NOW)
     assert detail.slowest[0].network == {} and detail.slowest[0].new_connections == {}

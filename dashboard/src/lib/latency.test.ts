@@ -31,7 +31,7 @@ function route(overrides: Partial<RouteLatency>): RouteLatency {
   return {
     method: "GET", route: "/v1/x", requests: 1, errors: 0,
     p50_ms: 10, p95_ms: 20, p99_ms: 30, mean_ms: 12, max_ms: 40, parts: {}, calls: {},
-    network: {}, network_requests: 0, new_connections: {},
+    network: {}, network_requests: 0, new_connections: {}, open_ms: {},
     ...overrides,
   }
 }
@@ -182,11 +182,14 @@ describe("latency", () => {
     const rows = networkRows(
       { features: { send: 1, reply: 59 }, espn: { connect: 12, tls: 28, reply: 140, receive: 20 }, yahoo: {} },
       { espn: 0.25 },
+      { espn: 160, features: 9 },
     )
+    // The opening cost is the server's (from the window's totals); a call that opened none shows none.
     expect(rows.map((r) => [r.bucket, r.group.key, r.ms, r.newConnections, r.openMs])).toEqual([
       ["espn", "espn", 200, 0.25, 160],
       ["features", "services", 60, 0, null],
     ])
+    expect(networkRows({ espn: { connect: 1, reply: 9 } }, { espn: 0.5 }).map((r) => r.openMs)).toEqual([null])
     expect([formatPerRequest(0), formatPerRequest(0.25), formatPerRequest(0.004), formatPerRequest(1.25), formatPerRequest(12.4)]).toEqual([
       "—", "0.25 per request", "<0.01 per request", "1.3 per request", "12 per request",
     ])

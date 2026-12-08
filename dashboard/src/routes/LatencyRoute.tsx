@@ -167,7 +167,7 @@ function BucketsTable({ route, window }: { route: RouteLatency; window: LatencyW
  * after the backend began recording.
  */
 function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyWindow }) {
-  const rows = networkRows(route.network, route.new_connections)
+  const rows = networkRows(route.network, route.new_connections, route.open_ms)
   const partial = route.network_requests > 0 && route.network_requests < route.requests
   return (
     <Block
@@ -194,7 +194,7 @@ function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyW
         <p className={s.empty}>
           {route.network_requests === 0
             ? "No phases recorded for this route yet: the backend records them on requests from its next deploy on."
-            : "This route made no outside HTTP calls."}
+            : "No outside call was split on the wire in the requests covered (Postgres, Redis, Clerk and the NBA stats library never are)."}
         </p>
       ) : (
         <div className={s.bleed}>
@@ -279,7 +279,12 @@ function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number })
                   <td className={s.num}>{formatMs(request.duration_ms)}</td>
                   <td className={`${s.num} ${request.status_code >= 500 ? l.bad : ""}`}>{request.status_code}</td>
                   <td className={l.anatomyCell}>
-                    <AnatomyBar parts={request.parts} network={request.network} scale={scale} />
+                    <AnatomyBar
+                      parts={request.parts}
+                      network={request.network}
+                      newConnections={request.new_connections}
+                      scale={scale}
+                    />
                   </td>
                   <td className={l.trace}>
                     {request.trace_id ?? "—"}

@@ -30,16 +30,19 @@ interface Pointed {
  *
  * Pointing at it (or tapping it on a phone) opens a tooltip that names each
  * segment's group with its time and share, the one under the pointer lit;
- * with `network`, an outside call's segment lists its phases on the wire.
+ * with `network`, an outside call's segment lists its phases on the wire, and
+ * with one request's `newConnections`, the connections that call opened.
  */
 export function AnatomyBar({
   parts,
   network,
+  newConnections,
   scale,
   label,
 }: {
   parts: Record<string, number>
   network?: Network
+  newConnections?: Record<string, number>
   scale?: number
   label?: string
 }) {
@@ -104,7 +107,9 @@ export function AnatomyBar({
           />
         ))}
       </div>
-      {pointed && <AnatomyTip parts={parts} network={network} total={total} label={label} pointed={pointed} />}
+      {pointed && (
+        <AnatomyTip parts={parts} network={network} newConnections={newConnections} total={total} label={label} pointed={pointed} />
+      )}
     </div>
   )
 }
@@ -121,12 +126,14 @@ const OFFSET = 8 // and hangs this far above the bar (below it, with no room abo
 function AnatomyTip({
   parts,
   network,
+  newConnections,
   total,
   label,
   pointed,
 }: {
   parts: Record<string, number>
   network?: Network
+  newConnections?: Record<string, number>
   total: number
   label?: string
   pointed: Pointed
@@ -151,7 +158,14 @@ function AnatomyTip({
   if (!container) return null
   return createPortal(
     <div ref={ref} className={`${l.viz} ${l.tip}`} aria-hidden>
-      <AnatomyTipBody parts={parts} network={network} total={total} label={label} active={pointed.active} />
+      <AnatomyTipBody
+        parts={parts}
+        network={network}
+        newConnections={newConnections}
+        total={total}
+        label={label}
+        active={pointed.active}
+      />
     </div>,
     container,
   )
@@ -160,17 +174,20 @@ function AnatomyTip({
 /**
  * What the tooltip says: the total, then a line per segment in the bar's
  * order (swatch, group, time, share), the buckets a folded group holds or an
- * outside call's phases on the wire under it, and what the segment pointed at is.
+ * outside call's phases on the wire under it (and, for one request, whether it
+ * opened a new connection), and what the segment pointed at is.
  */
 export function AnatomyTipBody({
   parts,
   network,
+  newConnections = {},
   total,
   label,
   active,
 }: {
   parts: Record<string, number>
   network?: Network
+  newConnections?: Record<string, number>
   total: number
   label?: string
   active: string
@@ -208,6 +225,12 @@ export function AnatomyTipBody({
                 <span className={l.tipNum}>{formatShare(part.share)}</span>
               </div>
             ))}
+            {opened(row.group.buckets, newConnections) > 0 && (
+              <div className={`${l.tipRow} ${l.tipBucket}`} data-opened>
+                <span />
+                <span className={l.tipLabel}>{openedText(opened(row.group.buckets, newConnections))}</span>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -218,6 +241,15 @@ export function AnatomyTipBody({
       )}
     </>
   )
+}
+
+/** The connections a request's calls in these buckets opened. */
+function opened(buckets: readonly string[], newConnections: Record<string, number>): number {
+  return buckets.reduce((sum, bucket) => sum + (newConnections[bucket] ?? 0), 0)
+}
+
+function openedText(count: number): string {
+  return count === 1 ? "Opened a new connection" : `Opened ${count} new connections`
 }
 
 /** Names each colour a bar uses. */

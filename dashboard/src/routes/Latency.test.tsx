@@ -20,12 +20,13 @@ const MATCHUP: RouteLatency = {
   p50_ms: 180, p95_ms: 900, p99_ms: 1400, mean_ms: 260, max_ms: 1500,
   parts: { espn: 200, postgres: 20, app: 35, wait: 5 }, calls: { espn: 1, postgres: 3 },
   network: { espn: { connect: 10, tls: 30, send: 1, reply: 140, receive: 15, other: 4 } }, network_requests: 40,
-  new_connections: { espn: 0.25 },
+  new_connections: { espn: 0.25 }, open_ms: { espn: 160 },
 }
 const RANKINGS: RouteLatency = {
   method: "GET", route: "/v1/rankings", requests: 1200, errors: 0,
   p50_ms: 7, p95_ms: 30, p99_ms: 45, mean_ms: 8, max_ms: 80,
   parts: { postgres: 3, app: 5 }, calls: { postgres: 2 }, network: {}, network_requests: 1200, new_connections: {},
+  open_ms: {},
 }
 
 function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
@@ -330,14 +331,14 @@ describe("LatencyRoute", () => {
     expect(html).toContain("over the 12 of 40 requests that recorded phases")
   })
 
-  test("a route with no phases says why: none recorded yet, or no outside calls", () => {
+  test("a route with no phases says why: none recorded yet, or none of its calls split", () => {
     const fill = (route: RouteLatency) => (client: QueryClient) =>
       client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey, detail("24h", { route }))
     expect(render(<LatencyRoute />, PATH, fill({ ...MATCHUP, network: {}, network_requests: 0 }))).toContain(
       "No phases recorded for this route yet",
     )
     expect(render(<LatencyRoute />, PATH, fill({ ...MATCHUP, network: {}, network_requests: 40 }))).toContain(
-      "This route made no outside HTTP calls.",
+      "No outside call was split on the wire in the requests covered (Postgres, Redis, Clerk and the NBA stats library never are).",
     )
   })
 
