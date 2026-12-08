@@ -4669,7 +4669,7 @@ export interface components {
             network_requests: number;
             /**
              * New Connections
-             * @description Mean connections opened per request, by bucket (6 decimals: a busy route opens few)
+             * @description Mean connections opened per request, by bucket (not rounded: a busy route opens few)
              */
             new_connections: {
                 [key: string]: number;

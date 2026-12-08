@@ -184,10 +184,10 @@ describe("latency", () => {
       { espn: 0.25 },
       { espn: 160, features: 9 },
     )
-    // The opening cost is the server's (from the window's totals); a call that opened none shows none.
+    // The opening cost is the server's, from the window's totals, shown whatever the rounded count per request.
     expect(rows.map((r) => [r.bucket, r.group.key, r.ms, r.newConnections, r.openMs])).toEqual([
       ["espn", "espn", 200, 0.25, 160],
-      ["features", "services", 60, 0, null],
+      ["features", "services", 60, 0, 9],
     ])
     expect(networkRows({ espn: { connect: 1, reply: 9 } }, { espn: 0.5 }).map((r) => r.openMs)).toEqual([null])
     expect([formatPerRequest(0), formatPerRequest(0.25), formatPerRequest(0.004), formatPerRequest(1.25), formatPerRequest(12.4)]).toEqual([

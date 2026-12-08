@@ -210,7 +210,9 @@ def _routes(
             calls=per_request(sums["calls"].get(key, {}), base.requests, digits=2),
             network_requests=timed,
             network=nest(per_request(sums.get("network", {}).get(key, {}), timed)),
-            new_connections=per_request(sums.get("new_connections", {}).get(key, {}), timed, digits=6),
+            # Not rounded: a busy route opens one connection in thousands, or millions, of requests.
+            new_connections={b: n / timed for b, n in sums.get("new_connections", {}).get(key, {}).items()
+                             if n > 0 and timed > 0},
             open_ms=opening(sums.get("network", {}).get(key, {}), sums.get("new_connections", {}).get(key, {})),
         ))
     routes.sort(key=lambda r: (-total_time(r), r.route, r.method))

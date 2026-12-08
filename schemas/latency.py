@@ -56,7 +56,7 @@ class RouteLatency(LatencyStats):
         description="Mean ms per request, by bucket then phase on the wire; a bucket's phases add up to its part",
     )
     new_connections: dict[str, float] = Field(
-        default_factory=dict, description="Mean connections opened per request, by bucket (6 decimals: a busy route opens few)"
+        default_factory=dict, description="Mean connections opened per request, by bucket (not rounded: a busy route opens few)"
     )
     open_ms: dict[str, float] = Field(
         default_factory=dict,

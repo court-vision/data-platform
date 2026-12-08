@@ -317,7 +317,7 @@ export function networkRows(
         ms: Object.values(phases).reduce((sum, ms) => sum + ms, 0),
         phases,
         newConnections: opened,
-        openMs: opened > 0 ? (openMs[bucket] ?? null) : null,
+        openMs: openMs[bucket] ?? null,
       }
     })
     .filter((row) => row.ms > 0)

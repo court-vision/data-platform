@@ -6698,7 +6698,7 @@
             "additionalProperties": {
               "type": "number"
             },
-            "description": "Mean connections opened per request, by bucket (6 decimals: a busy route opens few)",
+            "description": "Mean connections opened per request, by bucket (not rounded: a busy route opens few)",
             "title": "New Connections",
             "type": "object"
           },

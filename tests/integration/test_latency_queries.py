@@ -147,7 +147,7 @@ def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorde
     assert (matchup.requests, matchup.network_requests) == (4, 3)
     assert matchup.network == {"espn": {"connect": 13.3, "tls": 26.7, "reply": 126.7, "receive": 11.7,
                                         "other": 5.0}}
-    assert matchup.new_connections == {"espn": 0.333333}
+    assert matchup.new_connections == {"espn": pytest.approx(1 / 3)}
     assert matchup.open_ms == {"espn": 120.0}  # (40 + 80) ms over the one connection
     # The three requests' ESPN time, (400 + 150 + 0) / 3; the parts still count all four.
     assert sum(matchup.network["espn"].values()) == pytest.approx(183.3, abs=0.2)
@@ -174,7 +174,7 @@ def test_a_busy_route_keeps_the_one_connection_it_opened(timings):
     [matchup] = build_overview("24h", now=NOW).routes
 
     assert matchup.network_requests == 2500
-    assert matchup.new_connections == {"espn": 0.0004}
+    assert matchup.new_connections == {"espn": pytest.approx(1 / 2500)}
     assert matchup.open_ms == {"espn": 300.0}
 
 
