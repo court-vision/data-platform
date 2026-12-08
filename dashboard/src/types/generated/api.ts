@@ -4652,6 +4652,28 @@ export interface components {
             mean_ms: number | null;
             /** Method */
             method: string;
+            /**
+             * Network
+             * @description Mean ms per request, by bucket then phase on the wire; a bucket's phases add up to its part
+             */
+            network: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /**
+             * Network Requests
+             * @description Requests that recorded their phases on the wire: what network and new_connections average over
+             * @default 0
+             */
+            network_requests: number;
+            /**
+             * New Connections
+             * @description Mean connections opened per request, by bucket
+             */
+            new_connections: {
+                [key: string]: number;
+            };
             /** P50 Ms */
             p50_ms: number | null;
             /** P95 Ms */
@@ -5036,6 +5058,22 @@ export interface components {
             };
             /** Duration Ms */
             duration_ms: number;
+            /**
+             * Network
+             * @description ms by bucket then phase
+             */
+            network: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /**
+             * New Connections
+             * @description Connections opened, by bucket
+             */
+            new_connections: {
+                [key: string]: number;
+            };
             /** Parts */
             parts: {
                 [key: string]: number;

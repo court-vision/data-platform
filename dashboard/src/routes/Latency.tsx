@@ -210,7 +210,7 @@ function RoutesBlock({
       title="Routes"
       count={routes.length}
       right={<WindowChoice window={window} onChange={onWindow} />}
-      text="Press a column's head to order by it, and again to turn it round. A route's tag is what it calls: AI (Claude), ESPN, NBA, Other (Yahoo or another outside service), SVC (our own services: features, sqlmate, fantasy-writer), or DB when it only touches Postgres and Redis. Total time is every request's time added up: what the route cost the service over the window. The bar splits the route's average request into where its time went, as shares of it: point at it for each part's time and share. Outside our code is the share spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services."
+      text="Press a column's head to order by it, and again to turn it round. A route's tag is what it calls: AI (Claude), ESPN, NBA, Other (Yahoo or another outside service), SVC (our own services: features, sqlmate, fantasy-writer), or DB when it only touches Postgres and Redis. Total time is every request's time added up: what the route cost the service over the window. The bar splits the route's average request into where its time went, as shares of it: point at it for each part's time and share, and for each outside call's time on the wire (connecting, TLS, sending, waiting for the reply, receiving). Outside our code is the share spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services."
     >
       <div className={l.controls}>
         <AnatomyKey groups={groupsUsed(routes.map((route) => route.parts))} />
@@ -255,7 +255,7 @@ function RoutesBlock({
                   <td className={s.num}>{formatMs(route.p99_ms)}</td>
                   <td className={`${s.num} ${route.errors > 0 ? l.bad : ""}`}>{route.errors > 0 ? route.errors.toLocaleString() : "—"}</td>
                   <td className={l.anatomyCell}>
-                    <AnatomyBar parts={route.parts} label="Average request" />
+                    <AnatomyBar parts={route.parts} network={route.network} label="Average request" />
                   </td>
                   <td className={s.num}>{formatShare(externalShare(route.parts))}</td>
                 </tr>

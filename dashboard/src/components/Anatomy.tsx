@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { createPortal } from "react-dom"
 
 import { useDeskPortal } from "@/desk/DeskFrame"
-import { formatMs, formatShare, partRows, segments, type Group } from "@/lib/latency"
+import { formatMs, formatShare, partRows, segments, type Group, type Network } from "@/lib/latency"
 import s from "./sheet.module.css"
 import l from "./latency.module.css"
 
@@ -29,9 +29,20 @@ interface Pointed {
  * Without one it fills the cell, and only the shares show.
  *
  * Pointing at it (or tapping it on a phone) opens a tooltip that names each
- * segment's group with its time and share, the one under the pointer lit.
+ * segment's group with its time and share, the one under the pointer lit;
+ * with `network`, an outside call's segment lists its phases on the wire.
  */
-export function AnatomyBar({ parts, scale, label }: { parts: Record<string, number>; scale?: number; label?: string }) {
+export function AnatomyBar({
+  parts,
+  network,
+  scale,
+  label,
+}: {
+  parts: Record<string, number>
+  network?: Network
+  scale?: number
+  label?: string
+}) {
   const segs = segments(parts)
   const total = segs.reduce((sum, part) => sum + part.ms, 0)
   const width = scale == null ? 100 : scale > 0 ? Math.max(0.5, Math.min(100, (total / scale) * 100)) : 0
@@ -93,7 +104,7 @@ export function AnatomyBar({ parts, scale, label }: { parts: Record<string, numb
           />
         ))}
       </div>
-      {pointed && <AnatomyTip parts={parts} total={total} label={label} pointed={pointed} />}
+      {pointed && <AnatomyTip parts={parts} network={network} total={total} label={label} pointed={pointed} />}
     </div>
   )
 }
@@ -107,7 +118,19 @@ const OFFSET = 8 // and hangs this far above the bar (below it, with no room abo
  * so the theme's tokens apply; aria-hidden, since the bar's own label already
  * says all of it.
  */
-function AnatomyTip({ parts, total, label, pointed }: { parts: Record<string, number>; total: number; label?: string; pointed: Pointed }) {
+function AnatomyTip({
+  parts,
+  network,
+  total,
+  label,
+  pointed,
+}: {
+  parts: Record<string, number>
+  network?: Network
+  total: number
+  label?: string
+  pointed: Pointed
+}) {
   const container = useDeskPortal()
   const ref = useRef<HTMLDivElement>(null)
 
@@ -128,7 +151,7 @@ function AnatomyTip({ parts, total, label, pointed }: { parts: Record<string, nu
   if (!container) return null
   return createPortal(
     <div ref={ref} className={`${l.viz} ${l.tip}`} aria-hidden>
-      <AnatomyTipBody parts={parts} total={total} label={label} active={pointed.active} />
+      <AnatomyTipBody parts={parts} network={network} total={total} label={label} active={pointed.active} />
     </div>,
     container,
   )
@@ -136,11 +159,23 @@ function AnatomyTip({ parts, total, label, pointed }: { parts: Record<string, nu
 
 /**
  * What the tooltip says: the total, then a line per segment in the bar's
- * order (swatch, group, time, share), the buckets a folded group holds under
- * it, and what the segment pointed at is.
+ * order (swatch, group, time, share), the buckets a folded group holds or an
+ * outside call's phases on the wire under it, and what the segment pointed at is.
  */
-export function AnatomyTipBody({ parts, total, label, active }: { parts: Record<string, number>; total: number; label?: string; active: string }) {
-  const rows = partRows(parts)
+export function AnatomyTipBody({
+  parts,
+  network,
+  total,
+  label,
+  active,
+}: {
+  parts: Record<string, number>
+  network?: Network
+  total: number
+  label?: string
+  active: string
+}) {
+  const rows = partRows(parts, network)
   const pointedAt = rows.find((row) => row.group.key === active)
   return (
     <>
@@ -163,6 +198,14 @@ export function AnatomyTipBody({ parts, total, label, active }: { parts: Record<
                 <span className={l.tipLabel}>{bucket.label}</span>
                 <span className={l.tipNum}>{formatMs(bucket.ms)}</span>
                 <span className={l.tipNum}>{formatShare(bucket.share)}</span>
+              </div>
+            ))}
+            {row.phases.map((part) => (
+              <div key={part.phase.key} className={`${l.tipRow} ${l.tipBucket}`} data-phase={part.phase.key}>
+                <span />
+                <span className={l.tipLabel}>{part.phase.label}</span>
+                <span className={l.tipNum}>{formatMs(part.ms)}</span>
+                <span className={l.tipNum}>{formatShare(part.share)}</span>
               </div>
             ))}
           </div>

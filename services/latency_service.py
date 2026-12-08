@@ -7,6 +7,12 @@ total split into buckets that add up to it. Percentiles are computed by
 Postgres; a route's parts are averaged per request, so they add up to its mean.
 Each page's queries share one REPEATABLE READ snapshot, so rows the backend
 writes meanwhile can't land in one aggregate and miss the next.
+
+`network` ("espn.reply": ms) and `new_connections` (backend migration 0064)
+are averaged over the requests that recorded them (the column is NULL on rows
+from before), so a window that starts before the migration still splits each
+bucket right; the network keys are nested by bucket. Until that migration has
+run they are read as empty.
 Blocking: call these through `run_in_db_thread`.
 """
 
@@ -64,6 +70,14 @@ GROUP BY 1, 2, 3
 
 _ONLY_ROUTE = "AND method = %s AND route = %s"
 
+# Requests per route that recorded their phases on the wire (backend migration 0064 on).
+_WIRED_SQL = """
+SELECT method, route, count(*)
+FROM ops.request_timings
+WHERE service = %s AND started_at >= %s AND started_at < %s AND network IS NOT NULL {only}
+GROUP BY method, route
+"""
+
 _SERIES_SQL = """
 SELECT floor(extract(epoch FROM started_at) / %s)::bigint AS slice,
     count(*) AS requests,
@@ -83,7 +97,7 @@ GROUP BY 1, 2
 """
 
 _SLOWEST_SQL = """
-SELECT started_at, duration_ms, status_code, parts, calls, trace_id, version
+SELECT started_at, duration_ms, status_code, parts, calls, {network}, trace_id, version
 FROM ops.request_timings
 WHERE service = %s AND started_at >= %s AND started_at < %s AND method = %s AND route = %s
 ORDER BY duration_ms DESC
@@ -100,6 +114,29 @@ def window_bounds(window: LatencyWindow, now: Optional[datetime] = None) -> tupl
 def _available() -> bool:
     row = db.execute_sql("SELECT to_regclass('ops.request_timings')").fetchone()
     return row is not None and row[0] is not None
+
+
+# The columns backend migration 0064 adds.
+NETWORK_COLUMNS = ("network", "new_connections")
+
+
+def _has_network() -> bool:
+    row = db.execute_sql(
+        "SELECT count(*) FROM information_schema.columns"
+        " WHERE table_schema = 'ops' AND table_name = 'request_timings' AND column_name IN %s",
+        (NETWORK_COLUMNS,),
+    ).fetchone()
+    return row is not None and row[0] == len(NETWORK_COLUMNS)
+
+
+def nest(flat: dict[str, float]) -> dict[str, dict[str, float]]:
+    """{"espn.reply": 140.2} -> {"espn": {"reply": 140.2}}; a key with no phase is left out."""
+    nested: dict[str, dict[str, float]] = {}
+    for key, value in flat.items():
+        bucket, dot, phase = key.partition(".")
+        if dot and bucket and phase:
+            nested.setdefault(bucket, {})[phase] = value
+    return nested
 
 
 def _ms(value) -> Optional[float]:
@@ -140,18 +177,28 @@ def _routes(
 ) -> list[RouteLatency]:
     clause = _ONLY_ROUTE if only else ""
     params = (service, since, until, *(only or ()))
-    sums: dict[str, dict[tuple[str, str], dict[str, float]]] = {"parts": {}, "calls": {}}
+    wired = _has_network()
+    columns = ("parts", "calls", *(NETWORK_COLUMNS if wired else ()))
+    sums: dict[str, dict[tuple[str, str], dict[str, float]]] = {column: {} for column in columns}
     for column in sums:
         for method, route, key, total in db.execute_sql(_MAP_SUMS_SQL.format(column=column, only=clause), params):
             sums[column].setdefault((method, route), {})[key] = float(total or 0)
+    timed_by_phase: dict[tuple[str, str], int] = {}
+    if wired:
+        timed_by_phase = {(m, r): int(n) for m, r, n in db.execute_sql(_WIRED_SQL.format(only=clause), params)}
 
     routes = []
     for method, route, *columns in db.execute_sql(_ROUTES_SQL.format(only=clause), params):
         base = stats(columns)
+        key = (method, route)
+        timed = timed_by_phase.get(key, 0)
         routes.append(RouteLatency(
             **base.model_dump(), method=method, route=route,
-            parts=per_request(sums["parts"].get((method, route), {}), base.requests),
-            calls=per_request(sums["calls"].get((method, route), {}), base.requests, digits=2),
+            parts=per_request(sums["parts"].get(key, {}), base.requests),
+            calls=per_request(sums["calls"].get(key, {}), base.requests, digits=2),
+            network_requests=timed,
+            network=nest(per_request(sums.get("network", {}).get(key, {}), timed)),
+            new_connections=per_request(sums.get("new_connections", {}).get(key, {}), timed, digits=3),
         ))
     routes.sort(key=lambda r: (-total_time(r), r.route, r.method))
     return routes
@@ -214,11 +261,13 @@ def build_route(
         parts: dict[int, dict[str, float]] = {}
         for slice_, key, total in db.execute_sql(_SERIES_PARTS_SQL, (bin_seconds, *params)):
             parts.setdefault(int(slice_), {})[key] = float(total or 0)
+        network = "network, new_connections" if _has_network() else "'{}'::jsonb, '{}'::jsonb"
         slowest = [
             SlowRequest(started_at=started_at, duration_ms=round(duration, 1), status_code=status,
-                        parts=dict(p or {}), calls=dict(c or {}), trace_id=trace_id, version=version)
-            for started_at, duration, status, p, c, trace_id, version
-            in db.execute_sql(_SLOWEST_SQL, (*params, SLOWEST))
+                        parts=dict(p or {}), calls=dict(c or {}), network=nest(dict(n or {})),
+                        new_connections=dict(nc or {}), trace_id=trace_id, version=version)
+            for started_at, duration, status, p, c, n, nc, trace_id, version
+            in db.execute_sql(_SLOWEST_SQL.format(network=network), (*params, SLOWEST))
         ]
     return RouteLatencyDetail(
         service=service, window=window, since=since, until=until, available=True, bin_seconds=bin_seconds,

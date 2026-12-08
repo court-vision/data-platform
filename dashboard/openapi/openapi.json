@@ -6677,6 +6677,31 @@
             "title": "Method",
             "type": "string"
           },
+          "network": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "description": "Mean ms per request, by bucket then phase on the wire; a bucket's phases add up to its part",
+            "title": "Network",
+            "type": "object"
+          },
+          "network_requests": {
+            "default": 0,
+            "description": "Requests that recorded their phases on the wire: what network and new_connections average over",
+            "title": "Network Requests",
+            "type": "integer"
+          },
+          "new_connections": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Mean connections opened per request, by bucket",
+            "title": "New Connections",
+            "type": "object"
+          },
           "p50_ms": {
             "anyOf": [
               {
@@ -6739,7 +6764,10 @@
           "method",
           "route",
           "parts",
-          "calls"
+          "calls",
+          "network_requests",
+          "network",
+          "new_connections"
         ],
         "title": "RouteLatency",
         "type": "object"
@@ -7553,6 +7581,25 @@
             "title": "Duration Ms",
             "type": "number"
           },
+          "network": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "description": "ms by bucket then phase",
+            "title": "Network",
+            "type": "object"
+          },
+          "new_connections": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Connections opened, by bucket",
+            "title": "New Connections",
+            "type": "object"
+          },
           "parts": {
             "additionalProperties": {
               "type": "number"
@@ -7599,6 +7646,8 @@
           "status_code",
           "parts",
           "calls",
+          "network",
+          "new_connections",
           "trace_id",
           "version"
         ],

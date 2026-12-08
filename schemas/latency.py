@@ -6,6 +6,15 @@ request (backend/services/request_timings.py). `parts` splits a request's
 duration into buckets that add up to it ("espn", "postgres", "wait" for a
 queue, "app" for the backend's own code, ...); here they are averaged per
 request, so a route's parts add up to its mean.
+
+`network` splits an outside HTTP call's bucket again into its phases on the
+wire (backend core/http_phases.py): "connect" (DNS and TCP) and "tls" for a
+call that opened a new connection, "send", "reply" (the wait for the first
+byte: a round trip plus the other side's own time), "receive", and "shared"
+for a read that joined an identical one in flight, and "other" for the rest of
+the call (the HTTP client's own time, a retry's pause), so a bucket's phases
+add up to its part. They are averaged over `network_requests`, the requests
+that recorded them: rows from before the backend's migration 0064 have none.
 """
 
 from __future__ import annotations
@@ -39,6 +48,16 @@ class RouteLatency(LatencyStats):
     route: str
     parts: dict[str, float] = Field(default_factory=dict, description="Mean ms per request, by bucket; sums to mean_ms")
     calls: dict[str, float] = Field(default_factory=dict, description="Mean calls per request, by bucket")
+    network_requests: int = Field(
+        default=0, description="Requests that recorded their phases on the wire: what network and new_connections average over"
+    )
+    network: dict[str, dict[str, float]] = Field(
+        default_factory=dict,
+        description="Mean ms per request, by bucket then phase on the wire; a bucket's phases add up to its part",
+    )
+    new_connections: dict[str, float] = Field(
+        default_factory=dict, description="Mean connections opened per request, by bucket"
+    )
 
 
 class LatencyOverview(ApiModel):
@@ -68,6 +87,8 @@ class SlowRequest(ApiModel):
     status_code: int
     parts: dict[str, float]
     calls: dict[str, int]
+    network: dict[str, dict[str, float]] = Field(default_factory=dict, description="ms by bucket then phase")
+    new_connections: dict[str, int] = Field(default_factory=dict, description="Connections opened, by bucket")
     trace_id: Optional[str] = Field(default=None, description="Set when the request's trace went to Railway")
     version: Optional[str] = None
 
