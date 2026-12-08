@@ -333,6 +333,35 @@ def test_a_write_that_fails_leaves_every_line_as_it_was(jerome, monkeypatch):
     assert (_line().tov, _line().game_log_says) == (2, None)
 
 
+class _WrittenMeanwhile(dict):
+    """A box score read while a run of the game stats by hand stores the line again: the log has the turnover now."""
+
+    def get(self, game_id):
+        line = _line(game_id)
+        stats = {**{stat: getattr(line, stat) for stat in STATS}, "tov": 3}
+        PlayerGameStats.upsert_game_stats(
+            player_id=JEROME, game_date=line.game_date, team_id="MEM", game_id=game_id,
+            stats={**stats, "min": line.min, "fpts": calculate_fantasy_points(stats), "game_log_says": None},
+        )
+        return super().get(game_id)
+
+
+def test_a_line_written_while_its_box_score_was_read_is_not_stored_over(jerome):
+    """The season run's lock does not keep a game stats run out, and the pass read the line before it."""
+    result, asked = _run({"nba": _WrittenMeanwhile({LAL_MEM: _box(LAL_MEM, tov=3)})})
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    assert result.records_processed == 0 and asked == {"nba": [LAL_MEM]}
+    line = _line()
+    assert (line.tov, line.game_log_says) == (3, None), "the other run's line, with no note that the log says 2"
+    assert line.fpts == calculate_fantasy_points({stat: getattr(line, stat) for stat in STATS})
+
+    # The next night's books are read after that write, and have no gap.
+    _at_rest()
+    result, asked = _run({"nba": {LAL_MEM: _box(LAL_MEM, tov=3)}})
+    assert result.records_processed == 0 and asked == {"nba": []}
+
+
 # ---------------------------------------------------------------------------
 # The two box scores as they are read
 # ---------------------------------------------------------------------------

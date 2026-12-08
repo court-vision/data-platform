@@ -118,6 +118,13 @@ class Line:
     note: dict[str, int]
     created_at: datetime
     updated_at: datetime
+    # `updated_at` as the row had it when it was read. The pass moves
+    # `updated_at`; the row is stored again only if nothing else has written
+    # it in between (`store`).
+    read_at: datetime = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.read_at = self.updated_at
 
 
 @dataclass(frozen=True)
@@ -201,29 +208,34 @@ def release(book: Book, now: datetime) -> list[Rewrite]:
     log's number (a history load wrote the line whole) is dropped with no
     number changed. Not on a night one of his lines has just been corrected:
     the totals may only be a day behind that correction, and the gap it opens
-    is not this line's.
+    is not this line's. And never part of a made shot: numbers that would
+    leave a line no game can be go back together or stay (the totals moving
+    two points on another game looks, for the points alone, like coming round).
     """
     if any(_corrected_lately(line, now) for line in book.lines):
         return []
     released = []
     for line in sorted(book.lines, key=lambda line: line.game_date, reverse=True):
+        noted = {stat: logged for stat, logged in line.note.items() if stat in book.gap}
+        stale = [stat for stat, logged in noted.items() if line.stats[stat] == logged]
+        # What the box score added that the total no longer counts.
+        back = {
+            stat: logged for stat, logged in noted.items()
+            if stat not in stale and abs(book.gap[stat] + line.stats[stat] - logged) < abs(book.gap[stat])
+        }
+        if _possible(line.stats) and not _possible({**line.stats, **back}):
+            back = {}
+        if not back and not stale:
+            continue
         changed: dict[str, tuple[int, int]] = {}
-        dropped = False
-        for stat, logged in list(line.note.items()):
-            if stat not in book.gap:
-                continue
-            added = line.stats[stat] - logged
-            if added and abs(book.gap[stat] + added) >= abs(book.gap[stat]):
-                continue  # the total still counts what the box score added
-            if added:
-                changed[stat] = (line.stats[stat], logged)
-                line.stats[stat] = logged
-                book.gap[stat] += added
+        for stat, logged in back.items():
+            changed[stat] = (line.stats[stat], logged)
+            book.gap[stat] += line.stats[stat] - logged
+            line.stats[stat] = logged
+        for stat in (*back, *stale):
             del line.note[stat]
-            dropped = True
-        if dropped:
-            line.updated_at = now
-            released.append(Rewrite(book.player_id, line, changed))
+        line.updated_at = now
+        released.append(Rewrite(book.player_id, line, changed))
     return released
 
 
@@ -516,10 +528,26 @@ def load_books(season: str, since: date, night: date) -> list[Book]:
     return [book for book in books if book is not None]
 
 
+class LineChanged(RuntimeError):
+    """A line was written by something else between the pass reading it and storing it."""
+
+    def __init__(self, rewrite: Rewrite):
+        super().__init__(f"game line {rewrite.line.id} was written while its box score was being read")
+        self.rewrite = rewrite
+
+
 def store(rewrite: Rewrite, run_id, now: datetime) -> None:
-    """Write one line as the pass left it: its numbers, the fantasy points they make, and its note. Blocking DB."""
+    """Write one line as the pass left it: its numbers, the fantasy points they make, and its note. Blocking DB.
+
+    Only the row the pass read. The box scores are read between the two, and a
+    run of the game stats by hand is not kept out by the season run's lock: a
+    line it wrote meanwhile has numbers the fantasy points here were not made
+    from, and a gap that was worked out without them. Every writer of a line
+    moves `updated_at`, so a row that no longer has the one read raises
+    `LineChanged`.
+    """
     line = rewrite.line
-    (
+    stored = (
         PlayerGameStats.update(
             **{stat: line.stats[stat] for stat in rewrite.changed},
             fpts=calculate_fantasy_points(line.stats),
@@ -527,9 +555,11 @@ def store(rewrite: Rewrite, run_id, now: datetime) -> None:
             pipeline_run_id=run_id,
             updated_at=now,
         )
-        .where(PlayerGameStats.id == line.id)
+        .where((PlayerGameStats.id == line.id) & (PlayerGameStats.updated_at == line.read_at))
         .execute()
     )
+    if not stored:
+        raise LineChanged(rewrite)
 
 
 def settle_from_box_scores(ctx, season: str, night: date, sources: Sequence[BoxScores]) -> Outcome:
@@ -542,10 +572,22 @@ def settle_from_box_scores(ctx, season: str, night: date, sources: Sequence[BoxS
     names = dict(Player.select(Player.id, Player.name).where(Player.id.in_(list(named))).tuples()) if named else {}
 
     # Together or not at all: a pass that fails halfway leaves the lines as
-    # they were, and the logs below say only what was stored.
-    with db.atomic():
-        for rewrite in outcome.rewrites:
-            store(rewrite, ctx.run_id, now)
+    # they were, and the logs below say only what was stored. A line written
+    # under the pass puts the whole night off: the books were read before it,
+    # and tomorrow's are read after.
+    try:
+        with db.atomic():
+            for rewrite in outcome.rewrites:
+                store(rewrite, ctx.run_id, now)
+    except LineChanged as changed:
+        ctx.log.warning(
+            "box_score_settlement_put_off",
+            reason="a game line was written while the box scores were being read",
+            player_id=changed.rewrite.player_id,
+            game_id=changed.rewrite.line.game_id,
+            rewrites_not_stored=len(outcome.rewrites),
+        )
+        outcome.rewrites = []
     for rewrite in outcome.rewrites:
         ctx.increment_records()
         ctx.log.info(

@@ -295,6 +295,38 @@ class TestGivingItBack:
 
         assert rewrite.changed == {} and line.note == {} and book.gap["tov"] == 1
 
+    def test_part_of_a_made_shot_is_not_given_back(self):
+        """The box score added a made two. The leaders feed then makes two of another game's threes twos.
+
+        The log has not followed yet, so the totals are two points and two
+        threes under his lines: for the points alone that looks like the
+        total coming round, and without the field goal the line would be 11
+        points on five makes.
+        """
+        lines = [
+            _line(1, MEM_SAC, NOV_27, fg3m=3, pts=13),
+            _line(2, LAL_MEM, NOV_29, pts=13, fgm=5, fga=16, note={"pts": 11, "fgm": 4, "fga": 15}),
+        ]
+        book = open_book(JEROME, _rows(lines), lines)
+        book.gap.update(pts=-2, fg3m=-2)
+
+        assert release(book, NOW) == []
+        assert lines[1].stats["pts"] == 13 and lines[1].note == {"pts": 11, "fgm": 4, "fga": 15}
+        assert book.gap["pts"] == -2
+
+        # Nor the make without its points: a two of another game's became a three
+        # and the totals took back half of this one.
+        book.gap.update(pts=-1, fgm=-1, fg3m=1)
+
+        assert release(book, NOW) == [] and lines[1].stats["fgm"] == 5
+
+        book.gap.update(pts=-2, fg3m=0, fgm=-1, fga=-1)  # the total has taken the whole shot back
+
+        (rewrite,) = release(book, NOW)
+
+        assert rewrite.changed == {"pts": (13, 11), "fgm": (5, 4), "fga": (16, 15)}
+        assert lines[1].note == {} and not any(book.gap.values())
+
     def test_a_line_settled_again_still_notes_what_the_log_said(self):
         book, line = self._settled()
         book.rows[1].totals["tov"] += 1
