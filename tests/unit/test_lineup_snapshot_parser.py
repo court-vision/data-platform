@@ -118,3 +118,39 @@ class TestParseLeagueDiscovery:
         ]})
         assert disc == LeagueDiscovery(latest_scoring_period=None, final_scoring_period=None,
                                        current_matchup_period=None)
+
+
+@pytest.mark.unit
+class TestDayPointsAndFirstScoredDay:
+    """ESPN's own points per team-day and the league's first scored day, from the schedule."""
+
+    PAYLOAD = {
+        "status": {"latestScoringPeriod": 50, "firstScoringPeriod": 28},
+        "schedule": [
+            {"matchupPeriodId": 1, "home": {"teamId": 7, "totalPoints": 0.0},
+             "away": {"teamId": 10, "totalPoints": 0.0}},                       # before the league scored
+            {"matchupPeriodId": 5,
+             "home": {"teamId": 7, "pointsByScoringPeriod": {"28": 247.0, "29": "209", "30": 0.0}},
+             "away": {"teamId": 5, "pointsByScoringPeriod": {"28": 242.5, "29": None}}},
+            {"matchupPeriodId": 6, "home": {"teamId": 3, "pointsByScoringPeriod": {"35": 61.0}}},   # a bye
+        ],
+    }
+
+    def test_points_for_both_sides_and_a_bye(self):
+        disc = parse_league_discovery(self.PAYLOAD)
+        assert disc.day_points == {
+            (7, 28): 247.0, (7, 29): 209.0, (7, 30): 0.0,   # a zero day is ESPN's word too
+            (5, 28): 242.5,                                 # a missing value is no word
+            (3, 35): 61.0,
+        }
+        assert disc.opponents[(5, 7)] == 5 and (6, 3) not in disc.opponents
+
+    def test_first_scored_day(self):
+        disc = parse_league_discovery(self.PAYLOAD)
+        assert disc.first_scoring_period == 28
+        assert not disc.scored(27) and disc.scored(28) and disc.scored(50)
+
+    def test_unknown_first_day_scores_every_day(self):
+        disc = parse_league_discovery({"status": {"latestScoringPeriod": 50}})
+        assert disc.first_scoring_period is None and disc.scored(1)
+        assert disc.day_points == {}
