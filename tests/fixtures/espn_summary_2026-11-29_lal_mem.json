@@ -1,0 +1,678 @@
+{
+ "header": {
+  "id": "401910051"
+ },
+ "boxscore": {
+  "players": [
+   {
+    "team": {
+     "id": "13",
+     "abbreviation": "LAL"
+    },
+    "statistics": [
+     {
+      "names": [
+       "MIN",
+       "PTS",
+       "FG",
+       "3PT",
+       "FT",
+       "REB",
+       "AST",
+       "TO",
+       "STL",
+       "BLK",
+       "OREB",
+       "DREB",
+       "PF",
+       "+/-"
+      ],
+      "keys": [
+       "minutes",
+       "points",
+       "fieldGoalsMade-fieldGoalsAttempted",
+       "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+       "freeThrowsMade-freeThrowsAttempted",
+       "rebounds",
+       "assists",
+       "turnovers",
+       "steals",
+       "blocks",
+       "offensiveRebounds",
+       "defensiveRebounds",
+       "fouls",
+       "plusMinus"
+      ],
+      "athletes": [
+       {
+        "athlete": {
+         "id": "4592691",
+         "displayName": "Jake LaRavia"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "26",
+         "5",
+         "2-8",
+         "1-3",
+         "0-0",
+         "6",
+         "2",
+         "0",
+         "2",
+         "0",
+         "2",
+         "4",
+         "2",
+         "+13"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4433136",
+         "displayName": "Walker Kessler"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "35",
+         "11",
+         "5-9",
+         "0-0",
+         "1-2",
+         "16",
+         "2",
+         "2",
+         "0",
+         "1",
+         "8",
+         "8",
+         "3",
+         "+9"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "3907498",
+         "displayName": "Matisse Thybulle"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "23",
+         "3",
+         "1-4",
+         "1-3",
+         "0-0",
+         "2",
+         "0",
+         "0",
+         "0",
+         "1",
+         "0",
+         "2",
+         "1",
+         "-4"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "3945274",
+         "displayName": "Luka Doncic"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "36",
+         "38",
+         "13-27",
+         "6-12",
+         "6-6",
+         "7",
+         "6",
+         "4",
+         "1",
+         "2",
+         "2",
+         "5",
+         "2",
+         "+14"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4066457",
+         "displayName": "Austin Reaves"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "37",
+         "27",
+         "5-13",
+         "3-6",
+         "14-16",
+         "8",
+         "6",
+         "3",
+         "1",
+         "0",
+         "0",
+         "8",
+         "3",
+         "+10"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4278077",
+         "displayName": "Jarred Vanderbilt"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "9",
+         "0",
+         "0-0",
+         "0-0",
+         "0-0",
+         "1",
+         "0",
+         "2",
+         "2",
+         "1",
+         "1",
+         "0",
+         "3",
+         "-1"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4278580",
+         "displayName": "Sandro Mamukelashvili"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "16",
+         "1",
+         "0-2",
+         "0-2",
+         "1-2",
+         "2",
+         "2",
+         "0",
+         "0",
+         "1",
+         "1",
+         "1",
+         "1",
+         "+3"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4433137",
+         "displayName": "Ziaire Williams"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "20",
+         "5",
+         "2-5",
+         "1-4",
+         "0-0",
+         "4",
+         "0",
+         "1",
+         "0",
+         "0",
+         "1",
+         "3",
+         "2",
+         "-11"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4277811",
+         "displayName": "Collin Sexton"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "15",
+         "6",
+         "3-7",
+         "0-1",
+         "0-0",
+         "2",
+         "1",
+         "0",
+         "1",
+         "1",
+         "1",
+         "1",
+         "2",
+         "-7"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4397014",
+         "displayName": "Quentin Grimes"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "24",
+         "7",
+         "3-7",
+         "1-4",
+         "0-0",
+         "1",
+         "0",
+         "3",
+         "0",
+         "0",
+         "0",
+         "1",
+         "2",
+         "+14"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "3155535",
+         "displayName": "Kevon Looney"
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "stats": []
+       },
+       {
+        "athlete": {
+         "id": "5060631",
+         "displayName": "Adou Thiero"
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "stats": []
+       },
+       {
+        "athlete": {
+         "id": "4868423",
+         "displayName": "Jaden Hardy"
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "stats": []
+       },
+       {
+        "athlete": {
+         "id": "5113969",
+         "displayName": "Cameron Carr"
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "stats": []
+       }
+      ],
+      "totals": [
+       "",
+       "103",
+       "34-82",
+       "13-35",
+       "22-26",
+       "49",
+       "19",
+       "15",
+       "7",
+       "7",
+       "16",
+       "33",
+       "21",
+       ""
+      ]
+     }
+    ]
+   },
+   {
+    "team": {
+     "id": "29",
+     "abbreviation": "MEM"
+    },
+    "statistics": [
+     {
+      "names": [
+       "MIN",
+       "PTS",
+       "FG",
+       "3PT",
+       "FT",
+       "REB",
+       "AST",
+       "TO",
+       "STL",
+       "BLK",
+       "OREB",
+       "DREB",
+       "PF",
+       "+/-"
+      ],
+      "keys": [
+       "minutes",
+       "points",
+       "fieldGoalsMade-fieldGoalsAttempted",
+       "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+       "freeThrowsMade-freeThrowsAttempted",
+       "rebounds",
+       "assists",
+       "turnovers",
+       "steals",
+       "blocks",
+       "offensiveRebounds",
+       "defensiveRebounds",
+       "fouls",
+       "plusMinus"
+      ],
+      "athletes": [
+       {
+        "athlete": {
+         "id": "4594326",
+         "displayName": "Kris Murray"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "33",
+         "15",
+         "6-10",
+         "1-5",
+         "2-3",
+         "1",
+         "3",
+         "0",
+         "2",
+         "1",
+         "0",
+         "1",
+         "5",
+         "0"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4903027",
+         "displayName": "Cedric Coward"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "31",
+         "16",
+         "4-14",
+         "1-7",
+         "7-8",
+         "13",
+         "4",
+         "2",
+         "0",
+         "0",
+         "4",
+         "9",
+         "2",
+         "+2"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "5112087",
+         "displayName": "Jaylen Wells"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "27",
+         "13",
+         "5-8",
+         "3-6",
+         "0-0",
+         "4",
+         "1",
+         "0",
+         "2",
+         "1",
+         "1",
+         "3",
+         "4",
+         "-7"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4596528",
+         "displayName": "Lawson Lovering"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "13",
+         "1",
+         "0-0",
+         "0-0",
+         "1-2",
+         "2",
+         "0",
+         "2",
+         "1",
+         "0",
+         "1",
+         "1",
+         "6",
+         "+3"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4065733",
+         "displayName": "Ty Jerome"
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "stats": [
+         "27",
+         "11",
+         "4-15",
+         "1-7",
+         "2-2",
+         "3",
+         "4",
+         "3",
+         "0",
+         "0",
+         "1",
+         "2",
+         "0",
+         "-12"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4595400",
+         "displayName": "Olivier-Maxence Prosper"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "7",
+         "0",
+         "0-2",
+         "0-2",
+         "0-0",
+         "2",
+         "0",
+         "0",
+         "1",
+         "0",
+         "0",
+         "2",
+         "0",
+         "-15"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4684806",
+         "displayName": "Taylor Hendricks"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "23",
+         "14",
+         "5-10",
+         "3-6",
+         "1-2",
+         "3",
+         "0",
+         "1",
+         "0",
+         "1",
+         "1",
+         "2",
+         "0",
+         "+4"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4432810",
+         "displayName": "Isaiah Stewart"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "19",
+         "14",
+         "5-10",
+         "2-5",
+         "2-2",
+         "7",
+         "0",
+         "2",
+         "0",
+         "0",
+         "4",
+         "3",
+         "3",
+         "-19"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4433083",
+         "displayName": "Cam Spencer"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "26",
+         "6",
+         "2-11",
+         "1-7",
+         "1-2",
+         "4",
+         "6",
+         "2",
+         "0",
+         "0",
+         "1",
+         "3",
+         "2",
+         "+12"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4683934",
+         "displayName": "Jahmai Mashack"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "19",
+         "3",
+         "0-0",
+         "0-0",
+         "3-4",
+         "2",
+         "2",
+         "0",
+         "3",
+         "1",
+         "2",
+         "0",
+         "3",
+         "+13"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4781746",
+         "displayName": "Javon Small"
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "stats": [
+         "15",
+         "2",
+         "1-5",
+         "0-2",
+         "0-0",
+         "1",
+         "2",
+         "1",
+         "1",
+         "0",
+         "0",
+         "1",
+         "1",
+         "-21"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4593016",
+         "displayName": "Quinten Post"
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "stats": []
+       }
+      ],
+      "totals": [
+       "",
+       "95",
+       "32-85",
+       "12-47",
+       "19-25",
+       "42",
+       "22",
+       "13",
+       "10",
+       "4",
+       "15",
+       "27",
+       "26",
+       ""
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

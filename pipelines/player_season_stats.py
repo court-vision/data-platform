@@ -14,6 +14,15 @@ until his next game. So each night the players whose games played did not move
 are compared too, and one whose totals did has his newest row rewritten where
 it stands (`_follow_corrections`): the same night, the same games, the league's
 present word on them.
+
+That holds the season rows to the leaders feed, as player_game_stats holds the
+game lines to the game log. Where those two feeds of the NBA's disagree about a
+game and go on disagreeing (those same two players: the turnover is in the
+totals to this day and not in the log), the batch's run ends by asking the
+game's box score which of them it sides with (`_settle_from_box_scores`,
+pipelines/box_score_settlement.py). Here, because this is the first moment of
+the night both tables are as their sources have them, and before the rolling
+averages are built from the lines.
 """
 
 from datetime import date, datetime
@@ -29,9 +38,18 @@ from db.models.nba import Player, PlayerSeasonStats
 from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from pipelines.base import BasePipeline, DataNotReady
+from pipelines.box_score_settlement import (
+    ESPN_BOX_SCORE,
+    NBA_BOX_SCORE,
+    BoxScores,
+    espn_box_score,
+    nba_box_score,
+    settle_from_box_scores,
+)
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor, NBAApiExtractor
+from pipelines.extractors.espn_box_score import ESPNBoxScoreExtractor
 from pipelines.rankings_view import refresh_rankings
 from pipelines.readiness import REGULAR_SEASON_PREFIX, regular_season_game_rows
 from pipelines.transformers import normalize_name, calculate_fantasy_points
@@ -44,6 +62,11 @@ TOTALS = {
     "pts": "PTS", "reb": "REB", "ast": "AST", "stl": "STL", "blk": "BLK", "tov": "TOV",
     "fgm": "FGM", "fga": "FGA", "fg3m": "FG3M", "fg3a": "FG3A", "ftm": "FTM", "fta": "FTA",
 }
+
+
+# Why a run is partial when its season rows are written and the box score pass
+# after them broke (the failure reason counted).
+SETTLEMENT_FAILED = "box_score_settlement_failed"
 
 
 def season_totals(player: dict) -> dict:
@@ -61,7 +84,9 @@ class PlayerSeasonStatsPipeline(BasePipeline):
     3. Compares with previous records to find players who played
     4. Inserts new season stats records
     5. Rewrites the newest row of a player whose totals moved without a game
-    6. Refreshes the nba.rankings materialized view the API reads
+    6. Settles from the box score a game line the totals and the game log
+       still disagree about
+    7. Refreshes the nba.rankings materialized view the API reads
     """
 
     config = PipelineConfig(
@@ -225,6 +250,40 @@ class PlayerSeasonStatsPipeline(BasePipeline):
                 changed=changed,
             )
         ctx.log.info("season_totals_compared", players=len(unchanged), corrected=corrected)
+
+    def _box_scores(self, ctx: PipelineContext) -> list[BoxScores]:
+        """The box scores a night's settlement may ask, in the order it asks them: the NBA's own, then ESPN's."""
+        espn = ESPNBoxScoreExtractor()
+        return [
+            BoxScores(NBA_BOX_SCORE, lambda game_id: nba_box_score(self.nba_extractor, game_id), ctx.log),
+            BoxScores(ESPN_BOX_SCORE, lambda game_id: espn_box_score(espn, game_id), ctx.log),
+        ]
+
+    def _settle_from_box_scores(self, ctx: PipelineContext, season: str, night: date) -> None:
+        """Ask the box score about each game line the season totals and the game log still disagree on.
+
+        The rules are in pipelines/box_score_settlement.py. The season rows
+        are written by now, and they are what this run is for: nothing here
+        fails it. A box score that cannot be read leaves its line for the next
+        night's run; a fault in the pass itself is ours to fix (so it goes to
+        Sentry), makes the run partial and stores nothing.
+
+        Only the nightly batch. It runs this pipeline after player_game_stats
+        has stored the night and compared the season's lines with the log, so
+        both tables are as their sources have them tonight. A backfill writes
+        today's totals under an old date, and a gap measured there is between
+        two different days.
+        """
+        try:
+            settle_from_box_scores(ctx, season, night, self._box_scores(ctx))
+        except Exception as exc:
+            ctx.log.exception(
+                "box_score_settlement_failed",
+                season=season,
+                night=str(night),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            ctx.increment_failed(1, SETTLEMENT_FAILED)
 
     def _played_on(self, game_date: date) -> set[int]:
         """Players with a regular-season game row that night."""
@@ -490,6 +549,7 @@ class PlayerSeasonStatsPipeline(BasePipeline):
                     if player_id not in entries
                 },
             )
+            self._settle_from_box_scores(ctx, season, game_date)
 
     def after_execute(self, ctx: PipelineContext) -> None:
         """Refresh the materialized rankings copy the public API reads.

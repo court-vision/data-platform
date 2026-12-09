@@ -621,6 +621,36 @@ class NBAApiExtractor(BaseExtractor):
                 return None
             raise
 
+    def get_final_box_score(self, game_id: str, timeout: int = 10) -> dict | None:
+        """
+        A finished game's box score, from the same file as `get_live_box_score`.
+
+        Read by player_season_stats' nightly pass, days after the game, for a
+        game whose stored line and season total disagree
+        (pipelines/box_score_settlement.py). None unless the file says the
+        game is final: a line is not judged against a box score still moving.
+
+        One attempt, outside the retry and the circuit breaker, as
+        `get_game_logs_between`: the caller asks again the next night, and a
+        file that will not load must not open the circuit for the pipelines
+        that follow in the batch. Whatever the request raises is the caller's.
+
+        Args:
+            game_id: NBA game ID (e.g. "0022600302")
+            timeout: Seconds the request may take
+
+        Returns:
+            Game dict with homeTeam/awayTeam player arrays, or None
+        """
+        from nba_api.live.nba.endpoints import boxscore as live_boxscore
+
+        game = live_boxscore.BoxScore(game_id, timeout=timeout).get_dict().get("game")
+        if not game or game.get("gameStatus") != 3:
+            self.log.info("final_box_score_not_final", game_id=game_id, found=bool(game))
+            return None
+        self.log.debug("final_box_score_complete", game_id=game_id)
+        return game
+
     @with_retry(
         max_attempts=settings.retry_max_attempts,
         base_delay=settings.retry_base_delay,

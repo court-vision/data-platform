@@ -12,7 +12,14 @@ import pytest
 import structlog
 
 from pipelines import game_log_corrections
-from pipelines.game_log_corrections import LOG_COLUMNS, changes, corrections, log_rows, read_log_back
+from pipelines.game_log_corrections import (
+    LOG_COLUMNS,
+    changes,
+    corrections,
+    kept_from_box_score,
+    log_rows,
+    read_log_back,
+)
 from pipelines.game_logs import box_score_stats
 
 NOV_20 = date(2026, 11, 20)
@@ -79,6 +86,52 @@ class TestChanges:
         row = _row()
         assert changes(box_score_stats(row), "PHX", _stored(row, team="UTA")) == {"team": ("UTA", "PHX")}
         assert changes(box_score_stats(row), None, _stored(row, team="UTA")) == {}
+
+
+@pytest.mark.unit
+class TestANumberFromTheBoxScore:
+    """A line settled from the box score (pipelines/box_score_settlement.py) notes what the log said.
+
+    Booker's line holding 5 turnovers from the box score, where the log has 4.
+    """
+
+    def test_it_is_kept_while_the_log_still_says_the_noted_number(self):
+        row = _row()
+        stored = _stored(row, tov=5, game_log_says={"tov": 4})
+        assert kept_from_box_score(box_score_stats(row), stored) == {"tov": 5}
+        assert changes(box_score_stats(row), "PHX", stored) == {}
+
+    def test_the_rest_of_the_line_still_follows_the_log(self):
+        row = _row()
+        stored = _stored(row, tov=5, ast=6, game_log_says={"tov": 4})
+        assert changes(box_score_stats(row), "PHX", stored) == {"ast": (6, 7)}
+        ((correction,), _) = corrections([row], [stored], THROUGH)
+        assert correction.changed == {"ast": (6, 7)} and correction.kept == {"tov": 5}
+
+    def test_the_line_takes_the_logs_number_again_once_the_log_moves(self):
+        row = _row(TOV=3)
+        stored = _stored(row, tov=5, game_log_says={"tov": 4})
+        assert kept_from_box_score(box_score_stats(row), stored) == {}
+        assert changes(box_score_stats(row), "PHX", stored) == {"tov": (5, 3), "game_log_says": ({"tov": 4}, None)}
+
+    def test_a_log_that_comes_round_to_the_box_score_only_ends_the_note(self):
+        row = _row(TOV=5)
+        stored = _stored(row, tov=5, game_log_says={"tov": 4})
+        assert changes(box_score_stats(row), "PHX", stored) == {"game_log_says": ({"tov": 4}, None)}
+        ((correction,), _) = corrections([row], [stored], THROUGH)
+        assert not correction.missing and correction.kept == {}
+
+    def test_each_noted_stat_is_judged_on_its_own(self):
+        row = _row(STL=2)
+        stored = _stored(row, tov=5, stl=3, game_log_says={"tov": 4, "stl": 1})
+        assert kept_from_box_score(box_score_stats(row), stored) == {"tov": 5}
+        assert changes(box_score_stats(row), "PHX", stored) == {
+            "stl": (3, 2), "game_log_says": ({"tov": 4, "stl": 1}, {"tov": 4}),
+        }
+
+    def test_a_line_with_no_note_is_compared_as_ever(self):
+        row = _row()
+        assert changes(box_score_stats(row), "PHX", _stored(row, tov=5, game_log_says=None)) == {"tov": (5, 4)}
 
 
 @pytest.mark.unit

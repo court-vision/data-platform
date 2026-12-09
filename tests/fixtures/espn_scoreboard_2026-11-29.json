@@ -1,0 +1,355 @@
+{
+ "day": null,
+ "events": [
+  {
+   "id": "401910054",
+   "date": "2026-11-29T20:30Z",
+   "shortName": "MIA @ CLE",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910054",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "5",
+        "abbreviation": "CLE"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "14",
+        "abbreviation": "MIA"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910051",
+   "date": "2026-11-29T21:00Z",
+   "shortName": "LAL @ MEM",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910051",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "29",
+        "abbreviation": "MEM"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "13",
+        "abbreviation": "LAL"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910052",
+   "date": "2026-11-29T21:00Z",
+   "shortName": "BOS @ SA",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910052",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "24",
+        "abbreviation": "SA"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "2",
+        "abbreviation": "BOS"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910053",
+   "date": "2026-11-29T22:00Z",
+   "shortName": "PHX @ UTAH",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910053",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "26",
+        "abbreviation": "UTAH"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "21",
+        "abbreviation": "PHX"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910055",
+   "date": "2026-11-29T23:00Z",
+   "shortName": "ORL @ DET",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910055",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "8",
+        "abbreviation": "DET"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "19",
+        "abbreviation": "ORL"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910056",
+   "date": "2026-11-29T23:00Z",
+   "shortName": "ATL @ NY",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910056",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "18",
+        "abbreviation": "NY"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "1",
+        "abbreviation": "ATL"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910057",
+   "date": "2026-11-29T23:00Z",
+   "shortName": "DEN @ TOR",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910057",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "28",
+        "abbreviation": "TOR"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "7",
+        "abbreviation": "DEN"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910058",
+   "date": "2026-11-29T23:00Z",
+   "shortName": "NO @ POR",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910058",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "22",
+        "abbreviation": "POR"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "3",
+        "abbreviation": "NO"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910059",
+   "date": "2026-11-30T01:30Z",
+   "shortName": "LAC @ GS",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910059",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "9",
+        "abbreviation": "GS"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "12",
+        "abbreviation": "LAC"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401910060",
+   "date": "2026-11-30T02:00Z",
+   "shortName": "MIN @ SAC",
+   "status": {
+    "type": {
+     "id": "3",
+     "name": "STATUS_FINAL",
+     "state": "post",
+     "completed": true
+    }
+   },
+   "competitions": [
+    {
+     "id": "401910060",
+     "neutralSite": false,
+     "competitors": [
+      {
+       "homeAway": "home",
+       "team": {
+        "id": "23",
+        "abbreviation": "SAC"
+       }
+      },
+      {
+       "homeAway": "away",
+       "team": {
+        "id": "16",
+        "abbreviation": "MIN"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
