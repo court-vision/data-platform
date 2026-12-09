@@ -8,6 +8,7 @@ import { useNow } from "@/hooks/useNow"
 import { LATENCY_REFETCH_MS, useLatency, useShadow } from "@/hooks/useLatency"
 import {
   defaultDirection,
+  drawnParts,
   externalShare,
   formatMs,
   formatShare,
@@ -210,10 +211,10 @@ function RoutesBlock({
       title="Routes"
       count={routes.length}
       right={<WindowChoice window={window} onChange={onWindow} />}
-      text="Press a column's head to order by it, and again to turn it round. A route's tag is what it calls: AI (Claude), ESPN, NBA, Other (Yahoo or another outside service), SVC (our own services: features, sqlmate, fantasy-writer), or DB when it only touches Postgres and Redis. Total time is every request's time added up: what the route cost the service over the window. The bar splits the route's average request into where its time went, as shares of it: point at it for each part's time and share, and, for ESPN, Yahoo, the NBA's CDN and Claude, the call's time on the wire (connecting, TLS, sending, waiting for the reply, receiving). A colour that holds several services, such as Our services, lists each one's time: a route's own page splits those on the wire too. Outside our code is the share spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services."
+      text="Press a column's head to order by it, and again to turn it round. A route's tag is what it calls: AI (Claude), ESPN, NBA, Other (Yahoo or another outside service), SVC (our own services: features, sqlmate, fantasy-writer), or DB when it only touches Postgres and Redis. Total time is every request's time added up: what the route cost the service over the window. The bar splits the route's average request into where its time went, as shares of it: point at it for each part's time and share, and, for ESPN, the NBA's CDN and Claude, the call's time on the wire (connecting, TLS, sending, waiting for the reply, receiving). A colour that holds several services, such as Our services, lists each one's time: a route's own page splits those on the wire too. Network (ours) is time the data spent in transit between our own pieces: the trip between the browser and the api, which the browser times and sends back, and the api's hops to Postgres, Redis and our services, taken out of their colours. Outside our code is the share of the api's own time spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services."
     >
       <div className={l.controls}>
-        <AnatomyKey groups={groupsUsed(routes.map((route) => route.parts))} />
+        <AnatomyKey groups={groupsUsed(routes.map((route) => drawnParts(route.parts, route.wire, route.browser)))} />
       </div>
       {routes.length === 0 ? (
         <p className={s.empty}>No requests in the last {data.window}.</p>
@@ -255,7 +256,11 @@ function RoutesBlock({
                   <td className={s.num}>{formatMs(route.p99_ms)}</td>
                   <td className={`${s.num} ${route.errors > 0 ? l.bad : ""}`}>{route.errors > 0 ? route.errors.toLocaleString() : "—"}</td>
                   <td className={l.anatomyCell}>
-                    <AnatomyBar parts={route.parts} network={route.network} label="Average request" />
+                    <AnatomyBar
+                      parts={drawnParts(route.parts, route.wire, route.browser)}
+                      network={route.network}
+                      label="Average request"
+                    />
                   </td>
                   <td className={s.num}>{formatShare(externalShare(route.parts))}</td>
                 </tr>

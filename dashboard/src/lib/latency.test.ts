@@ -8,7 +8,10 @@ import {
   formatShare,
   formatTotal,
   formatSlice,
+  bucketLabel,
+  drawnParts,
   groupOf,
+  oursRows,
   groupsUsed,
   msTick,
   niceMs,
@@ -32,6 +35,7 @@ function route(overrides: Partial<RouteLatency>): RouteLatency {
     method: "GET", route: "/v1/x", requests: 1, errors: 0,
     p50_ms: 10, p95_ms: 20, p99_ms: 30, mean_ms: 12, max_ms: 40, parts: {}, calls: {},
     network: {}, network_requests: 0, new_connections: {}, open_ms: {},
+    wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
     ...overrides,
   }
 }
@@ -44,6 +48,40 @@ describe("latency", () => {
     const segs = segments({ app: 40, espn: 200, redis: 1, clerk: 3, sqlmate: 5, postgres: 0 })
     expect(segs.map((s) => [s.group.key, s.ms])).toEqual([["espn", 200], ["app", 40], ["services", 5], ["other", 4]])
     expect(groupsUsed([{ app: 1 }, { espn: 2 }]).map((g) => g.key)).toEqual(["espn", "app"])
+  })
+
+  test("our own network takes its hops out of their colours and adds the browser's trip", () => {
+    const drawn = drawnParts(
+      { postgres: 20, redis: 1, features: 10, app: 30 },
+      { postgres: 2.5, redis: 3, features: 4 },
+      { setup: 6, transit: 54, queued: 3 },
+    )
+    // Redis's round trip outlasts the command: the whole part moves, never more.
+    expect(drawn).toEqual({
+      postgres: 17.5, "wire.postgres": 2.5, redis: 0, "wire.redis": 1, features: 6, "wire.features": 4,
+      app: 30, browser: 60,
+    })
+    expect(segments(drawn).map((s) => [s.group.key, s.ms])).toEqual([
+      ["postgres", 17.5], ["app", 30], ["network", 67.5], ["services", 6],
+    ])
+    expect(groupOf("wire.sqlmate")).toBe("network")
+    expect(groupOf("yahoo")).toBe("other")
+    expect(bucketLabel("wire.fantasy_writer")).toBe("To fantasy-writer")
+    expect(bucketLabel("browser")).toBe("Browser to api and back")
+    expect(drawnParts({ app: 5 })).toEqual({ app: 5 })
+  })
+
+  test("our own network's table puts the browser's trip first and leaves its queue out of the bar", () => {
+    const rows = oursRows({ postgres: 2.5, sqlmate: 1, features: 4 }, { setup: 0, transit: 54, queued: 3 })
+    expect(rows.map((row) => [row.label, row.ms, row.inBar])).toEqual([
+      ["Browser to api and back", 54, true],
+      ["Before sending", 3, false],
+      ["To features", 4, true],
+      ["To Postgres", 2.5, true],
+      ["To sqlmate", 1, true],
+    ])
+    expect(rows[4].note).toContain("reports no time of its own")
+    expect(oursRows({}, {})).toEqual([])
   })
 
   test("outside our code is everything but our own code and the queues", () => {

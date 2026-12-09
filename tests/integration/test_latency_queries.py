@@ -4,7 +4,8 @@ and the slices of a route's series, from rows shaped like the backend's.
 
 The table is created here as the backend's migration 0038 creates it (the
 backend owns the schema; this suite only reads it), and given migration 0064's
-network columns unless a test says otherwise.
+network columns unless a test says otherwise, and 0065's time on our own network
+and ops.browser_timings where a test asks for them.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -44,24 +45,52 @@ ALTER TABLE ops.request_timings
 """
 
 
-def _timings(db, *, network: bool):
+OURS = """
+ALTER TABLE ops.request_timings
+    ADD COLUMN IF NOT EXISTS wire jsonb,
+    ADD COLUMN IF NOT EXISTS request_key text;
+CREATE TABLE IF NOT EXISTS ops.browser_timings (
+    request_key text PRIMARY KEY,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    setup_ms real NOT NULL,
+    transit_ms real NOT NULL,
+    queued_ms real NOT NULL,
+    protocol text
+);
+"""
+
+
+def _timings(db, *, network: bool, ours: bool = False):
+    db.execute_sql("DROP TABLE IF EXISTS ops.browser_timings")
     db.execute_sql("DROP TABLE IF EXISTS ops.request_timings")
     db.execute_sql(TABLE)
     if network:
         db.execute_sql(NETWORK)
+    if ours:
+        db.execute_sql(OURS)
+    keys = iter(range(1, 10**6))
 
     def add(route, minutes_ago, duration, parts, *, status=200, calls=None, service="api", trace_id=None,
-            wire=None, connections=None):
+            wire=None, connections=None, on_wire=None, browser=None):
+        """`wire` is the phases (0064's `network`); `on_wire` is 0065's `wire`, `browser` the page's
+        timing of the request as (setup, transit, queued) ms."""
         columns, values = "", ()
         if network:
             # As the backend writes them from 0064 on; None is a row from before (NULL).
             columns = ", network, new_connections"
             values = (None if wire is None else json.dumps(wire),
                       None if wire is None else json.dumps(connections or {}))
+        if ours:
+            key = f"{next(keys):016x}"
+            columns += ", wire, request_key"
+            values += (None if on_wire is None else json.dumps(on_wire), key)
+            if browser is not None:
+                db.execute_sql("INSERT INTO ops.browser_timings (request_key, setup_ms, transit_ms, queued_ms,"
+                               " protocol) VALUES (%s, %s, %s, %s, 'h2')", (key, *browser))
         db.execute_sql(
             "INSERT INTO ops.request_timings (started_at, service, method, route, status_code, duration_ms,"
             f" parts, calls, trace_id, version{columns}) VALUES (%s, %s, 'GET', %s, %s, %s, %s, %s, %s, 'abc123'"
-            f"{', %s, %s' if network else ''})",
+            f"{', %s' * len(values)})",
             (NOW - timedelta(minutes=minutes_ago), service, route, status, duration,
              json.dumps(parts), json.dumps(calls or {}), trace_id, *values),
         )
@@ -78,6 +107,13 @@ def timings(integration_db):
 @pytest.fixture
 def timings_before_0064(integration_db):
     yield _timings(integration_db, network=False)
+    integration_db.execute_sql("DROP TABLE ops.request_timings")
+
+
+@pytest.fixture
+def timings_0065(integration_db):
+    yield _timings(integration_db, network=True, ours=True)
+    integration_db.execute_sql("DROP TABLE ops.browser_timings")
     integration_db.execute_sql("DROP TABLE ops.request_timings")
 
 
@@ -187,3 +223,46 @@ def test_before_the_backends_migration_0064_routes_have_no_phases(timings_before
 
     detail = build_route("GET", MATCHUP, "24h", now=NOW)
     assert detail.slowest[0].network == {} and detail.slowest[0].new_connections == {}
+
+
+def test_time_on_our_own_network_is_each_parts_share_over_the_requests_that_recorded_it(timings_0065):
+    # Two requests that recorded their wire, one from before migration 0065 (NULL), one that a page
+    # sent its own timing back for; and one request that never reached Postgres.
+    timings_0065(MATCHUP, 10, 100.0, {"postgres": 20.0, "features": 40.0, "app": 40.0},
+                 on_wire={"postgres": 2.0, "features": 10.0}, browser=(30.0, 60.0, 2.0))
+    timings_0065(MATCHUP, 20, 100.0, {"postgres": 20.0, "features": 40.0, "app": 40.0},
+                 on_wire={"postgres": 2.0, "features": 6.0})
+    timings_0065(MATCHUP, 30, 80.0, {"app": 80.0}, on_wire={})
+    timings_0065(MATCHUP, 60 * 20, 120.0, {"postgres": 60.0, "app": 60.0})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+
+    assert matchup.parts == {"postgres": 25.0, "features": 20.0, "app": 55.0}
+    # Wire was 4 of the 40 ms of Postgres in the requests that recorded it: a tenth of its part.
+    # features: 16 of 80 ms, a fifth.
+    assert matchup.wire == {"postgres": 2.5, "features": 4.0}
+    assert matchup.wire_requests == 3
+    assert matchup.browser == {"setup": 30.0, "transit": 60.0, "queued": 2.0}
+    assert matchup.browser_requests == 1
+
+    detail = build_route("GET", MATCHUP, "24h", now=NOW)
+    assert detail.route.wire == matchup.wire and detail.route.browser == matchup.browser
+    busy = [s for s in detail.series if s.requests]
+    assert busy[-1].wire == {"postgres": round(40 / 3 * 0.1, 1), "features": round(80 / 3 * 0.2, 1)}
+    assert busy[-1].browser == {"setup": 30.0, "transit": 60.0, "queued": 2.0}
+    assert busy[0].wire == {} and busy[0].browser == {}  # the slice before 0065
+    timed = [r for r in detail.slowest if r.browser]
+    assert [(r.wire, r.browser) for r in timed] == [
+        ({"postgres": 2.0, "features": 10.0}, {"setup": 30.0, "transit": 60.0, "queued": 2.0})]
+    assert detail.slowest[0].wire == {} and detail.slowest[0].browser == {}  # from before 0065
+
+
+def test_before_the_backends_migration_0065_routes_have_no_time_on_our_own_network(timings):
+    timings(MATCHUP, 10, 500.0, {"postgres": 40.0, "app": 460.0}, calls={"postgres": 2}, wire={})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+    assert (matchup.wire, matchup.wire_requests, matchup.browser, matchup.browser_requests) == ({}, 0, {}, 0)
+
+    detail = build_route("GET", MATCHUP, "24h", now=NOW)
+    assert detail.slowest[0].wire == {} and detail.slowest[0].browser == {}
+    assert all(s.wire == {} and s.browser == {} for s in detail.series)

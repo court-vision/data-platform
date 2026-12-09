@@ -9,15 +9,18 @@ import { LATENCY_REFETCH_MS, useRouteLatency } from "@/hooks/useLatency"
 import {
   bucketLabel,
   bucketRows,
+  drawnParts,
   formatCalls,
   formatMs,
   formatPerRequest,
   formatShare,
   groupsUsed,
   networkRows,
+  oursRows,
   parseWindow,
   PHASES,
   WINDOWS,
+  type LatencyBin,
   type LatencyWindow,
   type RouteLatency,
   type SlowRequest,
@@ -109,11 +112,13 @@ export function LatencyRoute() {
           </Block>
 
           <Block title="Where the time went" note="the average request of each slice">
-            <AnatomyColumns series={data.series} binSeconds={data.bin_seconds} />
-            <AnatomyKey groups={groupsUsed(data.series.map((bin) => bin.parts))} />
+            <AnatomyColumns series={drawnSeries(data.series)} binSeconds={data.bin_seconds} />
+            <AnatomyKey groups={groupsUsed(drawnSeries(data.series).map((bin) => bin.parts))} />
           </Block>
 
           <BucketsTable route={data.route} window={data.window} />
+
+          <OursTable route={data.route} window={data.window} />
 
           <NetworkTable route={data.route} window={data.window} />
 
@@ -124,11 +129,27 @@ export function LatencyRoute() {
   )
 }
 
+/** Each slice's parts as the page draws them, with Network (ours). */
+function drawnSeries(series: LatencyBin[]): LatencyBin[] {
+  return series.map((bin) => ({ ...bin, parts: drawnParts(bin.parts, bin.wire, bin.browser) }))
+}
+
 /** The route's average request, a row per bucket: the chart's numbers in text, finer than its colours. */
 function BucketsTable({ route, window }: { route: RouteLatency; window: LatencyWindow }) {
-  const rows = bucketRows(route.parts, route.calls)
+  const parts = drawnParts(route.parts, route.wire, route.browser)
+  const rows = bucketRows(parts, route.calls)
+  const total = Object.values(parts).reduce((sum, ms) => sum + ms, 0)
+  const trip = (route.browser.setup ?? 0) + (route.browser.transit ?? 0)
   return (
-    <Block title="Average request" count={formatMs(route.mean_ms)} note={`over the last ${window}`}>
+    <Block
+      title="Average request"
+      count={formatMs(trip > 0 ? total : route.mean_ms)}
+      note={
+        trip > 0
+          ? `over the last ${window} · ${formatMs(route.mean_ms)} in the api, ${formatMs(trip)} between it and the browser`
+          : `over the last ${window}`
+      }
+    >
       <div className={s.bleed}>
         <table className={`${s.table} ${l.viz}`}>
           <thead>
@@ -161,6 +182,81 @@ function BucketsTable({ route, window }: { route: RouteLatency; window: LatencyW
 }
 
 /**
+ * The route's time on our own network, hop by hop: the trip between the
+ * browser and the api (measured by the browser, over the requests a page sent
+ * a timing for), and the api's hops to Postgres, Redis and our services
+ * (Postgres and Redis estimated from a measured round trip).
+ */
+function OursTable({ route, window }: { route: RouteLatency; window: LatencyWindow }) {
+  const rows = oursRows(route.wire, route.browser)
+  const timed = route.browser_requests
+  const empty =
+    route.wire_requests === 0 && timed === 0
+      ? "Nothing recorded for this route yet: the backend records it on requests from its next deploy on, and a page sends its own timing once the frontend's next deploy is live."
+      : "No time on our own network in the requests covered."
+  return (
+    <Block
+      title="Network (ours)"
+      note={
+        timed > 0 && timed < route.requests
+          ? `per request · the browser's rows over the ${timed.toLocaleString()} of ${route.requests.toLocaleString()} requests a page timed`
+          : `per request, over the last ${window}`
+      }
+      text={
+        <>
+          Time the data spent in transit between our own pieces, which the bar draws as Network (ours). The trip between
+          the browser and the api is timed by the browser itself, from the request leaving to the reply&apos;s last byte,
+          less the api&apos;s own time: it runs through Railway&apos;s edge both ways. A call from a script, a cron job
+          or another service sends no timing, so those rows count only the requests a page made. The api&apos;s hops
+          come out of their own colours: Postgres and Redis are estimated from a round trip each worker measures every
+          minute, one per query or command (a large result&apos;s transfer beyond it is not counted), and features is
+          the call less the time it reports for its own work.
+        </>
+      }
+    >
+      {rows.length === 0 ? (
+        <p className={s.empty}>{empty}</p>
+      ) : (
+        <div className={s.bleed}>
+          <table className={`${s.table} ${l.viz}`}>
+            <thead>
+              <tr>
+                <th scope="col">Hop</th>
+                <th scope="col" className={s.num}>Time</th>
+                <th scope="col">How it is measured</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <th scope="row">
+                    <span className={l.routeName}>
+                      {row.inBar ? (
+                        <span className={l.swatch} data-group="network" aria-hidden />
+                      ) : (
+                        // Not in the bar: an empty swatch, so it reads as none of the colours.
+                        <span
+                          className={l.swatch}
+                          style={{ background: "transparent", boxShadow: "inset 0 0 0 1px var(--text-3)" }}
+                          aria-hidden
+                        />
+                      )}
+                      <span>{row.label}</span>
+                    </span>
+                  </th>
+                  <td className={s.num}>{formatMs(row.ms)}</td>
+                  <td>{row.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Block>
+  )
+}
+
+/**
  * The route's outside calls on the wire: a row per call's bucket, its time per
  * request split by phase, and the connections it opens. Averaged over the
  * requests that recorded phases, which is all of them once the window starts
@@ -171,7 +267,7 @@ function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyW
   const partial = route.network_requests > 0 && route.network_requests < route.requests
   return (
     <Block
-      title="Network"
+      title="Calls on the wire"
       note={
         partial
           ? `over the ${route.network_requests.toLocaleString()} of ${route.requests.toLocaleString()} requests that recorded phases`
@@ -185,8 +281,8 @@ function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyW
           other side&apos;s own time. Receive is the rest of the reply
           arriving, which for Claude&apos;s streamed replies is Claude writing. Shared is a read that joined an identical one
           already in flight. Other is the rest of the call: the HTTP client&apos;s own work, or a retry&apos;s pause. Postgres
-          and Redis are not split (a query is one round trip on Railway&apos;s private network), nor are Clerk and the
-          NBA&apos;s stats library, and the browser&apos;s hop to the api is not timed here.
+          and Redis are not split into phases (Network (ours) has their round trips), nor are Clerk and the NBA&apos;s
+          stats library; the trip between the browser and the api is in Network (ours).
         </>
       }
     >
@@ -247,7 +343,8 @@ function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyW
 }
 
 function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number }) {
-  const scale = Math.max(0, ...slowest.map((request) => request.duration_ms))
+  const drawn = slowest.map((request) => drawnParts(request.parts, request.wire, request.browser))
+  const scale = Math.max(0, ...drawn.map((parts) => Object.values(parts).reduce((sum, ms) => sum + ms, 0)))
   return (
     <Block
       title="Slowest requests"
@@ -280,7 +377,7 @@ function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number })
                   <td className={`${s.num} ${request.status_code >= 500 ? l.bad : ""}`}>{request.status_code}</td>
                   <td className={l.anatomyCell}>
                     <AnatomyBar
-                      parts={request.parts}
+                      parts={drawn[index]}
                       network={request.network}
                       newConnections={request.new_connections}
                       scale={scale}
