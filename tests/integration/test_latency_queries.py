@@ -3,7 +3,8 @@ services/latency_service.py against Postgres: percentiles, means per request
 and the slices of a route's series, from rows shaped like the backend's.
 
 The table is created here as the backend's migration 0038 creates it (the
-backend owns the schema; this suite only reads it).
+backend owns the schema; this suite only reads it), and given migration 0064's
+network columns unless a test says otherwise.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -36,21 +37,47 @@ CREATE TABLE IF NOT EXISTS ops.request_timings (
 );
 """
 
+NETWORK = """
+ALTER TABLE ops.request_timings
+    ADD COLUMN IF NOT EXISTS network jsonb,
+    ADD COLUMN IF NOT EXISTS new_connections jsonb;
+"""
+
+
+def _timings(db, *, network: bool):
+    db.execute_sql("DROP TABLE IF EXISTS ops.request_timings")
+    db.execute_sql(TABLE)
+    if network:
+        db.execute_sql(NETWORK)
+
+    def add(route, minutes_ago, duration, parts, *, status=200, calls=None, service="api", trace_id=None,
+            wire=None, connections=None):
+        columns, values = "", ()
+        if network:
+            # As the backend writes them from 0064 on; None is a row from before (NULL).
+            columns = ", network, new_connections"
+            values = (None if wire is None else json.dumps(wire),
+                      None if wire is None else json.dumps(connections or {}))
+        db.execute_sql(
+            "INSERT INTO ops.request_timings (started_at, service, method, route, status_code, duration_ms,"
+            f" parts, calls, trace_id, version{columns}) VALUES (%s, %s, 'GET', %s, %s, %s, %s, %s, %s, 'abc123'"
+            f"{', %s, %s' if network else ''})",
+            (NOW - timedelta(minutes=minutes_ago), service, route, status, duration,
+             json.dumps(parts), json.dumps(calls or {}), trace_id, *values),
+        )
+
+    return add
+
 
 @pytest.fixture
 def timings(integration_db):
-    integration_db.execute_sql(TABLE)
-    integration_db.execute_sql("TRUNCATE ops.request_timings")
+    yield _timings(integration_db, network=True)
+    integration_db.execute_sql("DROP TABLE ops.request_timings")
 
-    def add(route, minutes_ago, duration, parts, *, status=200, calls=None, service="api", trace_id=None):
-        integration_db.execute_sql(
-            "INSERT INTO ops.request_timings (started_at, service, method, route, status_code, duration_ms,"
-            " parts, calls, trace_id, version) VALUES (%s, %s, 'GET', %s, %s, %s, %s, %s, %s, 'abc123')",
-            (NOW - timedelta(minutes=minutes_ago), service, route, status, duration,
-             json.dumps(parts), json.dumps(calls or {}), trace_id),
-        )
 
-    yield add
+@pytest.fixture
+def timings_before_0064(integration_db):
+    yield _timings(integration_db, network=False)
     integration_db.execute_sql("DROP TABLE ops.request_timings")
 
 
@@ -102,3 +129,61 @@ def test_without_the_table_the_page_is_told_it_is_unavailable(integration_db):
 
     assert build_overview("24h", now=NOW).available is False
     assert build_route("GET", MATCHUP, "1h", now=NOW).route is None
+
+
+def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorded_them(timings):
+    # A cold read, a warm one, one with no ESPN call, and one from before migration 0064.
+    timings(MATCHUP, 10, 500.0, {"espn": 400.0, "app": 100.0}, calls={"espn": 1},
+            wire={"espn.connect": 40.0, "espn.tls": 80.0, "espn.reply": 250.0, "espn.receive": 20.0,
+                  "espn.other": 10.0},
+            connections={"espn": 1})
+    timings(MATCHUP, 20, 200.0, {"espn": 150.0, "app": 50.0}, calls={"espn": 1},
+            wire={"espn.reply": 130.0, "espn.receive": 15.0, "espn.other": 5.0})
+    timings(MATCHUP, 30, 30.0, {"app": 30.0}, wire={})
+    timings(MATCHUP, 60 * 20, 900.0, {"espn": 800.0, "app": 100.0}, calls={"espn": 1})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+
+    assert (matchup.requests, matchup.network_requests) == (4, 3)
+    assert matchup.network == {"espn": {"connect": 13.3, "tls": 26.7, "reply": 126.7, "receive": 11.7,
+                                        "other": 5.0}}
+    assert matchup.new_connections == {"espn": pytest.approx(1 / 3)}
+    assert matchup.open_ms == {"espn": 120.0}  # (40 + 80) ms over the one connection
+    # The three requests' ESPN time, (400 + 150 + 0) / 3; the parts still count all four.
+    assert sum(matchup.network["espn"].values()) == pytest.approx(183.3, abs=0.2)
+    assert matchup.parts["espn"] == 337.5
+
+    detail = build_route("GET", MATCHUP, "24h", now=NOW)
+    assert detail.route.network == matchup.network
+    assert [r.duration_ms for r in detail.slowest] == [900.0, 500.0, 200.0, 30.0]
+    old, cold = detail.slowest[0], detail.slowest[1]
+    assert old.network == {} and old.new_connections == {}
+    assert cold.network == {"espn": {"connect": 40.0, "tls": 80.0, "reply": 250.0, "receive": 20.0, "other": 10.0}}
+    assert cold.new_connections == {"espn": 1}
+
+
+def test_a_busy_route_keeps_the_one_connection_it_opened(timings):
+    # One cold read among 2,500 warm ones: per request that is 0.0004 connections and 0.05 ms of
+    # Connect and TLS, which rounding per request would lose.
+    timings(MATCHUP, 10, 500.0, {"espn": 400.0, "app": 100.0}, calls={"espn": 1},
+            wire={"espn.connect": 100.0, "espn.tls": 200.0, "espn.reply": 100.0}, connections={"espn": 1})
+    for i in range(2499):
+        timings(MATCHUP, 11 + i * 0.01, 100.0, {"espn": 90.0, "app": 10.0}, calls={"espn": 1},
+                wire={"espn.reply": 90.0})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+
+    assert matchup.network_requests == 2500
+    assert matchup.new_connections == {"espn": pytest.approx(1 / 2500)}
+    assert matchup.open_ms == {"espn": 300.0}
+
+
+def test_before_the_backends_migration_0064_routes_have_no_phases(timings_before_0064):
+    timings_before_0064(MATCHUP, 10, 500.0, {"espn": 400.0, "app": 100.0}, calls={"espn": 1})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+    assert matchup.parts == {"espn": 400.0, "app": 100.0}
+    assert (matchup.network_requests, matchup.network, matchup.new_connections, matchup.open_ms) == (0, {}, {}, {})
+
+    detail = build_route("GET", MATCHUP, "24h", now=NOW)
+    assert detail.slowest[0].network == {} and detail.slowest[0].new_connections == {}

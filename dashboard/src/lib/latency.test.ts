@@ -15,7 +15,10 @@ import {
   parseDirection,
   parseSort,
   parseWindow,
+  networkRows,
   partRows,
+  phaseParts,
+  formatPerRequest,
   routeHref,
   routeTag,
   routeTagTitle,
@@ -28,6 +31,7 @@ function route(overrides: Partial<RouteLatency>): RouteLatency {
   return {
     method: "GET", route: "/v1/x", requests: 1, errors: 0,
     p50_ms: 10, p95_ms: 20, p99_ms: 30, mean_ms: 12, max_ms: 40, parts: {}, calls: {},
+    network: {}, network_requests: 0, new_connections: {}, open_ms: {},
     ...overrides,
   }
 }
@@ -154,6 +158,41 @@ describe("latency", () => {
     expect(rows[0].buckets).toEqual([])
     expect(rows[2].buckets.map((b) => [b.label, b.ms, Math.round(b.share * 100)])).toEqual([["Clerk", 6, 3], ["Redis", 4, 2]])
     expect(partRows({})).toEqual([])
+  })
+
+  test("under an outside call's segment, the tooltip lists its phases on the wire, scaled to the segment", () => {
+    // Phases recorded on half the window's requests: their shares hold, scaled to ESPN's 150 ms.
+    const network = { espn: { other: 1, reply: 60, tls: 10, connect: 4 }, sqlmate: { reply: 5 } }
+    const rows = partRows({ app: 40, espn: 150, sqlmate: 10 }, network)
+    expect(rows[0].phases.map((p) => [p.phase.label, p.ms, Math.round(p.share * 100)])).toEqual([
+      ["Connect", 8, 4], ["TLS", 20, 10], ["Wait for reply", 120, 60], ["Other", 2, 1],
+    ])
+    // A folded group lists its buckets, not their phases; a group with none recorded lists nothing.
+    expect(rows.find((r) => r.group.key === "services")?.phases).toEqual([])
+    expect(partRows({ espn: 150 })[0].phases).toEqual([])
+  })
+
+  test("phases come in the order a call goes through them, unknown ones last by name, empty ones left out", () => {
+    expect(phaseParts({ receive: 3, zeta: 1, connect: 2, alpha: 1, send: 0 }).map((p) => [p.phase.key, p.phase.label, p.ms])).toEqual([
+      ["connect", "Connect", 2], ["receive", "Receive", 3], ["alpha", "alpha", 1], ["zeta", "zeta", 1],
+    ])
+  })
+
+  test("the network table is the costliest call first, with what opening a connection cost", () => {
+    const rows = networkRows(
+      { features: { send: 1, reply: 59 }, espn: { connect: 12, tls: 28, reply: 140, receive: 20 }, yahoo: {} },
+      { espn: 0.25 },
+      { espn: 160, features: 9 },
+    )
+    // The opening cost is the server's, from the window's totals, shown whatever the rounded count per request.
+    expect(rows.map((r) => [r.bucket, r.group.key, r.ms, r.newConnections, r.openMs])).toEqual([
+      ["espn", "espn", 200, 0.25, 160],
+      ["features", "services", 60, 0, 9],
+    ])
+    expect(networkRows({ espn: { connect: 1, reply: 9 } }, { espn: 0.5 }).map((r) => r.openMs)).toEqual([null])
+    expect([formatPerRequest(0), formatPerRequest(0.25), formatPerRequest(0.004), formatPerRequest(1.25), formatPerRequest(12.4)]).toEqual([
+      "—", "0.25 per request", "<0.01 per request", "1.3 per request", "12 per request",
+    ])
   })
 
   test("the bucket table is biggest first, with each bucket's calls", () => {

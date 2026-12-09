@@ -11,9 +11,12 @@ import {
   bucketRows,
   formatCalls,
   formatMs,
+  formatPerRequest,
   formatShare,
   groupsUsed,
+  networkRows,
   parseWindow,
+  PHASES,
   WINDOWS,
   type LatencyWindow,
   type RouteLatency,
@@ -112,6 +115,8 @@ export function LatencyRoute() {
 
           <BucketsTable route={data.route} window={data.window} />
 
+          <NetworkTable route={data.route} window={data.window} />
+
           <SlowestTable slowest={data.slowest} now={now} />
         </>
       )}
@@ -155,6 +160,92 @@ function BucketsTable({ route, window }: { route: RouteLatency; window: LatencyW
   )
 }
 
+/**
+ * The route's outside calls on the wire: a row per call's bucket, its time per
+ * request split by phase, and the connections it opens. Averaged over the
+ * requests that recorded phases, which is all of them once the window starts
+ * after the backend began recording.
+ */
+function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyWindow }) {
+  const rows = networkRows(route.network, route.new_connections, route.open_ms)
+  const partial = route.network_requests > 0 && route.network_requests < route.requests
+  return (
+    <Block
+      title="Network"
+      note={
+        partial
+          ? `over the ${route.network_requests.toLocaleString()} of ${route.requests.toLocaleString()} requests that recorded phases`
+          : `per request, over the last ${window}`
+      }
+      text={
+        <>
+          Each outside HTTP call&apos;s time on the wire, split into phases. Connect (the DNS lookup and TCP handshake)
+          and TLS come only when a call opens a new connection: the last column counts those per request, with what
+          opening one cost. Wait for reply runs from the request sent to the first byte back: one round trip plus the
+          other side&apos;s own time. Receive is the rest of the reply
+          arriving, which for Claude&apos;s streamed replies is Claude writing. Shared is a read that joined an identical one
+          already in flight. Other is the rest of the call: the HTTP client&apos;s own work, or a retry&apos;s pause. Postgres
+          and Redis are not split (a query is one round trip on Railway&apos;s private network), nor are Clerk and the
+          NBA&apos;s stats library, and the browser&apos;s hop to the api is not timed here.
+        </>
+      }
+    >
+      {rows.length === 0 ? (
+        <p className={s.empty}>
+          {route.network_requests === 0
+            ? "No phases recorded for this route yet: the backend records them on requests from its next deploy on."
+            : "No outside call was split on the wire in the requests covered (Postgres, Redis, Clerk and the NBA stats library never are)."}
+        </p>
+      ) : (
+        <div className={s.bleed}>
+          <table className={`${s.table} ${l.viz}`} style={{ minWidth: "60rem" }}>
+            <thead>
+              <tr>
+                <th scope="col">Call</th>
+                <th scope="col" className={s.num}>Time</th>
+                {PHASES.map((phase) => (
+                  <th key={phase.key} scope="col" className={s.num} title={phase.note}>
+                    {phase.label}
+                  </th>
+                ))}
+                <th scope="col" className={s.num} title="New connections per request, and what opening one cost (Connect + TLS)">
+                  New connections
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.bucket}>
+                  <th scope="row">
+                    <span className={l.routeName}>
+                      <span className={l.swatch} data-group={row.group.key} aria-hidden />
+                      <span title={row.group.note}>{bucketLabel(row.bucket)}</span>
+                    </span>
+                  </th>
+                  <td className={s.num}>{formatMs(row.ms)}</td>
+                  {PHASES.map((phase) => {
+                    const ms = row.phases[phase.key] ?? 0
+                    return (
+                      <td key={phase.key} className={s.num}>
+                        {ms > 0 ? formatMs(ms) : "—"}
+                        {ms > 0 && <span className={s.under}>{formatShare(ms / row.ms)}</span>}
+                      </td>
+                    )
+                  })}
+                  <td className={s.num}>
+                    {formatPerRequest(row.newConnections)}
+                    {row.openMs != null && <span className={s.under}>{formatMs(row.openMs)} to open</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Block>
+  )
+}
+
 function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number }) {
   const scale = Math.max(0, ...slowest.map((request) => request.duration_ms))
   return (
@@ -188,7 +279,12 @@ function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number })
                   <td className={s.num}>{formatMs(request.duration_ms)}</td>
                   <td className={`${s.num} ${request.status_code >= 500 ? l.bad : ""}`}>{request.status_code}</td>
                   <td className={l.anatomyCell}>
-                    <AnatomyBar parts={request.parts} scale={scale} />
+                    <AnatomyBar
+                      parts={request.parts}
+                      network={request.network}
+                      newConnections={request.new_connections}
+                      scale={scale}
+                    />
                   </td>
                   <td className={l.trace}>
                     {request.trace_id ?? "—"}

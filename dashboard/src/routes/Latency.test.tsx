@@ -19,11 +19,14 @@ const MATCHUP: RouteLatency = {
   method: "GET", route: "/v1/matchups/live/{team_id}", requests: 40, errors: 2,
   p50_ms: 180, p95_ms: 900, p99_ms: 1400, mean_ms: 260, max_ms: 1500,
   parts: { espn: 200, postgres: 20, app: 35, wait: 5 }, calls: { espn: 1, postgres: 3 },
+  network: { espn: { connect: 10, tls: 30, send: 1, reply: 140, receive: 15, other: 4 } }, network_requests: 40,
+  new_connections: { espn: 0.25 }, open_ms: { espn: 160 },
 }
 const RANKINGS: RouteLatency = {
   method: "GET", route: "/v1/rankings", requests: 1200, errors: 0,
   p50_ms: 7, p95_ms: 30, p99_ms: 45, mean_ms: 8, max_ms: 80,
-  parts: { postgres: 3, app: 5 }, calls: { postgres: 2 },
+  parts: { postgres: 3, app: 5 }, calls: { postgres: 2 }, network: {}, network_requests: 1200, new_connections: {},
+  open_ms: {},
 }
 
 function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
@@ -271,7 +274,8 @@ function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = 
     slowest: [
       {
         started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status_code: 502,
-        parts: { espn: 1400, app: 100 }, calls: { espn: 1 }, trace_id: "0af7651916cd43dd8448eb211c80319c", version: "abc1234def",
+        parts: { espn: 1400, app: 100 }, calls: { espn: 1 }, network: { espn: { connect: 300, tls: 600, reply: 500 } },
+        new_connections: { espn: 1 }, trace_id: "0af7651916cd43dd8448eb211c80319c", version: "abc1234def",
       },
     ],
     ...overrides,
@@ -302,6 +306,40 @@ describe("LatencyRoute", () => {
     // Two lines on the percentile chart, and a stack per slice that had requests.
     expect(html.match(/class="line p(50|95)"/g)).toHaveLength(2)
     expect(html.match(/class="stack"/g)).toHaveLength(5)
+  })
+
+  test("splits the route's outside calls into their phases on the wire", () => {
+    const html = render(<LatencyRoute />, PATH, (client) =>
+      client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey, detail("24h")),
+    )
+    const block = html.split('aria-label="Network"')[1].split("</section>")[0]
+    expect(block).toContain("per request, over the last 24h")
+    const heads = block.split("</thead>")[0].match(/<th[^>]*>([^<]+)<\/th>/g)?.map((th) => th.replace(/<[^>]+>/g, ""))
+    expect(heads).toEqual(["Call", "Time", "Connect", "TLS", "Send", "Wait for reply", "Receive", "Shared", "Other", "New connections"])
+    const [row] = block.split("<tbody>")[1].split("<tr").slice(1)
+    expect(row).toContain(">ESPN</span>")
+    expect(row).toContain(">200 ms<")
+    expect(row).toContain('>140 ms<span class="under">70%</span>')
+    expect(row).toContain('>0.25 per request<span class="under">160 ms to open</span>')
+  })
+
+  test("a window that starts before phases were recorded says how many requests they cover", () => {
+    const partly = { ...MATCHUP, network_requests: 12 }
+    const html = render(<LatencyRoute />, PATH, (client) =>
+      client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey, detail("24h", { route: partly })),
+    )
+    expect(html).toContain("over the 12 of 40 requests that recorded phases")
+  })
+
+  test("a route with no phases says why: none recorded yet, or none of its calls split", () => {
+    const fill = (route: RouteLatency) => (client: QueryClient) =>
+      client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey, detail("24h", { route }))
+    expect(render(<LatencyRoute />, PATH, fill({ ...MATCHUP, network: {}, network_requests: 0 }))).toContain(
+      "No phases recorded for this route yet",
+    )
+    expect(render(<LatencyRoute />, PATH, fill({ ...MATCHUP, network: {}, network_requests: 40 }))).toContain(
+      "No outside call was split on the wire in the requests covered (Postgres, Redis, Clerk and the NBA stats library never are).",
+    )
   })
 
   test("a route with no requests in the window says so, and keeps the window choice", () => {

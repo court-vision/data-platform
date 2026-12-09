@@ -205,10 +205,18 @@ export interface PartRow {
   share: number
   /** Biggest first; empty for a group of one bucket, whose label already names it. */
   buckets: { bucket: string; label: string; ms: number; share: number }[]
+  /** An outside call's time on the wire, in phase order: for a group of one bucket that recorded its phases. */
+  phases: { phase: Phase; ms: number; share: number }[]
 }
 
-/** What a bar's tooltip lists: its segments in the bar's order, each with its share of the whole. */
-export function partRows(parts: Record<string, number>): PartRow[] {
+/** Phases on the wire by bucket (ms per request), as the backend records them for an outside HTTP call. */
+export type Network = Record<string, Record<string, number>>
+
+/**
+ * What a bar's tooltip lists: its segments in the bar's order, each with its
+ * share of the whole, and under a call's segment, its phases on the wire.
+ */
+export function partRows(parts: Record<string, number>, network: Network = {}): PartRow[] {
   const segs = segments(parts)
   const total = segs.reduce((sum, segment) => sum + segment.ms, 0)
   const share = (ms: number) => (total > 0 ? ms / total : 0)
@@ -223,7 +231,104 @@ export function partRows(parts: Record<string, number>): PartRow[] {
             .map(([bucket, bucketMs]) => ({ bucket, label: bucketLabel(bucket), ms: bucketMs, share: share(bucketMs) }))
             .sort((a, b) => b.ms - a.ms)
         : [],
+    phases:
+      group.buckets.length === 1 && network[group.buckets[0]]
+        ? phaseParts(network[group.buckets[0]], ms).map((part) => ({ ...part, share: share(part.ms) }))
+        : [],
   }))
+}
+
+/**
+ * The phases an outside HTTP call's time is split into on the wire (the
+ * backend's core/http_phases.py), in the order a call goes through them.
+ * Connect and TLS happen only on a call that opens a new connection; a call
+ * on a kept-alive one starts at Send.
+ */
+export interface Phase {
+  key: string
+  label: string
+  note: string
+}
+
+export const PHASES: readonly Phase[] = [
+  { key: "connect", label: "Connect", note: "the DNS lookup and TCP handshake of a new connection" },
+  { key: "tls", label: "TLS", note: "the TLS handshake of a new connection" },
+  { key: "send", label: "Send", note: "the request going out" },
+  {
+    key: "reply",
+    label: "Wait for reply",
+    note: "from the request sent to the first byte back: one round trip plus the other side's own time",
+  },
+  { key: "receive", label: "Receive", note: "the rest of the reply arriving; for Claude's streamed replies, Claude writing it" },
+  { key: "shared", label: "Shared", note: "waiting on an identical read another request had already sent" },
+  { key: "other", label: "Other", note: "in the call but in none of these: the HTTP client's own work, a retry's pause" },
+]
+
+const PHASE_OF = new Map(PHASES.map((phase) => [phase.key, phase]))
+
+/** A phase by its key; one the page does not know yet is named by its key. */
+export function phaseOf(key: string): Phase {
+  return PHASE_OF.get(key) ?? { key, label: key, note: key }
+}
+
+/**
+ * One bucket's phases, in phase order (unknown ones last), empty ones left
+ * out. With `scaleTo`, they are scaled to add up to it: a route's phases are
+ * averaged over the requests that recorded them, which a window that starts
+ * before the backend recorded any leaves short of its part; their shares hold.
+ */
+export function phaseParts(phases: Record<string, number>, scaleTo?: number): { phase: Phase; ms: number }[] {
+  const recorded = Object.values(phases).reduce((sum, ms) => sum + ms, 0)
+  const factor = scaleTo != null && recorded > 0 ? scaleTo / recorded : 1
+  const known = PHASES.map((phase) => phase.key)
+  const order = (key: string) => (known.includes(key) ? known.indexOf(key) : known.length)
+  return Object.entries(phases)
+    .filter(([, ms]) => ms > 0)
+    .sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b))
+    .map(([key, ms]) => ({ phase: phaseOf(key), ms: ms * factor }))
+}
+
+/** One outside call's row in a route's Network table: its time per request, split by phase. */
+export interface NetworkRow {
+  bucket: string
+  group: Group
+  /** The bucket's time per request, over the requests that recorded phases: its phases added up. */
+  ms: number
+  phases: Record<string, number>
+  /** Connections it opened per request. */
+  newConnections: number
+  /** What opening one cost: Connect and TLS per new connection, worked out by the server from the window's totals. */
+  openMs: number | null
+}
+
+/** A route's outside calls with their phases on the wire, the costliest first. */
+export function networkRows(
+  network: Network,
+  newConnections: Record<string, number>,
+  openMs: Record<string, number> = {},
+): NetworkRow[] {
+  const groups = new Map(GROUPS.map((group) => [group.key, group]))
+  return Object.entries(network)
+    .map(([bucket, phases]) => {
+      const opened = newConnections[bucket] ?? 0
+      return {
+        bucket,
+        group: groups.get(groupOf(bucket)) as Group,
+        ms: Object.values(phases).reduce((sum, ms) => sum + ms, 0),
+        phases,
+        newConnections: opened,
+        openMs: openMs[bucket] ?? null,
+      }
+    })
+    .filter((row) => row.ms > 0)
+    .sort((a, b) => b.ms - a.ms || a.bucket.localeCompare(b.bucket))
+}
+
+/** "0.33 per request", "2 per request": new connections a request opens. */
+export function formatPerRequest(value: number): string {
+  if (!(value > 0)) return "—"
+  const rounded = value >= 10 ? Math.round(value) : value >= 1 ? Math.round(value * 10) / 10 : Math.round(value * 100) / 100
+  return `${rounded > 0 ? rounded : "<0.01"} per request`
 }
 
 /** The groups any of these parts use, in group order: what a key has to name. */
