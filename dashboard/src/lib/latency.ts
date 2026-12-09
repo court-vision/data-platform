@@ -153,9 +153,11 @@ export function routeTagTitle(parts: Record<string, number>): string {
 /**
  * The colour groups a request's time is drawn in. The backend's buckets
  * (backend/core/request_timing.py) are finer; the groups keep the chart to
- * eight hues and fold the small ones (Clerk, Redis, any other HTTP) into
- * Other, which is grey. The order is the palette's slot order, validated so
- * that neighbours in a stack stay apart for colour-blind readers: keep it.
+ * eight hues and fold the small ones (Yahoo, Clerk, Redis, any other HTTP)
+ * into Other, which is grey. The order is the palette's slot order, validated
+ * so that neighbours in a stack stay apart for colour-blind readers: keep it.
+ * Network (ours) took Yahoo's slot and hue when Yahoo, rarely called, joined
+ * Other: its buckets are the page's own (`drawnParts`), not the backend's.
  */
 export interface Group {
   key: string
@@ -167,21 +169,134 @@ export interface Group {
 
 export const GROUPS: readonly Group[] = [
   { key: "espn", label: "ESPN", buckets: ["espn"], note: "ESPN's fantasy API" },
-  { key: "postgres", label: "Postgres", buckets: ["postgres"], note: "queries, from checkout to the last row read" },
+  {
+    key: "postgres",
+    label: "Postgres",
+    buckets: ["postgres"],
+    note: "queries, from checkout to the last row read, less their time on the wire",
+  },
   { key: "app", label: "Our code", buckets: ["app"], note: "the backend's own Python, between calls" },
   { key: "wait", label: "Queued", buckets: ["wait"], note: "waiting for a free DB, CPU or provider slot" },
   { key: "nba", label: "NBA", buckets: ["nba"], note: "the NBA's stats API and CDN" },
-  { key: "yahoo", label: "Yahoo", buckets: ["yahoo"], note: "Yahoo's fantasy API" },
-  { key: "services", label: "Our services", buckets: ["features", "sqlmate", "fantasy_writer"], note: "features, sqlmate, fantasy-writer" },
+  {
+    key: "network",
+    label: "Network (ours)",
+    buckets: ["browser", "wire.postgres", "wire.redis", "wire.features", "wire.sqlmate", "wire.fantasy_writer"],
+    note: "data in transit between our own pieces: the browser and the api, and the api and Postgres, Redis and our services",
+  },
+  {
+    key: "services",
+    label: "Our services",
+    buckets: ["features", "sqlmate", "fantasy_writer"],
+    note: "features, sqlmate, fantasy-writer, less their time on the wire",
+  },
   { key: "claude", label: "Claude", buckets: ["claude"], note: "the Claude API" },
-  { key: "other", label: "Other", buckets: ["clerk", "redis", "other_http"], note: "Clerk, Redis, any other HTTP" },
+  { key: "other", label: "Other", buckets: ["yahoo", "clerk", "redis", "other_http"], note: "Yahoo, Clerk, Redis, any other HTTP" },
 ]
 
 const GROUP_OF = new Map(GROUPS.flatMap((group) => group.buckets.map((bucket) => [bucket, group.key] as const)))
 
+/** The page's bucket for the trip between the browser and the api, in Network (ours). */
+export const BROWSER = "browser"
+/** The page's prefix for one of our own pieces' time on the wire: "wire.postgres". */
+const WIRE = "wire."
+
 /** A bucket's colour group; a bucket the page does not know yet is Other. */
 export function groupOf(bucket: string): string {
+  if (bucket.startsWith(WIRE)) return "network"
   return GROUP_OF.get(bucket) ?? "other"
+}
+
+/** The trip between the browser and the api, as the server averages it. */
+export type BrowserTrip = Record<string, number>
+
+/**
+ * Parts as the page draws them, with Network (ours): each of our own pieces'
+ * time on the wire moved out of its bucket ("postgres") into its own
+ * ("wire.postgres"), so the parts still add up to the server's time, and the
+ * trip between the browser and the api ("browser": a new connection's setup
+ * and the transit both ways) added on top, which no server sees. The
+ * browser's own wait before sending is left out: it is a queue as much as a
+ * trip, and the Network (ours) table shows it apart.
+ */
+export function drawnParts(
+  parts: Record<string, number>,
+  wire: Record<string, number> = {},
+  browser: BrowserTrip = {},
+): Record<string, number> {
+  const drawn = { ...parts }
+  for (const [bucket, ms] of Object.entries(wire)) {
+    const part = drawn[bucket] ?? 0
+    const moved = Math.min(part, ms)
+    if (moved > 0) {
+      drawn[bucket] = part - moved
+      drawn[`${WIRE}${bucket}`] = moved
+    }
+  }
+  const trip = (browser.setup ?? 0) + (browser.transit ?? 0)
+  if (trip > 0) drawn[BROWSER] = trip
+  return drawn
+}
+
+/** One line of a route's Network (ours) table: a hop, its time per request, and how it is measured. */
+export interface OursRow {
+  key: string
+  label: string
+  ms: number
+  note: string
+  /** False for the browser's wait before sending, which the bar leaves out. */
+  inBar: boolean
+  /** True for the trip between the browser and the api: averaged over the requests a page timed. */
+  browser: boolean
+}
+
+const WIRE_NOTES: Record<string, string> = {
+  postgres: "estimated: one measured round trip per query",
+  redis: "estimated: one measured round trip per command",
+  features: "the call less the time features reports for its own work",
+}
+const TRANSFERS = "connect, TLS, send and receive only: it reports no time of its own, so its wait for a reply stays in Our services"
+
+/** A route's time on our own network, hop by hop, the trip between the browser and the api first. */
+export function oursRows(wire: Record<string, number>, browser: BrowserTrip): OursRow[] {
+  const trip: OursRow[] = [
+    {
+      key: "transit",
+      label: "Browser to api and back",
+      ms: browser.transit ?? 0,
+      note: "the request leaving the browser to the reply's last byte, less the api's own time: through Railway's edge both ways",
+      inBar: true,
+      browser: true,
+    },
+    {
+      key: "setup",
+      label: "New connections",
+      ms: browser.setup ?? 0,
+      note: "the browser's DNS lookup, TCP and TLS handshakes, on a call that opened a connection",
+      inBar: true,
+      browser: true,
+    },
+    {
+      key: "queued",
+      label: "Before sending",
+      ms: browser.queued ?? 0,
+      note: "the browser's own queue and any CORS preflight before the request left: not in the bar",
+      inBar: false,
+      browser: true,
+    },
+  ]
+  const hops: OursRow[] = Object.entries(wire)
+    .filter(([, ms]) => ms > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([bucket, ms]) => ({
+      key: `${WIRE}${bucket}`,
+      label: bucketLabel(`${WIRE}${bucket}`),
+      ms,
+      note: WIRE_NOTES[bucket] ?? TRANSFERS,
+      inBar: true,
+      browser: false,
+    }))
+  return [...trip.filter((row) => row.ms > 0), ...hops]
 }
 
 export interface Segment {
@@ -418,6 +533,8 @@ export const BUCKET_LABELS: Record<string, string> = {
 }
 
 export function bucketLabel(bucket: string): string {
+  if (bucket === BROWSER) return "Browser to api and back"
+  if (bucket.startsWith(WIRE)) return `To ${bucketLabel(bucket.slice(WIRE.length))}`
   return BUCKET_LABELS[bucket] ?? bucket
 }
 

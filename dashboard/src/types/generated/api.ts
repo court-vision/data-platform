@@ -3134,6 +3134,13 @@ export interface components {
              */
             at: string;
             /**
+             * Browser
+             * @description The trip between the browser and the api, ms per request that sent one
+             */
+            browser: {
+                [key: string]: number;
+            };
+            /**
              * Errors
              * @default 0
              */
@@ -3154,6 +3161,13 @@ export interface components {
              * @default 0
              */
             requests: number;
+            /**
+             * Wire
+             * @description Mean ms per request on our own network, by bucket
+             */
+            wire: {
+                [key: string]: number;
+            };
         };
         /** LatencyOverview */
         LatencyOverview: {
@@ -4634,6 +4648,19 @@ export interface components {
          */
         RouteLatency: {
             /**
+             * Browser
+             * @description The trip between the browser and the api, ms per request: setup, transit, queued
+             */
+            browser: {
+                [key: string]: number;
+            };
+            /**
+             * Browser Requests
+             * @description Requests a page sent its own timing back for
+             * @default 0
+             */
+            browser_requests: number;
+            /**
              * Calls
              * @description Mean calls per request, by bucket
              */
@@ -4701,6 +4728,19 @@ export interface components {
             requests: number;
             /** Route */
             route: string;
+            /**
+             * Wire
+             * @description Mean ms per request on our own network, by bucket: a share of that bucket's part, never added to it
+             */
+            wire: {
+                [key: string]: number;
+            };
+            /**
+             * Wire Requests
+             * @description Requests that recorded their time on our own network
+             * @default 0
+             */
+            wire_requests: number;
         };
         /** RouteLatencyDetail */
         RouteLatencyDetail: {
@@ -5059,6 +5099,13 @@ export interface components {
         };
         /** SlowRequest */
         SlowRequest: {
+            /**
+             * Browser
+             * @description The trip between the browser and the api, when the page sent it
+             */
+            browser: {
+                [key: string]: number;
+            };
             /** Calls */
             calls: {
                 [key: string]: number;
@@ -5099,6 +5146,13 @@ export interface components {
             trace_id: string | null;
             /** Version */
             version: string | null;
+            /**
+             * Wire
+             * @description ms on our own network, by bucket
+             */
+            wire: {
+                [key: string]: number;
+            };
         };
         /**
          * StandardLeague

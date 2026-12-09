@@ -15,6 +15,17 @@ for a read that joined an identical one in flight, and "other" for the rest of
 the call (the HTTP client's own time, a retry's pause), so a bucket's phases
 add up to its part. They are averaged over `network_requests`, the requests
 that recorded them: rows from before the backend's migration 0064 have none.
+
+Time on our own network (backend migration 0065): `wire` is the part of each of
+our own pieces' bucket (postgres, redis, features, sqlmate, fantasy_writer)
+that the data spent in transit, in the same units as `parts` and never more
+than its bucket's part (Postgres and Redis estimated from a measured round
+trip, our services from the time they report for their own work). `browser`
+is the trip between the browser and the api, which only the browser sees:
+"setup" (DNS, TCP and TLS of a new connection), "transit" (the request leaving
+to the reply's last byte, less the api's own time) and "queued" (the browser's
+own wait before sending, a CORS preflight included), averaged over
+`browser_requests`, the requests a page sent its timing back for.
 """
 
 from __future__ import annotations
@@ -63,6 +74,16 @@ class RouteLatency(LatencyStats):
         description="What opening one connection cost, by bucket: its Connect and TLS time over the connections it "
         "opened, from the window's totals",
     )
+    wire: dict[str, float] = Field(
+        default_factory=dict,
+        description="Mean ms per request on our own network, by bucket: a share of that bucket's part, never added to it",
+    )
+    wire_requests: int = Field(default=0, description="Requests that recorded their time on our own network")
+    browser: dict[str, float] = Field(
+        default_factory=dict,
+        description="The trip between the browser and the api, ms per request: setup, transit, queued",
+    )
+    browser_requests: int = Field(default=0, description="Requests a page sent its own timing back for")
 
 
 class LatencyOverview(ApiModel):
@@ -84,6 +105,10 @@ class LatencyBin(ApiModel):
     p50_ms: Optional[float] = None
     p95_ms: Optional[float] = None
     parts: dict[str, float] = Field(default_factory=dict, description="Mean ms per request, by bucket")
+    wire: dict[str, float] = Field(default_factory=dict, description="Mean ms per request on our own network, by bucket")
+    browser: dict[str, float] = Field(
+        default_factory=dict, description="The trip between the browser and the api, ms per request that sent one"
+    )
 
 
 class SlowRequest(ApiModel):
@@ -94,6 +119,10 @@ class SlowRequest(ApiModel):
     calls: dict[str, int]
     network: dict[str, dict[str, float]] = Field(default_factory=dict, description="ms by bucket then phase")
     new_connections: dict[str, int] = Field(default_factory=dict, description="Connections opened, by bucket")
+    wire: dict[str, float] = Field(default_factory=dict, description="ms on our own network, by bucket")
+    browser: dict[str, float] = Field(
+        default_factory=dict, description="The trip between the browser and the api, when the page sent it"
+    )
     trace_id: Optional[str] = Field(default=None, description="Set when the request's trace went to Railway")
     version: Optional[str] = None
 

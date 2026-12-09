@@ -3288,6 +3288,14 @@
             "title": "At",
             "type": "string"
           },
+          "browser": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "The trip between the browser and the api, ms per request that sent one",
+            "title": "Browser",
+            "type": "object"
+          },
           "errors": {
             "default": 0,
             "title": "Errors",
@@ -3327,6 +3335,14 @@
             "default": 0,
             "title": "Requests",
             "type": "integer"
+          },
+          "wire": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Mean ms per request on our own network, by bucket",
+            "title": "Wire",
+            "type": "object"
           }
         },
         "required": [
@@ -3335,7 +3351,9 @@
           "errors",
           "p50_ms",
           "p95_ms",
-          "parts"
+          "parts",
+          "wire",
+          "browser"
         ],
         "title": "LatencyBin",
         "type": "object"
@@ -6637,6 +6655,20 @@
       "RouteLatency": {
         "description": "One route (method + path template) over the window.",
         "properties": {
+          "browser": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "The trip between the browser and the api, ms per request: setup, transit, queued",
+            "title": "Browser",
+            "type": "object"
+          },
+          "browser_requests": {
+            "default": 0,
+            "description": "Requests a page sent its own timing back for",
+            "title": "Browser Requests",
+            "type": "integer"
+          },
           "calls": {
             "additionalProperties": {
               "type": "number"
@@ -6759,6 +6791,20 @@
           "route": {
             "title": "Route",
             "type": "string"
+          },
+          "wire": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Mean ms per request on our own network, by bucket: a share of that bucket's part, never added to it",
+            "title": "Wire",
+            "type": "object"
+          },
+          "wire_requests": {
+            "default": 0,
+            "description": "Requests that recorded their time on our own network",
+            "title": "Wire Requests",
+            "type": "integer"
           }
         },
         "required": [
@@ -6776,7 +6822,11 @@
           "network_requests",
           "network",
           "new_connections",
-          "open_ms"
+          "open_ms",
+          "wire",
+          "wire_requests",
+          "browser",
+          "browser_requests"
         ],
         "title": "RouteLatency",
         "type": "object"
@@ -7579,6 +7629,14 @@
       },
       "SlowRequest": {
         "properties": {
+          "browser": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "The trip between the browser and the api, when the page sent it",
+            "title": "Browser",
+            "type": "object"
+          },
           "calls": {
             "additionalProperties": {
               "type": "integer"
@@ -7647,6 +7705,14 @@
               }
             ],
             "title": "Version"
+          },
+          "wire": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "ms on our own network, by bucket",
+            "title": "Wire",
+            "type": "object"
           }
         },
         "required": [
@@ -7657,6 +7723,8 @@
           "calls",
           "network",
           "new_connections",
+          "wire",
+          "browser",
           "trace_id",
           "version"
         ],

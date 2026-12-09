@@ -21,12 +21,13 @@ const MATCHUP: RouteLatency = {
   parts: { espn: 200, postgres: 20, app: 35, wait: 5 }, calls: { espn: 1, postgres: 3 },
   network: { espn: { connect: 10, tls: 30, send: 1, reply: 140, receive: 15, other: 4 } }, network_requests: 40,
   new_connections: { espn: 0.25 }, open_ms: { espn: 160 },
+  wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
 }
 const RANKINGS: RouteLatency = {
   method: "GET", route: "/v1/rankings", requests: 1200, errors: 0,
   p50_ms: 7, p95_ms: 30, p99_ms: 45, mean_ms: 8, max_ms: 80,
   parts: { postgres: 3, app: 5 }, calls: { postgres: 2 }, network: {}, network_requests: 1200, new_connections: {},
-  open_ms: {},
+  open_ms: {}, wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
 }
 
 function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
@@ -259,7 +260,7 @@ describe("Latency's Rust shadow", () => {
 })
 
 function bin(at: string, overrides: Partial<LatencyBin> = {}): LatencyBin {
-  return { at, requests: 0, errors: 0, p50_ms: null, p95_ms: null, parts: {}, ...overrides }
+  return { at, requests: 0, errors: 0, p50_ms: null, p95_ms: null, parts: {}, wire: {}, browser: {}, ...overrides }
 }
 
 function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = {}): RouteLatencyDetail {
@@ -275,7 +276,8 @@ function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = 
       {
         started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status_code: 502,
         parts: { espn: 1400, app: 100 }, calls: { espn: 1 }, network: { espn: { connect: 300, tls: 600, reply: 500 } },
-        new_connections: { espn: 1 }, trace_id: "0af7651916cd43dd8448eb211c80319c", version: "abc1234def",
+        new_connections: { espn: 1 }, wire: {}, browser: {}, trace_id: "0af7651916cd43dd8448eb211c80319c",
+        version: "abc1234def",
       },
     ],
     ...overrides,
@@ -312,7 +314,7 @@ describe("LatencyRoute", () => {
     const html = render(<LatencyRoute />, PATH, (client) =>
       client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey, detail("24h")),
     )
-    const block = html.split('aria-label="Network"')[1].split("</section>")[0]
+    const block = html.split('aria-label="Calls on the wire"')[1].split("</section>")[0]
     expect(block).toContain("per request, over the last 24h")
     const heads = block.split("</thead>")[0].match(/<th[^>]*>([^<]+)<\/th>/g)?.map((th) => th.replace(/<[^>]+>/g, ""))
     expect(heads).toEqual(["Call", "Time", "Connect", "TLS", "Send", "Wait for reply", "Receive", "Shared", "Other", "New connections"])
@@ -321,6 +323,55 @@ describe("LatencyRoute", () => {
     expect(row).toContain(">200 ms<")
     expect(row).toContain('>140 ms<span class="under">70%</span>')
     expect(row).toContain('>0.25 per request<span class="under">160 ms to open</span>')
+  })
+
+  test("draws our own network as its own colour and lists it hop by hop", () => {
+    const ours = {
+      ...MATCHUP,
+      parts: { espn: 200, postgres: 20, features: 10, app: 30 },
+      wire: { postgres: 2.5, features: 4 },
+      wire_requests: 40,
+      browser: { setup: 6, transit: 54, queued: 3 },
+      browser_requests: 30,
+    }
+    const html = render(<LatencyRoute />, PATH, (client) =>
+      client.setQueryData(
+        routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey,
+        detail("24h", {
+          route: ours,
+          series: [bin("2026-10-20T17:00:00Z", { requests: 30, parts: { espn: 210, postgres: 20, app: 40 },
+                                                  wire: { postgres: 2 }, browser: { setup: 0, transit: 50 } })],
+        }),
+      ),
+    )
+    // The average request: the api's 260 ms and the 60 ms trip, with each hop out of its own colour.
+    const average = html.split('aria-label="Average request"')[1].split("</section>")[0]
+    expect(average).toContain("320 ms")
+    expect(average).toContain("260 ms in the api, 60 ms between it and the browser")
+    expect(average).toContain(">Browser to api and back</span>")
+    expect(average).toContain(">To Postgres</span>")
+    const block = html.split('aria-label="Network (ours)"')[1].split("</section>")[0]
+    expect(block).toContain("the browser&#x27;s rows over the 30 of 40 requests a page timed")
+    const rows = block.split("<tbody>")[1].split("<tr").slice(1).map((row) => `<tr${row}`.replace(/<[^>]+>/g, "|"))
+    expect(rows.map((row) => row.split("|").filter(Boolean).slice(0, 2))).toEqual([
+      ["Browser to api and back", "54 ms"],
+      ["New connections", "6.0 ms"],
+      ["Before sending", "3.0 ms"],
+      ["To features", "4.0 ms"],
+      ["To Postgres", "2.5 ms"],
+    ])
+    expect(block).toContain("estimated: one measured round trip per query")
+    // The slice's column carries Network (ours) too, and the key names it.
+    expect(html).toContain('data-group="network"')
+    expect(html).toContain("Network (ours)")
+  })
+
+  test("a route with nothing on our own network yet says when it will", () => {
+    const html = render(<LatencyRoute />, PATH, (client) =>
+      client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "24h").queryKey, detail("24h")),
+    )
+    const block = html.split('aria-label="Network (ours)"')[1].split("</section>")[0]
+    expect(block).toContain("Nothing recorded for this route yet")
   })
 
   test("a window that starts before phases were recorded says how many requests they cover", () => {

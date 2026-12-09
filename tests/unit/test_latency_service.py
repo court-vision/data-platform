@@ -9,7 +9,16 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from schemas.latency import RouteLatency
-from services.latency_service import WINDOWS, fill_series, per_request, stats, total_time, window_bounds
+from services.latency_service import (
+    WINDOWS,
+    browser_trip,
+    fill_series,
+    on_wire,
+    per_request,
+    stats,
+    total_time,
+    window_bounds,
+)
 
 NOW = datetime(2026, 10, 20, 18, 30, tzinfo=timezone.utc)
 
@@ -51,3 +60,21 @@ def test_the_series_covers_every_slice_of_the_window_oldest_first():
     assert (last.requests, last.errors, last.p50_ms, last.p95_ms) == (4, 1, 100.0, 250.0)
     assert last.parts == {"espn": 150.0, "app": 10.0}
     assert series[0].requests == 0 and series[0].p50_ms is None and series[0].parts == {}
+
+
+@pytest.mark.unit
+def test_time_on_our_own_network_is_its_share_of_each_buckets_part_never_more():
+    # Postgres: 4 of 40 ms on the wire where recorded, so a tenth of its 25 ms part. Redis: a
+    # round trip longer than the command it timed reads as the whole part, not more.
+    parts = {"postgres": 25.0, "redis": 1.0, "app": 50.0}
+    assert on_wire(parts, {"postgres": 4.0, "redis": 3.0}, {"postgres": 40.0, "redis": 2.0}) == {
+        "postgres": 2.5, "redis": 1.0}
+    # A bucket with no part in the window, or none where wire was recorded, has none.
+    assert on_wire({"app": 10.0}, {"postgres": 4.0}, {"postgres": 40.0}) == {}
+    assert on_wire(parts, {"postgres": 4.0}, {}) == {}
+
+
+@pytest.mark.unit
+def test_the_browser_trip_is_a_mean_over_the_requests_that_sent_one():
+    assert browser_trip(4, 30.0, 240.0, 9.0) == {"setup": 7.5, "transit": 60.0, "queued": 2.2}
+    assert browser_trip(0, 0.0, 0.0, 0.0) == {}

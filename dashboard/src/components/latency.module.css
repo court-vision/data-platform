@@ -18,7 +18,7 @@
   --g-app: #1baf7a;
   --g-wait: #eda100;
   --g-nba: #e87ba4;
-  --g-yahoo: #008300;
+  --g-network: #008300;
   --g-services: #6250d6;
   --g-claude: #e34948;
   --g-other: #9a958c;
@@ -30,7 +30,7 @@
   --g-app: #199e70;
   --g-wait: #c98500;
   --g-nba: #d55181;
-  --g-yahoo: #008300;
+  --g-network: #008300;
   --g-services: #9085e9;
   --g-claude: #e66767;
   --g-other: #6f6b65;
@@ -41,7 +41,7 @@
 [data-group="app"] { --g: var(--g-app); }
 [data-group="wait"] { --g: var(--g-wait); }
 [data-group="nba"] { --g: var(--g-nba); }
-[data-group="yahoo"] { --g: var(--g-yahoo); }
+[data-group="network"] { --g: var(--g-network); }
 [data-group="services"] { --g: var(--g-services); }
 [data-group="claude"] { --g: var(--g-claude); }
 [data-group="other"] { --g: var(--g-other); }
