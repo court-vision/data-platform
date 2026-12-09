@@ -35,7 +35,20 @@ fallback otherwise.
 
 `?date=` re-captures exactly that NBA date's ESPN day for every league and
 replaces what is stored; any difference is logged as `lineup_snapshot_drift`
-— the running evidence that ESPN never rewrites a finished day.
+— the running evidence that ESPN never rewrites a finished day's lineups.
+
+A day's points are another matter: ESPN takes a stat correction into a finished
+day, so the team's points for it can move days later (2026-12-08: a
+week read 1,348 from the stored days against ESPN's 1,340 after an 8-point
+correction). Each run therefore brings every stored day of the league in line
+with the schedule in its discovery read, which carries ESPN's own points for
+every team and day (`pointsByScoringPeriod`): a day stored with other points
+takes ESPN's, and a day before the league's first scored day loses its matchup
+tags (a league can start scoring after opening night; the matchups ESPN lists
+before that are 0 to 0 and were never played). Logged as
+`lineup_snapshots_days_refreshed` when anything moved. A day is also written
+with ESPN's points from the start when the schedule has them; the active slots'
+sum stands in when it does not.
 
 Counters: a team-day stored is a processed record; business outcomes (a league
 whose cookies all fail its status read, a Yahoo team, a day outside the regular
@@ -105,6 +118,11 @@ class TeamDayRecord:
     lineup: TeamLineup
     matchup_period_id: Optional[int]
     opponent_provider_team_id: Optional[int]
+    day_points: Optional[float] = None   # ESPN's own points for the team's day; None = the lineup's sum stands in
+
+    @property
+    def applied_stat_total(self) -> Optional[float]:
+        return self.day_points if self.day_points is not None else self.lineup.applied_stat_total
 
 
 @dataclass
@@ -114,6 +132,19 @@ class WriteResult:
 
     def __post_init__(self):
         self.drift = self.drift or []
+
+
+@dataclass
+class RefreshResult:
+    points: int = 0          # stored days whose points became ESPN's
+    untagged: int = 0        # stored days before the league's first scored day that lost their matchup tags
+    changes: list[dict] | None = None   # the first few points changes, for the log
+
+    def __post_init__(self):
+        self.changes = self.changes or []
+
+
+REFRESH_CHANGES_LOGGED = 20
 
 
 # ------------------------------- storage ------------------------------- #
@@ -193,7 +224,7 @@ class SnapshotStore:
                     nba_date=nba_date,
                     matchup_period_id=record.matchup_period_id,
                     opponent_provider_team_id=record.opponent_provider_team_id,
-                    applied_stat_total=lineup.applied_stat_total,
+                    applied_stat_total=record.applied_stat_total,
                     player_count=len(lineup.players),
                     source=source,
                     pipeline_run_id=pipeline_run_id,
@@ -216,6 +247,45 @@ class SnapshotStore:
                 if rows:
                     LineupSnapshotPlayer.insert_many(rows).execute()
                 result.stored += 1
+        return result
+
+    def refresh_days(self, key: LeagueKey, discovery: LeagueDiscovery, below: int) -> RefreshResult:
+        """Bring the league's stored days before day `below` in line with ESPN's schedule, in
+        one transaction: a day's points become ESPN's own for it, and a day the league did not
+        score loses its matchup tags. Lineups are left alone."""
+        result = RefreshResult()
+        rows = list(
+            LineupSnapshot.select(
+                LineupSnapshot.id, LineupSnapshot.provider_team_id, LineupSnapshot.scoring_period_id,
+                LineupSnapshot.applied_stat_total, LineupSnapshot.matchup_period_id,
+                LineupSnapshot.opponent_provider_team_id,
+            )
+            .where(self._league_rows(key) & (LineupSnapshot.scoring_period_id < below))
+            .order_by(LineupSnapshot.scoring_period_id, LineupSnapshot.provider_team_id)
+        )
+        with db.atomic():
+            for row in rows:
+                changes = {}
+                points = discovery.day_points.get((row.provider_team_id, row.scoring_period_id))
+                stored = float(row.applied_stat_total) if row.applied_stat_total is not None else None
+                if points is not None and (stored is None or abs(stored - points) >= 0.005):
+                    changes[LineupSnapshot.applied_stat_total] = round(points, 2)
+                    result.points += 1
+                    if len(result.changes) < REFRESH_CHANGES_LOGGED:
+                        result.changes.append({
+                            "provider_team_id": row.provider_team_id,
+                            "scoring_period_id": row.scoring_period_id,
+                            "before": stored,
+                            "after": round(points, 2),
+                        })
+                if not discovery.scored(row.scoring_period_id) and (
+                    row.matchup_period_id is not None or row.opponent_provider_team_id is not None
+                ):
+                    changes[LineupSnapshot.matchup_period_id] = None
+                    changes[LineupSnapshot.opponent_provider_team_id] = None
+                    result.untagged += 1
+                if changes:
+                    LineupSnapshot.update(changes).where(LineupSnapshot.id == row.id).execute()
         return result
 
     @staticmethod
@@ -278,6 +348,7 @@ class LineupSnapshotsPipeline(BasePipeline):
     2. Per league, read ESPN's status with the first cookies that work
     3. Capture every finished day not yet stored (or exactly the ?date= day)
     4. Write each day's lineups for every team in the league in one transaction
+    5. Bring the league's stored days in line with ESPN's schedule (points, scored days)
     """
 
     config = PipelineConfig(
@@ -358,6 +429,7 @@ class LineupSnapshotsPipeline(BasePipeline):
                     stored = self._store_day(ctx, league.key, period, day, discovery, replace=backfill)
                     if stored and not observed_totals:
                         observed_totals = self._observe_applied_totals(ctx, league.key, period, day)
+                self._refresh_days(ctx, league.key, discovery, latest)
                 ctx.log.info(
                     "lineup_snapshots_league_done",
                     league_id=league.key.league_id,
@@ -506,9 +578,12 @@ class LineupSnapshotsPipeline(BasePipeline):
         week_number = week["matchup_number"] if week else None
         records = []
         for lineup in day.teams:
-            matchup_period, opponent = discovery.matchup_for(week_number, lineup.provider_team_id)
+            matchup_period, opponent = (
+                discovery.matchup_for(week_number, lineup.provider_team_id) if discovery.scored(period) else (None, None)
+            )
             records.append(TeamDayRecord(lineup=lineup, matchup_period_id=matchup_period,
-                                         opponent_provider_team_id=opponent))
+                                         opponent_provider_team_id=opponent,
+                                         day_points=discovery.day_points.get((lineup.provider_team_id, period))))
         result = self.store.write_day(
             key, period, nba_date, records,
             replace=replace, source="backfill" if replace else "pipeline", pipeline_run_id=ctx.run_id,
@@ -522,6 +597,18 @@ class LineupSnapshotsPipeline(BasePipeline):
         ctx.log.info("lineup_snapshots_day_stored", league_id=key.league_id, scoring_period_id=period,
                      nba_date=str(nba_date), teams=result.stored, replaced=replace)
         return result.stored
+
+    def _refresh_days(self, ctx: PipelineContext, key: LeagueKey, discovery: LeagueDiscovery, latest: int) -> None:
+        """Every stored finished day of the league in line with ESPN's schedule (see the module doc)."""
+        result = self.store.refresh_days(key, discovery, below=latest)
+        if result.points or result.untagged:
+            ctx.log.info(
+                "lineup_snapshots_days_refreshed",
+                league_id=key.league_id,
+                points_changed=result.points,
+                untagged=result.untagged,
+                changes=result.changes,
+            )
 
     def _observe_applied_totals(self, ctx: PipelineContext, key: LeagueKey, period: int, day: LeagueDay) -> bool:
         """Log ESPN's team total for the day beside our game log's sum for the

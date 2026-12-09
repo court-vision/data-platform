@@ -13,7 +13,10 @@ A player's points for the day are his stat line for that period
 period, `statSourceId` 0 = actual), present only when he played. ESPN's
 `playerPoolEntry.appliedStatTotal` and `roster.appliedStatTotal` are NOT the
 day's numbers — they sum whatever recent lines the payload carries — so the
-team's day total is computed here from the active slots' lines.
+team's day total is computed here from the active slots' lines. That sum is a
+stand-in: ESPN's own number for a team's day is the schedule's
+`pointsByScoringPeriod` (the discovery read), which is what the matchup's score
+adds up, and which ESPN keeps current when a stat line is corrected later.
 
 `scheduleSettings.matchupPeriods` maps a matchup period to the calendar WEEK
 ids it spans (`{"20": [20, 21]}`), the same relation `get_espn_matchup_dates`
@@ -80,6 +83,15 @@ class LeagueDiscovery:
     week_to_matchup_period: dict[int, int] = field(default_factory=dict)
     opponents: dict[tuple[int, int], int] = field(default_factory=dict)   # (matchup period, team) -> opponent
     team_names: dict[int, str] = field(default_factory=dict)
+    # The league's first scored day: a league can start scoring after opening night,
+    # and the matchups ESPN lists before that day are 0 to 0, never played.
+    first_scoring_period: Optional[int] = None
+    # ESPN's own points for a team's day: (team, scoring period) -> points.
+    day_points: dict[tuple[int, int], float] = field(default_factory=dict)
+
+    def scored(self, scoring_period_id: int) -> bool:
+        """Whether the league's matchups count this day (False before its first scored day)."""
+        return self.first_scoring_period is None or scoring_period_id >= self.first_scoring_period
 
     def matchup_for(self, week: Optional[int], team_id: int) -> tuple[Optional[int], Optional[int]]:
         """(matchup_period_id, opponent_team_id) for a team in a calendar week; Nones when unknown."""
@@ -152,7 +164,7 @@ def parse_league_day(payload: dict) -> LeagueDay:
 
 
 def parse_league_discovery(payload: dict) -> LeagueDiscovery:
-    """Status, the week → matchup-period map and the schedule's pairings."""
+    """Status, the week → matchup-period map, the schedule's pairings and ESPN's points per team-day."""
     status = payload.get("status") or {}
     schedule_settings = (payload.get("settings") or {}).get("scheduleSettings") or {}
 
@@ -162,7 +174,16 @@ def parse_league_discovery(payload: dict) -> LeagueDiscovery:
             week_to_matchup[int(week)] = int(matchup_period)
 
     opponents: dict[tuple[int, int], int] = {}
+    day_points: dict[tuple[int, int], float] = {}
     for matchup in payload.get("schedule") or []:
+        for side in (matchup.get("home") or {}, matchup.get("away") or {}):
+            team_id = _int(side.get("teamId"))
+            if team_id is None:
+                continue
+            for period, points in (side.get("pointsByScoringPeriod") or {}).items():
+                value = _float(points)
+                if _int(period) is not None and value is not None:
+                    day_points[(team_id, int(period))] = value
         matchup_period = _int(matchup.get("matchupPeriodId"))
         home = _int((matchup.get("home") or {}).get("teamId"))
         away = _int((matchup.get("away") or {}).get("teamId"))
@@ -183,4 +204,6 @@ def parse_league_discovery(payload: dict) -> LeagueDiscovery:
         week_to_matchup_period=week_to_matchup,
         opponents=opponents,
         team_names=team_names,
+        first_scoring_period=_int(status.get("firstScoringPeriod")) or None,
+        day_points=day_points,
     )

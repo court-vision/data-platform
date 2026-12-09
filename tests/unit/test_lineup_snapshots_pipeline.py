@@ -24,7 +24,7 @@ from pipelines import lineup_snapshots as module
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
 from pipelines.extractors.espn import ProviderAuthError
-from pipelines.lineup_snapshots import GAP_FILL_PERIODS, LeagueKey, LineupSnapshotsPipeline, WriteResult
+from pipelines.lineup_snapshots import GAP_FILL_PERIODS, LeagueKey, LineupSnapshotsPipeline, RefreshResult, WriteResult
 from services import schedule_service
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -49,8 +49,9 @@ class FakeExtractor:
     """Answers the discovery read with the fixture at `latest` (or the league's
     own in `latest_by_league`), a day read with the roster fixture."""
 
-    def __init__(self, latest=61, final=167, refuse=(), latest_by_league=None, refuse_days=()):
+    def __init__(self, latest=61, final=167, refuse=(), latest_by_league=None, refuse_days=(), schedule_edit=None):
         self.latest, self.final, self.refuse = latest, final, set(refuse)
+        self.schedule_edit = schedule_edit    # payload -> None: a test's own status/schedule tweaks
         self.latest_by_league = dict(latest_by_league or {})
         self.refuse_days = set(refuse_days)    # cookies refused for day reads only
         self.calls = []
@@ -63,6 +64,8 @@ class FakeExtractor:
             payload = copy.deepcopy(DISCOVERY)
             payload["status"]["latestScoringPeriod"] = self.latest_by_league.get(league_id, self.latest)
             payload["status"]["finalScoringPeriod"] = self.final
+            if self.schedule_edit is not None:
+                self.schedule_edit(payload)
             return payload
         payload = copy.deepcopy(ROSTERS)
         payload["scoringPeriodId"] = scoring_period_id
@@ -73,6 +76,8 @@ class FakeStore:
     def __init__(self, stored_periods=(), keys=(KEY,)):
         self.days = {}          # (key, period) -> list[TeamDayRecord]
         self.writes = []        # (key, period, nba_date, replace, source)
+        self.refreshes = []     # (key, below, discovery)
+        self.refresh_result = RefreshResult()
         for key in keys:
             for period in stored_periods:
                 self.days[(key, period)] = ["stale"]
@@ -91,6 +96,10 @@ class FakeStore:
 
     def fantasy_points_logged(self, nba_date, espn_player_ids):
         return 123.5
+
+    def refresh_days(self, key, discovery, below):
+        self.refreshes.append((key, below, discovery))
+        return self.refresh_result
 
 
 @pytest.fixture
@@ -411,3 +420,73 @@ class TestRecords:
         opponents = {r.lineup.provider_team_id: r.opponent_provider_team_id for r in records}
         # the fixture's schedule for matchup period 9 (day 60's week): 1 v 9, 2 v 7, 3 v 10
         assert week == 9 and opponents == {1: 9, 2: 7, 3: 10}
+
+    def test_a_day_takes_espns_own_points_when_the_schedule_has_them(self, pipeline, monkeypatch):
+        def points(payload):
+            for matchup in payload["schedule"]:
+                if matchup["matchupPeriodId"] == 9 and matchup["home"]["teamId"] in (1, 9):
+                    one = matchup["home"] if matchup["home"]["teamId"] == 1 else matchup["away"]
+                    one["pointsByScoringPeriod"] = {"60": 101.0, "59": 77.0}
+
+        teams(monkeypatch, team_row(1))
+        pipeline.store = FakeStore(stored_periods=range(46, 60))
+        pipeline.espn_extractor = FakeExtractor(latest=61, schedule_edit=points)
+        pipeline.execute(ctx())
+        records = {r.lineup.provider_team_id: r for r in pipeline.store.days[(KEY, 60)]}
+        assert records[1].day_points == 101.0 and records[1].applied_stat_total == 101.0
+        # no word from the schedule: the active slots' sum stands in
+        assert records[2].day_points is None
+        assert records[2].applied_stat_total == records[2].lineup.applied_stat_total
+
+    def test_a_day_before_the_leagues_first_scored_day_carries_no_matchup(self, pipeline, monkeypatch):
+        def late_start(payload):
+            payload["status"]["firstScoringPeriod"] = 61
+
+        teams(monkeypatch, team_row(1))
+        pipeline.store = FakeStore(stored_periods=range(46, 60))
+        pipeline.espn_extractor = FakeExtractor(latest=61, schedule_edit=late_start)
+        pipeline.execute(ctx())
+        records = pipeline.store.days[(KEY, 60)]
+        assert len(records) == 3
+        assert all(r.matchup_period_id is None and r.opponent_provider_team_id is None for r in records)
+
+
+@pytest.mark.unit
+class TestRefresh:
+    def test_every_run_refreshes_the_leagues_finished_days(self, pipeline, monkeypatch):
+        teams(monkeypatch, team_row(1))
+        pipeline.store = FakeStore(stored_periods=range(47, 61))      # nothing missing
+        pipeline.espn_extractor = FakeExtractor(latest=61)
+        pipeline.execute(ctx())
+        assert pipeline.store.writes == []
+        [(key, below, discovery)] = pipeline.store.refreshes
+        assert (key, below) == (KEY, 61) and discovery.latest_scoring_period == 61
+
+    def test_a_backfill_refreshes_too(self, pipeline, monkeypatch):
+        teams(monkeypatch, team_row(1))
+        pipeline.espn_extractor = FakeExtractor(latest=61)
+        pipeline.execute(ctx(date_override=GAME_DATE))
+        assert [(k, b) for k, b, _ in pipeline.store.refreshes] == [(KEY, 61)]
+
+    def test_a_league_waiting_for_espn_is_not_refreshed_yet(self, pipeline, monkeypatch):
+        teams(monkeypatch, team_row(1))
+        pipeline.espn_extractor = FakeExtractor(latest=60)           # still on the game day
+        with pytest.raises(DataNotReady):
+            pipeline.execute(ctx())
+        assert pipeline.store.refreshes == []
+
+    def test_changes_are_logged_and_a_quiet_refresh_is_not(self, pipeline, monkeypatch):
+        teams(monkeypatch, team_row(1))
+        pipeline.store = FakeStore(stored_periods=range(47, 61))
+        logged = []
+        c = ctx()
+        monkeypatch.setattr(c.log, "info", lambda event, **kw: logged.append((event, kw)))
+        pipeline.execute(c)
+        assert "lineup_snapshots_days_refreshed" not in [e for e, _ in logged]
+
+        pipeline.store.refresh_result = RefreshResult(
+            points=1, untagged=2, changes=[{"provider_team_id": 8, "scoring_period_id": 30, "before": 285.0, "after": 277.0}])
+        logged.clear()
+        pipeline.execute(c)
+        [(_, kw)] = [(e, kw) for e, kw in logged if e == "lineup_snapshots_days_refreshed"]
+        assert kw["points_changed"] == 1 and kw["untagged"] == 2 and kw["changes"][0]["after"] == 277.0
