@@ -107,7 +107,6 @@ class TestRegistryCompleteness:
             "player_season_stats": ("player_game_stats",),
             "player_rolling_stats": ("player_game_stats",),
             "team_stats": ("player_game_stats", "game_schedule"),
-            "breakout_detection": ("espn_injury_status", "player_season_stats", "player_game_stats"),
             "lineup_snapshots": ("daily_matchup_scores",),
             "move_ledger": ("player_game_stats", "lineup_snapshots"),
         }

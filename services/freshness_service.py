@@ -62,16 +62,15 @@ WRITE_COLUMNS = ("updated_at", "last_updated", "captured_at", "created_at", "sen
 
 # Pipelines that write only when there is something to say. A quiet night
 # leaves their table untouched, so its age says nothing about their health.
-# lineup_alerts: only when a lineup needs attention. breakout_detection: only
-# when a prominent player is out (`no_prominent_injuries_today` returns
-# without a row). move_ledger: its rows are dated by the move, so a night when
-# no team moved leaves the table's last date where it was. dime_checkins: only
-# when a switched-on team has a check-in due, so the off-season (or every team
-# paused) leaves it as it was. dime_asks: only when a user's ask falls due. news_feed:
-# only when a source wrote something new, and its items have no game date. daily_actions:
-# only when a team's Daily actions are at Act. news_claims: only when the feed stored an
-# item for it to read, and only with an OpenRouter key set.
-CONDITIONAL_WRITERS = frozenset({"lineup_alerts", "breakout_detection", "move_ledger", "dime_checkins",
+# lineup_alerts: only when a lineup needs attention. move_ledger: its rows are
+# dated by the move, so a night when no team moved leaves the table's last date
+# where it was. dime_checkins: only when a switched-on team has a check-in due,
+# so the off-season (or every team paused) leaves it as it was. dime_asks: only
+# when a user's ask falls due. news_feed: only when a source wrote something new,
+# and its items have no game date. daily_actions: only when a team's Daily actions
+# are at Act. news_claims: only when the feed stored an item for it to read, and
+# only with an OpenRouter key set.
+CONDITIONAL_WRITERS = frozenset({"lineup_alerts", "move_ledger", "dime_checkins",
                                  "dime_asks", "news_feed", "daily_actions", "news_claims"})
 
 # Tables dated by the run, not by the game night, and how far ahead that is.
