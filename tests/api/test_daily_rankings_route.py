@@ -1,7 +1,8 @@
 """POST /pipelines/daily-rankings gates on the season and on the day being stored, and
 runs the morning's chain (the live projection, then the boards built on it) only
-when there is a board to store. Once they are stored it starts the analyst's
-morning run in the background, on this tick or a later one, until a run has succeeded."""
+when there is a board to store. It starts nothing after them: the boards stored are a
+boards.stored event, which cron-runner's analyst job answers by calling POST
+/pipelines/analyst?if_due=true, tested here too."""
 
 import os
 from datetime import date, datetime
@@ -223,46 +224,46 @@ def test_the_projection_has_its_own_route_for_a_run_on_demand(run_calls, gate):
     assert gate["asked"] == []
 
 
-# ---- the analyst, started behind the answer ------------------------------------------------
+# ---- the analyst: its own route, asked by cron-runner on boards.stored -----------------------
 
 
 @pytest.mark.api
-def test_the_analyst_starts_in_the_background_once_the_boards_are_stored(run_calls, gate):
+def test_the_chain_starts_no_analyst_on_any_tick(run_calls, gate):
     gate["analyst"] = None
     res = _client().post(PATH, headers=_auth())
-    # The answer is still the boards': the reads take minutes and are not waited for
     assert res.json()["status"] == "success" and res.json()["data"]["records_processed"] == 1860
-    assert run_calls == CHAIN and gate["background"] == ["analyst"]
-    assert gate["analyst_asked"] == [TODAY]
+    assert run_calls == CHAIN
 
-
-@pytest.mark.api
-def test_a_later_tick_starts_the_analyst_again_until_a_run_has_succeeded(run_calls, gate):
     gate["stored"] = Stored(cv=1040, espn=820)
-    gate["analyst"] = None
-    res = _client().post(PATH, headers=_auth())
-    assert res.json()["status"] == "skipped" and run_calls == []
-    assert gate["background"] == ["analyst"]
+    assert _client().post(PATH, headers=_auth()).json()["status"] == "skipped"
+    assert gate["background"] == [] and gate["analyst_asked"] == []
 
-    # Once it has run, the later ticks leave it alone
-    gate["analyst"] = "the analyst has run this morning"
-    _client().post(PATH, headers=_auth())
-    assert gate["background"] == ["analyst"]
+
+ANALYST = "/v1/internal/pipelines/analyst"
 
 
 @pytest.mark.api
-def test_the_analyst_waits_for_the_projection_with_the_boards(run_calls, gate, results):
-    _waiting(results)
+def test_the_analyst_starts_when_due_behind_the_answer(run_calls, gate):
     gate["analyst"] = None
-    _client().post(PATH, headers=_auth())
-    assert run_calls == [("live_projection", None)] and gate["background"] == []
+    res = _client().post(f"{ANALYST}?if_due=true", headers=_auth())
+    assert res.json() == {"status": "success", "message": "The analyst's morning run was started", "data": None}
+    assert gate["background"] == ["analyst"] and gate["analyst_asked"] == [TODAY] and run_calls == []
 
 
 @pytest.mark.api
-def test_a_forced_chain_outside_the_season_starts_no_analyst(run_calls, gate):
+def test_the_analyst_not_due_is_skipped_with_the_reason_and_no_run(run_calls, gate):
+    res = _client().post(f"{ANALYST}?if_due=true", headers=_auth())
+    assert res.json() == {"status": "skipped", "message": "The analyst is not due (the analyst has run this morning)",
+                          "data": None}
+    assert gate["background"] == [] and run_calls == []
+
+
+@pytest.mark.api
+def test_the_analyst_is_never_due_outside_the_regular_season(run_calls, gate):
     gate["phase"] = "offseason"
     gate["analyst"] = None
-    _client().post(f"{PATH}?force=true", headers=_auth())
+    res = _client().post(f"{ANALYST}?if_due=true", headers=_auth())
+    assert res.json()["message"] == "The analyst is not due (outside the regular season)"
     assert gate["background"] == [] and gate["analyst_asked"] == []
 
 

@@ -20,11 +20,12 @@ stored again (the injury list's note, ESPN's Rotowire item and Rotowire's own ar
 words, and the ESPN sources are read first, so an ESPN id link wins over a name). An item that names no
 player or team Court Vision knows is not stored. `raw` is cleared after 30 days.
 
-New items about players, of the kinds Dime reacts to (injury, availability, lineup,
-transaction) and written in the last three hours, are posted to the backend
-(`post_dime_events`), which starts a check-in on each team Dime runs (on its
-AUTOPILOT_TEAM_IDS, Late scratches at AI) that rosters one of the players. A backend that
-can't be reached is logged, never a failed run.
+Each item stored is a news.stored event (a trigger on nba.news_items, backend migration
+0067): cron-runner sends it to Dime's events job (the backend starts a check-in on each team
+Dime runs that rosters one of the players, for items of the kinds Dime reacts to and written
+in the last three hours) and to the news reader (pipelines/news_claims.py). Until the trigger
+runner's step 2 this pipeline posted the items to the backend and the news trigger started
+the reader.
 
 Counters: records = items stored. Skipped = an item already stored (`seen`), the same text
 from another source (`duplicate`), an item naming no one (`unlinked`), a name that matched no
@@ -43,7 +44,6 @@ from typing import Iterable, Optional, Sequence
 
 from peewee import fn
 
-from core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
 from db.models import LineupSnapshot, LineupSnapshotPlayer
@@ -55,14 +55,11 @@ from pipelines.context import PipelineContext
 from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
 from pipelines.extractors.news_feeds import NewsFetcher, RawItem, items_from_injuries, watch_slice
 from pipelines.transformers.news import NameScanner, content_hash, kind_for, linked_teams
-from services.backend_client import backend_client_from_settings
 
 TICK_SECONDS = 300
 DEDUP_WINDOW = timedelta(days=3)
 RAW_KEPT = timedelta(days=30)
 # What Dime reacts to, and how new an item must be to be news to it (the backend checks both too)
-EVENT_KINDS = frozenset({"injury", "availability", "lineup", "transaction"})
-EVENT_FRESH = timedelta(hours=3)
 SNAPSHOT_DAYS = 2
 
 
@@ -229,15 +226,6 @@ def store_items(items: Sequence[RawItem], index: PlayerIndex, scanner: NameScann
     return result
 
 
-def event_items(stored: Iterable[Stored], now: datetime) -> list[int]:
-    """The stored items Dime hears about: about a player, of a kind it reacts to, and new."""
-    return sorted(
-        s.id for s in stored
-        if s.player_ids and s.kind in EVENT_KINDS
-        and (s.published_at is None or _aware(s.published_at) >= now - EVENT_FRESH)
-    )
-
-
 def prune_raw(now: datetime) -> int:
     """Blocking DB: clear `raw` on items older than 30 days."""
     return (NewsItem.update(raw=None)
@@ -268,7 +256,6 @@ class NewsFeedPipeline(BasePipeline):
         super().__init__()
         self.injuries_extractor = ESPNInjuriesExtractor()
         self.fetcher = NewsFetcher()
-        self.backend_client = backend_client_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
         now = datetime.now(timezone.utc)
@@ -301,11 +288,6 @@ class NewsFeedPipeline(BasePipeline):
         for reason, count in sorted(result.skips.items()):
             if count:
                 ctx.increment_skipped(count, reason)
-        # Dime hears first: these items are stored, so a tick that failed after this point would
-        # never hand them over again.
-        events = event_items(result.stored, now)
-        if events:
-            self._post_events(ctx, events)
         pruned = prune_raw(now)
         ctx.log.info(
             "news_feed_complete",
@@ -315,19 +297,7 @@ class NewsFeedPipeline(BasePipeline):
             watch=len(watch),
             player_reads=len(due_ids),
             realgm=realgm_due,
-            events=len(events),
             raw_pruned=pruned,
-        )
-
-    def _post_events(self, ctx: PipelineContext, news_ids: Sequence[int]) -> None:
-        """Hand this tick's new items to Dime's event check-ins (backend; plan step 6)."""
-        if not settings.post_dime_events:
-            return
-        post = self.backend_client.post_events(news=list(news_ids), correlation_id=get_correlation_id())
-        ctx.log.info(
-            "news_events_posted",
-            ok=post.ok, off=post.off, sent=len(news_ids), recorded=post.recorded, started=len(post.started),
-            reason=post.reason,
         )
 
     @staticmethod

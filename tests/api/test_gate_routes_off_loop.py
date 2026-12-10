@@ -335,8 +335,6 @@ def test_daily_rankings_reads_the_day_off_the_loop(client, blocking, monkeypatch
     from pipelines.daily_rankings import Stored
 
     blocking.fake(pipelines_api, "daily_rankings_stored_on", Stored(cv=0, espn=0))
-    # Whether the analyst is due is three reads of the database
-    blocking.fake(pipelines_api, "analyst_due_reason", "the analyst has run this morning")
     runs: list[str] = []
 
     async def fake_run_pipeline(name, date_override=None, options=None, nba_date=None):
@@ -351,5 +349,17 @@ def test_daily_rankings_reads_the_day_off_the_loop(client, blocking, monkeypatch
         body = _post(client, "daily-rankings")
 
     assert body["status"] == "success" and runs == ["live_projection", "daily_rankings"]
-    _assert_off_the_loop(blocking, {"api.v1.pipelines.daily_rankings_stored_on",
-                                    "api.v1.pipelines.analyst_due_reason"})
+    _assert_off_the_loop(blocking, {"api.v1.pipelines.daily_rankings_stored_on"})
+
+
+@pytest.mark.api
+def test_the_analyst_asks_whether_it_is_due_off_the_loop(client, blocking, monkeypatch):
+    """cron-runner's analyst job (on boards.stored): whether it is due is three reads of the database."""
+    blocking.fake(pipelines_api, "analyst_due_reason", "the analyst has run this morning")
+    monkeypatch.setattr(pipelines_api, "get_season_phase", lambda today: "regular")
+
+    with freeze_time("2026-11-16T11:00:00Z"):
+        body = _post(client, "analyst?if_due=true")
+
+    assert body["status"] == "skipped"
+    _assert_off_the_loop(blocking, {"api.v1.pipelines.analyst_due_reason"})

@@ -43,18 +43,20 @@ advisory lock, so this pipeline and live-stats never interleave a read of the
 latest reports with the writes that depend on it.
 
 A verdict change the late-scratch swap answers (out, doubtful or available, for
-a game of the run's own date that has not tipped; build step 3b) is posted to the backend once
-(POST /v1/internal/jobs/lineup/react, `post_availability_reactions`). A verdict
-the report wrote for tomorrow's game is posted by the first run of that game's
-own date, if it differs from his last game's (`written_ahead`). The backend plans
-the one swap the change calls for on every team whose Late scratches level is
-notify or act, and makes it at act; the owner of each team it swapped or
-suggested a swap on is emailed what happened and why. The same changes go to
-Dime (the Dime autopilot plan, step 6, `post_dime_events`): the backend records
-them as events on the teams Dime runs (on its AUTOPILOT_TEAM_IDS, Late scratches
-at AI) that roster the player and starts a check-in about them. A backend that
-can't be reached is logged and the change counted as
-skipped `reaction_not_posted`, never a failed run; it is not posted again.
+a game of the run's own date that has not tipped; build step 3b) is recorded once
+as one verdict.reaction event per run (ops.emit_event; the "One trigger runner:
+cron-runner" plan, step 2). A verdict the report wrote for tomorrow's game is
+recorded by the first run of that game's own date, if it differs from his last
+game's (`written_ahead`). cron-runner sends the event to the backend's
+late-scratch job, which plans the one swap the change calls for on every team
+whose Late scratches level is notify or act, makes it at act, and emails the
+owner of each team it swapped or suggested a swap on; and to Dime's events
+job, which records the change on the teams Dime runs that roster the player and
+starts a check-in about them. Which changes count is this run's decision, so it
+records the event itself rather than through a table trigger. An event that
+could not be recorded is logged and the run counted failed
+(`reaction_not_recorded`); the verdicts are committed either way. (Until step 2
+this run posted each change to the backend and sent the emails itself.)
 
 nba.player_injuries keeps its readers: each run copies the date's verdicts
 there (`write_injuries_compat`, settings.availability_writes_injuries), which
@@ -62,14 +64,15 @@ gives off days and the offseason a status. The PRE_GAME espn_injury_status
 pipeline is retired after the parallel week (decision 9).
 
 Counters: records = report rows written. Skipped = an entry matched to no NBA
-player, a box score or a report not up yet, a report row that made no sense, a
-reaction not posted, an email not sent. Failed = a source that could not be
-read (or a report laid out in a way the parser does not know); the run goes on
-with the others.
+player, a box score or a report not up yet, a report row that made no sense.
+Failed = a source that could not be read (or a report laid out in a way the
+parser does not know), or late scratches that could not be recorded; the run
+goes on with the others.
 """
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -77,7 +80,6 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Iterator, Mapping, Optional, Sequence
 
 from core.locks import NAMESPACE, lock_key
-from core.logging import get_correlation_id
 from core.nba_calendar import DAY_ROLLOVER_HOUR_ET, nba_date_et
 from core.settings import settings
 from db.base import db
@@ -105,8 +107,6 @@ from pipelines.extractors.nba_injury_report import (
     report_stamp,
 )
 from pipelines.transformers import normalize_name
-from services.backend_client import ReactTeam, backend_client_from_settings
-from services.notification_service import NotificationResult, NotificationService
 from pipelines.transformers.availability import (
     CONFIDENCE,
     ET,
@@ -998,20 +998,39 @@ def reaction_events(verdicts: Iterable[VerdictChange], slate: Slate, now: dateti
     ]
 
 
-def reaction_email(event: VerdictChange, team: ReactTeam) -> dict:
-    """What the late-scratch email says (NotificationService.send_late_scratch_result)."""
+REACTION_EVENT = "verdict.reaction"
+
+
+def reaction_event(game_date: date, held: Sequence[VerdictChange]) -> dict:
+    """The verdict.reaction event's keys: the changes the late-scratch swap and Dime answer, as the
+    backend's event jobs read them (services/event_jobs.py), in the order they changed."""
+    ordered = sorted(held, key=lambda v: (v.changed_at is None, v.changed_at.isoformat() if v.changed_at else ""))
     return {
-        "outcome": team.outcome,
-        "level": team.level,
-        "reason": team.reason,
-        "player_name": team.player_name,
-        "verdict": event.verdict,
-        "injury": event.reason,
-        "source": event.decided_by,
-        "changed_at": event.changed_at.isoformat() if event.changed_at else None,
-        "moves": team.moves,
-        "verified": team.verified,
+        "players": sorted({v.player_id for v in held}),
+        "dates": [game_date.isoformat()],
+        "changes": [
+            {
+                "player_id": v.player_id,
+                "game_date": game_date.isoformat(),
+                "verdict": v.verdict,
+                "previous_verdict": v.previous_verdict,
+                "reason": v.reason,
+                "source": v.decided_by,
+                "changed_at": v.changed_at.isoformat() if v.changed_at else None,
+            }
+            for v in ordered
+        ],
     }
+
+
+def record_reactions(game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
+    """Record this run's late scratches as one event (its id), or None when there are none."""
+    if not held:
+        return None
+    row = db.execute_sql(
+        "SELECT ops.emit_event(%s, %s::jsonb)", (REACTION_EVENT, json.dumps(reaction_event(game_date, held))),
+    ).fetchone()
+    return row[0] if row else None
 
 
 def record_boxscore(
@@ -1103,8 +1122,8 @@ def write_injuries_compat(game_date: date, run_id) -> int:
 class AvailabilityPipeline(BasePipeline):
     """
     One availability tick: read the due sources, log what changed, re-resolve
-    the verdicts it touched, post the reactions (and email what they did),
-    refresh player_injuries.
+    the verdicts it touched, record the late scratches as an event, refresh
+    player_injuries.
     """
 
     config = PipelineConfig(
@@ -1127,8 +1146,6 @@ class AvailabilityPipeline(BasePipeline):
         self.report_extractor = NbaInjuryReportExtractor()
         self.espn_extractor = ESPNExtractor()
         self.nba_extractor = NBAApiExtractor()
-        self.backend_client = backend_client_from_settings()
-        self.notification_service = NotificationService()
 
     def execute(self, ctx: PipelineContext) -> None:
         now = datetime.now(timezone.utc)
@@ -1235,12 +1252,8 @@ class AvailabilityPipeline(BasePipeline):
                 decided_by=event.decided_by,
                 game_id=event.game_id,
             )
-        if held:
-            self._post_events(ctx, game_date, held)
+        event_id = self._record_reactions(ctx, game_date, held)
         injuries_written = self._write_injuries(ctx, game_date)
-        # The swaps go last: each post waits on the backend's board reads, so a slow one holds up
-        # only the swaps, never Dime's events or the injuries write.
-        swaps = self._post_reactions(ctx, game_date, held) if held else 0
         ctx.log.info(
             "availability_complete",
             game_date=str(game_date),
@@ -1252,7 +1265,7 @@ class AvailabilityPipeline(BasePipeline):
             reports_written_ahead=sum(r.reports for r in ahead),
             verdicts_changed_ahead=sum(len(r.changes) for r in ahead),
             reactions=len(held),
-            swaps_applied=swaps,
+            reaction_event=event_id,
             injuries_written=injuries_written,
         )
 
@@ -1326,66 +1339,18 @@ class AvailabilityPipeline(BasePipeline):
                           error=f"{type(exc).__name__}: {exc}")
             return 0
 
-    def _post_reactions(self, ctx: PipelineContext, game_date: date, held: Sequence[VerdictChange]) -> int:
-        """Post each change to the late-scratch swap and email the owners it swapped or suggested a
-        swap for; returns the swaps made. Never raises.
-
-        One at a time, in the order they changed: the backend plans each change on the board the
-        last swap left, so two changes on one team must not be planned against the same board."""
-        if not settings.post_availability_reactions:
-            ctx.increment_skipped(len(held), "reaction_not_posted")
-            return 0
-        applied = 0
-        for event in held:
-            reaction = self.backend_client.react_lineup(
-                player_id=event.player_id, game_date=game_date, verdict=event.verdict,
-                previous_verdict=event.previous_verdict, reason=event.reason, source=event.decided_by,
-                changed_at=event.changed_at, correlation_id=get_correlation_id(),
-            )
-            if not reaction.ok:
-                ctx.increment_skipped(1, "reaction_not_posted")
-                ctx.log.warning("availability_reaction_not_posted", player_id=event.player_id,
-                                verdict=event.verdict, reason=reaction.reason, error=reaction.error)
-                continue
-            for team in reaction.teams:
-                if team.outcome == "applied":
-                    applied += 1
-                if team.emails:
-                    self._email_reaction(ctx, event, team)
-        return applied
-
-    def _email_reaction(self, ctx: PipelineContext, event: VerdictChange, team: ReactTeam) -> None:
-        """Email one team's owner the swap made or suggested. Never raises: the swap has happened
-        (or not) whatever happens here."""
-        from pipelines.scheduled_pickups import _lookup_recipient
+    @staticmethod
+    def _record_reactions(ctx: PipelineContext, game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
+        """Record the run's late scratches as one verdict.reaction event for cron-runner (the backend's
+        late-scratch swap and Dime's events). Never raises: the verdicts are committed, so a failure here
+        is counted and logged, and the run goes on."""
         try:
-            found = _lookup_recipient(team.user_id, team.team_id)
-            if found is None:
-                ctx.log.warning("late_scratch_email_no_recipient", user_id=team.user_id, team_id=team.team_id)
-                ctx.increment_skipped(1, "email_no_recipient")
-                return
-            user, owned, prefs = found
-            sent = self.notification_service.send_late_scratch_result(
-                user, owned, reaction_email(event, team), prefs=prefs,
-            )
-        except Exception as exc:  # the recipient lookup's queries, or rendering the email
-            sent = NotificationResult(success=False, error=f"{type(exc).__name__}: {exc}")
-        if not sent.success:
-            ctx.log.warning("late_scratch_email_failed", team_id=team.team_id, player_id=event.player_id,
-                            error=sent.error)
-            ctx.increment_skipped(1, "email_failed")
-
-    def _post_events(self, ctx: PipelineContext, game_date: date, held: Sequence[VerdictChange]) -> None:
-        """Hand this tick's verdict changes to Dime's event check-ins (backend; plan step 6)."""
-        if not settings.post_dime_events:
-            return
-        keys = sorted({(e.player_id, game_date) for e in held})
-        post = self.backend_client.post_events(availability=keys, correlation_id=get_correlation_id())
-        ctx.log.info(
-            "availability_events_posted",
-            ok=post.ok, off=post.off, sent=len(keys), recorded=post.recorded, started=len(post.started),
-            reason=post.reason,
-        )
+            return record_reactions(game_date, held)
+        except Exception as exc:
+            ctx.increment_failed(len(held), "reaction_not_recorded")
+            ctx.log.error("availability_reactions_not_recorded", game_date=str(game_date), changes=len(held),
+                          error=f"{type(exc).__name__}: {exc}")
+            return None
 
     @staticmethod
     def _read(ctx: PipelineContext, source: str, fetch, *args):
