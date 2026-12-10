@@ -23,7 +23,7 @@ Files, all in the output directory:
 - `coefficients.json`: the coefficient documents the mornings name (`live` is
   `static/live_projection_coefficients.json` as committed);
 - `season_<name>.json.gz`: one season's box scores (every regular-season game), projections,
-  ages and schedule;
+  ages, positions and schedule;
 - `mornings.jsonl.gz`: one morning a line: its season and date, the inputs that are not the
   season's (who is on which team, verdicts and return dates, notes, last tips), and `expected`,
   each row as `build_rows` makes it (less `pipeline_run_id`) with his unrounded expected games, minutes and line beside it.
@@ -65,7 +65,6 @@ from services.live_projection_model import (  # noqa: E402
     BoxLine,
     Coefficients,
     Prior,
-    build_morning,
     project,
 )
 
@@ -81,6 +80,8 @@ SEASONS = (
 )
 # days after opening night; -1 is the season's last game day, -2 the day after it
 MORNINGS = (1, 6, 13, 24, 45, 71, 104, 141, -1, -2)
+# nba.players.position as it reads: most players one or two letters, some none
+POSITIONS = ("G", "G", "G", "F", "F", "F", "C", "C", "G-F", "F-G", "F-C", "C-F", None)
 # (season, offset) mornings also run under the flat coefficients, and ones run without the analyst
 FLAT = {("a", 24), ("b", 104)}
 NO_ANALYST = {("a", 6), ("b", 45)}
@@ -403,7 +404,7 @@ def priced(inputs: LiveInputs, analyst: list[Note], analyst_live: bool, coeffs: 
             inputs, _count = with_analyst_notes(inputs)
         finally:
             live_inputs.ProjectionAdjustment, live_inputs.note_of = real
-    morning = build_morning(inputs.lines, inputs.priors, inputs.ahead, inputs.as_of, teams=inputs.teams, ages=inputs.ages)
+    morning = live_inputs.morning_of(inputs, coeffs)
     rows = build_rows(inputs, morning, coeffs, None)
     projections = project(morning, coeffs, inputs.known, inputs.role_notes)
     return rows, projections
@@ -432,7 +433,7 @@ def flat_coefficients(doc: dict) -> dict:
     """The fitted document with every switch the model tests for off."""
     out = json.loads(json.dumps(doc))
     out["version"] = "flat"
-    out["minutes"].update(half_life=0.0, situation_slope=0.0, own_slope_ridge=0.0)
+    out["minutes"].update(half_life=0.0, situation_slope=0.0, own_slope_ridge=0.0, position_lift=0.0)
     out["usage_slope"] = 0.0
     out["development"] = {}
     return out
@@ -459,6 +460,9 @@ def main(out_dir: str) -> int:
             r = season["r"]
             priors = {p.pid: prior for p in season["players"] if (prior := p.prior(r)) is not None}
             ages = {p.pid: p.age for p in season["players"] if p.age is not None}
+            # drawn apart from the season, so adding them left its box scores as they were
+            where = random.Random(seed * 7 + 1)
+            positions = {p.pid: pos for p in season["players"] if (pos := where.choice(POSITIONS)) is not None}
             with gz(out / f"season_{name}.json.gz") as f:
                 json.dump({
                     "season": label,
@@ -466,6 +470,7 @@ def main(out_dir: str) -> int:
                               for l in season["lines"]],
                     "priors": [[pid, p.minutes, p.games, *[p.per_game[k] for k in LINE_KEYS]] for pid, p in priors.items()],
                     "ages": [[pid, age] for pid, age in ages.items()],
+                    "positions": [[pid, pos] for pid, pos in positions.items()],
                     "games": [[gid, day, home, away] for gid, day, home, away, _tip in games],
                 }, f, default=iso, separators=(",", ":"))
 
@@ -482,7 +487,7 @@ def main(out_dir: str) -> int:
                     season=label, as_of=as_of, lines=[l for l in season["lines"] if l.game_date < as_of],
                     ahead={t: sorted(d) for t, d in ahead.items()}, priors=priors, prior_source="cv",
                     prior_as_of=date(as_of.year if as_of.month > 9 else as_of.year - 1, 10, 15),
-                    teams=dict(extra["teams"]), ages=ages, known_before_notes=extra["known"],
+                    teams=dict(extra["teams"]), ages=ages, positions=positions, known_before_notes=extra["known"],
                     last_played=extra["last_played"],
                     **noted_inputs(extra["known"], extra["notes"], as_of, extra["last_played"]),
                 )

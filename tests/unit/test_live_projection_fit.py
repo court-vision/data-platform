@@ -248,3 +248,68 @@ def test_each_backtest_worker_starts_with_every_season(monkeypatch):
 
     script._share(dict(samples))            # spawn and forkserver: a copy
     assert script._BY_SEASON == {2019: ["a"], 2021: ["b"]}
+
+
+# ---- the position lift, on one team whose guard sits out ------------------------------------------
+
+
+def _lift_season(guard_gain: float, center_gain: float, rng: random.Random):
+    """Sixty games of one team. The 34-minute guard sits out a game in four; the
+    bench guard and the bench center each gain their own minutes when he does."""
+    lines, day = [], OPENER
+    star, starter, guard, center = 11, 12, 13, 14
+    for g in range(60):
+        out = rng.random() < 0.25 and 3 <= g
+        game = f"g{g}"
+        if not out:
+            lines.append(_line(star, "AAA", game, day, 34.0))
+        lines.append(_line(starter, "AAA", game, day, 30.0))
+        lines.append(_line(guard, "AAA", game, day, 12.0 + (guard_gain if out else 0.0) + rng.uniform(-1, 1)))
+        lines.append(_line(center, "AAA", game, day, 12.0 + (center_gain if out else 0.0) + rng.uniform(-1, 1)))
+        day += timedelta(days=2)
+    priors = {star: _prior(34.0), starter: _prior(30.0), guard: _prior(12.0), center: _prior(12.0)}
+    return lines, priors, {star: "G", starter: "F", guard: "G", center: "C"}
+
+
+def _flat_coefficients():
+    from services.live_projection_model import Coefficients
+
+    healthy = (0.0,) + (0.95,) * HORIZON
+    return Coefficients(
+        plays=(healthy,) * BUCKETS, played_once_back=(0.9,) * BUCKETS, lean_prior_share=0.0, lean_attendance=0.0,
+        mean_prior_share=0.7, mean_attendance=0.9, minutes_prior_games=0.0, minutes_half_life=0.0,
+        situation_slope=0.13, own_slope_ridge=0.0, usage_slope=0.0, development={},
+        prior_weights={k: 400.0 for k in ("reb", "ast", "stl", "blk", "tov", "fga", "fg3a", "fta")}
+        | {"fg2": 300.0, "fg3": 300.0, "ft": 150.0},
+    )
+
+
+def _lift_errors(guard_gain, center_gain):
+    lines, priors, where = _lift_season(guard_gain, center_gain, random.Random(5))
+    coeffs = _flat_coefficients()
+    errors = []
+    for days in range(20, 110, 6):
+        sample = fitting.build_next_games(2025, days, lines, priors)
+        errors.append(fitting.next_game_errors(sample, coeffs, where))
+    return errors
+
+
+def test_a_regular_who_sits_the_next_game_out_goes_in_ruled_out_of_it():
+    lines, priors, _where = _lift_season(8.0, 0.0, random.Random(5))
+    sample = fitting.build_next_games(2025, 30, lines, priors)
+    played = sample.played["AAA"]
+    # the guard (11) is ruled out exactly when he did not play the team's next game
+    assert set(sample.out) == (set() if 11 in played else {11})
+    assert all(a.out_next for a in sample.out.values())
+
+
+def test_the_lift_follows_whether_a_missing_guards_minutes_go_to_the_guard():
+    lift, table = fitting.fit_position_lift(_lift_errors(8.0, 0.0))
+    assert lift >= 0.75 and table["players_scored"] > 0
+    even, _ = fitting.fit_position_lift(_lift_errors(4.0, 4.0))
+    assert even < lift
+
+
+def test_coverage_counts_minutes_by_players_with_a_position():
+    lines = [_line(1, "AAA", "g0", OPENER, 30.0), _line(2, "AAA", "g0", OPENER, 10.0)]
+    assert fitting.position_coverage(lines, {1: "G"}) == 0.75

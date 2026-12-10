@@ -45,7 +45,7 @@ from schemas.projections import (
 )
 from services import live_projection_inputs as live_inputs
 from services.live_notes import Note, Standing, standing
-from services.live_projection_model import LINE_KEYS, LiveProjection, build_morning, project
+from services.live_projection_model import LINE_KEYS, LiveProjection, project
 
 LIVE_SOURCE = "cv_live"
 # How long a note runs before it must be read again, when the save does not say
@@ -249,9 +249,8 @@ def live_side(projection: LiveProjection) -> LiveSide:
 
 def run_live(inputs: live_inputs.LiveInputs) -> dict[int, LiveProjection]:
     """The morning's live projection from `inputs`, as the pipeline builds it."""
-    morning = build_morning(inputs.lines, inputs.priors, inputs.ahead, inputs.as_of,
-                            teams=inputs.teams, ages=inputs.ages)
-    return project(morning, live_inputs.load_coefficients(), inputs.known, inputs.role_notes)
+    coeffs = live_inputs.load_coefficients()
+    return project(live_inputs.morning_of(inputs, coeffs), coeffs, inputs.known, inputs.role_notes)
 
 
 def preview(

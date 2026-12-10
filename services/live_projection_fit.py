@@ -33,6 +33,12 @@ the morning and ten after it:
    slope and how long it outweighs a player's own games, by coordinate descent
    on the error in minutes.
 4. *Usage and development,* on the error in fantasy points a game.
+5. *Position lift,* last and with the rest held: how much more a vacated
+   minute counts for a teammate close to the missing regular's position, on
+   the error in minutes in each team's next game when a regular sits it out
+   (`fit_position_lift`). It is fitted only on seasons where nearly every
+   minute was played by a player whose position nba.players knows, and the
+   other steps and the backtest run without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -57,11 +63,13 @@ from services.live_projection_model import (
     PRE_DEBUT,
     SHOOTING,
     VOLUME_KEYS,
+    Availability,
     BoxLine,
     Coefficients,
     Morning,
     Outlook,
     PlayerState,
+    Positions,
     Prior,
     _with_twos,
     average_line,
@@ -630,3 +638,125 @@ def combine(folds: Sequence[Mapping]) -> dict:
                 entry[key] = round(_mean([p[key] for p in parts]), 4)
         out[str(d)] = entry
     return out
+
+
+# ---- position lift --------------------------------------------------------------------------------
+
+GRID_POSITION_LIFT = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
+POSITION_DAYS = tuple(range(14, 155, 7))    # mornings, in days after opening night
+POSITION_COVERAGE = 0.85                    # share of a season's minutes by players with a known position
+
+
+def position_coverage(lines: Sequence[BoxLine], positions: Mapping[int, str]) -> float:
+    """The share of a season's minutes played by players whose position is known."""
+    total = sum(l.minutes for l in lines)
+    known = sum(l.minutes for l in lines if positions.get(l.player_id))
+    return known / total if total else 0.0
+
+
+@dataclass
+class NextGames:
+    """A morning of a past season and each team's next game after it: who of
+    its regulars sat that game out, and the minutes of everyone who played it."""
+
+    season: int
+    days: int
+    lines: Sequence[BoxLine]
+    priors: Mapping[int, Prior]
+    ahead: dict[str, list[date]]
+    cutoff: date
+    teams: dict[int, str]
+    ages: Mapping[int, float]
+    out: dict[int, Availability]
+    played: dict[str, dict[int, float]]         # team -> player -> minutes in its next game
+
+    def morning(self, positions: Positions) -> Morning:
+        return build_morning(self.lines, self.priors, self.ahead, self.cutoff, teams=self.teams, ages=self.ages,
+                             positions=positions)
+
+
+def build_next_games(
+    season: int,
+    days: int,
+    lines: Sequence[BoxLine],
+    priors: Mapping[int, Prior],
+    ages: Optional[Mapping[int, float]] = None,
+    sat_out: Optional[Mapping[int, str]] = None,
+) -> NextGames:
+    """`season` as it stood `days` after opening night, with each team's next
+    game: the regulars who sat it out go in as ruled out of it, as the
+    availability feed would have them on the morning."""
+    sample = build_sample(season, days, lines, priors, ages, sat_out=sat_out)
+    cutoff = sample.morning.as_of
+    first: dict[str, str] = {}                  # team -> its next game's id
+    for l in sorted((l for l in lines if l.game_date >= cutoff), key=lambda l: (l.game_date, l.game_id)):
+        first.setdefault(l.team, l.game_id)
+    played: dict[str, dict[int, float]] = {}
+    for l in lines:
+        if first.get(l.team) == l.game_id:
+            played.setdefault(l.team, {})[l.player_id] = float(l.minutes)
+    out: dict[int, Availability] = {}
+    for team, members in sample.morning.rosters.items():
+        for m in members:
+            if team in played and m.player_id not in played[team]:
+                out[m.player_id] = Availability(out_next=True)
+    debut = {pid: state.team for pid, state in sample.morning.players.items() if state.pre and state.team}
+    return NextGames(
+        season=season, days=days, lines=lines, priors=priors, ahead=sample.morning.ahead, cutoff=cutoff,
+        teams=debut, ages=dict(ages or {}), out=out, played=played,
+    )
+
+
+def next_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping[int, str],
+                     grid: Sequence[float] = GRID_POSITION_LIFT) -> list[tuple[float, int, float, int]]:
+    """For each lift on `grid`: the summed absolute error in next-game minutes and
+    how many players it is over, first on teams with a regular sitting out, then
+    on every team. Scored: players with five games for that team before the
+    morning who played its next game."""
+    out = []
+    for lift in grid:
+        morning = sample.morning(Positions(positions, lift))
+        looks = outlooks(morning, coeffs, sample.out)
+        short = short_n = every = every_n = 0.0
+        for team, minutes in sample.played.items():
+            missing_regular = any(m.player_id in sample.out for m in morning.rosters.get(team, ()))
+            for pid, actual in minutes.items():
+                state = morning.players.get(pid)
+                if state is None or state.team != team or sum(state.current) < MIN_BEFORE:
+                    continue
+                look = looks.get(pid)
+                if look is None or not look.missing:
+                    continue
+                error = abs(minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs) - actual)
+                every += error
+                every_n += 1
+                if missing_regular:
+                    short += error
+                    short_n += 1
+        out.append((short, int(short_n), every, int(every_n)))
+    return out
+
+
+def fit_position_lift(
+    errors: Sequence[Sequence[tuple[float, int, float, int]]], grid: Sequence[float] = GRID_POSITION_LIFT
+) -> tuple[float, dict]:
+    """The lift with the smallest next-game minutes error on teams missing a
+    regular (`next_game_errors` of each morning), as the situation slope is
+    picked, and the table it was picked from. Only the players around a missing
+    regular move with it, so its error moves by hundredths of a minute: the
+    fit's tolerance for ties, made for errors over every player, would keep it
+    at the bottom of the grid whatever the seasons say."""
+    short = [sum(e[i][0] for e in errors) for i in range(len(grid))]
+    short_n = sum(e[0][1] for e in errors) if errors else 0
+    every = [sum(e[i][2] for e in errors) for i in range(len(grid))]
+    every_n = sum(e[0][3] for e in errors) if errors else 0
+    if not short_n:
+        return 0.0, {}
+    maes = [v / short_n for v in short]
+    table = {
+        "players_scored": short_n,
+        "minutes_mae_missing_a_regular": {str(g): round(v, 4) for g, v in zip(grid, maes)},
+        "minutes_mae_every_team": {str(g): round(v / every_n, 4) for g, v in zip(grid, every)} if every_n else {},
+    }
+    return float(grid[maes.index(min(maes))]), table
+
