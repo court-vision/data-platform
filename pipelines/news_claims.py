@@ -314,8 +314,8 @@ class NewsClaimsPipeline(BasePipeline):
         target_table="nba.news_claims",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="news-claims",
-        cron_job="news",                # started in the background after a feed run that leaves something unread
-        # The news trigger starts it only when there is something to ask; the dashboard's Run runs anyway.
+        cron_job="news-claims",         # cron-runner's news-claims job, on news.stored
+        # Its route skips while nothing is unread; the dashboard's Run runs anyway.
         force_on_run=True,
         timeout_seconds=180,
     )
