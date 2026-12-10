@@ -86,9 +86,13 @@ def main(day_index: int) -> int:
         teams = sorted(season["teams"])
         run("INSERT INTO nba.teams (id, name, conference, division, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s)",
             [(t, f"Team {t}", "East" if i % 2 else "West", "Div", now, now) for i, t in enumerate(teams)])
-        # 7 and 9 stand for players a note depends on who never play
-        run("INSERT INTO nba.players (id, name, name_normalized, created_at, updated_at) VALUES (%s,%s,%s,%s,%s)",
-            [(pid, f"Player {pid}", f"player {pid}", now, now) for pid in pids + [7, 9]])
+        # 7 and 9 stand for players a note depends on who never play; positions drawn on their own (one or
+        # two letters, some none), so every other draw stays as it was
+        where = random.Random(SEED * 7 + 1)
+        run("INSERT INTO nba.players (id, name, name_normalized, position, created_at, updated_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            [(pid, f"Player {pid}", f"player {pid}", where.choice(corpus.POSITIONS), now, now)
+             for pid in pids + [7, 9]])
 
         # the schedule, a few games with no start time
         run("INSERT INTO nba.games (game_id, game_date, season, home_team_id, away_team_id, status, start_time_et, "
