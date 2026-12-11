@@ -34,7 +34,13 @@ For a player who did not play:
                                       absence, not a race (in the first week,
                                       20 of ESPN fantasy's "wins" were G League
                                       and two-way players ESPN fantasy had out
-                                      all day and ESPN's injury list never names)
+                                      all day and ESPN's injury list never names).
+                                      So is an out of ours written before ESPN's
+                                      first read of the date, which found him out
+                                      too: the report names tomorrow's game the
+                                      evening before and a news claim can be days
+                                      ahead, when nobody is reading ESPN fantasy
+                                      for that date
     unannounced                       a source named him, neither called him out
 
 And otherwise:
@@ -82,6 +88,7 @@ from schemas.availability import (
 MAX_DAYS = 30
 FLOOR = "espn_fantasy"
 BOX = "nba_boxscore"
+CLAIM = "news_claim"
 # Two calls this close came from the same tick or the next one (each run's
 # start drifts by seconds): neither won.
 SAME_POLL = timedelta(minutes=TICK_MINUTES, seconds=30)
@@ -193,6 +200,11 @@ def score_call(
         ours_carried = ours_at is None or _at_opening(
             ours_at, ours_verdict.decided_by if ours_verdict else None, opening)
         espn_carried = espn_at is None or _at_opening(espn_at, FLOOR, opening)
+        if ours_at is not None and espn_at is not None and espn_carried and ours_at < espn_at:
+            # Ours was written ahead of the date (the report the evening before, a news claim
+            # days before), and ESPN had him out at its first read of it: nobody was watching
+            # the date for ESPN when ours was written, so the earlier row won nothing.
+            ours_carried = True
         if not called:
             outcome = "unannounced"
         elif ours_carried and espn_carried:
@@ -299,6 +311,8 @@ def build_scorecard(days: int = 7, now: Optional[datetime] = None) -> Availabili
     for row in db.execute_sql(REPORTS_SQL, (since, until)).fetchall():
         game_date, (player_id, report) = row[0], _stored_report(row[1:])
         reports[(game_date, player_id)].append(report)
+        if report.source == CLAIM:
+            continue        # one item's word, not a read of a list: it has no first read of a date
         first = opening[game_date].get(report.source)
         if first is None or report.observed_at < first:
             opening[game_date][report.source] = report.observed_at

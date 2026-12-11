@@ -162,6 +162,19 @@ def test_out_at_our_first_read_and_later_at_espns_is_still_a_race():
     assert call.lead_minutes == 480.0
 
 
+def test_an_out_written_ahead_of_the_date_that_espn_opens_with_is_a_long_absence():
+    # A news claim two days before, or the report the evening before: nobody was reading
+    # ESPN fantasy for this date then, and it had him out at its first read of it.
+    ahead = rep("news_claim", "out", "2026-11-02T20:00", confidence=58)
+    assert score(ahead, fantasy("out", OPEN)).outcome == "carried"
+    assert score(rep("nba_report", "out", "2026-11-03T22:32"), fantasy("out", OPEN)).outcome == "carried"
+    # ESPN came to it during the day: the earlier word was a call, and the first.
+    late = score(ahead, fantasy("questionable", OPEN), fantasy("out", "2026-11-04T19:00"))
+    assert (late.outcome, late.ours_by) == ("us_first", "news_claim")
+    # ESPN never had him out: ours alone.
+    assert score(ahead, fantasy("questionable", OPEN)).outcome == "us_only"
+
+
 def test_an_out_player_who_played_is_a_false_out():
     call = score(injuries("out", "2026-11-04T20:00"), played=True)
 

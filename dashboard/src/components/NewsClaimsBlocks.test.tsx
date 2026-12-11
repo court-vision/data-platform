@@ -44,7 +44,7 @@ const SUMMARY: NewsClaimsSummary = {
   ],
   report_covered: 9, report_matched: 6, news_first: 4, report_first: 2, median_lead_minutes: 55,
   input_tokens: 31233, cost_usd: 0.00131179, month_spent_usd: 0.001312, month_cap_usd: 2,
-  states_min: 0.7, status_min: 0.5,
+  states_min: 0.7, status_min: 0.5, live: true,
 }
 
 function reading(overrides: Partial<NewsClaimCall>): NewsClaimCall {
@@ -156,6 +156,17 @@ describe("NewsClaimsBlocks", () => {
     const html = render(scorecard({ calls_limit: 3 }))
 
     expect(html).toContain("Only the newest 3 readings are listed; the counts above cover all of them.")
+  })
+
+  test("the block opens by saying whether its claims move verdicts", () => {
+    const live = "Live: a claim about a game still ahead moves the player&#x27;s verdict, until the NBA&#x27;s report speaks."
+    const shadow = "In shadow: nothing here moves a verdict."
+
+    expect(render(scorecard())).toContain(live)
+    expect(render(scorecard())).not.toContain(shadow)
+    const off = render(scorecard({ summary: { ...SUMMARY, live: false } }))
+    expect(off).toContain(shadow)
+    expect(off).not.toContain("Live:")
   })
 
   test("before the reader stores anything, the block says so", () => {

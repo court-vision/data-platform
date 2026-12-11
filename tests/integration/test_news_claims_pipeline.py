@@ -2,7 +2,9 @@
 The news-claims reader against Postgres (pipelines/news_claims.py): which stored items
 it asks about and against which game, what it stores of each answer, what a second run
 leaves alone, how a failed request and the month's cap stop it, how long the trigger holds
-off after the provider refuses the account, and that nothing it writes reaches a verdict.
+off after the provider refuses the account, and which answers it writes to the report log
+as claims, where they move a verdict (what the NBA's report then does about a claim is
+tests/integration/test_availability_writes.py).
 
 Jev is faked (`FakeJev` answers from a script, by player); everything under it runs for
 real under freeze_time. The night is Thursday Dec 3, 2026, 7:40 PM ET: Dallas hosts San
@@ -12,12 +14,14 @@ Antonio on Friday and plays at Houston on Sunday; Denver hosts Utah on Friday.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timezone
+from typing import Optional
 
 import pytest
 from freezegun import freeze_time
 from pydantic import SecretStr
 
 from core.settings import settings
+from db.base import db
 from db.models.nba.availability import AvailabilityReport, PlayerAvailability
 from db.models.nba.games import Game
 from db.models.nba.news import NewsItem, NewsItemPlayer
@@ -40,7 +44,9 @@ PLAYERS = {
     FREE_AGENT: ("Free Agent", None),
 }
 DAL_SAS, DAL_HOU, DEN_UTA = "0022600310", "0022600340", "0022600311"
+FRIDAY, SUNDAY = date(2026, 12, 4), date(2026, 12, 6)
 NOW = "2026-12-04T00:40:00"                  # Thursday 7:40 PM ET
+FRIDAY_5PM = "2026-12-04T22:00:00"           # the day of Dallas's and Denver's games, before both tips
 MODEL = "typesafe/jev-1.14-20261014"
 COST = 0.000017304
 
@@ -97,8 +103,15 @@ def doubtful_note(**kwargs) -> NewsItem:
                 "Martin (ankle) is doubtful for Friday's game against the Spurs.", **kwargs)
 
 
+def ruled_out_note(**kwargs) -> NewsItem:
+    """Friday afternoon: Martin will not play that night."""
+    kwargs = {"published": "2026-12-04T21:50:00", "fetched": "2026-12-04T21:55:00", **kwargs}
+    return item("Caleb Martin: Ruled out Friday",
+                "Martin (ankle) has been ruled out for Friday's game against the Spurs.", **kwargs)
+
+
 @pytest.fixture
-def night(integration_db, monkeypatch):
+def night(integration_db, emit_event, monkeypatch):
     for pid, (name, team) in PLAYERS.items():
         Player.create(id=pid, name=name, name_normalized=name.lower().strip())
         if team:
@@ -114,6 +127,7 @@ def night(integration_db, monkeypatch):
     monkeypatch.setattr(settings, "news_claims_max_per_run", 40)
     monkeypatch.setattr(settings, "news_claims_lookback_hours", 12)
     monkeypatch.setattr(settings, "news_claims_monthly_cap_usd", 2.0)
+    monkeypatch.setattr(settings, "news_claims_live", True)
     monkeypatch.setattr(news_claims, "_hold", news_claims._Hold())               # none left by another test
     return Reader()
 
@@ -121,6 +135,14 @@ def night(integration_db, monkeypatch):
 class Reader:
     def __init__(self):
         self.jev = FakeJev()
+        (self._events_before,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
+
+    def scratches(self) -> list[dict]:
+        """The verdict.reaction events recorded since the night began: what the late-scratch swap hears."""
+        return [keys for (keys,) in db.execute_sql(
+            "SELECT keys FROM ops.events WHERE kind = 'verdict.reaction' AND id > %s ORDER BY id",
+            (self._events_before,),
+        ).fetchall()]
 
     def run(self, at: str = NOW):
         pipeline = NewsClaimsPipeline()
@@ -135,6 +157,19 @@ class Reader:
 
 def claims() -> list[NewsClaim]:
     return list(NewsClaim.select().order_by(NewsClaim.id))
+
+
+def logged() -> list[AvailabilityReport]:
+    """The report log (nba.availability_reports), in the order written."""
+    return list(AvailabilityReport.select().order_by(AvailabilityReport.id))
+
+
+def verdict(pid: int, day: date) -> Optional[PlayerAvailability]:
+    return PlayerAvailability.get_or_none((PlayerAvailability.player == pid) & (PlayerAvailability.game_date == day))
+
+
+def aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def test_a_run_asks_about_each_unread_item_once_and_stores_the_answer_as_given(night):
@@ -168,14 +203,190 @@ def test_a_run_asks_about_each_unread_item_once_and_stores_the_answer_as_given(n
     assert again.records_processed == 0 and len(night.jev.states) == 1 and len(claims()) == 1
 
 
-def test_nothing_it_writes_reaches_a_verdict(night):
-    doubtful_note()
-    night.jev.script["Caleb Martin"] = answered("out", states=0.99, chance=0.99)
+# ---- the claims it writes to the report log ----------------------------------------------------
+
+
+def test_a_claim_about_a_game_ahead_is_written_to_the_report_log_and_moves_his_verdict(night):
+    note = doubtful_note()
+    night.jev.script["Caleb Martin"] = answered("doubtful", states=0.97, chance=0.88)
+
+    _, skips, failures = night.run()
+
+    (row,) = logged()
+    assert (row.player_id, row.game_date, row.game_id) == (MARTIN, FRIDAY, DAL_SAS)
+    assert (row.source, row.status, row.detail) == ("news_claim", "doubtful", "Caleb Martin: Doubtful for Friday")
+    # Timed by when the note was written, which is what the resolver weighs it by.
+    assert aware(row.source_time) == _utc("2026-12-04T00:32:00") and aware(row.observed_at) == _utc(NOW)
+    assert (row.confidence, row.news_item_id) == (58, note.id) and row.pipeline_run_id is not None
+    friday = verdict(MARTIN, FRIDAY)
+    assert (friday.verdict, friday.decided_by, friday.game_id, friday.final, friday.confidence) == (
+        "doubtful", "news_claim", DAL_SAS, False, 58)
+    assert friday.detail == "Caleb Martin: Doubtful for Friday"
+    # It is Thursday: Friday's verdict is written ahead, as the report's are, and is a late
+    # scratch to Friday's first availability run, not now.
+    assert night.scratches() == [] and (skips, failures) == ({}, {})
+
+    night.run("2026-12-04T00:45:00")                                 # nothing is written twice
+    assert len(logged()) == 1 and len(claims()) == 1
+
+
+def test_a_claim_about_tonights_game_is_recorded_as_a_late_scratch(night):
+    ruled_out_note()
+    item("Nikola Jokic: Questionable Friday", "Jokic (wrist) is questionable for Friday's game against Utah.",
+         players=(JOKIC,), published="2026-12-04T21:51:00", fetched="2026-12-04T21:55:00")
+    night.jev.script["Caleb Martin"] = answered("out")
+    night.jev.script["Nikola Jokić"] = answered("questionable")
+
+    _, _, failures = night.run(FRIDAY_5PM)
+
+    martin, jokic = verdict(MARTIN, FRIDAY), verdict(JOKIC, FRIDAY)
+    assert (martin.verdict, martin.decided_by, jokic.verdict) == ("out", "news_claim", "questionable")
+    assert aware(martin.changed_at) == _utc(FRIDAY_5PM)
+    (event,) = night.scratches()                                     # one event a run, as the availability job's
+    assert (event["players"], event["dates"]) == ([MARTIN], ["2026-12-04"])       # questionable is no scratch
+    (change,) = event["changes"]
+    assert (change["player_id"], change["verdict"], change["previous_verdict"], change["source"]) == (
+        MARTIN, "out", None, "news_claim")
+    assert failures == {}
+
+    night.run("2026-12-04T22:05:00")
+    assert len(night.scratches()) == 1 and len(logged()) == 2
+
+
+def test_a_second_note_is_written_too_and_the_one_written_last_decides(night):
+    doubtful_note()                                                   # 7:32 PM
+    item("Caleb Martin: Won't play Friday", "Martin (ankle) has been ruled out for Friday against the Spurs.",
+         source="espn_player_news", published="2026-12-04T00:36:00", fetched="2026-12-04T00:38:00")
+    item("Caleb Martin: Listed as doubtful", "Martin (ankle) is doubtful for Friday.",
+         source="realgm_rss", published="2026-12-04T00:30:00", fetched="2026-12-04T00:39:00")
+    answers = iter([answered("doubtful"), answered("out"), answered("doubtful")])       # newest fetched first
+    night.jev.decide = lambda state, questions: next(answers)
 
     night.run()
 
-    assert len(claims()) == 1
-    assert AvailabilityReport.select().count() == 0 and PlayerAvailability.select().count() == 0
+    # Each note is a row of its own, the same word or not, in the order they were written.
+    assert [(r.status, aware(r.source_time).strftime("%H:%M")) for r in logged()] == [
+        ("doubtful", "00:30"), ("doubtful", "00:32"), ("out", "00:36")]
+    friday = verdict(MARTIN, FRIDAY)
+    assert (friday.verdict, friday.detail) == ("out", "Caleb Martin: Won't play Friday")
+
+
+def test_an_answer_under_either_floor_and_a_refusal_are_stored_and_move_nothing(night):
+    doubtful_note()
+    item("Nikola Jokic: Dealing with wrist soreness", players=(JOKIC,), kind="injury")
+    item("Nikola Jokic: Status unclear for Friday", players=(JOKIC,), fetched="2026-12-04T00:36:00")
+    night.jev.script["Caleb Martin"] = answered("out", states=0.69)               # a status? not sure enough
+    answers = iter([answered("out", chance=0.49), REFUSED])                       # which status? a coin toss
+    night.jev.decide = lambda state, questions: (
+        night.jev.script["Caleb Martin"] if state["player"] == "Caleb Martin" else next(answers))
+
+    night.run()
+
+    assert len(claims()) == 3 and logged() == [] and PlayerAvailability.select().count() == 0
+    with freeze_time(NOW):
+        assert idle_reason() == "nothing_unread"                                  # and nothing waits to be written
+
+
+def test_a_claim_read_after_its_game_tipped_is_not_written(night):
+    # Written ten minutes before Friday's tip, fetched and read five minutes after it: the
+    # reading is stored against Friday's game, which the box score now speaks for.
+    doubtful_note(published="2026-12-05T01:20:00", fetched="2026-12-05T01:34:00")
+    night.jev.script["Caleb Martin"] = answered("out")
+
+    night.run("2026-12-05T01:35:00")
+
+    (reading,) = claims()
+    assert (reading.game_id, reading.status) == (DAL_SAS, "out")
+    assert logged() == [] and verdict(MARTIN, FRIDAY) is None
+
+
+def test_in_shadow_nothing_is_written_and_going_live_writes_what_is_still_ahead(night, monkeypatch):
+    """NEWS_CLAIMS_LIVE=false is the four days before 2026-12-11: answers stored, no verdict
+    moved. Switched on, the first run writes the stored claims about games still to be played,
+    each timed by its note, and leaves the rest."""
+    monkeypatch.setattr(settings, "news_claims_live", False)
+    doubtful_note()                                                   # Dallas, Friday
+    item("Nikola Jokic: Out Friday", "Jokic (wrist) will not play Friday against Utah.", players=(JOKIC,))
+    night.jev.script["Caleb Martin"] = answered("doubtful")
+    night.jev.script["Nikola Jokić"] = answered("out")
+
+    night.run()
+
+    assert len(claims()) == 2 and logged() == [] and PlayerAvailability.select().count() == 0
+    with freeze_time(NOW):
+        assert idle_reason() == "nothing_unread"
+    # Before it goes live Jokić is traded to the Lakers: Friday's Denver game is not his any more.
+    PlayerProfile.update(team="LAL").where(PlayerProfile.player == JOKIC).execute()
+
+    monkeypatch.setattr(settings, "news_claims_live", True)
+    with freeze_time("2026-12-04T15:00:00"):
+        assert idle_reason() is None                                  # nothing to ask, a claim to write
+    result, skips, failures = night.run("2026-12-04T15:00:00")        # Friday 10 AM ET: the game's own day
+
+    assert (result.records_processed, skips, failures, len(night.jev.states)) == (0, {}, {}, 2)
+    (row,) = logged()
+    assert (row.player_id, row.status, aware(row.source_time)) == (MARTIN, "doubtful", _utc("2026-12-04T00:32:00"))
+    assert verdict(MARTIN, FRIDAY).verdict == "doubtful" and verdict(JOKIC, FRIDAY) is None
+    assert [e["players"] for e in night.scratches()] == [[MARTIN]]    # doubtful for tonight: a scratch
+    with freeze_time("2026-12-04T15:05:00"):
+        assert idle_reason() == "nothing_unread"
+
+
+def test_a_claim_waiting_to_be_written_starts_a_run_at_the_months_cap_too(night, monkeypatch):
+    monkeypatch.setattr(settings, "news_claims_live", False)
+    doubtful_note()
+    night.jev.script["Caleb Martin"] = answered("doubtful", cost=0.00005)
+    night.run()
+    monkeypatch.setattr(settings, "news_claims_monthly_cap_usd", 0.00004)
+    with freeze_time(NOW):
+        assert idle_reason() == "month_cap_reached"
+
+    # Writing a claim asks nobody anything, so the cap does not hold it.
+    monkeypatch.setattr(settings, "news_claims_live", True)
+    with freeze_time(NOW):
+        assert idle_reason() is None
+    result, _, failures = night.run()
+
+    assert (result.records_processed, failures, len(night.jev.states)) == (0, {}, 1)
+    assert [(r.player_id, r.status) for r in logged()] == [(MARTIN, "doubtful")]
+    with freeze_time(NOW):
+        assert idle_reason() == "month_cap_reached"
+
+
+def test_a_date_whose_claims_cannot_be_written_is_counted_and_written_by_the_next_run(night, monkeypatch):
+    ruled_out_note()
+    night.jev.script["Caleb Martin"] = answered("out")
+
+    def connection_lost(*args, **kwargs):
+        raise ConnectionError("server closed the connection unexpectedly")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(news_claims, "record_claims", connection_lost)
+        result, _, failures = night.run(FRIDAY_5PM)
+
+    # The answer is stored (and paid for) whatever happens to the write.
+    assert (result.records_processed, failures) == (1, {"claims_not_written": 1})
+    assert len(claims()) == 1 and logged() == [] and night.scratches() == []
+    with freeze_time("2026-12-04T22:05:00"):
+        assert idle_reason() is None
+
+    again, _, failures = night.run("2026-12-04T22:05:00")
+    assert (again.records_processed, failures, len(night.jev.states)) == (0, {}, 1)
+    assert verdict(MARTIN, FRIDAY).verdict == "out" and len(night.scratches()) == 1
+
+
+def test_a_late_scratch_that_cannot_be_recorded_is_counted_and_the_verdict_stands(night, monkeypatch):
+    ruled_out_note()
+    night.jev.script["Caleb Martin"] = answered("out")
+
+    def no_bus(*args, **kwargs):
+        raise ConnectionError("ops.emit_event is not there")
+
+    monkeypatch.setattr(news_claims, "record_reactions", no_bus)
+    _, _, failures = night.run(FRIDAY_5PM)
+
+    assert failures == {"reaction_not_recorded": 1}
+    assert verdict(MARTIN, FRIDAY).verdict == "out" and night.scratches() == []
 
 
 def test_only_notes_that_can_say_whether_a_player_plays_are_asked_about(night):

@@ -18,7 +18,9 @@ from pipelines.availability import (
     PlayerIndex,
     Slate,
     SlateGame,
+    StandingClaims,
     VerdictChange,
+    answered_claims,
     boxscore_observations,
     due_sources,
     espn_injury_observations,
@@ -29,6 +31,7 @@ from pipelines.availability import (
     reaction_events,
     report_due,
     report_observations,
+    report_opens,
     unmatched_names,
 )
 from pipelines.extractors.espn_injuries import EspnInjury
@@ -331,6 +334,115 @@ def test_a_team_nba_games_has_in_another_game_is_neither_written_nor_cleared():
     unlisted = report_observations([_block("NYK", _line("Brunson, Jalen"))], STAMP, {}, REPORT_INDEX, slate(),
                                    NOW, Counter())
     assert [(o.player_id, o.report.status, o.report.game_id) for o in unlisted] == [(BRUNSON, "out", None)]
+
+
+# ---- the NBA's report: a news claim it never repeats ---------------------------------------
+
+NOON = et(GAME_DAY, 12, 0)
+HARTS_LINE = Report("nba_report", "out", NOW, source_time=et(GAME_DAY, 11, 30), game_id="0022600101",
+                    reason="Left Ankle Sprain", detail="Injury/Illness - Left Ankle Sprain")
+
+
+def _claim(status: str = "out", written: datetime = NOON) -> Report:
+    return Report("news_claim", status, written, source_time=written, game_id="0022600101", confidence=58)
+
+
+def _answers(blocks, claims, earlier=None, lists_changed=None):
+    """The report's `available` rows for players a claim named and it does not: (player, stamped)."""
+    observed = report_observations(blocks, STAMP, earlier or {}, REPORT_INDEX, NIGHT, NOW, Counter(),
+                                   claims=StandingClaims(claims, lists_changed or {}))
+    return [(o.player_id, o.report.source_time) for o in observed if o.restates]
+
+
+def test_a_claim_is_answered_once_his_teams_list_changes_and_still_leaves_him_off():
+    """Noon: a note has Brunson out. 1:30 PM: the Knicks' list gains Hart and not Brunson."""
+    observed = report_observations(
+        [_block("NYK", _line("Hart, Josh"))], STAMP, {}, REPORT_INDEX, NIGHT, NOW, Counter(),
+        claims=StandingClaims({BRUNSON: _claim()}),
+    )
+    answer = observed[-1]
+    assert [o.player_id for o in observed] == [HART, BRUNSON]
+    assert (answer.report.source, answer.report.status, answer.report.source_time) == ("nba_report", "available", STAMP)
+    # His game is the claim's, and the row is written though the report "said" available before.
+    assert (answer.report.game_id, answer.team, answer.restates) == ("0022600101", "NYK", True)
+    # A teammate dropped from the list is the team looking at it too.
+    robinson = {ROBINSON: Report("nba_report", "questionable", NOW, source_time=et(GAME_DAY, 11, 30),
+                                 game_id="0022600101")}
+    assert _answers([_block("NYK")], {BRUNSON: _claim()}, robinson) == [(BRUNSON, STAMP)]
+
+
+def test_a_report_that_repeats_the_list_as_it_was_answers_nothing():
+    """A new file every quarter hour is not the team saying anything: the Knicks' list has
+    read the same since 11:30, half an hour before the note."""
+    same_list = [_block("NYK", _line("Hart, Josh"))]
+    claims = {BRUNSON: _claim()}
+    assert _answers(same_list, claims, {HART: HARTS_LINE}, {"NYK": et(GAME_DAY, 11, 30)}) == []
+    # It changed at 12:45, in a report read before this one: answered now, as of then.
+    changed_since = {"NYK": et(GAME_DAY, 12, 45)}
+    assert _answers(same_list, claims, {HART: HARTS_LINE}, changed_since) == [(BRUNSON, et(GAME_DAY, 12, 45))]
+    # A note written after that change stands until the list changes again.
+    later = {BRUNSON: _claim(written=et(GAME_DAY, 13, 0))}
+    assert _answers(same_list, later, {HART: HARTS_LINE}, changed_since) == []
+
+
+def test_a_claim_older_than_the_reports_listing_of_the_game_is_answered_by_any_list_without_him():
+    """The report lists a date's games from midnight the day before. A note from before that
+    ("out at least a week") was written with no list to be on: the first one that leaves him
+    off answers it, changed or not, lines or none."""
+    assert report_opens(GAME_DAY) == et(GAME_DAY - timedelta(days=1), 0, 0)
+    sunday = {BRUNSON: _claim(written=et(GAME_DAY - timedelta(days=2), 20, 0))}
+    assert _answers([_block("NYK", _line("Hart, Josh"))], sunday, {HART: HARTS_LINE}) == [(BRUNSON, STAMP)]
+    assert _answers([_block("NYK")], sunday) == [(BRUNSON, STAMP)]
+    # Half past midnight on Monday the list could have had him: only a change answers that.
+    monday = {BRUNSON: _claim(written=et(GAME_DAY - timedelta(days=1), 0, 30))}
+    assert _answers([_block("NYK", _line("Hart, Josh"))], monday, {HART: HARTS_LINE}) == []
+
+
+def test_what_the_report_does_not_answer():
+    changed = [_block("NYK", _line("Hart, Josh"))]
+    # A claim that he plays: off the list is what that looks like.
+    assert _answers(changed, {BRUNSON: _claim("available")}) == []
+    # A player the report names: his line is its word, and the latest of the two decides.
+    assert _answers([_block("NYK", _line("Brunson, Jalen", "probable"))], {BRUNSON: _claim()}) == []
+    # A team whose list this report does not settle.
+    assert _answers([*changed, _block("BOS", submitted=False)], {TATUM: _claim()}) == []
+    assert _answers([_block("LAL", _line("Nobody, Known"), game=("GSW", "LAL"))], {BRUNSON: _claim()}) == []
+    # The report has spoken about him since the claim already.
+    since = {BRUNSON: Report("nba_report", "available", NOW, source_time=et(GAME_DAY, 12, 45), game_id="0022600101")}
+    assert _answers(changed, {BRUNSON: _claim()}, since) == []
+    # Before it, and the list has changed again: said again, which is what makes it the latest word.
+    before = {BRUNSON: Report("nba_report", "available", NOW, source_time=et(GAME_DAY, 11, 0), game_id="0022600101")}
+    assert _answers(changed, {BRUNSON: _claim()}, before) == [(BRUNSON, STAMP)]
+
+
+def test_a_claim_written_with_no_report_in_hand_is_answered_only_by_a_change_on_record():
+    """As a claim is written to the log (`record_claims`): the note may be older than the
+    Knicks' last change, which the log has. With no report being read there is no list to
+    hold an older note against."""
+    def on_record(claims: StandingClaims):
+        answers = answered_claims(claims, None, {}, REPORT_INDEX, GAME_DAY, NOW,
+                                  named=set(), carried=set(claims.lists_changed), changed=set())
+        return [(o.player_id, o.report.source_time) for o in answers]
+
+    changed = {"NYK": et(GAME_DAY, 12, 45)}
+    assert on_record(StandingClaims({BRUNSON: _claim()}, changed)) == [(BRUNSON, et(GAME_DAY, 12, 45))]
+    assert on_record(StandingClaims({BRUNSON: _claim(written=et(GAME_DAY, 13, 0))}, changed)) == []
+    assert on_record(StandingClaims({TATUM: _claim()}, changed)) == []                # Boston has no line on record
+    assert on_record(StandingClaims({BRUNSON: _claim(written=et(GAME_DAY - timedelta(days=2), 20, 0))})) == []
+
+
+def test_a_player_the_report_drops_is_cleared_once_not_twice():
+    """Listed doubtful at 11:30, ruled out by a note at noon, off the list at 1:30: the row
+    that takes him off the list is the answer."""
+    listed = {BRUNSON: Report("nba_report", "doubtful", NOW, source_time=et(GAME_DAY, 11, 30), game_id="0022600101")}
+    observed = report_observations([_block("NYK")], STAMP, listed, REPORT_INDEX, NIGHT, NOW, Counter(),
+                                   claims=StandingClaims({BRUNSON: _claim()}))
+    assert [(o.player_id, o.report.status, o.report.source_time) for o in observed] == [(BRUNSON, "available", STAMP)]
+
+
+def test_with_no_claims_handed_over_the_report_reads_as_before():
+    assert _observed([_block("NYK", _line("Hart, Josh"))]) == report_observations(
+        [_block("NYK", _line("Hart, Josh"))], STAMP, {}, REPORT_INDEX, NIGHT, NOW, Counter(), claims=StandingClaims())
 
 
 # ---- feed vocabulary -------------------------------------------------------------------------

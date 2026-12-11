@@ -129,6 +129,7 @@ describe("Availability", () => {
         jev: NO_TALLY, resolver: NO_TALLY, agreements: [], words: [], sources: [], floors: [],
         report_covered: 0, report_matched: 0, news_first: 0, report_first: 0, median_lead_minutes: null,
         input_tokens: 0, cost_usd: 0, month_spent_usd: 0, month_cap_usd: 2, states_min: 0.7, status_min: 0.5,
+        live: true,
       },
     })
     const html = renderToStaticMarkup(

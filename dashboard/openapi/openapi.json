@@ -4239,6 +4239,12 @@
           "jev": {
             "$ref": "#/components/schemas/NewsClaimTally"
           },
+          "live": {
+            "default": false,
+            "description": "Whether a claim is written to the report log, where it moves the player's verdict (NEWS_CLAIMS_LIVE). False: the reader is in shadow",
+            "title": "Live",
+            "type": "boolean"
+          },
           "median_lead_minutes": {
             "anyOf": [
               {
@@ -4354,7 +4360,8 @@
           "month_spent_usd",
           "month_cap_usd",
           "states_min",
-          "status_min"
+          "status_min",
+          "live"
         ],
         "title": "NewsClaimsSummary",
         "type": "object"
@@ -10631,7 +10638,7 @@
     },
     "/v1/internal/pipelines/news-claims": {
       "post": {
-        "description": "Trigger the news-claims reader, in shadow: a decision model (Jev, through\nOpenRouter) is asked what each new injury, availability or lineup item says\nabout each of its players' next game, and the answers are stored in\nnba.news_claims, which no verdict reads (pipelines/news_claims.py).\n\nCalled by cron-runner's 'news-claims' event job on each `news.stored`\nevent (an insert into nba.news_items), and answers when the run is done.\nEach request costs a little, and nothing is asked without an OpenRouter\nkey, with the reader switched off, or once the month's cap is spent (the\nrun is then skipped, no run row); `force` runs it anyway, and the run then\nsays why it asked nothing.",
+        "description": "Trigger the news-claims reader: a decision model (Jev, through OpenRouter)\nis asked what each new injury, availability or lineup item says about each\nof its players' next game, and the answers are stored in nba.news_claims.\nOne it is sure of is written to the report log as a news claim, where it\nmoves the player's verdict until the NBA's report speaks\n(pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).\n\nCalled by cron-runner's 'news-claims' event job on each `news.stored`\nevent (an insert into nba.news_items), and answers when the run is done.\nEach request costs a little, and nothing is asked without an OpenRouter\nkey, with the reader switched off, or once the month's cap is spent (the\nrun is then skipped, no run row); `force` runs it anyway, and the run then\nsays why it asked nothing.",
         "operationId": "trigger_news_claims_v1_internal_pipelines_news_claims_post",
         "parameters": [
           {

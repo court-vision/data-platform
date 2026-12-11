@@ -18,12 +18,14 @@ from pipelines.transformers.news_claims import (
     STATUS_MIN,
     Reading,
     TeamGame,
+    claim_confidence,
     claim_of,
     item_text,
     next_game,
     read_answers,
     resolver_reading,
     state_for,
+    still_ahead,
     team_name,
 )
 
@@ -52,6 +54,13 @@ def test_a_game_with_no_start_time_is_ahead_through_its_own_date():
     untimed = TeamGame("0022600311", date(2026, 12, 4), "SAS", True)
     assert next_game([untimed, SUNDAY], et(4, 23, 30)) == untimed
     assert next_game([untimed, SUNDAY], et(5, 0, 30)) == SUNDAY
+
+
+def test_a_game_is_still_ahead_until_its_tip():
+    # What a claim is written to the report log by: one about a game that has tipped is past moving.
+    assert still_ahead(FRIDAY, et(4, 20, 29)) and not still_ahead(FRIDAY, et(4, 20, 30))
+    untimed = TeamGame("0022600311", date(2026, 12, 4), "SAS", True)
+    assert still_ahead(untimed, et(4, 23, 59)) and not still_ahead(untimed, et(5, 0, 0))
 
 
 # ---- what is sent --------------------------------------------------------------------------
@@ -153,6 +162,19 @@ def test_a_claim_needs_the_text_to_give_a_status_and_the_status_to_be_clear():
     assert claim_of(reading(STATES_MIN - 0.01, 0.99)) is None       # a recap that happens to say "out"
     assert claim_of(reading(0.99, STATUS_MIN - 0.01)) is None       # a status, but which is a coin toss
     assert claim_of(Reading(states_status=0.99, status="out")) is None    # no probabilities to go by
+
+
+def test_a_claims_confidence_in_the_log_follows_the_less_sure_of_the_two_answers():
+    def reading(states, chance, status="out"):
+        return Reading(states_status=states, status=status, probabilities={status: chance})
+
+    assert claim_confidence(reading(1.0, 1.0)) == 60
+    assert claim_confidence(reading(0.97, 0.88)) == 58              # 40 + 20 x 0.88
+    assert claim_confidence(reading(STATES_MIN, 0.99)) == 54
+    assert claim_confidence(reading(0.99, STATUS_MIN)) == 50
+    # Always under the feeds that state a status outright (ESPN fantasy's 70 is the lowest).
+    assert claim_confidence(Reading(states_status=0.99, status="out")) == 40
+    assert claim_confidence(Reading()) == 40
 
 
 # ---- the resolver's own reading of the same text -------------------------------------------

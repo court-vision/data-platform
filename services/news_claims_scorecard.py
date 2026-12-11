@@ -1,12 +1,14 @@
 """
-The Availability page's news claims: the shadow news reader's answers, graded.
+The Availability page's news claims: the news reader's answers, graded.
 
 The news-claims pipeline (pipelines/news_claims.py) asks a decision model, Jev,
 what each stored news item says about a player's next game, and keeps every
-answer in nba.news_claims, which no verdict reads. This is where those answers
-are judged, so that the reader's two floors can be set from what happened and
-the claims let near a verdict, or not. One reading is one item about one
-player, against the game the item was read for:
+answer in nba.news_claims. This is where those answers are judged: it is what
+the reader's two floors were set from, and what says whether the claims should
+go on moving verdicts (they do since 2026-12-11; `summary.live`). It reads the
+answers themselves, never the report log, so it grades the same way with the
+reader live or in shadow. One reading is one item about one player, against
+the game the item was read for:
 
     the claim      the status Jev gave, when both floors are met (`claim_of`)
     our reader     what the resolver's own regular expressions read from the
@@ -240,6 +242,7 @@ def summarize(
     cost_usd: float = 0.0,
     month_spent_usd: float = 0.0,
     month_cap_usd: float = 0.0,
+    live: bool = False,
 ) -> NewsClaimsSummary:
     """The page's counts. `readings` is each call's stored answer with its result,
     in the calls' order: the floors are drawn again from the answers themselves."""
@@ -297,6 +300,7 @@ def summarize(
         month_cap_usd=month_cap_usd,
         states_min=STATES_MIN,
         status_min=STATUS_MIN,
+        live=live,
     )
 
 
@@ -333,7 +337,7 @@ def _empty(days: int, since: date, until: date, now: datetime, month_spent_usd: 
     return NewsClaimsScorecard(
         days=days, since=since, until=until, generated_at=now, available=False,
         summary=summarize([], [], month_spent_usd=month_spent_usd,
-                          month_cap_usd=settings.news_claims_monthly_cap_usd),
+                          month_cap_usd=settings.news_claims_monthly_cap_usd, live=settings.news_claims_live),
         calls=[], calls_limit=CALLS_LIMIT,
     )
 
@@ -396,6 +400,7 @@ def build_news_claims_scorecard(days: int = 7, now: Optional[datetime] = None) -
             cost_usd=sum(row.cost_usd for row in rows),
             month_spent_usd=month_spend(now),
             month_cap_usd=settings.news_claims_monthly_cap_usd,
+            live=settings.news_claims_live,
         ),
         calls=calls[:CALLS_LIMIT],
         calls_limit=CALLS_LIMIT,

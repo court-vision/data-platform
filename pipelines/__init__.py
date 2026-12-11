@@ -93,8 +93,8 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     "dime_asks": DimeAsksPipeline,
     # Player news from ESPN, Rotowire and RealGM (every 5 minutes; no gate).
     "news_feed": NewsFeedPipeline,
-    # What a decision model reads each new item as saying about a player's next game, in
-    # shadow (started in the background by the news trigger when a feed run leaves an item unread).
+    # What a decision model reads each new item as saying about a player's next game; a claim
+    # it is sure of goes into the report log (cron-runner's news-claims job, on news.stored).
     "news_claims": NewsClaimsPipeline,
     # Every player's line for each game left, repriced each morning of the season:
     # the first link of the daily-rankings trigger, so the day's boards are built on it.

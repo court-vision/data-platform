@@ -322,6 +322,15 @@ def test_at_act_a_swap_not_made_says_why(service, outcome, reason, line):
 
 
 @pytest.mark.unit
+def test_a_late_scratch_a_news_claim_decided_names_it_in_words_and_one_no_source_decided_names_none(service):
+    service.send_late_scratch_result(USER, TEAM, _scratch(source="news_claim", injury=None))
+    assert "Because Jalen Brunson was ruled out (per a news report) at 4:30 PM ET:" in service.sent[0][2]
+    # A claim taken back with no other source speaking (NEWS_CLAIMS_LIVE=false): nobody to name.
+    service.send_late_scratch_result(USER, TEAM, _scratch(verdict="available", injury=None, source=None))
+    assert "Because Jalen Brunson was upgraded to available at 4:30 PM ET:" in service.sent[1][2]
+
+
+@pytest.mark.unit
 def test_a_bench_player_cleared_to_play_and_an_unverified_write(service):
     service.send_late_scratch_result(USER, TEAM, _scratch(verdict="available", injury=None, source="nba_boxscore",
                                                           changed_at=None, verified=False))
