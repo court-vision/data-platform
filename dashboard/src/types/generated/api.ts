@@ -150,6 +150,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard/availability/status-chances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Status Chances
+         * @description For each injury status, at 10 AM ET and at the tip: how many graded players
+         *     had it, how many of them played, the fitted chance, and the fixed table's
+         *     cap; then both tables scored on the later third of the dates after a fit on
+         *     the earlier two thirds. Shadow: no price reads it.
+         */
+        get: operations["get_status_chances_v1_dashboard_availability_status_chances_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dashboard/freshness": {
         parameters: {
             query?: never;
@@ -5166,6 +5189,182 @@ export interface components {
             points: number | null;
         };
         /**
+         * StatusChance
+         * @description One status at one read.
+         */
+        StatusChance: {
+            everyone: components["schemas"]["StatusGroup"];
+            /**
+             * Fixed
+             * @description The fixed table's cap; None for a status that sets none
+             */
+            fixed: number | null;
+            others: components["schemas"]["StatusGroup"];
+            /** @description Players in a regular role on the date (see `role_*`) */
+            regulars: components["schemas"]["StatusGroup"];
+            /** Status */
+            status: string;
+        };
+        /**
+         * StatusChanceCheck
+         * @description The held-out check: fit on the earlier dates, score both tables on the later ones.
+         */
+        StatusChanceCheck: {
+            /**
+             * Beats Fixed
+             * @description brier_role < brier_fixed
+             * @default false
+             */
+            beats_fixed: boolean;
+            /**
+             * Brier Fixed
+             * @description The fixed table's Brier score on the later dates
+             */
+            brier_fixed: number | null;
+            /**
+             * Brier Role
+             * @description The table fitted by status and role, scored the same
+             */
+            brier_role: number | null;
+            /**
+             * Brier Status
+             * @description The table fitted by status alone, scored the same
+             */
+            brier_status: number | null;
+            /**
+             * Fit Players
+             * @description Capped-status samples the check's table was fitted on
+             * @default 0
+             */
+            fit_players: number;
+            /** Fit Since */
+            fit_since: string | null;
+            /** Fit Until */
+            fit_until: string | null;
+            /**
+             * Role Helps
+             * @description brier_role < brier_status
+             * @default false
+             */
+            role_helps: boolean;
+            /**
+             * Test Players
+             * @description Capped-status samples both tables were scored on
+             * @default 0
+             */
+            test_players: number;
+            /** Test Since */
+            test_since: string | null;
+            /** Test Until */
+            test_until: string | null;
+        };
+        /** StatusChanceRead */
+        StatusChanceRead: {
+            check: components["schemas"]["StatusChanceCheck"];
+            /**
+             * Read
+             * @description morning: the verdict at 10 AM ET; tip: at the tip
+             * @enum {string}
+             */
+            read: "morning" | "tip";
+            /**
+             * Statuses
+             * @description The fixed table's order, then the statuses that set no cap
+             */
+            statuses: components["schemas"]["StatusChance"][];
+        };
+        /** StatusChances */
+        StatusChances: {
+            /**
+             * Available
+             * @description False until a covered date's games have their lines in
+             */
+            available: boolean;
+            /**
+             * Dates
+             * @description Covered game dates with graded players
+             */
+            dates: number;
+            /** Days */
+            days: number;
+            /**
+             * Gate Met
+             * @description The table fitted by status and role beats the fixed one on held-out dates at both reads
+             */
+            gate_met: boolean;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Prior
+             * @description How many samples of the fixed table each fitted chance starts from
+             */
+            prior: number;
+            /** Reads */
+            reads: components["schemas"]["StatusChanceRead"][];
+            /**
+             * Role Days
+             * @description A regular played `role_games` games in the `role_days` days before the date
+             */
+            role_days: number;
+            /** Role Games */
+            role_games: number;
+            /**
+             * Role Minutes
+             * @description ...averaging at least this many minutes in them
+             */
+            role_minutes: number;
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
+        /**
+         * StatusChancesResponse
+         * @description Response for GET /v1/dashboard/availability/status-chances.
+         */
+        StatusChancesResponse: {
+            data: components["schemas"]["StatusChances"];
+            /** Message */
+            message: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * StatusGroup
+         * @description One status at one read, for one group of players.
+         */
+        StatusGroup: {
+            /**
+             * Fitted
+             * @description The share pulled toward the fixed table by `prior` samples; None for a status that sets no cap
+             */
+            fitted: number | null;
+            /**
+             * Played
+             * @description Of those, how many played
+             */
+            played: number;
+            /**
+             * Players
+             * @description Graded (player, game date) pairs with this status at the read
+             */
+            players: number;
+            /**
+             * Share
+             * @description played / players; None when no player had it
+             */
+            share: number | null;
+        };
+        /**
          * TableFreshness
          * @description What date one table runs through, when it was last written, and the verdict.
          */
@@ -5404,6 +5603,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NewsClaimsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_status_chances_v1_dashboard_availability_status_chances_get: {
+        parameters: {
+            query?: {
+                /** @description Game dates to fit on, today's included */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusChancesResponse"];
                 };
             };
             /** @description Validation Error */

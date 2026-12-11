@@ -12,9 +12,15 @@ model read each stored news item as saying about a player's next game, against
 who played, against our own text reader and against the NBA's injury report
 (services/news_claims_scorecard.py).
 
+Below it, the chance by status (pricing engine step 8a, shadow): how often a
+player given each injury status went on to play, fitted and checked on held-out
+dates against the fixed table every price is capped by
+(services/status_chances.py). Read by no price.
+
 Routes:
     GET /v1/dashboard/availability              — the last `days` game dates, today's included
     GET /v1/dashboard/availability/news-claims  — the news reader's answers about those dates, graded
+    GET /v1/dashboard/availability/status-chances — how often each status played, against the fixed table
 """
 
 from __future__ import annotations
@@ -25,6 +31,8 @@ from core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.availability import AvailabilityResponse
 from schemas.news_claims import NewsClaimsResponse
+from schemas.status_chances import StatusChancesResponse
+from services import status_chances
 from services.availability_scorecard import MAX_DAYS, build_scorecard
 from services.news_claims_scorecard import build_news_claims_scorecard
 
@@ -81,3 +89,22 @@ async def get_news_claims(
             f"{s.jev.right} right and {s.jev.wrong} wrong so far"
         )
     return NewsClaimsResponse(status="success", message=message, data=data)
+
+
+@router.get("/status-chances", response_model=StatusChancesResponse)
+async def get_status_chances(
+    days: int = Query(60, ge=1, le=status_chances.MAX_DAYS, description="Game dates to fit on, today's included"),
+) -> StatusChancesResponse:
+    """
+    For each injury status, at 10 AM ET and at the tip: how many graded players
+    had it, how many of them played, the fitted chance, and the fixed table's
+    cap; then both tables scored on the later third of the dates after a fit on
+    the earlier two thirds. Shadow: no price reads it.
+    """
+    data = await run_in_db_thread(status_chances.build_status_chances, days)
+    if not data.available:
+        message = f"No graded players in the last {_count(days, 'day')}"
+    else:
+        verdict = "beats" if data.gate_met else "does not beat"
+        message = f"Fitted on {_count(data.dates, 'date')}: the fitted table {verdict} the fixed one on held-out dates"
+    return StatusChancesResponse(status="success", message=message, data=data)

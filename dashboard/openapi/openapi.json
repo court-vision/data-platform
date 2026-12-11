@@ -7803,6 +7803,355 @@
         "title": "StandardRanks",
         "type": "object"
       },
+      "StatusChance": {
+        "description": "One status at one read.",
+        "properties": {
+          "everyone": {
+            "$ref": "#/components/schemas/StatusGroup"
+          },
+          "fixed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fixed table's cap; None for a status that sets none",
+            "title": "Fixed"
+          },
+          "others": {
+            "$ref": "#/components/schemas/StatusGroup"
+          },
+          "regulars": {
+            "$ref": "#/components/schemas/StatusGroup",
+            "description": "Players in a regular role on the date (see `role_*`)"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "fixed",
+          "everyone",
+          "regulars",
+          "others"
+        ],
+        "title": "StatusChance",
+        "type": "object"
+      },
+      "StatusChanceCheck": {
+        "description": "The held-out check: fit on the earlier dates, score both tables on the later ones.",
+        "properties": {
+          "beats_fixed": {
+            "default": false,
+            "description": "brier_role < brier_fixed",
+            "title": "Beats Fixed",
+            "type": "boolean"
+          },
+          "brier_fixed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fixed table's Brier score on the later dates",
+            "title": "Brier Fixed"
+          },
+          "brier_role": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The table fitted by status and role, scored the same",
+            "title": "Brier Role"
+          },
+          "brier_status": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The table fitted by status alone, scored the same",
+            "title": "Brier Status"
+          },
+          "fit_players": {
+            "default": 0,
+            "description": "Capped-status samples the check's table was fitted on",
+            "title": "Fit Players",
+            "type": "integer"
+          },
+          "fit_since": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Since"
+          },
+          "fit_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Until"
+          },
+          "role_helps": {
+            "default": false,
+            "description": "brier_role < brier_status",
+            "title": "Role Helps",
+            "type": "boolean"
+          },
+          "test_players": {
+            "default": 0,
+            "description": "Capped-status samples both tables were scored on",
+            "title": "Test Players",
+            "type": "integer"
+          },
+          "test_since": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Since"
+          },
+          "test_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Until"
+          }
+        },
+        "required": [
+          "fit_since",
+          "fit_until",
+          "test_since",
+          "test_until",
+          "fit_players",
+          "test_players",
+          "brier_fixed",
+          "brier_status",
+          "brier_role",
+          "beats_fixed",
+          "role_helps"
+        ],
+        "title": "StatusChanceCheck",
+        "type": "object"
+      },
+      "StatusChanceRead": {
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/StatusChanceCheck"
+          },
+          "read": {
+            "description": "morning: the verdict at 10 AM ET; tip: at the tip",
+            "enum": [
+              "morning",
+              "tip"
+            ],
+            "title": "Read",
+            "type": "string"
+          },
+          "statuses": {
+            "description": "The fixed table's order, then the statuses that set no cap",
+            "items": {
+              "$ref": "#/components/schemas/StatusChance"
+            },
+            "title": "Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "read",
+          "statuses",
+          "check"
+        ],
+        "title": "StatusChanceRead",
+        "type": "object"
+      },
+      "StatusChances": {
+        "properties": {
+          "available": {
+            "description": "False until a covered date's games have their lines in",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "dates": {
+            "description": "Covered game dates with graded players",
+            "title": "Dates",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "gate_met": {
+            "description": "The table fitted by status and role beats the fixed one on held-out dates at both reads",
+            "title": "Gate Met",
+            "type": "boolean"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "prior": {
+            "description": "How many samples of the fixed table each fitted chance starts from",
+            "title": "Prior",
+            "type": "number"
+          },
+          "reads": {
+            "items": {
+              "$ref": "#/components/schemas/StatusChanceRead"
+            },
+            "title": "Reads",
+            "type": "array"
+          },
+          "role_days": {
+            "description": "A regular played `role_games` games in the `role_days` days before the date",
+            "title": "Role Days",
+            "type": "integer"
+          },
+          "role_games": {
+            "title": "Role Games",
+            "type": "integer"
+          },
+          "role_minutes": {
+            "description": "...averaging at least this many minutes in them",
+            "title": "Role Minutes",
+            "type": "number"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "until",
+          "generated_at",
+          "available",
+          "dates",
+          "prior",
+          "role_days",
+          "role_games",
+          "role_minutes",
+          "reads",
+          "gate_met"
+        ],
+        "title": "StatusChances",
+        "type": "object"
+      },
+      "StatusChancesResponse": {
+        "description": "Response for GET /v1/dashboard/availability/status-chances.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StatusChances"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "title": "StatusChancesResponse",
+        "type": "object"
+      },
+      "StatusGroup": {
+        "description": "One status at one read, for one group of players.",
+        "properties": {
+          "fitted": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The share pulled toward the fixed table by `prior` samples; None for a status that sets no cap",
+            "title": "Fitted"
+          },
+          "played": {
+            "description": "Of those, how many played",
+            "title": "Played",
+            "type": "integer"
+          },
+          "players": {
+            "description": "Graded (player, game date) pairs with this status at the read",
+            "title": "Players",
+            "type": "integer"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "played / players; None when no player had it",
+            "title": "Share"
+          }
+        },
+        "required": [
+          "players",
+          "played",
+          "share",
+          "fitted"
+        ],
+        "title": "StatusGroup",
+        "type": "object"
+      },
       "TableFreshness": {
         "description": "What date one table runs through, when it was last written, and the verdict.",
         "properties": {
@@ -8264,6 +8613,59 @@
           }
         ],
         "summary": "Get News Claims",
+        "tags": [
+          "availability"
+        ]
+      }
+    },
+    "/v1/dashboard/availability/status-chances": {
+      "get": {
+        "description": "For each injury status, at 10 AM ET and at the tip: how many graded players\nhad it, how many of them played, the fitted chance, and the fixed table's\ncap; then both tables scored on the later third of the dates after a fit on\nthe earlier two thirds. Shadow: no price reads it.",
+        "operationId": "get_status_chances_v1_dashboard_availability_status_chances_get",
+        "parameters": [
+          {
+            "description": "Game dates to fit on, today's included",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "description": "Game dates to fit on, today's included",
+              "maximum": 120,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusChancesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Status Chances",
         "tags": [
           "availability"
         ]

@@ -3,10 +3,12 @@ import { useSearchParams } from "react-router"
 
 import { Block, Chip, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles, type Tone } from "@/components/blocks"
 import { NewsClaimsBlocks } from "@/components/NewsClaimsBlocks"
+import { StatusChancesBlocks } from "@/components/StatusChancesBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { AVAILABILITY_REFETCH_MS, useAvailability } from "@/hooks/useAvailability"
 import { useNewsClaims } from "@/hooks/useNewsClaims"
 import { useNow } from "@/hooks/useNow"
+import { useStatusChances } from "@/hooks/useStatusChances"
 import {
   DAYS,
   formatLead,
@@ -35,7 +37,9 @@ import s from "@/components/sheet.module.css"
  * our verdict or ESPN fantasy said out first, and every player out at his tip
  * who played. The gate for letting the verdicts drive anything is read from
  * the tiles. Under it, the shadow news reader's answers over the same window,
- * graded (NewsClaimsBlocks). The window and the rows shown live in the URL.
+ * graded (NewsClaimsBlocks). Last, pricing's chance by status, fitted from the
+ * same verdicts over every date since the log began (StatusChancesBlocks, its own
+ * window). The window and the rows shown live in the URL.
  */
 export function Availability() {
   usePageContext("Availability")
@@ -45,6 +49,7 @@ export function Availability() {
   const readings = parseReadingsShow(params.get("readings"))
   const query = useAvailability(days)
   const claims = useNewsClaims(days)
+  const chances = useStatusChances()
   const now = useNow()
   const data = query.data
 
@@ -115,6 +120,8 @@ export function Availability() {
         // The window choice sits on the scorecard's own blocks. When that one did not load there are none
         right={!data && query.error ? daysChoice : undefined}
       />
+
+      <StatusChancesBlocks data={chances.data} error={chances.error} />
     </Page>
   )
 }
