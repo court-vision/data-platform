@@ -9527,64 +9527,6 @@
         ]
       }
     },
-    "/v1/internal/pipelines/breakout-detection": {
-      "post": {
-        "description": "Trigger the breakout streamer detection pipeline.\n\nAnalyzes current injuries to prominent starters and identifies teammates\nmost likely to absorb their minutes. Results written to nba.breakout_candidates.\n\nDepends on espn_injury_status and player_season_stats being fresh.\nPass ?date=YYYY-MM-DD to run detection as of a specific date.",
-        "operationId": "trigger_breakout_detection_v1_internal_pipelines_breakout_detection_post",
-        "parameters": [
-          {
-            "description": "Override detection date (YYYY-MM-DD). Omit for automatic date.",
-            "in": "query",
-            "name": "date",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Override detection date (YYYY-MM-DD). Omit for automatic date.",
-              "title": "Date"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PipelineResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Trigger Breakout Detection",
-        "tags": [
-          "pipelines"
-        ]
-      }
-    },
     "/v1/internal/pipelines/cumulative-player-stats": {
       "post": {
         "description": "Trigger the cumulative player stats pipeline.\n\nUpdates season totals and rankings for players who played on the given date.\nRuns on its own, outside the post-game batch: it does not wait for the\nnight's game log, and a success here after the post-game window opens\ncounts as the night's run, so the batch will not run it again.\nPass ?date=YYYY-MM-DD to backfill a specific date.",

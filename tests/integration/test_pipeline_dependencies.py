@@ -98,13 +98,6 @@ class TestDependencyDeclarations:
         cls = PIPELINE_REGISTRY["player_rolling_stats"]
         assert "player_game_stats" in cls.config.depends_on
 
-    def test_breakout_detection_depends_on_three_pipelines(self):
-        cls = PIPELINE_REGISTRY["breakout_detection"]
-        deps = set(cls.config.depends_on)
-        assert "espn_injury_status" in deps
-        assert "player_season_stats" in deps
-        assert "player_game_stats" in deps
-
 
 @pytest.mark.integration
 class TestExecutionOrder:

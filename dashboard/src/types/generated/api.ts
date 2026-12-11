@@ -725,32 +725,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/internal/pipelines/breakout-detection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger Breakout Detection
-         * @description Trigger the breakout streamer detection pipeline.
-         *
-         *     Analyzes current injuries to prominent starters and identifies teammates
-         *     most likely to absorb their minutes. Results written to nba.breakout_candidates.
-         *
-         *     Depends on espn_injury_status and player_season_stats being fresh.
-         *     Pass ?date=YYYY-MM-DD to run detection as of a specific date.
-         */
-        post: operations["trigger_breakout_detection_v1_internal_pipelines_breakout_detection_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/internal/pipelines/cumulative-player-stats": {
         parameters: {
             query?: never;
@@ -6163,38 +6137,6 @@ export interface operations {
             query?: {
                 /** @description Poll every source now, due or not (the dashboard's Run button). */
                 force?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PipelineResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    trigger_breakout_detection_v1_internal_pipelines_breakout_detection_post: {
-        parameters: {
-            query?: {
-                /** @description Override detection date (YYYY-MM-DD). Omit for automatic date. */
-                date?: string | null;
             };
             header?: never;
             path?: never;

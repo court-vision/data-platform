@@ -180,7 +180,7 @@ class TestJudge:
 
     @pytest.mark.parametrize("pipeline,column", [
         ("lineup_alerts", "notification_date"),
-        ("breakout_detection", "as_of_date"),
+        ("move_ledger", "move_date"),
     ])
     def test_a_conditional_writer_is_not_judged_by_its_silence(self, pipeline, column):
         # A quiet night writes nothing; the table's age says nothing about health.
@@ -273,10 +273,11 @@ class TestTargets:
         # The config said `stats_s2.daily_matchup_score` (singular) until this page.
         assert "stats_s2.daily_matchup_scores" in TARGETS
 
-    def test_breakout_candidates_is_a_conditional_writers_table(self):
-        # execute() returns without a row on a night with no prominent injury.
-        assert "breakout_detection" in fs.CONDITIONAL_WRITERS
-        assert TARGETS["nba.breakout_candidates"].pipelines == ("breakout_detection",)
+    def test_the_breakout_table_is_no_longer_watched(self):
+        # Its pipeline was retired 2026-12 (the Breakouts list is read off the pricing engine).
+        # The table and its stored picks stay, written by nothing, so its age means nothing.
+        assert "nba.breakout_candidates" not in TARGETS
+        assert "breakout_detection" not in fs.CONDITIONAL_WRITERS
 
     def test_a_reference_table_has_a_write_column_and_no_business_date(self):
         profiles = TARGETS["nba.player_profiles"]

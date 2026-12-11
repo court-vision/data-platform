@@ -168,7 +168,7 @@ test("checksForPipeline keeps the checks that judge that pipeline's output", () 
   ]
   expect(checksForPipeline(checks, "player_game_stats").map((c) => c.name)).toEqual(["season_vs_log", "ranges"])
   expect(checksForPipeline(checks, "player_season_stats").map((c) => c.name)).toEqual(["season_vs_log"])
-  expect(checksForPipeline(checks, "breakout_detection")).toEqual([])
+  expect(checksForPipeline(checks, "lineup_alerts")).toEqual([])
 })
 
 test("parseQualityLimit accepts only the offered sizes", () => {

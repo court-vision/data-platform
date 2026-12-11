@@ -70,7 +70,6 @@ data-platform/
 │   ├── daily_matchup_scores.py
 │   ├── live_game_stats.py
 │   ├── espn_injury_status.py
-│   ├── breakout_detection.py
 │   ├── lineup_alerts.py
 │   ├── extractors/
 │   │   ├── base.py          # BaseExtractor
@@ -313,7 +312,6 @@ All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_
 | `POST` | `/v1/internal/pipelines/game-start-times` | Individual: game tip-off times from the NBA schedule feed. `?source=cdn` (default; falls back to `static/schedule_raw{YYYY}-{YYYY+1}.json`) or `?source=static`; `?include_preseason=true` is honoured only with `DEVELOPMENT_MODE=true`. Fired weekly by the cron-runner `schedule-sync` job |
 | `POST` | `/v1/internal/pipelines/daily-matchup-scores` | Individual: ESPN matchup scores |
 | `POST` | `/v1/internal/pipelines/espn-injury-status` | Individual: ESPN injury status |
-| `POST` | `/v1/internal/pipelines/breakout-detection` | Individual: breakout candidate detection |
 | `POST` | `/v1/internal/pipelines/lineup-alerts` | Individual: email lineup alerts |
 | `POST` | `/v1/internal/pipelines/player-profiles` | Individual: player profile data |
 | `POST` | `/v1/internal/pipelines/preseason-market` | ESPN's draft ranks, ADP and projections for the coming season (Aug 15 – Oct 31). The trigger runs a chain: `player-profiles` first (new players need their `nba.players` row before the snapshot can attach ESPN's line to them), then `preseason-market`, then `cv-projection`; each runs whatever the previous one did. Fired daily by the cron-runner `preseason-market` job |
@@ -607,7 +605,7 @@ Key tables written by this service:
 | `nba.games` | GameSchedulePipeline, GameStartTimesPipeline |
 | `nba.live_player_stats` | LiveGameStatsPipeline |
 | `nba.player_injuries` | ESPNInjuryStatusPipeline |
-| `nba.breakout_candidates` | BreakoutDetectionPipeline |
+| `nba.breakout_candidates` | Nothing since 2026-12 (BreakoutDetectionPipeline retired; the stored picks are kept) |
 | `nba.pipeline_runs` | All pipelines (audit) |
 | `nba.pipeline_batches` | Pre-game / post-game trigger endpoints (batch decisions) |
 | `stats_s2.daily_matchup_scores` | DailyMatchupScoresPipeline |
