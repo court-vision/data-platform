@@ -28,7 +28,7 @@ from db.models.nba.news import NewsItem, NewsItemPlayer
 from db.models.nba.news_claims import NewsClaim
 from db.models.nba.player_profiles import PlayerProfile
 from db.models.nba.players import Player
-from pipelines import news_claims
+from pipelines import availability, news_claims
 from pipelines.news_claims import UNKNOWN_COST_USD, NewsClaimsPipeline, idle_reason, month_spend, unread
 from pipelines.transformers.news_claims import QUESTIONS, STATUSES
 from schemas.common import ApiStatus
@@ -375,18 +375,30 @@ def test_a_date_whose_claims_cannot_be_written_is_counted_and_written_by_the_nex
     assert verdict(MARTIN, FRIDAY).verdict == "out" and len(night.scratches()) == 1
 
 
-def test_a_late_scratch_that_cannot_be_recorded_is_counted_and_the_verdict_stands(night, monkeypatch):
+def test_a_late_scratch_that_cannot_be_recorded_is_not_written_and_the_next_run_writes_both(night, monkeypatch):
+    """The verdict and its event are one write. A claim kept without the event would never be
+    handed over again (the log has it) and the verdict would never change again, so the swap the
+    scratch calls for would never be made."""
     ruled_out_note()
     night.jev.script["Caleb Martin"] = answered("out")
 
     def no_bus(*args, **kwargs):
-        raise ConnectionError("ops.emit_event is not there")
+        raise ConnectionError("server closed the connection unexpectedly")
 
-    monkeypatch.setattr(news_claims, "record_reactions", no_bus)
-    _, _, failures = night.run(FRIDAY_5PM)
+    with monkeypatch.context() as broken:
+        broken.setattr(availability, "record_reactions", no_bus)
+        result, _, failures = night.run(FRIDAY_5PM)
 
-    assert failures == {"reaction_not_recorded": 1}
-    assert verdict(MARTIN, FRIDAY).verdict == "out" and night.scratches() == []
+    assert (result.records_processed, failures) == (1, {"claims_not_written": 1})
+    assert logged() == [] and verdict(MARTIN, FRIDAY) is None and night.scratches() == []
+    with freeze_time("2026-12-04T22:05:00"):
+        assert idle_reason() is None
+
+    again, _, failures = night.run("2026-12-04T22:05:00")
+    assert (again.records_processed, failures, len(night.jev.states)) == (0, {}, 1)
+    assert verdict(MARTIN, FRIDAY).verdict == "out"
+    [scratch] = night.scratches()
+    assert [(c["player_id"], c["verdict"], c["source"]) for c in scratch["changes"]] == [(MARTIN, "out", "news_claim")]
 
 
 def test_only_notes_that_can_say_whether_a_player_plays_are_asked_about(night):

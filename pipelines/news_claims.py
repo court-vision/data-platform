@@ -21,7 +21,8 @@ moves the verdict first, and the report takes over when it speaks
 (pipelines/transformers/availability.py; pipelines/availability.py for what
 the report does about a claim it never repeats). A verdict a claim moves for a
 game of today's that has not tipped is a late scratch like any other, and is
-recorded as one (`verdict.reaction`). `NEWS_CLAIMS_LIVE=false` puts the reader
+recorded as one (`verdict.reaction`) in the transaction that writes the claim,
+so the two are kept or lost together. `NEWS_CLAIMS_LIVE=false` puts the reader
 back in shadow: it keeps asking and storing, writes no claim to the log, and
 the availability job takes the claims already there out of the verdicts on its
 next tick.
@@ -74,9 +75,9 @@ One run:
 
 Counters: records = rows written to nba.news_claims. Skipped = a pair not asked
 this run (the run ended on a failed request, ran out of time, or the month's
-cap was reached). Failed = the request that could not be made, a date whose
-claims could not be written to the log, or late scratches that could not be
-recorded.
+cap was reached). Failed = the request that could not be made, or a date whose
+claims could not be written to the log (a late scratch among them that could
+not be recorded is one way: nothing of that date is written then).
 """
 
 from __future__ import annotations
@@ -91,7 +92,7 @@ from core.nba_calendar import nba_date_et
 from core.settings import settings
 from db.base import db
 from db.models.nba import Game, NewsClaim, Player
-from pipelines.availability import NEXT_GAME_REACH, Observation, record_claims, record_reactions
+from pipelines.availability import NEXT_GAME_REACH, Observation, record_claims
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
@@ -509,8 +510,9 @@ class NewsClaimsPipeline(BasePipeline):
     @staticmethod
     def _write_claims(ctx: PipelineContext) -> None:
         """Step 5: the stored claims the report log does not have, written a date at a time,
-        and the late scratches among them recorded. Never raises: the answers are stored, so
-        a date that could not be written is counted and logged, and the next run writes it."""
+        each date's late scratches recorded with it (`record_claims`). Never raises: the
+        answers are stored, so a date that could not be written is counted and logged, and
+        the next run writes it."""
         now = datetime.now(timezone.utc)
         try:
             waiting = unwritten(now)
@@ -537,13 +539,7 @@ class NewsClaimsPipeline(BasePipeline):
                     verdict=change.verdict, previous_verdict=change.previous_verdict,
                     decided_by=change.decided_by, game_id=change.game_id,
                 )
-            try:
-                if record_reactions(game_date, held) is not None:
-                    reactions += len(held)
-            except Exception as exc:
-                ctx.increment_failed(len(held), "reaction_not_recorded")
-                ctx.log.error("news_claims_reactions_not_recorded", game_date=game_date.isoformat(),
-                              changes=len(held), error=f"{type(exc).__name__}: {exc}")
+            reactions += len(held)
         ctx.log.info(
             "news_claims_written",
             run_date=nba_date_et(now).isoformat(),

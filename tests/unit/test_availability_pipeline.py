@@ -691,20 +691,6 @@ def test_an_off_days_context_carries_the_teams_next_game():
 # ---- posting reactions and emailing what they did ----------------------------------------------
 
 
-class _Ctx:
-    def __init__(self):
-        self.failures: Counter = Counter()
-        self.log = self
-
-    def increment_failed(self, count=1, reason=None):
-        self.failures[reason] += count
-
-    def info(self, *a, **kw):
-        pass
-
-    warning = error = info
-
-
 WEMBY = 1641705
 OUT = VerdictChange(WEMBY, "out", "questionable", "espn_injuries", "0022600102", True, reason="Left Ankle; Sprain",
                     changed_at=datetime(2026, 10, 27, 21, 30, tzinfo=timezone.utc))
@@ -735,20 +721,3 @@ def test_no_late_scratch_records_no_event(monkeypatch):
 
     monkeypatch.setattr(module.db, "execute_sql", never)
     assert module.record_reactions(GAME_DAY, []) is None
-
-
-def test_an_event_that_cannot_be_recorded_fails_the_run_and_never_raises(monkeypatch):
-    from pipelines import availability as module
-
-    def broken(game_date, held):
-        raise RuntimeError("permission denied for schema ops")
-
-    monkeypatch.setattr(module, "record_reactions", broken)
-    ctx = _Ctx()
-    assert module.AvailabilityPipeline._record_reactions(ctx, GAME_DAY, [OUT, BACK]) is None
-    assert ctx.failures == Counter({"reaction_not_recorded": 2})
-
-    monkeypatch.setattr(module, "record_reactions", lambda game_date, held: 41)
-    ctx = _Ctx()
-    assert module.AvailabilityPipeline._record_reactions(ctx, GAME_DAY, [OUT]) == 41
-    assert ctx.failures == Counter()

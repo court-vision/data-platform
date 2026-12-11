@@ -175,6 +175,18 @@ def test_an_out_written_ahead_of_the_date_that_espn_opens_with_is_a_long_absence
     assert score(ahead, fantasy("questionable", OPEN)).outcome == "us_only"
 
 
+def test_an_out_of_ours_after_espns_first_read_is_a_race_however_soon_espns_follows():
+    # The report turns him out a minute after ESPN's first read of the date, and ESPN's own
+    # out is two minutes after that read. ESPN was being read when ours landed: a tie, as
+    # any two calls a tick apart are, and not a long absence.
+    call = score(
+        rep("nba_report", "questionable", "2026-11-03T22:32"), fantasy("questionable", OPEN),
+        rep("nba_report", "out", "2026-11-04T11:01"), fantasy("out", "2026-11-04T11:02"),
+    )
+
+    assert (call.outcome, call.ours_by) == ("same_poll", "nba_report")
+
+
 def test_an_out_player_who_played_is_a_false_out():
     call = score(injuries("out", "2026-11-04T20:00"), played=True)
 

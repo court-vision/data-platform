@@ -83,7 +83,7 @@ def _game(game_id: str, day: date, home: str, away: str, tip: time) -> None:
 
 
 @pytest.fixture
-def night(integration_db):
+def night(integration_db, emit_event):
     for pid, (name, espn_id, team) in PLAYERS.items():
         Player.create(id=pid, name=name, name_normalized=name.lower().strip(), espn_id=espn_id)
         PlayerProfile.create(player=pid, team=team, to_year=None)
@@ -112,7 +112,9 @@ class Feeds:
         self.report_requests: list[datetime] = []
         self.reactions: list[tuple[int, date, str]] = []
 
-    def tick(self, at: str, sources=BOTH_ESPN, boxscore_games: tuple[str, ...] = ()) -> Tick:
+    def tick(self, at: str, sources=BOTH_ESPN, boxscore_games: tuple[str, ...] = (), *, record=None) -> Tick:
+        """One poll. `record` stands in for the event's recording (a bus that is down); a run it
+        fails comes back as it ended, with no counters."""
         pipeline = AvailabilityPipeline()
         pipeline.injuries_extractor.extract = self._feed("espn_injuries", lambda: (list(self.injuries), 0))
         pipeline.espn_extractor.get_player_data = self._feed("espn_fantasy", lambda: dict(self.fantasy))
@@ -121,10 +123,12 @@ class Feeds:
         seen = []
         pipeline.after_execute = seen.append
         with freeze_time(at), patch("pipelines.availability.parse_injury_report", self._parse), \
-                patch("pipelines.availability.record_reactions", self._record):
+                patch("pipelines.availability.record_reactions", record or self._record):
             result = pipeline._run_sync(
                 options={"sources": list(sources), "boxscore_games": list(boxscore_games)},
             )
+        if record is not None and result.status != ApiStatus.SUCCESS:
+            return Tick(result, {}, {})
         assert result.status == ApiStatus.SUCCESS, result.error
         ctx = seen[0]
         return Tick(result, dict(ctx.skip_reasons), dict(ctx.failure_reasons))
@@ -548,6 +552,26 @@ def test_a_failed_injuries_copy_still_records_the_late_scratches(night, monkeypa
     assert verdict(BRUNSON).verdict == "out"
     assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
     assert tick.failures == {"injuries_write_failed": 1}
+
+
+def test_a_late_scratch_whose_event_cannot_be_recorded_is_not_written_until_it_can(night):
+    """The verdict and its event are one write. A verdict kept without its event would never be
+    news again (the next tick finds it unchanged), and the swap it calls for would never be made."""
+    def no_bus(game_date, held):
+        if held:
+            raise psycopg2.OperationalError("server closed the connection unexpectedly")
+
+    night.injuries = [listed(BRUNSON)]
+
+    failed = night.tick("2026-10-27T16:00:00", record=no_bus)
+
+    assert failed.result.status == ApiStatus.ERROR and "server closed the connection" in failed.result.error
+    assert reports() == [] and verdict(BRUNSON) is None and night.reactions == []
+
+    night.tick("2026-10-27T16:02:00")
+
+    assert verdict(BRUNSON).verdict == "out"
+    assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
 
 
 def test_the_late_scratches_are_recorded_as_one_event(night, emit_event):

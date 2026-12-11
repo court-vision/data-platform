@@ -64,9 +64,10 @@ whose Late scratches level is notify or act, makes it at act, and emails the
 owner of each team it swapped or suggested a swap on; and to Dime's events
 job, which records the change on the teams Dime runs that roster the player and
 starts a check-in about them. Which changes count is this run's decision, so it
-records the event itself rather than through a table trigger. An event that
-could not be recorded is logged and the run counted failed
-(`reaction_not_recorded`); the verdicts are committed either way. (Until step 2
+records the event itself rather than through a table trigger. It records it in
+the transaction that writes the verdicts, so a verdict never moves without its
+event: when the event cannot be recorded nothing of the write is kept, the run
+fails, and the next one reads the sources again and writes both. (Until step 2
 this run posted each change to the backend and sent the emails itself.)
 
 nba.player_injuries keeps its readers: each run copies the date's verdicts
@@ -1221,7 +1222,9 @@ def reaction_event(game_date: date, held: Sequence[VerdictChange]) -> dict:
 
 
 def record_reactions(game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
-    """Record this run's late scratches as one event (its id), or None when there are none."""
+    """Record this run's late scratches as one event (its id), or None when there are none.
+    Call inside the `write_transaction()` that wrote their verdicts: the two are kept or
+    lost together, so a failure here leaves the change for the next run to find again."""
     if not held:
         return None
     row = db.execute_sql(
@@ -1270,9 +1273,11 @@ def record_claims(
     claim (`answered_claims`), so no verdict stands on it until the next report.
 
     Returns the write and the late scratches among it: verdict changes for a game of
-    the run's own date that has not tipped, which the caller records
-    (`record_reactions`). A claim about a later date is written ahead, as the
-    report's rows are, and is news to the first run of that date. Blocking DB."""
+    the run's own date that has not tipped, recorded here with the write
+    (`record_reactions`). When their event cannot be recorded this raises with
+    nothing written, so the claims are still the log's to get and the next run hands
+    them over again. A claim about a later date is written ahead, as the report's
+    rows are, and is news to the first run of that date. Blocking DB."""
     slate = Slate.load(game_date)
     with write_transaction():
         latest = LatestReports.load(game_date, ("news_claim", "nba_report"))
@@ -1288,7 +1293,8 @@ def record_claims(
             game_date, [*(replace(o, restates=True) for o in claims), *answers],
             latest=latest, slate=slate, now=now, run_id=run_id,
         )
-    held = reaction_events(result.verdicts, slate, now) if game_date == nba_date_et(now) else []
+        held = reaction_events(result.verdicts, slate, now) if game_date == nba_date_et(now) else []
+        record_reactions(game_date, held)
     return result, held
 
 
@@ -1453,6 +1459,11 @@ class AvailabilityPipeline(BasePipeline):
                 game_date, observations, latest=latest, slate=slate, now=now,
                 run_id=ctx.run_id, team_of=index.team_of, also=unseen,
             )
+            # With the verdicts, or not at all: a late scratch whose event is lost is never
+            # news again, so a run that cannot record it keeps nothing and the next one
+            # finds the same change.
+            held = reaction_events(result.verdicts, slate, now)
+            event_id = record_reactions(game_date, held)
 
         ahead: list[WriteResult] = []
         if report is not None:
@@ -1479,7 +1490,6 @@ class AvailabilityPipeline(BasePipeline):
             if count:
                 ctx.increment_skipped(count, reason)
 
-        held = reaction_events(result.verdicts, slate, now)
         for event in held:
             ctx.log.info(
                 "availability_reaction",
@@ -1489,7 +1499,6 @@ class AvailabilityPipeline(BasePipeline):
                 decided_by=event.decided_by,
                 game_id=event.game_id,
             )
-        event_id = self._record_reactions(ctx, game_date, held)
         injuries_written = self._write_injuries(ctx, game_date)
         if not settings.news_claims_live:
             self._withdraw_claims_ahead(ctx, game_date, index, now)
@@ -1599,19 +1608,6 @@ class AvailabilityPipeline(BasePipeline):
             ctx.log.error("availability_injuries_write_failed", game_date=str(game_date),
                           error=f"{type(exc).__name__}: {exc}")
             return 0
-
-    @staticmethod
-    def _record_reactions(ctx: PipelineContext, game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
-        """Record the run's late scratches as one verdict.reaction event for cron-runner (the backend's
-        late-scratch swap and Dime's events). Never raises: the verdicts are committed, so a failure here
-        is counted and logged, and the run goes on."""
-        try:
-            return record_reactions(game_date, held)
-        except Exception as exc:
-            ctx.increment_failed(len(held), "reaction_not_recorded")
-            ctx.log.error("availability_reactions_not_recorded", game_date=str(game_date), changes=len(held),
-                          error=f"{type(exc).__name__}: {exc}")
-            return None
 
     @staticmethod
     def _read(ctx: PipelineContext, source: str, fetch, *args):

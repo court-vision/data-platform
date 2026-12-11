@@ -200,10 +200,14 @@ def score_call(
         ours_carried = ours_at is None or _at_opening(
             ours_at, ours_verdict.decided_by if ours_verdict else None, opening)
         espn_carried = espn_at is None or _at_opening(espn_at, FLOOR, opening)
-        if ours_at is not None and espn_at is not None and espn_carried and ours_at < espn_at:
+        espn_first = opening.get(FLOOR)
+        if (ours_at is not None and espn_at is not None and espn_carried
+                and espn_first is not None and ours_at < espn_first):
             # Ours was written ahead of the date (the report the evening before, a news claim
             # days before), and ESPN had him out at its first read of it: nobody was watching
-            # the date for ESPN when ours was written, so the earlier row won nothing.
+            # the date for ESPN when ours was written, so the earlier row won nothing. Measured
+            # from ESPN's first read, not from its out: an out of ours that lands after that
+            # read was a race, however soon ESPN's followed.
             ours_carried = True
         if not called:
             outcome = "unannounced"
