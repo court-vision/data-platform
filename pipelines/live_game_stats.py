@@ -33,8 +33,8 @@ from typing import NamedTuple
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot, PlayerGameStats
-from db.models.nba.games import Game, season_type_for
+from db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
+from db.models.nba.games import Game, season_for, season_type_for
 from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
@@ -230,8 +230,13 @@ def game_state(listed: Mapping, box: Mapping | None) -> dict:
     return state
 
 
-def box_score_lines(box: Mapping) -> list[dict]:
-    """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats."""
+def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:
+    """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats.
+
+    With `appearances`, a player the box score marks as played (`played` "1") with no time on the
+    clock is kept too, with `min` 0: the game log's rule (a player sent on for a dead ball has
+    played a game to the NBA), which is what the game log's final lines follow.
+    """
     lines = []
     for team in ("homeTeam", "awayTeam"):
         for player_data in (box.get(team) or {}).get("players") or []:
@@ -249,7 +254,7 @@ def box_score_lines(box: Mapping) -> list[dict]:
             # ("PT00M40.00S"). Same rule as player_game_stats, so live and
             # settled agree about who played; the row is stored with `min` 0.
             seconds = seconds_played(stats_raw.get("minutes") or minutes_str)
-            if seconds <= 0:
+            if seconds <= 0 and not (appearances and str(player_data.get("played") or "").strip() == "1"):
                 continue
 
             player_id = player_data.get("personId")
@@ -368,11 +373,29 @@ LIVE_STATS_PIPELINE = "live_game_stats"
 # What a game-log line holds that a final box score says
 FINAL_LINE_KEYS = ("min", "fpts", *STAT_COLUMNS)
 
+# The players' lines for the game, and any of its date stored with no game (a batch line written
+# before nba.games had the game, which the batch's next run promotes in place). Locked for the
+# write: another writer's line cannot land between this read and it.
 FINAL_LINES_SQL = f"""
     SELECT s.player_id, s.team_id, {", ".join(f"s.{k}" for k in FINAL_LINE_KEYS)}, r.pipeline_name
     FROM nba.player_game_stats s
     LEFT JOIN nba.pipeline_runs r ON r.id = s.pipeline_run_id
-    WHERE s.game_id = %s
+    WHERE s.player_id = ANY(%s) AND (s.game_id = %s OR (s.game_id IS NULL AND s.game_date = %s))
+    ORDER BY s.player_id
+    FOR UPDATE OF s
+"""
+# This run's own line moved: its row is locked, so nothing else has written it since
+UPDATE_FINAL_LINE_SQL = f"""
+    UPDATE nba.player_game_stats SET team_id = %s, {", ".join(f"{k} = %s" for k in FINAL_LINE_KEYS)},
+        pipeline_run_id = %s, updated_at = %s
+    WHERE player_id = %s AND game_id = %s
+"""
+# A new line: should another writer's land first, it wins and this one is not written
+INSERT_FINAL_LINE_SQL = f"""
+    INSERT INTO nba.player_game_stats (player_id, team_id, game_id, game_date, season, season_type,
+        {", ".join(FINAL_LINE_KEYS)}, pipeline_run_id, created_at, updated_at)
+    VALUES (%s, %s, %s, %s, %s, %s, {", ".join(["%s"] * len(FINAL_LINE_KEYS))}, %s, %s, %s)
+    ON CONFLICT DO NOTHING
 """
 
 
@@ -396,41 +419,51 @@ def store_final_lines(game_id: str, game_date: date, lines: list[dict], teams: M
 
     Only a line that is new or that moved since this run last wrote it: a final box score is read
     again on every run until its game settles, and an unchanged read writes and records nothing. A
-    line the night's batch (or any other writer) stored stays as it is. A game the season does not
-    load (preseason, the All-Star game) or nba.games does not have yet is left to the batch.
+    line the night's batch (or any other writer) stored stays as it is, the game's or one of its
+    date with no game, and the check holds to the write (the rows are locked, and a new line gives
+    way to one written first). A game the season does not load (preseason, the All-Star game) or
+    nba.games does not have yet is left to the batch.
     """
     if season_type_for(game_id) not in LOADED_SEASON_TYPES:
         return 0
     if not Game.select().where(Game.game_id == game_id).exists():
         return 0
-    have = {row[0]: row for row in db.execute_sql(FINAL_LINES_SQL, (game_id,)).fetchall()}
-    changed = []
-    for line in lines:
-        pid, team = line["player_id"], teams.get(line["player_id"])
-        if team is None:
-            continue
-        stats = {k: int(line[k]) for k in FINAL_LINE_KEYS}
-        stored = have.get(pid)
-        if stored is not None:
-            if stored[-1] != LIVE_STATS_PIPELINE:
-                continue                        # the batch's line, or another writer's: it stands
-            if stored[1] == team and list(stored[2:-1]) == [stats[k] for k in FINAL_LINE_KEYS]:
-                continue
-        changed.append((pid, team, stats))
-    if not changed:
+    placed = [line for line in lines if teams.get(line["player_id"]) is not None]
+    if not placed:
         return 0
+    ensure_players({line["player_id"]: line["name"] for line in placed})
+    season, season_type = season_for(game_id), season_type_for(game_id)
+    now = datetime.utcnow()
+    written: list[tuple[int, str]] = []
     with db.atomic():
-        for pid, team, stats in changed:
-            PlayerGameStats.upsert_game_stats(player_id=pid, game_date=game_date, stats=stats, team_id=team,
-                                              pipeline_run_id=run_id, game_id=game_id)
-        keys = {
-            "games": [game_id],
-            "dates": [game_date.isoformat()],
-            "teams": sorted({team for _, team, _ in changed}),
-            "players": sorted(pid for pid, _, _ in changed),
-        }
-        db.execute_sql("SELECT ops.emit_event(%s, %s::jsonb)", (FINAL_LINES_EVENT, json.dumps(keys)))
-    return len(changed)
+        have: dict[int, list[tuple]] = {}
+        for row in db.execute_sql(FINAL_LINES_SQL, ([line["player_id"] for line in placed], game_id, game_date)):
+            have.setdefault(row[0], []).append(row)
+        for line in placed:
+            pid, team = line["player_id"], teams[line["player_id"]]
+            stats = [int(line[k]) for k in FINAL_LINE_KEYS]
+            stored = have.get(pid, [])
+            if any(row[-1] != LIVE_STATS_PIPELINE for row in stored):
+                continue                        # the batch's line, or another writer's: it stands
+            if stored:
+                if any(row[1] == team and list(row[2:-1]) == stats for row in stored):
+                    continue
+                db.execute_sql(UPDATE_FINAL_LINE_SQL, (team, *stats, run_id, now, pid, game_id))
+            else:
+                cursor = db.execute_sql(INSERT_FINAL_LINE_SQL, (
+                    pid, team, game_id, game_date, season, season_type, *stats, run_id, now, now))
+                if cursor.rowcount == 0:
+                    continue                    # another writer's line landed first: it stands
+            written.append((pid, team))
+        if written:
+            keys = {
+                "games": [game_id],
+                "dates": [game_date.isoformat()],
+                "teams": sorted({team for _, team in written}),
+                "players": sorted(pid for pid, _ in written),
+            }
+            db.execute_sql("SELECT ops.emit_event(%s, %s::jsonb)", (FINAL_LINES_EVENT, json.dumps(keys)))
+    return len(written)
 
 
 class LiveGameStatsPipeline(BasePipeline):
@@ -575,7 +608,8 @@ class LiveGameStatsPipeline(BasePipeline):
                 read[game_id] = (box, state["game_status"] >= 2)
                 if state["game_status"] == 3:
                     try:
-                        final = store_final_lines(game_id, game_date, lines, box_score_teams(box), ctx.run_id)
+                        final = store_final_lines(game_id, game_date, box_score_lines(box, appearances=True),
+                                                  box_score_teams(box), ctx.run_id)
                     except Exception as e:
                         # The run fails, so the game does not settle and the next run tries again
                         ctx.log.warning("live_final_lines_failed", game_id=game_id, error=f"{type(e).__name__}: {e}")

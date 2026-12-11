@@ -31,7 +31,7 @@ from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
 from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE
-from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_coefficients, load_inputs, tips_of
+from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_coefficients, load_inputs, tips_of, tips_through
 from services.live_projection_model import LINE_KEYS, Availability, expand
 from services.projection_model import season_label, season_start
 
@@ -455,3 +455,9 @@ def test_a_note_is_spent_only_by_a_game_that_tipped_after_it_was_written():
     assert tips_of([CELTIC, STAR, WAITING], SEASON, TODAY) == {
         CELTIC: datetime.combine(LAST_NIGHT, time(22, 0)), STAR: datetime.combine(PLAYED[1], DEFAULT_TIP)}
     assert {pid: inputs.last_played[pid] for pid in (CELTIC, STAR)} == tips_of([CELTIC, STAR], SEASON, TODAY)
+
+    # Once today's game is over and its lines are in, the model and the editor both read it
+    _box(CELTIC, "BOS", len(PLAYED), TODAY, 30)
+    inputs = load_inputs(SEASON, TODAY)
+    assert inputs.last_played[CELTIC] == datetime.combine(TODAY, DEFAULT_TIP)
+    assert tips_through([CELTIC], SEASON, TODAY) == {CELTIC: inputs.last_played[CELTIC]}

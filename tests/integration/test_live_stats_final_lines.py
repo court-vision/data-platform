@@ -165,6 +165,23 @@ def test_a_line_the_batch_stored_is_left_as_it_is(game):
     assert _events(game)[0]["players"] == sorted([FOX, BOOKER])
 
 
+def test_a_batch_line_stored_before_its_game_was_known_is_left_as_it_is(game):
+    # the batch wrote his line keyed by date (nba.games did not have the game yet)
+    run = PipelineRun.start_run("player_game_stats")
+    PlayerGameStats.create(player=WEMBY, team="SAS", game=None, game_date=GAME_DATE, pts=24, min=33, fpts=40,
+                           reb=0, ast=0, stl=0, blk=0, tov=0, fgm=0, fga=0, fg3m=0, fg3a=0, ftm=0, fta=0,
+                           pipeline_run_id=run.id)
+    night = Night()
+    night.status = 3
+    night.poll("2026-12-12T04:15:00")
+
+    assert WEMBY not in _lines()
+    (pts, game_id), = db.execute_sql(
+        "SELECT pts, game_id FROM nba.player_game_stats WHERE player_id = %s", (WEMBY,)).fetchall()
+    assert (pts, game_id) == (24, None)
+    assert _events(game)[0]["players"] == sorted([FOX, BOOKER])
+
+
 def test_the_morning_build_still_waits_for_the_batch(game):
     night = Night()
     night.status = 3

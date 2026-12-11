@@ -249,6 +249,24 @@ def test_live_stores_a_forty_second_appearance_with_its_stats(live_rows) -> None
 
 
 @pytest.mark.unit
+def test_a_final_puts_a_dead_ball_appearance_into_the_game_log(live_rows) -> None:
+    """On for a dead ball: the box score says he played, with no time on the clock. The game log
+    counts his game, so the final's lines for it do too; the live table keeps to the clock."""
+    dead_ball = {**_live_player(201599, "DeAndre Jordan", "PT00M00.00S", "PT00M"), "played": "1"}
+    stored, _ = live_rows(
+        home=[dead_ball, _live_player(1641705, "Victor Wembanyama", "PT33M10.00S", "PT33M", points=27)],
+        game_status=3,
+    )
+
+    assert set(stored) == {1641705}
+    [(game_id, lines)] = live_rows.finals
+    assert game_id == GAME_ID
+    by_player = {line["player_id"]: line for line in lines}
+    assert set(by_player) == {201599, 1641705}
+    assert (by_player[201599]["min"], by_player[201599]["fpts"]) == (0, 0)
+
+
+@pytest.mark.unit
 def test_live_still_skips_players_who_have_not_played(live_rows) -> None:
     stored, ctx = live_rows(
         home=[

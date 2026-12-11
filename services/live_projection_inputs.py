@@ -343,6 +343,13 @@ def tips_of(player_ids: Iterable[int], season: str, before: date) -> dict[int, d
     return _tips(latest, season, before)
 
 
+def tips_through(player_ids: Iterable[int], season: str, day: date) -> dict[int, datetime]:
+    """`tips_of` through `day`: a game of the day counts once it is over (its lines are in), as the
+    projection's own inputs read the season (`load_inputs`), so how a note stands here is how the
+    model applies it."""
+    return tips_of(player_ids, season, day + timedelta(days=1))
+
+
 def _tips(latest: Mapping[int, tuple[date, str]], season: str, before: date) -> dict[int, datetime]:
     wanted = sorted({game_id for _day, game_id in latest.values()})
     starts = dict(
