@@ -70,6 +70,7 @@ from schemas.pipeline import (
     PipelineJobResult,
     LiveStatsResponse,
     LiveStatsData,
+    LiveSheet,
 )
 from schemas.common import ApiStatus
 from services.alert_service import AlertEvent, get_alert_service
@@ -1646,10 +1647,11 @@ async def trigger_live_stats(
     # The night as this run and the finalize steps above left it, for the live
     # wire: cron-runner hands it on, and the wire streams what changed to the
     # open screens (services/live_sheet.py). The answer is the push, so no one
-    # watches the tables. A sheet that can't be read leaves the run's answer as
-    # it was: the screens' own reads still find the rows.
+    # watches the tables. A sheet that can't be read, or doesn't hold together as
+    # one (a row that fails validation), leaves the run's answer as it was: the
+    # screens' own reads still find the rows.
     try:
-        sheet = await run_in_db_thread(live_sheet, game_date, slate)
+        sheet = LiveSheet.model_validate(await run_in_db_thread(live_sheet, game_date, slate))
     except Exception as e:
         log.warning("live_sheet_failed", game_date=str(game_date), error=str(e))
         sheet = None

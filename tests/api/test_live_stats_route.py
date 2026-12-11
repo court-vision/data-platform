@@ -369,6 +369,21 @@ def test_a_skip_carries_no_sheet(client, night):
 
 
 @pytest.mark.api
+def test_a_sheet_that_does_not_hold_together_leaves_the_answer_as_it_was(client, night):
+    """A row that fails the sheet's shape costs the wire this run's sheet, not
+    cron-runner the run's answer (its `done`)."""
+    bad = {**SHEET, "lines": [{**SHEET["lines"][0], "fpts": "not a number"}]}
+    night["state"]["sheet"] = bad
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert body["status"] == "success"
+    assert body["data"]["done"] is False
+    assert body["data"]["sheet"] is None
+
+
+@pytest.mark.api
 def test_a_sheet_that_cannot_be_read_leaves_the_answer_as_it_was(client, night):
     night["state"]["sheet"] = RuntimeError("connection reset")
 

@@ -15,9 +15,14 @@ here keeps state. A line has the fields of the backend's GET
 snapshot, so a screen can lay a pushed line over the answer it already holds.
 
 Stamps (`last_updated`, `captured_at`, `written_at`) are UTC without an offset,
-as the tables hold them and the backend's live answers print them. Every run
-rewrites every line's `last_updated`, so the wire leaves the stamps out when it
-compares.
+as the tables hold them and the backend's live answers print them. A run
+rewrites the lines of the games it reads, which moves their `last_updated` even
+when nothing else on them changed (a game whose final box score is stored keeps
+its stamps), so the wire leaves the stamps out when it compares.
+
+A line's fields are the backend's LivePlayerItem (schemas/live.py there):
+LINE_FIELDS plus `game_date`. scripts/check_backend_mirror.py holds the two
+together.
 """
 
 from __future__ import annotations
