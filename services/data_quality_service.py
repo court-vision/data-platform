@@ -207,14 +207,12 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 
 # Scheduled, but with no run to expect on a given day.
 #   game_start_times   weekly (cron-runner's schedule-sync job, Mondays)
-#   scheduled_pickups  only when a user's pickup falls due: its route skips
-#   dime_asks          every other tick without a run row, so a day with no
-#                      run is a day nobody asked (dime_asks failed every day)
 #   news_claims        only when the news feed leaves an item unread, and never
 #                      without an OpenRouter key
-# dime_checkins skips an idle tick the same way but stays watched: a team is
-# switched on, so a day without a run would be news.
-NO_DAILY_RUN: frozenset[str] = frozenset({"game_start_times", "scheduled_pickups", "dime_asks", "news_claims"})
+# (The scheduled pickups and Dime's asks and check-ins were here until the
+# trigger runner's step 3; cron-runner calls the backend for them now, so they
+# have no pipeline runs.)
+NO_DAILY_RUN: frozenset[str] = frozenset({"game_start_times", "news_claims"})
 
 GAME_NIGHT = "game_night"
 DAILY = "daily"

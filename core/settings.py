@@ -126,14 +126,14 @@ class Settings(BaseSettings):
     analyst_live: bool = True
     # Read timeout per evaluate call: > backend roster read + 30 s writer call + re-read.
     backend_timeout_seconds: float = 45.0
-    # The scheduled-pickups tick (POST /v1/internal/jobs/pickups/execute): up to
-    # `pickups_per_run` rows per call, each a few ESPN round trips (board, pool,
-    # write, re-read, then the seat on day D), so its read timeout is its own.
+    # Daily actions at Act (POST /v1/internal/jobs/daily-actions/run): board and
+    # free-agent reads and writes, each verified, so its read timeout is its own.
+    # (The name is the scheduled-pickups tick's, which went to cron-runner at the
+    # trigger runner's step 3.)
     pickups_backend_timeout_seconds: float = 120.0
     # The move ledger's nightly rebuild (POST /v1/internal/jobs/ledger/run): every
     # active league's season of lineup snapshots and box scores, read and scored.
     ledger_backend_timeout_seconds: float = 300.0
-    pickups_per_run: int = 4
 
     # Pre-game pipeline scheduling
     pre_game_window_minutes: int = 150  # how many minutes before first tip-off pre-game pipelines become eligible

@@ -33,10 +33,7 @@ from pipelines.preseason_market import PreseasonMarketPipeline
 from pipelines.season_history import SeasonHistoryPipeline
 from pipelines.game_history import GameHistoryPipeline
 from pipelines.cv_projection import CVProjectionPipeline
-from pipelines.scheduled_pickups import ScheduledPickupsPipeline
 from pipelines.availability import AvailabilityPipeline
-from pipelines.dime_checkins import DimeCheckinsPipeline
-from pipelines.dime_asks import DimeAsksPipeline
 from pipelines.news_feed import NewsFeedPipeline
 from pipelines.news_claims import NewsClaimsPipeline
 from pipelines.daily_rankings import DailyRankingsPipeline
@@ -82,15 +79,9 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     "season_history": SeasonHistoryPipeline,
     # After preseason_market: it reads the day's ESPN projection.
     "cv_projection": CVProjectionPipeline,
-    # The executor tick for usr.scheduled_pickups (every minute; its route gates on a due row).
-    "scheduled_pickups": ScheduledPickupsPipeline,
     # Injury lists and pre-tip box scores into per-game verdicts (every 2 minutes;
     # its route gates on a source being due).
     "availability": AvailabilityPipeline,
-    # Dime's check-ins, in shadow (every 15 minutes; its route gates on a switched-on team).
-    "dime_checkins": DimeCheckinsPipeline,
-    # What users asked Dime to do at a time (every minute; its route gates on a due ask).
-    "dime_asks": DimeAsksPipeline,
     # Player news from ESPN, Rotowire and RealGM (every 5 minutes; no gate).
     "news_feed": NewsFeedPipeline,
     # What a decision model reads each new item as saying about a player's next game; a claim

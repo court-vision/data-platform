@@ -26,15 +26,14 @@ CRON_RUNNER_JOBS = {
     "schedule-sync",
     "playoffs",
     "preseason-market",
-    "scheduled-pickups",
     "availability",
-    "dime-checkins",
-    "dime-asks",
     "news",
     "daily-rankings",
     # trigger runner step 2 (cron-runner#12): the event jobs that start these two pipelines
     "news-claims",
     "analyst",
+    # scheduled-pickups, dime-checkins, dime-asks and question-retention call the backend since step 3
+    # (cron-runner#15), like dime-events and late-scratch: no pipeline here is theirs.
 }
 
 # SCHEDULED pipelines that no cron-runner job fires (manual trigger only).
@@ -119,10 +118,11 @@ class TestCronJobs:
         assert config.cron_job_name == "preseason-market"
         assert trigger_endpoint(config) == "/v1/internal/pipelines/preseason-market"
 
-    def test_scheduled_pickups_picks_up_its_cron_runs(self):
-        config = PIPELINE_REGISTRY["scheduled_pickups"].config
-        assert config.cron_job_name == "scheduled-pickups"
-        assert trigger_endpoint(config) == "/v1/internal/pipelines/scheduled-pickups"
+    def test_the_backend_clock_jobs_have_no_pipeline(self):
+        """The trigger runner's step 3: cron-runner calls the backend for the scheduled pickups and
+        Dime's asks and check-ins, so no pipeline here picks up those jobs' runs."""
+        jobs = {cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()}
+        assert not jobs & {"scheduled-pickups", "dime-checkins", "dime-asks", "question-retention"}
 
     def test_the_event_started_pipelines_pick_up_their_own_jobs_runs(self):
         """cron-runner starts these on events now (news.stored, boards.stored), not the feed jobs:
@@ -183,7 +183,7 @@ class TestForceOnRun:
         assert any(p["name"] == "force" and p["in"] == "query" for p in params), name
 
     def test_only_the_gated_ticks_are_forced(self):
-        # Their routes skip a cron tick with nothing due (no pickup, no source),
+        # Their routes skip a cron tick with nothing due (no source, no unread item),
         # which made the Run button a no-op. cv-projection's route takes `force`
         # too, but there it means "outside the preseason window" - not what a
         # Run click means.
@@ -191,6 +191,5 @@ class TestForceOnRun:
         # and so does live-projection's, the first link of the same morning.
         # news-claims skips while no item is unread; its forced Run says why it asked nothing.
         assert [name for name, _ in FORCED] == [
-            "availability", "daily_rankings", "dime_asks", "dime_checkins", "live_projection", "news_claims",
-            "scheduled_pickups",
+            "availability", "daily_rankings", "live_projection", "news_claims",
         ]

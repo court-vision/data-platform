@@ -948,60 +948,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/internal/pipelines/dime-asks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger Dime Asks
-         * @description Trigger the dime-asks pipeline: what users asked Dime to do at a time (the
-         *     Dime desk redesign, step 2). Each ask runs once, as a check-in of its own:
-         *     one Dime turn on the check-ins budget.
-         *
-         *     Called every minute by the 'dime-asks' cron job, so an ask starts in the
-         *     minute it was saved for. Gates on whether any ask is due, or an ask's
-         *     check-in was left running by a process that died (one query, no run row);
-         *     when one is, asks the backend to start the due asks. The backend owns the
-         *     asks and takes each one once.
-         */
-        post: operations["trigger_dime_asks_v1_internal_pipelines_dime_asks_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/internal/pipelines/dime-checkins": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger Dime Checkins
-         * @description Trigger the dime-checkins pipeline: Dime's check-ins, in shadow (the Dime
-         *     autopilot plan, step 3).
-         *
-         *     Called every 15 minutes by the 'dime-checkins' cron job. Gates on whether any
-         *     team is switched on (usr.autopilot, one query, no run row); when one is, asks
-         *     the backend to start the check-ins that are due. The backend owns the
-         *     schedule and runs each check-in once per team, kind and day.
-         */
-        post: operations["trigger_dime_checkins_v1_internal_pipelines_dime_checkins_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/internal/pipelines/espn-injury-status": {
         parameters: {
             query?: never;
@@ -1578,32 +1524,6 @@ export interface paths {
          *     the roster of its last good run. The response is the market run's.
          */
         post: operations["trigger_preseason_market_v1_internal_pipelines_preseason_market_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/internal/pipelines/scheduled-pickups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger Scheduled Pickups
-         * @description Trigger the scheduled-pickups pipeline — the executor tick for usr.scheduled_pickups.
-         *
-         *     Called every minute by the 'scheduled-pickups' cron job. Gates on whether any
-         *     pickup or stream lane decision is due (one query, no run row); when one is,
-         *     asks the backend to make the decisions and attempt the due rows, and emails
-         *     each outcome. The backend owns the retry rules, so a tick that finds nothing
-         *     due costs one query.
-         */
-        post: operations["trigger_scheduled_pickups_v1_internal_pipelines_scheduled_pickups_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6397,70 +6317,6 @@ export interface operations {
             };
         };
     };
-    trigger_dime_asks_v1_internal_pipelines_dime_asks_post: {
-        parameters: {
-            query?: {
-                /** @description Run even when no ask is due (the dashboard's Run button). */
-                force?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PipelineResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    trigger_dime_checkins_v1_internal_pipelines_dime_checkins_post: {
-        parameters: {
-            query?: {
-                /** @description Run even when no team is switched on (the dashboard's Run button). */
-                force?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PipelineResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     trigger_espn_injury_status_v1_internal_pipelines_espn_injury_status_post: {
         parameters: {
             query?: {
@@ -7057,38 +6913,6 @@ export interface operations {
                 date?: string | null;
                 /** @description Override the ESPN league to pull from (must be rolled to the target season). */
                 league_id?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PipelineResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    trigger_scheduled_pickups_v1_internal_pipelines_scheduled_pickups_post: {
-        parameters: {
-            query?: {
-                /** @description Run even when no pickup is due (the dashboard's Run button). */
-                force?: boolean;
             };
             header?: never;
             path?: never;
