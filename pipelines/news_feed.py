@@ -10,7 +10,8 @@ cron-runner's `news` job asks every 5 minutes. Each tick reads:
     espn_player_news  ESPN fantasy's per-player feed for a third of the watch set, so each
                       watched player is read every 15 minutes (`watch_set`: the players on
                       Court Vision leagues' latest lineup snapshots, then the most-rostered
-                      others, settings.news_*)
+                      others, settings.news_*), through the proxy when one is set
+                      (ESPN has refused this service's egress since 2026-12-02)
     realgm_rss        RealGM's Wiretap, one tick in three: names found in its text
 
 The sources and their parsing are extractors/news_feeds.py; the kind, the hash and the name
@@ -53,7 +54,8 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
-from pipelines.extractors.news_feeds import NewsFetcher, RawItem, items_from_injuries, watch_slice
+from pipelines.extractors.news_feeds import (NewsFetcher, RawItem, items_from_injuries, player_news_proxies,
+                                             watch_slice)
 from pipelines.transformers.news import NameScanner, content_hash, kind_for, linked_teams
 
 TICK_SECONDS = 300
@@ -296,6 +298,7 @@ class NewsFeedPipeline(BasePipeline):
             by_kind=dict(Counter(s.kind for s in result.stored)),
             watch=len(watch),
             player_reads=len(due_ids),
+            player_reads_via_proxy=player_news_proxies() is not None,
             realgm=realgm_due,
             raw_pruned=pruned,
         )

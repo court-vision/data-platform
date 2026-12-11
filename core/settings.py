@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     # with 403 on every poll, while the list loads fine from elsewhere. False = direct.
     espn_injuries_via_proxy: bool = True
 
+    # ESPN's per-player news (the news feed's `espn_player_news`, same host) has had
+    # the same 403 since then, so it takes the same proxy. It is the proxy's biggest
+    # ESPN reader: about 7 KB gzipped a read, a third of the 200-player watch set
+    # every 5 minutes, so about 4 GB a month (news_watch_slices = 6 halves it).
+    # False = direct.
+    espn_player_news_via_proxy: bool = True
+
     # The NBA's official injury report (ak-static.cms.nba.com, one PDF each quarter
     # hour; pipelines/extractors/nba_injury_report.py) loads from a cloud host as it
     # is, so it goes direct. True sends it through the proxy above, should the host
