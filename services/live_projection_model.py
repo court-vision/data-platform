@@ -20,7 +20,10 @@ the rest of the season in three parts that are updated separately:
   missing in his games so far, at a slope that is steep for a bench player and
   nearly flat for a 34-minute starter, and that leans on his own games once he
   has enough of them. So a fill-in's line is the big one while the starter is
-  expected to be out, and his usual one after.
+  expected to be out, and his usual one after. A missing teammate's minutes
+  count for more when he plays the player's position and for less the further
+  from it he plays (`Positions`): a guard out frees more minutes for the other
+  guards than for the center.
 - **Games**: the chance he plays each remaining game. It is read off what
   regulars in his position did over eight seasons: of those who had just missed
   this many team games (none, one, two, ... or the whole season so far), the
@@ -99,6 +102,62 @@ def usage_of(stats: Mapping[str, float]) -> float:
     return float(stats.get("fga", 0.0)) + 0.44 * float(stats.get("fta", 0.0)) + float(stats.get("tov", 0.0))
 
 
+# ---- positions ----------------------------------------------------------------------------
+
+# nba.players.position is letters of G, F and C ("G", "F-C", "C-F", ...). A player
+# with none counts as playing all three.
+POSITION_LETTERS = "GFC"
+# The overlap of a player with no position with anyone: where a vacated minute
+# counts what it always has, whatever the lift.
+UNKNOWN_OVERLAP = 0.6
+
+
+def _letters(position: Optional[str]) -> frozenset[str]:
+    letters = frozenset(c for c in (position or "").upper() if c in POSITION_LETTERS)
+    return letters or frozenset(POSITION_LETTERS)
+
+
+def _first_letter(position: Optional[str]) -> Optional[str]:
+    return next((c for c in (position or "").upper() if c in POSITION_LETTERS), None)
+
+
+def position_overlap(a: Optional[str], b: Optional[str]) -> float:
+    """How close two players' positions are: 1.0 for the same first letter, 0.6
+    for a letter in common, 0.0 for a guard and a center with no forward on
+    either side, 0.3 otherwise (a forward and a guard or a center).
+
+    Set by hand from how a regular's absence moved each teammate's minutes in
+    the breakout backtest (Dec 2026: +2.9 minutes at his position, +1.4 to +1.7
+    next to it, +0.4 guard against center); what is fitted is the lift on it.
+    """
+    sa, sb = _letters(a), _letters(b)
+    if sa & sb:
+        fa, fb = _first_letter(a), _first_letter(b)
+        return 1.0 if (fa is not None and fa == fb) else 0.6
+    return 0.3 if "F" in (sa | sb) else 0.0
+
+
+@dataclass(frozen=True)
+class Positions:
+    """Where each player plays (nba.players.position), and the coefficients'
+    `position_lift`: how much more a teammate's vacated minute counts for a
+    player close to his position. With no lift every vacated minute counts the
+    same for everyone, which is the model as it was before positions."""
+
+    of: Mapping[int, str] = field(default_factory=dict)
+    lift: float = 0.0
+
+    def weight(self, player: int, teammate: int) -> float:
+        """What one of `teammate`'s minutes, vacated, counts for `player`."""
+        if not self.lift:
+            return 1.0
+        return 1.0 + self.lift * (position_overlap(self.of.get(player), self.of.get(teammate)) - UNKNOWN_OVERLAP)
+
+
+# The largest lift that leaves a guard's minute worth something to a center
+MAX_POSITION_LIFT = 1.0 / UNKNOWN_OVERLAP
+
+
 @dataclass(frozen=True)
 class Coefficients:
     """Everything fitted, with where it came from (static/live_projection_coefficients.json)."""
@@ -117,11 +176,15 @@ class Coefficients:
     development: Mapping[str, float]            # bucket -> per-minute growth during the season
     prior_weights: Mapping[str, float]          # VOLUME_KEYS in minutes, SHOOTING keys in attempts
     version: str = "unversioned"
+    position_lift: float = 0.0                  # extra weight of a vacated minute per unit of position overlap
 
     @classmethod
     def from_json(cls, doc: Mapping) -> "Coefficients":
         games = doc["games"]
         minutes = doc["minutes"]
+        lift = float(minutes.get("position_lift", 0.0))
+        if not 0.0 <= lift <= MAX_POSITION_LIFT:
+            raise ValueError(f"position_lift {lift} is outside 0 to {MAX_POSITION_LIFT:.3f}")
         return cls(
             plays=tuple(tuple(float(v) for v in row) for row in games["plays"]),
             played_once_back=tuple(float(v) for v in games["played_once_back"]),
@@ -137,6 +200,7 @@ class Coefficients:
             development={k: float(v) for k, v in (doc.get("development") or {}).items()},
             prior_weights={k: float(v) for k, v in doc["prior_weights"].items()},
             version=str(doc.get("version", "unversioned")),
+            position_lift=lift,
         )
 
     def to_json(self) -> dict:
@@ -156,6 +220,7 @@ class Coefficients:
                 "half_life": self.minutes_half_life,
                 "situation_slope": self.situation_slope,
                 "own_slope_ridge": self.own_slope_ridge,
+                "position_lift": self.position_lift,
             },
             "usage_slope": self.usage_slope,
             "development": dict(self.development),
@@ -253,6 +318,7 @@ class Morning:
     players: dict[int, PlayerState]
     rosters: dict[str, list[Member]]            # each team's regulars
     ahead: dict[str, list[date]]                # each team's remaining game dates, `as_of` included
+    positions: Positions = field(default_factory=Positions)
 
 
 def established(total: float, games: int, prior: Optional[float]) -> float:
@@ -270,6 +336,7 @@ def build_morning(
     *,
     teams: Optional[Mapping[int, str]] = None,
     ages: Optional[Mapping[int, float]] = None,
+    positions: Optional[Positions] = None,
 ) -> Morning:
     """The season so far, with every game filed under who was missing from it.
 
@@ -278,10 +345,12 @@ def build_morning(
     did not play has no line. `teams` says where a player is now when the box
     scores cannot: a projected player who has not played yet this season, or
     one traded since his last game. Without it a player belongs to the team he
-    last played for.
+    last played for. `positions` weighs each missing regular's minutes by how
+    close he plays to the player they are counted for.
     """
     teams = teams or {}
     ages = ages or {}
+    positions = positions or Positions()
     played = sorted((l for l in lines if l.game_date < as_of), key=lambda l: (l.game_date, l.game_id, l.player_id))
 
     # each team's games in order, and each player's games in order
@@ -301,6 +370,8 @@ def build_morning(
     # (team, game number) -> minutes and possessions of the regulars who sat it out
     vacated: dict[tuple[str, int], float] = {}
     vacated_usage: dict[tuple[str, int], float] = {}
+    # (team, game number) -> those regulars and their minutes, in the order they were filed
+    away: dict[tuple[str, int], list[tuple[int, float]]] = {}
     # (team) -> the players who sat out its latest game: Member rows, regular or not
     sitting: dict[str, list[Member]] = {}
     latest = {team: len(games) - 1 for team, games in team_games.items()}
@@ -309,8 +380,18 @@ def build_morning(
         if minutes >= REGULAR_MINUTES:
             vacated[(team, game)] = vacated.get((team, game), 0.0) + minutes
             vacated_usage[(team, game)] = vacated_usage.get((team, game), 0.0) + usage
+            away.setdefault((team, game), []).append((pid, minutes))
         if game == latest.get(team):
             sitting.setdefault(team, []).append(Member(pid, minutes, usage, streak, pre))
+
+    def vacated_for(pid: int, key: tuple[str, int]) -> float:
+        """The regulars' minutes missing from that game, as they count for `pid`."""
+        if not positions.lift:
+            return vacated.get(key, 0.0)
+        total = 0.0
+        for teammate, minutes in away.get(key, ()):
+            total += minutes * positions.weight(pid, teammate)
+        return total
 
     final: dict[int, tuple[float, float]] = {}      # player -> established minutes and usage now
     home: dict[int, str] = {}                       # player -> the team he is on this morning
@@ -394,7 +475,7 @@ def build_morning(
         for l in games:
             key = (l.team, number[(l.team, l.game_id)])
             state.minutes.append(float(l.minutes))
-            state.vacated.append(vacated.get(key, 0.0))
+            state.vacated.append(vacated_for(pid, key))
             state.vacated_usage.append(vacated_usage.get(key, 0.0))
             state.current.append(l.team == team)
             for k in LINE_KEYS:
@@ -411,6 +492,7 @@ def build_morning(
     return Morning(
         as_of=as_of, players=players, rosters=rosters,
         ahead={team: sorted(d for d in days if d >= as_of) for team, days in ahead.items()},
+        positions=positions,
     )
 
 
@@ -753,12 +835,17 @@ def outlooks(
     and the minutes that were missing from its games so far are counted in two
     ways, so across the league they differ a little even when no one's
     situation has changed. That league-wide difference is taken out.
+
+    The minutes are weighed by position as the morning's were (`Morning.positions`).
     """
     known = known or {}
+    positions = morning.positions
     # each team's regulars: the chance each misses each remaining game
     team_missing: dict[str, list[float]] = {}
     team_usage: dict[str, list[float]] = {}
     own: dict[int, tuple[list[float], float, float]] = {}
+    # each team's regulars in roster order, with the chance each misses each game
+    regulars: dict[str, list[tuple[int, list[float], float]]] = {}
     for team, members in morning.rosters.items():
         days = morning.ahead.get(team, [])
         total = [0.0] * len(days)
@@ -767,6 +854,7 @@ def outlooks(
             chances = play_chances(m.streak, m.pre, days, 1.0, coeffs, known.get(m.player_id), morning.as_of)
             misses = [1.0 - c for c in chances]
             own[m.player_id] = (misses, m.established, m.usage)
+            regulars.setdefault(team, []).append((m.player_id, misses, m.established))
             for i, miss in enumerate(misses):
                 total[i] += miss * m.established
                 usage[i] += miss * m.usage
@@ -783,6 +871,14 @@ def outlooks(
         if mine is not None and len(mine[0]) == len(days):
             missing = [v - miss * mine[1] for v, miss in zip(missing, mine[0])]
             usage = [u - miss * mine[2] for u, miss in zip(usage, mine[0])]
+        if positions.lift:
+            missing = [0.0] * len(days)
+            for teammate, misses, minutes in regulars.get(state.team, ()):
+                if teammate == pid or len(misses) != len(days):
+                    continue
+                w = positions.weight(pid, teammate)
+                for i, miss in enumerate(misses):
+                    missing[i] += miss * minutes * w
         raw[pid] = (chances, missing, usage)
 
     # the league-wide drift, over players with a projection and a game for their team

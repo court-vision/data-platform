@@ -26,6 +26,7 @@ from services.live_projection_model import (
     Coefficients,
     GameAhead,
     PlayerState,
+    Positions,
     Prior,
     bucket,
     build_morning,
@@ -36,6 +37,7 @@ from services.live_projection_model import (
     outlooks,
     play_chances,
     play_lean,
+    position_overlap,
     prior_totals,
     project,
     rates_of,
@@ -316,6 +318,64 @@ class TestRole:
     def test_games_for_another_team_carry_minutes_but_no_situation(self):
         state = self._bench(current=[False, False, True, True])
         assert role_of(state, _coeffs(situation_slope=0.1)).seen == 17.0
+
+
+BIG = 8
+
+
+def _with_big(star_games=(0, 1, 3)) -> list[BoxLine]:
+    """AAA as `_aaa`, with a 12-minute center off the bench beside the 12-minute guard."""
+    lines = _aaa(star_games)
+    for g in range(4):
+        lines.append(_line(BIG, "AAA", f"a{g}", _day(2 * g), 12.0))
+    return lines
+
+
+# The star and the bench player are guards, the big a center, the starter a forward
+WHERE = {STAR: "G", STARTER: "F", BENCH: "G", BIG: "C"}
+
+
+class TestPositions:
+    @pytest.mark.parametrize("a, b, expected", [
+        ("G", "G", 1.0), ("G-F", "G", 1.0), ("F-C", "C-F", 0.6), ("G", "F-G", 0.6), ("G", "F", 0.3),
+        ("C", "G-F", 0.3), ("G", "C", 0.0), (None, "C", 0.6), (None, None, 0.6), ("", "g", 0.6),
+    ])
+    def test_overlap_is_closest_for_the_same_first_letter_and_none_for_a_guard_and_a_center(self, a, b, expected):
+        assert position_overlap(a, b) == expected == position_overlap(b, a)
+
+    def test_without_a_lift_positions_change_nothing(self):
+        plain = build_morning(_with_big(), PRIORS, AHEAD, AS_OF)
+        placed = build_morning(_with_big(), PRIORS, AHEAD, AS_OF, positions=Positions(WHERE, 0.0))
+        for pid in (BENCH, BIG, STARTER):
+            assert placed.players[pid].vacated == plain.players[pid].vacated
+        coeffs = _coeffs(situation_slope=0.1)
+        assert ({pid: o.missing for pid, o in outlooks(placed, coeffs).items()}
+                == {pid: o.missing for pid, o in outlooks(plain, coeffs).items()})
+
+    def test_a_missing_guards_minutes_count_more_for_a_guard_than_for_a_center(self):
+        morning = build_morning(_with_big(), PRIORS, AHEAD, AS_OF, positions=Positions(WHERE, 1.0))
+        # the star (34 established) sat out the third game: 1 + 1.0 * (1.0 - 0.6) for the guard, 1 - 0.6 for the center
+        assert morning.players[BENCH].vacated[2] == pytest.approx(34.0 * 1.4)
+        assert morning.players[BIG].vacated[2] == pytest.approx(34.0 * 0.4)
+        assert morning.players[STARTER].vacated[2] == pytest.approx(34.0 * 0.7)
+        # and so do the minutes expected to be missing while he is ruled out of the next game
+        looks = outlooks(morning, _coeffs(situation_slope=0.1), {STAR: Availability(out_next=True)})
+        assert looks[BENCH].missing[0] > looks[STARTER].missing[0] > looks[BIG].missing[0]
+
+    def test_a_player_with_no_position_counts_a_vacated_minute_as_one(self):
+        morning = build_morning(_with_big(), PRIORS, AHEAD, AS_OF, positions=Positions({STAR: "G"}, 1.0))
+        assert morning.players[BIG].vacated[2] == 34.0
+
+    def test_the_lift_is_read_from_the_coefficients_and_bounded(self):
+        doc = _coeffs().to_json()
+        assert Coefficients.from_json(doc).position_lift == 0.0
+        doc["minutes"]["position_lift"] = 0.75
+        assert Coefficients.from_json(doc).position_lift == 0.75
+        del doc["minutes"]["position_lift"]
+        assert Coefficients.from_json(doc).position_lift == 0.0
+        doc["minutes"]["position_lift"] = 2.0
+        with pytest.raises(ValueError):
+            Coefficients.from_json(doc)
 
 
 class TestSkill:

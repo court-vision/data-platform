@@ -46,8 +46,8 @@ import pytz  # noqa: E402
 import dump_engine_corpus as corpus  # noqa: E402
 from db.base import db  # noqa: E402
 from pipelines.live_projection import build_rows, store  # noqa: E402
-from services.live_projection_inputs import load_coefficients, load_inputs, with_analyst_notes  # noqa: E402
-from services.live_projection_model import LINE_KEYS, build_morning  # noqa: E402
+from services.live_projection_inputs import load_coefficients, load_inputs, morning_of, with_analyst_notes  # noqa: E402
+from services.live_projection_model import LINE_KEYS  # noqa: E402
 
 SEASON = "2026-27"
 SCHEDULE = "schedule_raw2026-2027.json"
@@ -196,7 +196,7 @@ def main(day_index: int) -> int:
     inputs = load_inputs(SEASON, as_of)
     inputs, analyst = with_analyst_notes(inputs)
     coeffs = load_coefficients()
-    morning = build_morning(inputs.lines, inputs.priors, inputs.ahead, as_of, teams=inputs.teams, ages=inputs.ages)
+    morning = morning_of(inputs, coeffs, as_of)
     stored = build_rows(inputs, morning, coeffs, uuid.uuid4())
     store(stored, SEASON, as_of)
     print(f"{as_of}: {len(stored)} players stored, {len(inputs.lines)} box scores, {len(inputs.known)} known "

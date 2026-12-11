@@ -88,8 +88,8 @@ from pipelines.live_projection import DAY_TURNS_HOUR_ET, LiveProjectionPipeline,
 from services import analyst_inputs, analyst_notes
 from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
 from services.analyst_screen import Candidate, screen
-from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, with_analyst_notes
-from services.live_projection_model import BoxLine, Coefficients, Morning, build_morning, project
+from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, morning_of, with_analyst_notes
+from services.live_projection_model import BoxLine, Coefficients, Morning, project
 from services.valuation_client import valuation_client_from_settings
 
 NAME = "analyst"
@@ -212,7 +212,7 @@ class AnalystPipeline(BasePipeline):
             ctx.log.info("analyst_out_of_season", as_of=str(day), lines=len(inputs.lines))
             return
         coeffs = load_coefficients()
-        morning = build_morning(inputs.lines, inputs.priors, inputs.ahead, day, teams=inputs.teams, ages=inputs.ages)
+        morning = morning_of(inputs, coeffs, day)
         live = project(morning, coeffs, inputs.known, inputs.role_notes)
 
         cut_short = self._reads(ctx, inputs, morning, live, room=month.room)
@@ -416,8 +416,7 @@ class AnalystPipeline(BasePipeline):
             try:
                 with pipeline_lock(PROJECTION_LOCK):
                     inputs = load_inputs(season, day)
-                    morning = build_morning(inputs.lines, inputs.priors, inputs.ahead, day,
-                                            teams=inputs.teams, ages=inputs.ages)
+                    morning = morning_of(inputs, coeffs, day)
                     noted, applied = with_analyst_notes(inputs)
                     rows = build_rows(noted, morning, coeffs, ctx.run_id)
                     if not rows:

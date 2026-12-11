@@ -65,8 +65,8 @@ from pipelines.daily_rankings import (
     today_et,
 )
 from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, with_analyst_notes
-from services.live_projection_model import Coefficients, LiveProjection, Morning, build_morning, project
+from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, morning_of, with_analyst_notes
+from services.live_projection_model import Coefficients, LiveProjection, Morning, project
 
 SOURCE = "cv_live"
 BATCH_SIZE = 500
@@ -240,7 +240,7 @@ class LiveProjectionPipeline(BasePipeline):
             inputs, analyst_notes = with_analyst_notes(inputs)
 
         coeffs = load_coefficients()
-        morning = build_morning(inputs.lines, inputs.priors, inputs.ahead, day, teams=inputs.teams, ages=inputs.ages)
+        morning = morning_of(inputs, coeffs, day)
         rows = build_rows(inputs, morning, coeffs, ctx.run_id)
         ctx.log.info(
             "live_projection_built",

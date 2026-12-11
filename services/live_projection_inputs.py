@@ -12,6 +12,8 @@ What the live projection is built from, loaded once (services.live_projection_mo
   player who has not played yet and for one traded since his last game;
 - **ages**: last season's nba.player_history row plus a year, the birthdate
   where there is none;
+- **positions**: nba.players.position, which weighs a missing teammate's minutes
+  by how close he plays (`Positions`);
 - **what is known about an absence**: the availability pipeline's newest verdict
   for each player (nba.player_availability: ruled out, and ESPN's expected
   return date when it gives one), and the curated return dates and seasons
@@ -40,6 +42,7 @@ from peewee import fn
 
 from db.models.nba import (
     Game,
+    Player,
     PlayerAvailability,
     PlayerGameStats,
     PlayerHistory,
@@ -49,7 +52,16 @@ from db.models.nba import (
 )
 from db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
 from services.live_notes import Note, RoleNote, Standing, role_note, standing
-from services.live_projection_model import LINE_KEYS, Availability, BoxLine, Coefficients, Prior
+from services.live_projection_model import (
+    LINE_KEYS,
+    Availability,
+    BoxLine,
+    Coefficients,
+    Morning,
+    Positions,
+    Prior,
+    build_morning,
+)
 from services.projection_inputs import PROFILE_RUN_SLACK
 from services.projection_model import season_label, season_start
 
@@ -81,6 +93,7 @@ class LiveInputs:
     teams: dict[int, str]
     ages: dict[int, float]
     known: dict[int, Availability] = field(default_factory=dict)
+    positions: dict[int, str] = field(default_factory=dict)
     # Every live season note, how each stands this morning, and the role part of those in force
     notes: dict[int, Note] = field(default_factory=dict)
     standings: dict[int, Standing] = field(default_factory=dict)
@@ -175,6 +188,21 @@ def player_ages(season: str, as_of: date) -> dict[int, float]:
         if pid not in ages:
             ages[pid] = (opening - born).days / 365.25
     return ages
+
+
+def player_positions() -> dict[int, str]:
+    """Player -> his position letters (nba.players.position), for those that have one."""
+    return {pid: pos for pid, pos in Player.select(Player.id, Player.position)
+            .where(Player.position.is_null(False)).tuples() if pos.strip()}
+
+
+def morning_of(inputs: LiveInputs, coeffs: Coefficients, day: Optional[date] = None) -> Morning:
+    """The season as the model reads it on `day` (the inputs' morning when not given),
+    with each missing teammate's minutes weighed by position under `coeffs`."""
+    return build_morning(
+        inputs.lines, inputs.priors, inputs.ahead, day or inputs.as_of, teams=inputs.teams, ages=inputs.ages,
+        positions=Positions(inputs.positions, coeffs.position_lift),
+    )
 
 
 def known_absences(season: str, as_of: date, played: set[int]) -> dict[int, Availability]:
@@ -345,7 +373,7 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
-        teams=current_teams(), ages=player_ages(season, as_of),
+        teams=current_teams(), ages=player_ages(season, as_of), positions=player_positions(),
         known_before_notes=known, last_played=tips,
         **noted_inputs(known, season_notes(season), as_of, tips),
     )
