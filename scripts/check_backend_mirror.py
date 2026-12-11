@@ -55,7 +55,7 @@ MIRRORED = [
     "db/models/api_keys.py",
     "db/models/lineup_snapshots.py",  # dp writes, backend reads (matchup past days)
     "db/models/lineups.py",
-    "db/models/move_outcomes.py",       # backend writes, dp names it (move_ledger's target, freshness)
+    "db/models/move_outcomes.py",       # dp writes (move_ledger's rebuild); backend too, its fallback until step 7
     "db/models/nba/analyst_reads.py",  # dp writes (analyst pipeline) and reads (the morning digest)
     "db/models/nba/availability.py",   # dp writes (availability pipeline), backend reads
     "db/models/nba/breakout_candidates.py",

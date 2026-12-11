@@ -2,9 +2,13 @@
 The move ledger's rebuild ("Facts in Python, processing in Rust", step 3b):
 every add and drop each team in a league made, who made it, and what it earned.
 
-Moved here from the backend's services/move_ledger.py, which stays (unused)
-until step 7. The facts are read here; what each move earned is scored by the
-features service (POST /v1/ledger/score, the fantasy crate's `ledger`).
+Moved here from the backend's services/move_ledger.py. The facts are read
+here; what each move earned is scored by the features service (POST
+/v1/ledger/score, the fantasy crate's `ledger`). The backend's copy stays until
+step 7 as the move_ledger pipeline's fallback (the features service not set up,
+or failing): until then the reading half below is a temporary second copy of
+it, to change in both places or not at all, and it is deleted with the
+backend's at step 7 rather than moved to cv-core.
 
 Moves are read off usr.lineup_snapshots, not off Court Vision's own writes: a
 player on a team's day-N roster who was not on its previous stored day is an
@@ -44,7 +48,7 @@ from typing import Any, Callable, Iterable, Optional
 
 import requests
 from cv_core.league_scoring import LeagueScoring, resolve_league_scoring
-from cv_core.scoring_vocab import COUNTING_KEYS
+from cv_core.scoring_vocab import COUNTING_KEYS, STATS
 from peewee import fn
 
 from core.logging import get_logger
@@ -53,7 +57,6 @@ from db.base import db
 from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from db.models.move_outcomes import MoveOutcome
 from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.scheduled_pickups import ScheduledPickup
 from services import schedule_service
 from utils.espn_helpers import ACTIVE_SLOT_IDS
 
@@ -140,7 +143,12 @@ class League:
 
 
 class LedgerScoringFailed(RuntimeError):
-    """The features service did not score a league's moves: that league's rebuild fails."""
+    """The features service did not score a league's moves (unreachable, an error status, a
+    refusal, an answer that doesn't read): the pipeline asks the backend instead."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason.split(":", 1)[0]
 
 
 # ------------------------------- reading moves ------------------------------- #
@@ -225,15 +233,24 @@ def held_through(move: Move, days: list[DayRoster]) -> Optional[str]:
 Games = dict[int, list[tuple[date, dict[str, float]]]]     # NBA player id -> (game date, row line)
 
 
+def _rate_parts(key: str) -> tuple[Optional[str], Optional[str]]:
+    """A rate stat's makes and attempts, from the stat itself (cv_core.scoring_vocab)."""
+    d = STATS.get(key)
+    return (d.numerator, d.denominator) if d is not None and d.is_rate else (None, None)
+
+
 def scoring_body(scoring: LeagueScoring) -> dict[str, Any]:
     """The league's scoring as the features service reads it: the weights a points league
     scores (counting stats, zeros left out, in the league's order) and the categories, a
-    rate with its makes and attempts."""
+    rate with its makes and attempts. A rate's makes and attempts come from the stat, as
+    the backend's `StatLine.get` works it out from the key, so an older stored category
+    without its `is_rate` flag is still a rate here."""
     weights = [[k, float(v)] for k, v in scoring.point_weights.items() if k in COUNTING_KEYS and v]
-    categories = [
-        {"key": c.key, "higher_is_better": c.higher_is_better, "numerator": c.numerator, "denominator": c.denominator}
-        for c in (scoring.categories or ())
-    ] if scoring.is_categories else []
+    categories = []
+    for c in (scoring.categories or ()) if scoring.is_categories else ():
+        numerator, denominator = (c.numerator, c.denominator) if c.numerator else _rate_parts(c.key)
+        categories.append({"key": c.key, "higher_is_better": c.higher_is_better,
+                           "numerator": numerator, "denominator": denominator})
     return {"format": "categories" if scoring.is_categories else "points", "point_weights": weights,
             "categories": categories}
 
@@ -485,7 +502,12 @@ def load_writes(cv_teams: dict[int, int], days: list[DayRoster]) -> list[CvWrite
     if not rows:
         return []
     ids = [r.id for r in rows]
-    pickups = {p.audit_id: p for p in ScheduledPickup.select().where(ScheduledPickup.audit_id.in_(ids))}
+    # read straight off the table: this platform no longer has the pickups model (the backend runs them)
+    cursor = db.execute_sql(
+        "SELECT id, audit_id, lane_id FROM usr.scheduled_pickups WHERE audit_id = ANY(%s) ORDER BY id", (ids,),
+    )
+    pickups = {int(audit_id): SimpleNamespace(id=int(pid), lane_id=lane_id)
+               for pid, audit_id, lane_id in cursor.fetchall()}
     pickup_ids = [p.id for p in pickups.values()]
     cursor = db.execute_sql(
         "SELECT id, audit_id, pickup_id, projection, reason FROM usr.ai_proposals"

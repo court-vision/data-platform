@@ -137,6 +137,18 @@ def test_the_scoring_sent_is_the_league_s_counting_weights_or_its_categories():
     ]
 
 
+def test_a_rate_stored_without_its_flag_is_still_sent_as_a_rate():
+    # an older league_info: the backend's StatLine.get works fg_pct out from the key anyway
+    scoring = resolve_league_scoring(SimpleNamespace(
+        scoring_type="categories", settings_synced_at=OPENING, point_weights={}, category_win_mode=None,
+        categories=[{"key": "fg_pct"}, {"key": "pts"}],
+    ))
+    assert ml.scoring_body(scoring)["categories"] == [
+        {"key": "fg_pct", "higher_is_better": True, "numerator": "fgm", "denominator": "fga"},
+        {"key": "pts", "higher_is_better": True, "numerator": None, "denominator": None},
+    ]
+
+
 def league_and_moves():
     days = [day(1, {10: 0, 13: 0}), day(2, {10: 0, 12: 0}), day(3, {10: 0, 12: 12}), day(4, {10: 0, 12: 0}),
             day(1, {30: 0}, team=2, name="Rival"), day(2, {31: 0}, team=2, name="Rival")]
@@ -256,7 +268,7 @@ def test_with_the_features_service_each_league_is_rebuilt_here(monkeypatch):
 
     def rebuild(key, scorer, correlation_id=None):
         if key.provider_league_id == "2002":
-            raise ml.LedgerScoringFailed("features_http_503")
+            raise RuntimeError("a read failed")
         return ml.LeagueRebuild(key=key, days=14, moves=9, by_source={"you": 3, "outside": 6})
 
     monkeypatch.setattr(ml, "rebuild_league", rebuild)
@@ -266,6 +278,46 @@ def test_with_the_features_service_each_league_is_rebuilt_here(monkeypatch):
     with pytest.raises(MoveLedgerFailed, match="1 of 2 leagues not rebuilt: 2002/2027"):
         p.execute(ctx)
     assert (ctx.records_processed, ctx.records_failed) == (1, 1)
+
+
+@pytest.mark.parametrize("reason", ["features_ConnectionError", "features_http_404: not found",
+                                    "features_http_503: busy", "features_http_400: LEDGER_BAD_REQUEST"])
+def test_a_league_the_features_service_can_t_score_hands_the_run_to_the_backend(monkeypatch, reason):
+    keys = [ml.LeagueKey("espn", "1001", 2027), ml.LeagueKey("espn", "2002", 2027), ml.LeagueKey("espn", "3003", 2027)]
+    monkeypatch.setattr(ml, "active_leagues", lambda today: keys)
+    tried = []
+
+    def rebuild(key, scorer, correlation_id=None):
+        tried.append(key.provider_league_id)
+        if key.provider_league_id == "2002":
+            raise ml.LedgerScoringFailed(reason)
+        return ml.LeagueRebuild(key=key, days=14, moves=9, by_source={"you": 9})
+
+    monkeypatch.setattr(ml, "rebuild_league", rebuild)
+    p = pipeline(monkeypatch, enabled=True)
+    league = SimpleNamespace(ok=True, provider_league_id="1001", season=2027, days=14, moves=9, by_source={}, error=None)
+    asked = []
+    p.backend_client = SimpleNamespace(run_ledger=lambda **kw: asked.append(kw) or SimpleNamespace(
+        ok=True, reason=None, error=None, leagues=[league, league, league]))
+    ctx = PipelineContext("move_ledger")
+    p.execute(ctx)
+    # it stops at the first league it can't score; the backend rebuilds every league, counted once
+    assert tried == ["1001", "2002"] and len(asked) == 1
+    assert (ctx.records_processed, ctx.records_failed) == (3, 0)
+
+
+def test_a_backend_that_can_t_be_asked_either_fails_the_run(monkeypatch):
+    monkeypatch.setattr(ml, "active_leagues", lambda today: [ml.LeagueKey("espn", "1001", 2027)])
+
+    def rebuild(key, scorer, correlation_id=None):
+        raise ml.LedgerScoringFailed("features_Timeout")
+
+    monkeypatch.setattr(ml, "rebuild_league", rebuild)
+    p = pipeline(monkeypatch, enabled=True)
+    p.backend_client = SimpleNamespace(run_ledger=lambda **_: SimpleNamespace(
+        ok=False, reason="timeout", error="read timed out", leagues=[]))
+    with pytest.raises(MoveLedgerFailed, match="backend could not be asked"):
+        p.execute(PipelineContext("move_ledger"))
 
 
 def test_without_it_the_backend_rebuilds_as_before(monkeypatch):
