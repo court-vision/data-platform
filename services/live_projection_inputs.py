@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Collection, Iterable, Mapping, Optional
+from typing import Collection, Iterable, Mapping, Optional, Sequence
 
 import pytz
 from peewee import fn
@@ -156,6 +156,34 @@ def live_written_games(season: str, since: date) -> frozenset[str]:
         (season, since, LIVE_STATS_PIPELINE),
     ).fetchall()
     return frozenset(game_id for (game_id,) in rows)
+
+
+def early_since(season: str, as_of: date) -> date:
+    """Where `live_written_games` starts: `EARLY_DAYS` back, or the last game day before `as_of`
+    when that is further (after a break), so the night the morning waits on is always in it."""
+    # Imported here: the pipelines package imports this module on its way up
+    from pipelines.daily_rankings import last_game_day
+
+    since = as_of - timedelta(days=EARLY_DAYS)
+    last = last_game_day(as_of, season)
+    return min(since, last) if last else since
+
+
+def turned_players(lines: Sequence[BoxLine], teams: Mapping[int, str], done: Iterable[str]) -> set[int]:
+    """The players whose team's game of the day is over: by his current profile's team, else his
+    latest line's (the team the model projects him under, `build_morning`)."""
+    done = set(done)
+    # his latest line by (game_date, game_id), the order `build_morning` reads them in, whatever
+    # order the rows came in
+    effective: dict[int, tuple[tuple[date, str], str]] = {}
+    for line in lines:
+        seen = effective.get(line.player_id)
+        at = (line.game_date, line.game_id)
+        if seen is None or at > seen[0]:
+            effective[line.player_id] = (at, line.team)
+    on = {pid: team for pid, (_at, team) in effective.items()}
+    on.update(teams)
+    return {pid for pid, team in on.items() if team in done}
 
 
 def games_ahead(season: str, from_day: date) -> dict[str, list[date]]:
@@ -425,14 +453,13 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
     teams = current_teams()
     # the players whose team's game of the day is over read their verdicts as tomorrow will
     done = {l.team for l in lines if l.game_date == as_of}
-    known = known_absences(season, as_of, {l.player_id for l in lines},
-                           turned={pid for pid, team in teams.items() if team in done})
+    known = known_absences(season, as_of, {l.player_id for l in lines}, turned=turned_players(lines, teams, done))
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
         teams=teams, ages=player_ages(season, as_of), positions=player_positions(),
         known_before_notes=known, last_played=tips,
         finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
-        early=live_written_games(season, as_of - timedelta(days=EARLY_DAYS)),
+        early=live_written_games(season, early_since(season, as_of)),
         **noted_inputs(known, season_notes(season), as_of, tips),
     )
