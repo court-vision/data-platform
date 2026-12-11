@@ -114,6 +114,13 @@ class Settings(BaseSettings):
     #   production: http://backend.railway.internal:8080  (service `api`, private domain `backend`)
     #   staging:    http://api-staging.railway.internal:8080
     backend_internal_url: Optional[str] = None
+    # The features service (the Rust valuation the standard boards and the projections
+    # editor's ranks are asked of first, services/valuation_client.py; "Facts in Python,
+    # processing in Rust" step 3a). Both set, or the backend answers as before. The token
+    # is the one the backend and cron-runner send it (FEATURES_TOKEN). Railway private
+    # networking only (validator below): production http://features.railway.internal:8080.
+    features_server_endpoint: Optional[str] = None
+    features_token: Optional[SecretStr] = None
     # The live rankings' analyst (pipelines/analyst.py): at most this many reads a
     # run, the strongest reasons first. Each is one model call on the backend,
     # which holds the switch (ANALYST_ENABLED, with AI_ENABLED) and the month's budget;
@@ -304,6 +311,19 @@ class Settings(BaseSettings):
         if parsed.scheme != "http" or not hostname.endswith(".railway.internal"):
             raise ValueError(
                 "BACKEND_INTERNAL_URL must use an http://*.railway.internal private domain on Railway"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_private_features_on_railway(self) -> "Settings":
+        """The features token travels with every board request: on Railway it stays on the private network."""
+        if not self.railway_environment_name or not self.features_server_endpoint:
+            return self
+        parsed = urlsplit(self.features_server_endpoint)
+        hostname = parsed.hostname or ""
+        if parsed.scheme != "http" or not hostname.endswith(".railway.internal"):
+            raise ValueError(
+                "FEATURES_SERVER_ENDPOINT must use an http://*.railway.internal private domain on Railway"
             )
         return self
 

@@ -16,9 +16,9 @@ Three kinds of work, kept apart so each runs where it should:
 
 - `load_state` reads the database, once (the caller runs it on a DB thread);
 - `breakdowns`, `build_view` and `build_preview` are pure;
-- the ranks come from the backend (`services.valuation_client`), which is
-  where the valuation lives. A page without ranks is still a page: the four
-  lines are computed here.
+- the ranks come from the features service's valuation, the backend's when it
+  can't answer (`services.valuation_client`). A page without ranks is still a
+  page: the four lines are computed here.
 
 The lines sent for valuation are rounded exactly as cv-projection stores them,
 so the rank shown for a saved state is the rank a draft room shows.
