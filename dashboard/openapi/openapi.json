@@ -10047,64 +10047,6 @@
         ]
       }
     },
-    "/v1/internal/pipelines/espn-injury-status": {
-      "post": {
-        "description": "Trigger the ESPN injury status pipeline.\n\nFetches player injury/availability status from ESPN Fantasy API and upserts\nto nba.player_injuries. Free alternative to the BALLDONTLIE injury endpoint.\nPass ?date=YYYY-MM-DD to backfill a specific date.",
-        "operationId": "trigger_espn_injury_status_v1_internal_pipelines_espn_injury_status_post",
-        "parameters": [
-          {
-            "description": "Override report date (YYYY-MM-DD). Omit for automatic date.",
-            "in": "query",
-            "name": "date",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Override report date (YYYY-MM-DD). Omit for automatic date.",
-              "title": "Date"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PipelineResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Trigger Espn Injury Status",
-        "tags": [
-          "pipelines"
-        ]
-      }
-    },
     "/v1/internal/pipelines/game-history": {
       "post": {
         "description": "Trigger the game-history pipeline.\n\nWrites whole seasons of games and box scores into nba.games and\nnba.player_game_stats, one PlayerGameLogs call per season and season type.\nThe history load passes the seasons wanted; a re-run updates rows in place.",

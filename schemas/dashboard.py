@@ -119,7 +119,7 @@ class TableFreshness(ApiModel):
 
     table: str                              # "nba.player_game_stats"
     pipelines: list[TableWriter]            # its writers, registry order
-    category: str                           # the most time-critical writer's
+    category: str                           # the most time-critical writer's; a side table's own cadence
     date_column: Optional[str] = None       # the business date: game_date, as_of_date, ...
     latest_date: Optional[date] = None
     write_column: Optional[str] = None      # updated_at, created_at, ...

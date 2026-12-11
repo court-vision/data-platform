@@ -15,7 +15,7 @@ cron-runner  ──POST──►  data-platform (port 8001)  ──writes──�
 ```
 
 - **cron-runner** (Go) fires scheduled HTTP POSTs to trigger pipeline groups
-- **data-platform** fetches from NBA API / ESPN / BALLDONTLIE, transforms data, upserts to PostgreSQL
+- **data-platform** fetches from NBA API / ESPN / Yahoo, transforms data, upserts to PostgreSQL
 - **backend** reads from PostgreSQL to serve user-facing API routes — no ETL code lives there
 
 ## Tech Stack
@@ -69,13 +69,11 @@ data-platform/
 │   ├── game_start_times.py
 │   ├── daily_matchup_scores.py
 │   ├── live_game_stats.py
-│   ├── espn_injury_status.py
 │   ├── lineup_alerts.py
 │   ├── extractors/
 │   │   ├── base.py          # BaseExtractor
 │   │   ├── nba_api.py       # NBAApiExtractor (PlayerGameLogs, BoxScore, etc.)
 │   │   ├── espn.py          # ESPNExtractor (ownership, matchup scores)
-│   │   ├── injuries.py      # BALLDONTLIE injury extractor
 │   │   └── yahoo.py         # YahooExtractor
 │   └── transformers/
 │       ├── fantasy_points.py  # Fantasy point scoring logic
@@ -182,7 +180,6 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `LIVE_STATS_SETTLE_MINUTES` | No | `15` | Minutes after a game goes final that live-stats keeps re-reading its box score; after that one stored read settles the game and later polls skip it |
 | `LIVE_BOX_SCORE_WORKERS` | No | `8` | Box scores one live-stats run reads at a time; `1` reads them one after another |
 | `NBA_CDN_KEEP_CONNECTIONS` | No | `true` | Read cdn.nba.com (the live scoreboard and box scores) over kept connections; `false` opens one per file |
-| `BALLDONTLIE_API_KEY` | No | — | BALLDONTLIE API key for injury data |
 | `RESEND_API_KEY` | No | — | Resend API key for lineup alert emails |
 | `NOTIFICATION_FROM_EMAIL` | No | `alerts@courtvision.dev` | Sender address for alerts |
 | `BACKEND_INTERNAL_URL` | No | — | Backend base URL for the lineup-alerts pipeline's `POST /v1/internal/jobs/lineup/evaluate`, the projections editor's `POST /v1/internal/jobs/valuation/standard`, the morning's boards (`POST /v1/internal/jobs/rankings/daily`) and the analyst's reads (`POST /v1/internal/jobs/analyst/read`) (all authenticated with `PIPELINE_API_TOKEN`). Unset → the pipeline logs `backend_not_configured` and evaluates nothing, and the editor shows its lines without ranks. Must be `http://*.railway.internal` on Railway: prod `http://backend.railway.internal:8080` (the Railway service is named `api`; its private domain is `backend`), staging `http://api-staging.railway.internal:8080` |
@@ -311,7 +308,6 @@ All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_
 | `POST` | `/v1/internal/pipelines/game-schedule` | Individual: NBA game schedule |
 | `POST` | `/v1/internal/pipelines/game-start-times` | Individual: game tip-off times from the NBA schedule feed. `?source=cdn` (default; falls back to `static/schedule_raw{YYYY}-{YYYY+1}.json`) or `?source=static`; `?include_preseason=true` is honoured only with `DEVELOPMENT_MODE=true`. Fired weekly by the cron-runner `schedule-sync` job |
 | `POST` | `/v1/internal/pipelines/daily-matchup-scores` | Individual: ESPN matchup scores |
-| `POST` | `/v1/internal/pipelines/espn-injury-status` | Individual: ESPN injury status |
 | `POST` | `/v1/internal/pipelines/lineup-alerts` | Individual: email lineup alerts |
 | `POST` | `/v1/internal/pipelines/player-profiles` | Individual: player profile data |
 | `POST` | `/v1/internal/pipelines/preseason-market` | ESPN's draft ranks, ADP and projections for the coming season (Aug 15 – Oct 31). The trigger runs a chain: `player-profiles` first (new players need their `nba.players` row before the snapshot can attach ESPN's line to them), then `preseason-market`, then `cv-projection`; each runs whatever the previous one did. Fired daily by the cron-runner `preseason-market` job |
@@ -512,7 +508,6 @@ Extractors in `pipelines/extractors/` wrap external data sources:
 
 - `NBAApiExtractor` — wraps `nba_api` endpoints (PlayerGameLogs, BoxScoreAdvanced, LeagueLeaders, live BoxScore)
 - `ESPNExtractor` — ESPN Fantasy API (ownership percentages, matchup scores, roster data)
-- `InjuriesExtractor` — BALLDONTLIE API for injury reports
 - `YahooExtractor` — Yahoo Fantasy API
 
 ### Background Jobs (`/all` endpoint)
@@ -604,7 +599,7 @@ Key tables written by this service:
 | `nba.team_stats` | TeamStatsPipeline |
 | `nba.games` | GameSchedulePipeline, GameStartTimesPipeline |
 | `nba.live_player_stats` | LiveGameStatsPipeline |
-| `nba.player_injuries` | ESPNInjuryStatusPipeline |
+| `nba.player_injuries` | AvailabilityPipeline, as a copy of each date's verdicts for the table's readers (`write_injuries_compat`). ESPNInjuryStatusPipeline, which wrote it once a game day, was retired 2026-12 |
 | `nba.breakout_candidates` | Nothing since 2026-12 (BreakoutDetectionPipeline retired; the stored picks are kept) |
 | `nba.pipeline_runs` | All pipelines (audit) |
 | `nba.pipeline_batches` | Pre-game / post-game trigger endpoints (batch decisions) |

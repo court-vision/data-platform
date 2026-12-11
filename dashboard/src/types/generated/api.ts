@@ -1002,30 +1002,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/internal/pipelines/espn-injury-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger Espn Injury Status
-         * @description Trigger the ESPN injury status pipeline.
-         *
-         *     Fetches player injury/availability status from ESPN Fantasy API and upserts
-         *     to nba.player_injuries. Free alternative to the BALLDONTLIE injury endpoint.
-         *     Pass ?date=YYYY-MM-DD to backfill a specific date.
-         */
-        post: operations["trigger_espn_injury_status_v1_internal_pipelines_espn_injury_status_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/internal/pipelines/game-history": {
         parameters: {
             query?: never;
@@ -6434,38 +6410,6 @@ export interface operations {
             query?: {
                 /** @description Run even when no team is switched on (the dashboard's Run button). */
                 force?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PipelineResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    trigger_espn_injury_status_v1_internal_pipelines_espn_injury_status_post: {
-        parameters: {
-            query?: {
-                /** @description Override report date (YYYY-MM-DD). Omit for automatic date. */
-                date?: string | null;
             };
             header?: never;
             path?: never;

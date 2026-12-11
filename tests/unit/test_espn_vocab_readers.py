@@ -8,16 +8,18 @@ instead of changing a column's vocabulary.
 
 import pytest
 
-from pipelines.espn_injury_status import ESPN_STATUS_MAP
 from pipelines.extractors.espn_injuries import ESPN_TO_NBA_TRICODE
-from pipelines.transformers.availability import FANTASY_STATUSES, VERDICTS
+from pipelines.transformers.availability import FANTASY_STATUSES, INJURY_LABELS, VERDICTS
 from pipelines.transformers.category_scores import espn_scoring_format
 
 pytestmark = pytest.mark.unit
 
 
 def test_player_injuries_keeps_its_words():
-    assert ESPN_STATUS_MAP == {
+    # What ESPN fantasy's word ends as in nba.player_injuries: its report status
+    # (cv-core's map), then the verdict's label (the availability pipeline's copy,
+    # the table's only writer since espn_injury_status was retired).
+    assert {raw: INJURY_LABELS[status] for raw, status in FANTASY_STATUSES.items()} == {
         "OUT": "Out",
         "SUSPENSION": "Out",
         "INJURY_RESERVE": "Out",
@@ -27,6 +29,8 @@ def test_player_injuries_keeps_its_words():
         "PROBABLE": "Probable",
         "ACTIVE": "Available",
     }
+    # Every verdict a player can be given has a word there; "unknown" says nothing.
+    assert set(INJURY_LABELS) == VERDICTS - {"unknown"}
 
 
 def test_the_availability_report_keeps_its_statuses():

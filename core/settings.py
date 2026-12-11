@@ -40,10 +40,6 @@ class Settings(BaseSettings):
     # ESPN Configuration
     espn_league_id: int = 993431466
 
-    # BALLDONTLIE API (for injury data)
-    # Get a free key at https://app.balldontlie.io
-    balldontlie_api_key: Optional[SecretStr] = None
-
     # Residential proxy for stats.nba.com (cloud IPs are often blocked)
     # Format: http://username:password@host:port
     nba_api_proxy_url: Optional[str] = None
@@ -168,7 +164,9 @@ class Settings(BaseSettings):
     # The availability pipeline copies each date's verdicts into nba.player_injuries
     # for that table's readers (Scout's status chip, team rosters, the AI tool), which
     # gives off days and the offseason a status (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md
-    # § 1). Off leaves the table to the PRE_GAME espn_injury_status pipeline alone.
+    # § 1). It is that table's only writer since the PRE_GAME espn_injury_status
+    # pipeline was retired (2026-12, the plan's decision 9), so off leaves the table
+    # as it stands, and the Freshness page reports it stale after the next first tip.
     availability_writes_injuries: bool = True
 
     # The news feed (pipelines/news_feed.py; the plan's § 3), every 5 minutes. ESPN's

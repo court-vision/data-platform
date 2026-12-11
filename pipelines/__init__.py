@@ -19,7 +19,6 @@ from pipelines.player_ownership import PlayerOwnershipPipeline
 from pipelines.player_rolling_stats import PlayerRollingStatsPipeline
 from pipelines.team_stats import TeamStatsPipeline
 from pipelines.game_schedule import GameSchedulePipeline
-from pipelines.espn_injury_status import ESPNInjuryStatusPipeline
 from pipelines.daily_actions import DailyActionsPipeline
 from pipelines.lineup_alerts import LineupAlertsPipeline
 from pipelines.live_game_stats import LiveGameStatsPipeline
@@ -64,7 +63,6 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     # After the night's rosters and box scores: the backend rebuilds the move ledger.
     "move_ledger": MoveLedgerPipeline,
     # PRE_GAME — run before games start (timed relative to first tip-off)
-    "espn_injury_status": ESPNInjuryStatusPipeline,
     # Before lineup_alerts: on the tick both run, the pickups for open spots are on the roster
     # when auto-lineup fills the slots.
     "daily_actions": DailyActionsPipeline,
@@ -221,7 +219,6 @@ __all__ = [
     "PlayerRollingStatsPipeline",
     "TeamStatsPipeline",
     "GameSchedulePipeline",
-    "ESPNInjuryStatusPipeline",
     "DailyActionsPipeline",
     "LineupAlertsPipeline",
     "LiveGameStatsPipeline",

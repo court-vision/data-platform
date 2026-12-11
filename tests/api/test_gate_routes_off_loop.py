@@ -37,6 +37,7 @@ from db.models.nba.pipeline_batch import PipelineBatch
 from db.models.pipeline_run import PipelineRun
 from pipelines import live_game_stats
 from pipelines.availability import Slate
+from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.gates import GateDecision
 from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
@@ -143,8 +144,23 @@ def _assert_off_the_loop(blocking: Blocking, expected: set[str]) -> None:
     assert not {n for n in blocking.names() if n.startswith("unfaked")}
 
 
+class OnceADay:
+    """A pre-game pipeline the trigger runs once a date, so it reads whether it already
+    has. None is registered since espn_injury_status was retired (lineup_alerts and
+    daily_actions keep their own count, `skip_batch_dedup`); the gate stays for the next."""
+
+    config = PipelineConfig(
+        name="once_a_day", display_name="Once a day", description="Runs once a game day",
+        target_table="nba.once_a_day", category=PipelineCategory.PRE_GAME,
+    )
+
+
 @pytest.mark.api
 def test_pre_game_reads_the_schedule_and_run_table_off_the_loop(client, blocking):
+    registered = pipelines_api.get_pipelines_by_category
+    blocking.monkeypatch.setattr(
+        pipelines_api, "get_pipelines_by_category", lambda category: [*registered(category), OnceADay],
+    )
     blocking.fake(Game, "get_games_on_date", [object()], kind="classmethod")
     blocking.fake(Game, "get_earliest_game_time_on_date", time(19, 30), kind="classmethod")
     blocking.fake(PipelineRun, "was_successful_on_date", False, kind="classmethod")
