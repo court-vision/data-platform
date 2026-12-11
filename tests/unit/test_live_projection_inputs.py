@@ -13,8 +13,8 @@ from services.live_projection_inputs import EARLY_DAYS, early_since, turned_play
 from services.live_projection_model import BoxLine
 
 
-def line(pid: int, team: str, day: str) -> BoxLine:
-    return BoxLine(player_id=pid, team=team, game_id=f"{team}{day}", game_date=date.fromisoformat(day),
+def line(pid: int, team: str, day: str, game_id: str = "") -> BoxLine:
+    return BoxLine(player_id=pid, team=team, game_id=game_id or f"{team}{day}", game_date=date.fromisoformat(day),
                    minutes=30.0, stats={})
 
 
@@ -30,6 +30,15 @@ def test_a_player_without_a_profile_turns_with_his_latest_lines_team():
     ]
 
     assert turned_players(lines, {1: "SAS", 3: "OKC"}, {"SAS", "DAL"}) == {1, 2}
+
+
+def test_two_lines_on_one_date_turn_with_the_later_game_whatever_the_row_order():
+    # No profile; two lines dated the same day (a suspended game's line, say): the later game's team counts.
+    lines = [line(5, "DAL", "2026-12-11", "0022600300"), line(5, "SAS", "2026-12-11", "0022600299")]
+
+    assert turned_players(lines, {}, {"DAL"}) == {5}
+    assert turned_players(list(reversed(lines)), {}, {"DAL"}) == {5}
+    assert turned_players(lines, {}, {"SAS"}) == set()
 
 
 def test_the_live_written_games_reach_back_to_the_last_game_day_after_a_break(monkeypatch):

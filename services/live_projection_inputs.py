@@ -173,12 +173,15 @@ def turned_players(lines: Sequence[BoxLine], teams: Mapping[int, str], done: Ite
     """The players whose team's game of the day is over: by his current profile's team, else his
     latest line's (the team the model projects him under, `build_morning`)."""
     done = set(done)
-    effective: dict[int, tuple[date, str]] = {}
+    # his latest line by (game_date, game_id), the order `build_morning` reads them in, whatever
+    # order the rows came in
+    effective: dict[int, tuple[tuple[date, str], str]] = {}
     for line in lines:
         seen = effective.get(line.player_id)
-        if seen is None or line.game_date >= seen[0]:
-            effective[line.player_id] = (line.game_date, line.team)
-    on = {pid: team for pid, (_day, team) in effective.items()}
+        at = (line.game_date, line.game_id)
+        if seen is None or at > seen[0]:
+            effective[line.player_id] = (at, line.team)
+    on = {pid: team for pid, (_at, team) in effective.items()}
     on.update(teams)
     return {pid for pid, team in on.items() if team in done}
 

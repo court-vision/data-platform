@@ -157,6 +157,19 @@ def main(day_index: int) -> int:
                 rows.append((pid, day - timedelta(days=1), "questionable", None))
             if on[pid] in done and r.random() < 0.5:
                 rows.append((pid, as_of + timedelta(days=1), "available", None))
+        # a player with no current profile whose last line's team has finished for the day, out
+        # tomorrow: only his line's team says he reads tomorrow's verdict (`turned_players`, both sides).
+        # Its own random stream, so the rest of the seed stays as it was.
+        latest: dict[int, tuple[tuple[date, str], str]] = {}
+        for l in season["lines"]:
+            if l.game_date >= as_of and l.game_id not in finished:
+                continue
+            at = (l.game_date, l.game_id)
+            if l.player_id not in latest or at > latest[l.player_id][0]:
+                latest[l.player_id] = (at, l.team)
+        loose = sorted(pid for pid, (_at, team) in latest.items() if pid not in on and team in done)
+        for pid in random.Random(SEED * 7 + 3).sample(loose, min(3, len(loose))):
+            rows.append((pid, as_of + timedelta(days=1), "out", None))
         for pid in r.sample(sorted(on), 12):
             if any(row[0] == pid for row in rows):
                 continue
