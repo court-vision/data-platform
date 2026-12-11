@@ -188,6 +188,13 @@ def live_rows(monkeypatch):
         return len(lines)
 
     monkeypatch.setattr(live_game_stats, "store_game", store_game)
+    # A final's lines into the game log, captured: (game_id, lines) per final.
+    finals: list[tuple[str, list]] = []
+    monkeypatch.setattr(
+        live_game_stats,
+        "store_final_lines",
+        lambda game_id, game_date, lines, teams, run_id: finals.append((game_id, list(lines))) or len(lines),
+    )
     # The availability hand-off, captured: (game_date, [(game_id, box score, tipped)]) per run.
     handed: list[tuple[date, list]] = []
     monkeypatch.setattr(
@@ -214,6 +221,7 @@ def live_rows(monkeypatch):
 
     run.handed = handed
     run.states = states
+    run.finals = finals
     return run
 
 

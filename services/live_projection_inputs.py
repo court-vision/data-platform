@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Collection, Iterable, Mapping, Optional
 
 import pytz
 from peewee import fn
@@ -232,20 +232,13 @@ def morning_of(inputs: LiveInputs, coeffs: Coefficients, day: Optional[date] = N
     )
 
 
-def known_absences(season: str, as_of: date, played: set[int]) -> dict[int, Availability]:
-    """What the availability feed and the curated notes say beyond the box scores.
-
-    The newest verdict of the last two days per player: "out" rules him out of
-    his team's next game, and its expected return date is kept when it is still
-    to come. A preseason adjustment's return date stands in where the feed
-    gives none, and its season of no games is believed until he plays. The
-    season's own notes are laid over this afterwards (`with_notes`).
-    """
-    out: dict[int, Availability] = {}
+def out_verdicts(day: date) -> dict[int, Optional[date]]:
+    """The players whose newest verdict of the two days through `day` is "out", with its
+    expected return date when that is not before `day`."""
     A = PlayerAvailability
     newest = (
         A.select(A.player, fn.MAX(A.game_date).alias("day"))
-        .where((A.game_date <= as_of) & (A.game_date >= as_of - VERDICT_FRESH))
+        .where((A.game_date <= day) & (A.game_date >= day - VERDICT_FRESH))
         .group_by(A.player)
     )
     rows = (
@@ -254,8 +247,33 @@ def known_absences(season: str, as_of: date, played: set[int]) -> dict[int, Avai
         .where(A.verdict == "out")
         .tuples()
     )
-    for pid, _verdict, back in rows:
-        out[pid] = Availability(out_next=True, return_date=back if (back is not None and back >= as_of) else None)
+    return {pid: back if (back is not None and back >= day) else None for pid, _verdict, back in rows}
+
+
+def known_absences(
+    season: str, as_of: date, played: set[int], turned: Collection[int] = ()
+) -> dict[int, Availability]:
+    """What the availability feed and the curated notes say beyond the box scores.
+
+    The newest verdict of the last two days per player: "out" rules him out of
+    his team's next game, and its expected return date is kept when it is still
+    to come. A player in `turned` is one whose team's game of the day is over:
+    his verdicts are read as the next day will read them, so a verdict the
+    NBA's report already wrote for tomorrow's game counts. A preseason
+    adjustment's return date stands in where the feed gives none, and its
+    season of no games is believed until he plays. The season's own notes are
+    laid over this afterwards (`with_notes`).
+    """
+    turned = set(turned)
+    today = out_verdicts(as_of)
+    tomorrow = out_verdicts(as_of + timedelta(days=1)) if turned else {}
+    out: dict[int, Availability] = {}
+    for pid, back in today.items():
+        if pid not in turned:
+            out[pid] = Availability(out_next=True, return_date=back)
+    for pid, back in tomorrow.items():
+        if pid in turned:
+            out[pid] = Availability(out_next=True, return_date=back)
     for adj in ProjectionAdjustment.active_for(season):
         pid = adj.player_id
         have = out.get(pid)
@@ -397,11 +415,15 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
     lines = box_lines(season, through)
     source, prior_as_of, priors = preseason_priors(season)
     tips = last_tips(lines, season, through)
-    known = known_absences(season, as_of, {l.player_id for l in lines})
+    teams = current_teams()
+    # the players whose team's game of the day is over read their verdicts as tomorrow will
+    done = {l.team for l in lines if l.game_date == as_of}
+    known = known_absences(season, as_of, {l.player_id for l in lines},
+                           turned={pid for pid, team in teams.items() if team in done})
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
-        teams=current_teams(), ages=player_ages(season, as_of), positions=player_positions(),
+        teams=teams, ages=player_ages(season, as_of), positions=player_positions(),
         known_before_notes=known, last_played=tips,
         finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
         early=live_written_games(season, as_of - timedelta(days=EARLY_DAYS)),

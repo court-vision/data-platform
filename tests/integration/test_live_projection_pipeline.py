@@ -325,6 +325,24 @@ def test_a_verdict_that_is_old_or_not_out_says_nothing_about_today():
     assert (known[BENCH].out_next, known[BENCH].return_date) == (True, None)
 
 
+def test_once_the_days_game_is_over_its_teams_read_tomorrows_verdicts():
+    # The report has already written tomorrow's: the star cleared, the starter ruled out
+    tomorrow = TODAY + timedelta(days=1)
+    PlayerAvailability.create(player=STAR, game_date=tomorrow, verdict="available")
+    PlayerAvailability.create(player=STARTER, game_date=tomorrow, verdict="out", expected_return=AHEAD[2])
+
+    # Before the final, today's verdicts are the ones read: the star sits tonight
+    known = load_inputs(SEASON, TODAY).known
+    assert known[STAR].out_next and STARTER not in known
+
+    # The game is over and its lines are in, so both teams read what tomorrow will read
+    for pid, team, minutes in ((STARTER, "DEN", 30), (BENCH, "DEN", 30), (CELTIC, "BOS", 32)):
+        _box(pid, team, len(PLAYED), TODAY, minutes)
+    known = load_inputs(SEASON, TODAY).known
+    assert STAR not in known
+    assert (known[STARTER].out_next, known[STARTER].return_date) == (True, AHEAD[2])
+
+
 # ---- the season's notes ------------------------------------------------------------------
 
 
