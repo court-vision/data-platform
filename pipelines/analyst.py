@@ -175,7 +175,7 @@ class AnalystPipeline(BasePipeline):
         target_table="nba.analyst_reads",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="analyst",
-        cron_job="daily-rankings",      # started in the background once the day's boards are stored
+        cron_job="analyst",             # cron-runner's analyst job: on boards.stored, and its morning clock
         timeout_seconds=900,
     )
 

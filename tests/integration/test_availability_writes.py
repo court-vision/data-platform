@@ -23,6 +23,7 @@ from freezegun import freeze_time
 
 from core.locks import NAMESPACE, lock_key
 from core.settings import settings
+from db.base import db
 from db.models.nba.availability import AvailabilityReport, PlayerAvailability
 from db.models.nba.games import Game
 from db.models.nba.player_injuries import PlayerInjury
@@ -31,6 +32,7 @@ from db.models.nba.players import Player
 from pipelines.availability import (
     WRITE_LOCK,
     AvailabilityPipeline,
+    VerdictChange,
     mark_report_read,
     record_boxscore,
     report_read,
@@ -116,20 +118,22 @@ class Feeds:
         pipeline.report_extractor.fetch = self._feed("nba_report", self._report_pdf)
         seen = []
         pipeline.after_execute = seen.append
-        held = pipeline._post_reactions
-
-        def post_reactions(ctx, game_date, events):
-            self.reactions += [(e.player_id, game_date, e.verdict) for e in events]
-            return held(ctx, game_date, events)
-
-        pipeline._post_reactions = post_reactions
-        with freeze_time(at), patch("pipelines.availability.parse_injury_report", self._parse):
+        with freeze_time(at), patch("pipelines.availability.parse_injury_report", self._parse), \
+                patch("pipelines.availability.record_reactions", self._record):
             result = pipeline._run_sync(
                 options={"sources": list(sources), "boxscore_games": list(boxscore_games)},
             )
         assert result.status == ApiStatus.SUCCESS, result.error
         ctx = seen[0]
         return Tick(result, dict(ctx.skip_reasons), dict(ctx.failure_reasons))
+
+    def _record(self, game_date: date, held) -> Optional[int]:
+        """The verdict.reaction event the run records (ops.emit_event is the backend's; its own test is
+        test_the_late_scratches_are_recorded_as_one_event): what the late-scratch swap would hear."""
+        if not held:
+            return None
+        self.reactions += [(e.player_id, game_date, e.verdict) for e in held]
+        return len(self.reactions)
 
     def _report_pdf(self, stamp: datetime) -> Optional[bytes]:
         self.report_requests.append(stamp)
@@ -266,7 +270,7 @@ def test_a_tick_logs_what_the_feeds_say_and_a_quiet_one_writes_nothing(night):
     assert (tatum.verdict, tatum.game_id) == ("questionable", KNICKS_CELTICS)   # the blurb's word for the game
     assert verdict(HART) is None and verdict(CURRY) is None  # healthy and never listed: no row
     # Brunson going out is what the reactor would hear; questionable is not (decision 8).
-    assert first.skips == {"reaction_not_posted": 1}
+    assert first.skips == {} and night.reactions == [(BRUNSON, GAME_DAY, "out")]
 
     rows = {pid: (aware(verdict(pid).changed_at), aware(verdict(pid).updated_at)) for pid in (BRUNSON, TATUM)}
     quiet = night.tick("2026-10-27T16:10:00")
@@ -294,7 +298,7 @@ def test_a_player_espn_stops_naming_is_available_again(night):
     assert (row.verdict, row.previous_verdict, row.decided_by) == ("available", "out", "espn_injuries")
     assert aware(row.changed_at) == _utc("2026-10-27T17:00:00")
     assert verdict(TATUM).verdict == "out"
-    assert tick.skips == {"espn_injuries_team_missing": 1, "reaction_not_posted": 1}
+    assert tick.skips == {"espn_injuries_team_missing": 1}
 
 
 def test_a_new_note_is_logged_but_moves_changed_at_only_when_it_moves_the_verdict(night):
@@ -321,7 +325,7 @@ def test_a_new_note_is_logged_but_moves_changed_at_only_when_it_moves_the_verdic
     row = verdict(HART)
     assert (row.verdict, row.previous_verdict, aware(row.changed_at)) == (
         "out", "questionable", _utc("2026-10-27T21:10:00"))
-    assert ruled_out.skips == {"reaction_not_posted": 1}
+    assert ruled_out.skips == {}
 
 
 def test_day_to_day_takes_the_blurbs_word_for_his_next_game_on_an_off_day(night):
@@ -363,7 +367,7 @@ def test_an_injury_carried_over_from_the_last_game_is_not_news(night):
         "out", "out", _utc("2026-10-23T20:00:00"))
     assert (hart.verdict, hart.previous_verdict, aware(hart.changed_at)) == (
         "out", "available", _utc("2026-10-27T10:02:00"))
-    assert tick.skips == {"reaction_not_posted": 1}  # Hart's, not Brunson's
+    assert tick.skips == {} and night.reactions == [(HART, GAME_DAY, "out")]  # Hart's, not Brunson's
 
 
 def test_the_box_scores_inactive_list_is_final_before_the_tip(night):
@@ -383,7 +387,7 @@ def test_the_box_scores_inactive_list_is_final_before_the_tip(night):
         "out", True, "nba_boxscore", KNICKS_CELTICS, 100)
     assert (row.reason, row.detail, row.previous_verdict) == ("INACTIVE_INJURY", "Left Hamstring; Strain", "day_to_day")
     assert verdict(BRUNSON) is None and verdict(TATUM) is None
-    assert tick.skips == {"reaction_not_posted": 1}
+    assert tick.skips == {}
     # player_injuries gets the box score's word, not its code for a body part.
     assert injury_rows()[HART] == ("Out", None, "Left Hamstring; Strain")
 
@@ -401,7 +405,7 @@ def test_a_box_score_not_up_yet_is_skipped_and_a_dead_feed_costs_only_its_own_re
     assert (verdict(BRUNSON).verdict, verdict(BRUNSON).decided_by) == ("out", "espn_fantasy")
     assert (verdict(HART).verdict, verdict(HART).reason) == ("out", "Suspension")
     assert tick.skips == {
-        "boxscore_not_up": 1, "espn_fantasy_unknown_status": 1, "unmatched_player": 1, "reaction_not_posted": 2,
+        "boxscore_not_up": 1, "espn_fantasy_unknown_status": 1, "unmatched_player": 1
     }
 
 
@@ -513,23 +517,64 @@ def test_with_the_copy_off_player_injuries_is_left_alone(night, monkeypatch):
     assert injury_rows() == {}
 
 
-def test_a_failed_injuries_copy_still_posts_the_swaps(night, monkeypatch):
+def test_a_failed_injuries_copy_still_records_the_late_scratches(night, monkeypatch):
     from pipelines import availability as module
 
     def broken(game_date, run_id):
         raise RuntimeError("player_injuries is locked")
 
-    posted = []
     monkeypatch.setattr(module, "write_injuries_compat", broken)
-    monkeypatch.setattr(module.AvailabilityPipeline, "_post_reactions",
-                        lambda self, ctx, game_date, held: posted.extend(e.player_id for e in held) or 0)
     night.injuries = [listed(BRUNSON)]
 
     tick = night.tick("2026-10-27T16:00:00")
 
     assert verdict(BRUNSON).verdict == "out"
-    assert posted == [BRUNSON]
+    assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
     assert tick.failures == {"injuries_write_failed": 1}
+
+
+@pytest.fixture
+def emit_event(integration_db):
+    """ops.emit_event as the backend's migration 0066 leaves it, or, on a database those migrations
+    never ran on, a stand-in with its signature that writes what it is given to ops.events (the real
+    body, its dedupe and its NOTIFY are tested in the backend). Only what the test made is removed."""
+    (real,), = db.execute_sql("SELECT to_regprocedure('ops.emit_event(text,jsonb)') IS NOT NULL").fetchall()
+    if real:
+        (last,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
+        yield
+        db.execute_sql("DELETE FROM ops.events WHERE id > %s AND kind = 'verdict.reaction'", (last,))
+        return
+    (had_schema,), = db.execute_sql("SELECT to_regnamespace('ops') IS NOT NULL").fetchall()
+    db.execute_sql("""
+        CREATE SCHEMA IF NOT EXISTS ops;
+        CREATE TABLE ops.events (
+            id bigserial PRIMARY KEY, kind text NOT NULL, keys jsonb NOT NULL, at timestamptz DEFAULT now());
+        CREATE FUNCTION ops.emit_event(p_kind text, p_keys jsonb) RETURNS bigint
+        LANGUAGE sql AS $$ INSERT INTO ops.events (kind, keys) VALUES (p_kind, p_keys) RETURNING id $$;
+    """)
+    yield
+    if had_schema:
+        db.execute_sql("DROP FUNCTION ops.emit_event(text, jsonb); DROP TABLE ops.events")
+    else:
+        db.execute_sql("DROP SCHEMA ops CASCADE")
+
+
+def test_the_late_scratches_are_recorded_as_one_event(night, emit_event):
+    from pipelines.availability import record_reactions
+
+    night.injuries = [listed(BRUNSON), listed(HART, reason="Hamstring")]
+    night.tick("2026-10-27T16:00:00")
+    changes = [VerdictChange(v.player_id, v.verdict, v.previous_verdict, v.decided_by, v.game_id, True,
+                             reason=v.reason, changed_at=aware(v.changed_at)) for v in (verdict(BRUNSON), verdict(HART))]
+
+    event_id = record_reactions(GAME_DAY, changes)
+
+    (kind, keys), = db.execute_sql("SELECT kind, keys FROM ops.events WHERE id = %s", (event_id,)).fetchall()
+    assert kind == "verdict.reaction"
+    assert keys["players"] == sorted([BRUNSON, HART]) and keys["dates"] == ["2026-10-27"]
+    assert [(c["player_id"], c["verdict"], c["source"]) for c in keys["changes"]] == [
+        (BRUNSON, "out", "espn_injuries"), (HART, "out", "espn_injuries")]
+    assert record_reactions(GAME_DAY, []) is None
 
 
 # ---- the NBA's report -------------------------------------------------------------------
@@ -555,7 +600,7 @@ def test_the_report_is_read_once_per_stamp_and_written_under_each_games_date(nig
     assert night.report_requests == [stamp] and report_read() == stamp
     assert tick.result.records_processed == 4 and not tick.failures
     # The report's other 44 lines: nobody seeded. Mobley's out has no backend to go to here.
-    assert tick.skips == {"nba_report_unmatched_player": 44, "reaction_not_posted": 1}
+    assert tick.skips == {"nba_report_unmatched_player": 44}
     logged = {(r.player_id, r.game_date, r.game_id): r for r in AvailabilityReport.select()}
     martin = logged[(MARTIN, friday, "0022600345")]
     assert (martin.source, martin.status, martin.reason, martin.detail, martin.confidence) == (

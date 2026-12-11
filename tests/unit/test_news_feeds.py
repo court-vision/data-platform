@@ -21,7 +21,7 @@ from pipelines.extractors.news_feeds import (
     watch_slice,
 )
 from pipelines.availability import PlayerIndex
-from pipelines.news_feed import Stored, choose_watch, event_items, link_players
+from pipelines.news_feed import choose_watch, link_players
 from pipelines.transformers import normalize_name
 from pipelines.transformers.news import NameScanner, classify, content_hash, kind_for, linked_teams
 
@@ -238,15 +238,3 @@ def test_each_tick_reads_its_slice_and_every_id_is_read_once_per_round():
     assert sorted(i for s in slices for i in s) == ids
     assert watch_slice(ids, 3, 3) == slices[0]
     assert watch_slice(ids, 7, 1) == ids
-
-
-def test_dime_hears_of_new_items_about_players_of_the_kinds_it_reacts_to():
-    now = _utc("2026-11-05T20:00:00")
-    stored = [
-        Stored(1, "availability", (101,), _utc("2026-11-05T19:30:00")),
-        Stored(2, "performance", (101,), _utc("2026-11-05T19:30:00")),
-        Stored(3, "injury", (), _utc("2026-11-05T19:30:00")),              # about a team only
-        Stored(4, "transaction", (102,), _utc("2026-11-05T12:00:00")),      # 8 hours old
-        Stored(5, "lineup", (103,), None),                                 # undated: new now
-    ]
-    assert event_items(stored, now) == [1, 5]

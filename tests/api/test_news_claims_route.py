@@ -1,7 +1,7 @@
-"""POST /pipelines/news starts the news-claims reader when it has something to ask, and never
-fails over it; POST /pipelines/news-claims gates on the same question and runs only then."""
+"""POST /pipelines/news runs the feed and starts nothing after it (a stored item is a news.stored
+event, which cron-runner's news-claims job answers); POST /pipelines/news-claims, that job's route,
+runs the reader only when it has something to ask, and answers when it is done."""
 
-import asyncio
 import os
 
 import pytest
@@ -57,38 +57,14 @@ def _idle(monkeypatch, reason):
     monkeypatch.setattr(pipelines_api, "news_claims_idle_reason", idle_reason)
 
 
-def _started(runs) -> list[str]:
-    """The background coroutines, run to their end: the names they ran."""
-    before = len(runs["ran"])
-    for coro in runs["background"]:
-        asyncio.run(coro)
-    return runs["ran"][before:]
-
-
 @pytest.mark.api
-def test_a_news_tick_starts_the_reader_when_an_item_is_unread(runs, monkeypatch):
-    _idle(monkeypatch, None)
+def test_a_news_tick_runs_the_feed_and_starts_nothing_after_it(runs, monkeypatch):
+    def never():
+        raise AssertionError("the news tick does not ask the reader's gate")
+
+    monkeypatch.setattr(pipelines_api, "news_claims_idle_reason", never)
     res = _client().post(NEWS, headers=_auth())
     assert res.status_code == 200 and res.json()["message"] == "news_feed ran"
-    assert runs["ran"] == ["news_feed"]              # the response is the feed's own; the reader is not awaited
-    assert _started(runs) == ["news_claims"]
-
-
-@pytest.mark.api
-@pytest.mark.parametrize("reason", ["no_key", "switched_off", "month_cap_reached", "nothing_unread", "table_missing",
-                                    "held_after_http_402"])
-def test_a_news_tick_starts_nothing_when_the_reader_is_idle(runs, monkeypatch, reason):
-    _idle(monkeypatch, reason)
-    res = _client().post(NEWS, headers=_auth())
-    assert res.status_code == 200 and res.json()["status"] == "success"
-    assert runs["ran"] == ["news_feed"] and runs["background"] == []
-
-
-@pytest.mark.api
-def test_a_gate_that_cannot_be_read_never_fails_the_news_tick(runs, monkeypatch):
-    _idle(monkeypatch, RuntimeError('relation "nba.news_claims" does not exist'))
-    res = _client().post(NEWS, headers=_auth())
-    assert res.status_code == 200 and res.json()["status"] == "success"
     assert runs["ran"] == ["news_feed"] and runs["background"] == []
 
 
@@ -104,7 +80,8 @@ def test_the_readers_own_route_skips_an_idle_tick_and_says_why(runs, monkeypatch
 @pytest.mark.api
 def test_the_readers_own_route_runs_it_when_due_or_forced(runs, monkeypatch):
     _idle(monkeypatch, None)
-    assert _client().post(CLAIMS, headers=_auth()).json()["status"] == "success"
+    assert _client().post(CLAIMS, headers=_auth()).json()["status"] == "success"   # awaited: cron-runner's answer
+    assert runs["background"] == []
     _idle(monkeypatch, "nothing_unread")
     assert _client().post(f"{CLAIMS}?force=true", headers=_auth()).json()["status"] == "success"
     assert runs["ran"] == ["news_claims", "news_claims"]

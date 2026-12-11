@@ -9427,7 +9427,7 @@
     },
     "/v1/internal/pipelines/analyst": {
       "post": {
-        "description": "Trigger the analyst's morning run (the Live rankings plan, steps 4 and 5).\n\nA fixed screen picks the players whose stored news might say something a\nbox score cannot; each gets one read from the backend's analyst, whose\nproposal is checked here (it must cite a stored item and stay inside its\nbounds) before it becomes a note in nba.projection_adjustments' `analyst`\nscope. Every read is logged in nba.analyst_reads. Then the morning's\nprojection is built again with those notes applied and the backend's two\nboards are built on it. Live (`ANALYST_LIVE`, the default), they replace\nthe day's own (`cv_live`, `cv`), and the same morning without the notes is\nkept beside them (`cv_live_shadow`, boards `cv_plain`). In shadow they are\nthe pair kept beside (`cv_live_shadow`, boards `cv_shadow`) and nothing a\nuser sees reads any of it.\n\nIt has no cron job of its own: the daily-rankings trigger starts it once\nthe day's projection and boards are stored, and again on each later tick\nuntil a run has succeeded. This route is the same run on demand, and a run\non demand is never a second bill: a player whose facts are the ones his\nlast completed read saw is not read again. The run takes minutes, so the\nroute answers at once unless `wait` is set; the reads show in the\nprojections editor's digest as they finish.",
+        "description": "Trigger the analyst's morning run (the Live rankings plan, steps 4 and 5).\n\nA fixed screen picks the players whose stored news might say something a\nbox score cannot; each gets one read from the backend's analyst, whose\nproposal is checked here (it must cite a stored item and stay inside its\nbounds) before it becomes a note in nba.projection_adjustments' `analyst`\nscope. Every read is logged in nba.analyst_reads. Then the morning's\nprojection is built again with those notes applied and the backend's two\nboards are built on it. Live (`ANALYST_LIVE`, the default), they replace\nthe day's own (`cv_live`, `cv`), and the same morning without the notes is\nkept beside them (`cv_live_shadow`, boards `cv_plain`). In shadow they are\nthe pair kept beside (`cv_live_shadow`, boards `cv_shadow`) and nothing a\nuser sees reads any of it.\n\ncron-runner's 'analyst' job calls it with `if_due` on each `boards.stored`\nevent (a write to nba.daily_rankings, migration 0067) and on two clock\nticks after the morning build, which start a run again after a failed one:\nit starts only once the day's projection and boards are stored, no run is\ngoing and none has succeeded today, and otherwise answers skipped with the\nreason (no run row). Without `if_due` it is the same run on demand, and a\nrun on demand is never a second bill: a player whose facts are the ones\nhis last completed read saw is not read again. The run takes minutes, so\nthe route answers at once unless `wait` is set; the reads show in the\nprojections editor's digest as they finish.",
         "operationId": "trigger_analyst_v1_internal_pipelines_analyst_post",
         "parameters": [
           {
@@ -9439,6 +9439,18 @@
               "default": false,
               "description": "Answer with the run's result instead of starting it in the background (it takes minutes).",
               "title": "Wait",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Start it only when it is due: today's projection and boards stored, no run going and none succeeded today (cron-runner's 'analyst' job).",
+            "in": "query",
+            "name": "if_due",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Start it only when it is due: today's projection and boards stored, no run going and none succeeded today (cron-runner's 'analyst' job).",
+              "title": "If Due",
               "type": "boolean"
             }
           }
@@ -10592,7 +10604,7 @@
     },
     "/v1/internal/pipelines/news": {
       "post": {
-        "description": "Trigger the news feed pipeline: ESPN's injury notes and per-player news,\nRotowire and RealGM into nba.news_items, linked to the players and teams\neach item is about; new items about players go to Dime's event check-ins.\n\nCalled every 5 minutes by the 'news' cron job. No gate: each tick reads its\nshare of the sources (pipelines/news_feed.py).\n\nThen starts the news-claims reader in the background when the feed left it\nsomething to read (`_start_news_claims_if_due`): a decision model's reading\nof each new item, in shadow. The response is the feed's own result.",
+        "description": "Trigger the news feed pipeline: ESPN's injury notes and per-player news,\nRotowire and RealGM into nba.news_items, linked to the players and teams\neach item is about; new items about players go to Dime's event check-ins.\n\nCalled every 5 minutes by the 'news' cron job. No gate: each tick reads its\nshare of the sources (pipelines/news_feed.py).\n\nWhat follows a stored item is not started here: the insert into\nnba.news_items records a `news.stored` event (migration 0067), and\ncron-runner's event jobs answer it (the news-claims reader here, Dime's\nevent check-ins on the backend).",
         "operationId": "trigger_news_v1_internal_pipelines_news_post",
         "responses": {
           "200": {
@@ -10619,7 +10631,7 @@
     },
     "/v1/internal/pipelines/news-claims": {
       "post": {
-        "description": "Trigger the news-claims reader, in shadow: a decision model (Jev, through\nOpenRouter) is asked what each new injury, availability or lineup item says\nabout each of its players' next game, and the answers are stored in\nnba.news_claims, which no verdict reads (pipelines/news_claims.py).\n\nNo cron job of its own: the news trigger starts it after each feed run that\nleaves an item unread. Each request costs a little, and nothing is asked\nwithout an OpenRouter key, with the reader switched off, or once the\nmonth's cap is spent; `force` runs it anyway, and the run then says why it\nasked nothing.",
+        "description": "Trigger the news-claims reader, in shadow: a decision model (Jev, through\nOpenRouter) is asked what each new injury, availability or lineup item says\nabout each of its players' next game, and the answers are stored in\nnba.news_claims, which no verdict reads (pipelines/news_claims.py).\n\nCalled by cron-runner's 'news-claims' event job on each `news.stored`\nevent (an insert into nba.news_items), and answers when the run is done.\nEach request costs a little, and nothing is asked without an OpenRouter\nkey, with the reader switched off, or once the month's cap is spent (the\nrun is then skipped, no run row); `force` runs it anyway, and the run then\nsays why it asked nothing.",
         "operationId": "trigger_news_claims_v1_internal_pipelines_news_claims_post",
         "parameters": [
           {

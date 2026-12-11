@@ -1,7 +1,8 @@
 """
 The news feed against Postgres (pipelines/news_feed.py): what a tick stores in
 nba.news_items and its link tables, what a second tick leaves alone, the cross-source
-dedup, the watch set, what goes to Dime and the `raw` prune.
+dedup, the watch set and the `raw` prune. (What a stored item starts is the backend's
+news.stored trigger and cron-runner's event jobs, tested there.)
 
 The sources are the fixtures in tests/fixtures/news/ (fetched 2026-11-05) and two injury
 notes; the HTTP calls are faked, everything under them runs for real under freeze_time.
@@ -28,7 +29,6 @@ from pipelines.extractors.news_feeds import parse_espn_player_news, parse_realgm
 from pipelines.news_feed import NewsFeedPipeline, prune_raw, watch_set
 from pipelines.transformers import normalize_name
 from schemas.common import ApiStatus
-from services.backend_client import EventsPost
 
 pytestmark = pytest.mark.integration
 
@@ -84,15 +84,6 @@ class FakeFetcher:
         return parse_realgm_rss(REALGM)
 
 
-class FakeClient:
-    def __init__(self):
-        self.news: list[list[int]] = []
-
-    def post_events(self, *, availability=(), news=(), correlation_id=None):
-        self.news.append(list(news))
-        return EventsPost(ok=True, recorded=len(news))
-
-
 @pytest.fixture
 def feeds(integration_db, monkeypatch):
     for pid, (name, espn_id, team) in PLAYERS.items():
@@ -107,7 +98,6 @@ def feeds(integration_db, monkeypatch):
         PlayerOwnership.create(player=pid, snapshot_date=date(2026, 11, 4), rost_pct=pct)
     monkeypatch.setattr(settings, "news_free_agents", 1)
     monkeypatch.setattr(settings, "news_watch_slices", 1)
-    monkeypatch.setattr(settings, "post_dime_events", True)
     return Feeds()
 
 
@@ -115,13 +105,11 @@ class Feeds:
     def __init__(self):
         self.injuries: list[EspnInjury] = []
         self.fetcher = FakeFetcher()
-        self.client = FakeClient()
 
     def tick(self, at: str):
         pipeline = NewsFeedPipeline()
         pipeline.injuries_extractor.extract = lambda: (list(self.injuries), 0)
         pipeline.fetcher = self.fetcher
-        pipeline.backend_client = self.client
         seen = []
         pipeline.after_execute = seen.append
         with freeze_time(at):
@@ -167,13 +155,9 @@ def test_a_tick_stores_each_sources_items_linked_to_their_players(feeds):
     assert skips["unlinked"] >= 3 + 4
     assert result.records_processed == len(stored)
 
-    # Dime hears about Gilbert's ruling, Krejci's fracture (Rotowire's words and RealGM's) and
-    # Knueppel's exit: new, about players, of its kinds. Not Ball's stat lines.
-    krejci_realgm = next(i for i in stored.values() if i.headline == "Vit Krejci Suffers Fractured Lower Leg")
-    assert feeds.client.news == [sorted(i.id for i in (gilbert, krejci, knueppel, krejci_realgm))]
 
 
-def test_a_second_tick_stores_nothing_and_tells_dime_nothing(feeds):
+def test_a_second_tick_stores_nothing(feeds):
     feeds.tick(RG_TICK)
     before = len(items())
 
@@ -181,7 +165,6 @@ def test_a_second_tick_stores_nothing_and_tells_dime_nothing(feeds):
 
     assert len(items()) == before and result.records_processed == 0
     assert skips["seen"] >= before
-    assert len(feeds.client.news) == 1
 
 
 def test_a_note_espn_rewrites_is_a_new_item(feeds):

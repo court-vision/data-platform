@@ -32,6 +32,9 @@ CRON_RUNNER_JOBS = {
     "dime-asks",
     "news",
     "daily-rankings",
+    # trigger runner step 2 (cron-runner#12): the event jobs that start these two pipelines
+    "news-claims",
+    "analyst",
 }
 
 # SCHEDULED pipelines that no cron-runner job fires (manual trigger only).
@@ -120,6 +123,12 @@ class TestCronJobs:
         config = PIPELINE_REGISTRY["scheduled_pickups"].config
         assert config.cron_job_name == "scheduled-pickups"
         assert trigger_endpoint(config) == "/v1/internal/pipelines/scheduled-pickups"
+
+    def test_the_event_started_pipelines_pick_up_their_own_jobs_runs(self):
+        """cron-runner starts these on events now (news.stored, boards.stored), not the feed jobs:
+        their health is their own jobs' runs, never a feed tick's."""
+        assert PIPELINE_REGISTRY["news_claims"].config.cron_job_name == "news-claims"
+        assert PIPELINE_REGISTRY["analyst"].config.cron_job_name == "analyst"
 
     def test_availability_picks_up_its_cron_runs(self):
         config = PIPELINE_REGISTRY["availability"].config

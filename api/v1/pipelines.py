@@ -1377,37 +1377,18 @@ async def trigger_news(
     Called every 5 minutes by the 'news' cron job. No gate: each tick reads its
     share of the sources (pipelines/news_feed.py).
 
-    Then starts the news-claims reader in the background when the feed left it
-    something to read (`_start_news_claims_if_due`): a decision model's reading
-    of each new item, in shadow. The response is the feed's own result.
+    What follows a stored item is not started here: the insert into
+    nba.news_items records a `news.stored` event (migration 0067), and
+    cron-runner's event jobs answer it (the news-claims reader here, Dime's
+    event check-ins on the backend).
     """
     result = await run_pipeline("news_feed")
-    await _start_news_claims_if_due()
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
 async def _news_claims_idle() -> Optional[str]:
     """Why the news-claims reader has nothing to ask, or None when it should run."""
     return await run_in_db_thread(news_claims_idle_reason)
-
-
-async def _start_news_claims_if_due() -> bool:
-    """Start the news-claims reader in the background when it has something to ask:
-    it is switched on with a key, the provider has not just refused the account,
-    the month's cap has room and an item is unread.
-    Its requests go to an outside API one after another, so the run is not awaited:
-    it has its own row in nba.pipeline_runs. Whatever goes wrong deciding that is
-    logged and never the news tick's failure: the reader is in shadow, the feed is not."""
-    try:
-        reason = await _news_claims_idle()
-    except Exception as exc:
-        log.warning("news_claims_gate_failed", error=f"{type(exc).__name__}: {exc}")
-        return False
-    if reason:
-        log.debug("news_claims_not_started", reason=reason)
-        return False
-    _start_in_background(run_pipeline("news_claims"))
-    return True
 
 
 @router.post("/news-claims", response_model=PipelineResponse)
@@ -1421,11 +1402,12 @@ async def trigger_news_claims(
     about each of its players' next game, and the answers are stored in
     nba.news_claims, which no verdict reads (pipelines/news_claims.py).
 
-    No cron job of its own: the news trigger starts it after each feed run that
-    leaves an item unread. Each request costs a little, and nothing is asked
-    without an OpenRouter key, with the reader switched off, or once the
-    month's cap is spent; `force` runs it anyway, and the run then says why it
-    asked nothing.
+    Called by cron-runner's 'news-claims' event job on each `news.stored`
+    event (an insert into nba.news_items), and answers when the run is done.
+    Each request costs a little, and nothing is asked without an OpenRouter
+    key, with the reader switched off, or once the month's cap is spent (the
+    run is then skipped, no run row); `force` runs it anyway, and the run then
+    says why it asked nothing.
     """
     if not force:
         reason = await _news_claims_idle()
@@ -2406,7 +2388,6 @@ async def trigger_daily_rankings(
     if not force:
         reason = await _daily_rankings_idle()
         if reason:
-            await _start_analyst_if_due()
             return PipelineResponse(status=ApiStatus.SKIPPED, message=reason)
     options = {"force": True} if force else None
     projection = await run_pipeline("live_projection", options=options)
@@ -2421,9 +2402,7 @@ async def trigger_daily_rankings(
         log.info("daily_rankings_wait_for_projection", live_projection=projection.message)
         return PipelineResponse(status=projection.status, message=projection.message, data=projection)
     result = await run_pipeline("daily_rankings", options=options)
-    analyst = await _start_analyst_if_due()
-    log.info("daily_rankings_chain_complete", live_projection=projection.status, daily_rankings=result.status,
-             analyst_started=analyst)
+    log.info("daily_rankings_chain_complete", live_projection=projection.status, daily_rankings=result.status)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
@@ -2456,26 +2435,17 @@ def _analyst_idle_reason(today: date) -> Optional[str]:
     return analyst_due_reason(settings.nba_season, today)
 
 
-async def _start_analyst_if_due() -> bool:
-    """Start the analyst's morning run in the background when it is due: the day's
-    projection and boards are stored and no run of it has succeeded today. Its
-    reads take minutes, far longer than cron-runner waits for this tick, so the
-    run is not awaited: it has its own row in nba.pipeline_runs, alerts on
-    failure like any run, and a failed one is started again by the next tick."""
-    reason = await run_in_db_thread(_analyst_idle_reason, daily_rankings_today())
-    if reason:
-        log.debug("analyst_not_started", reason=reason)
-        return False
-    _start_in_background(run_pipeline("analyst"))
-    return True
-
-
 @router.post("/analyst", response_model=PipelineResponse)
 async def trigger_analyst(
     _: str = Security(verify_pipeline_token),
     wait: bool = Query(
         False,
         description="Answer with the run's result instead of starting it in the background (it takes minutes).",
+    ),
+    if_due: bool = Query(
+        False,
+        description="Start it only when it is due: today's projection and boards stored, no run going and none "
+                    "succeeded today (cron-runner's 'analyst' job).",
     ),
 ) -> PipelineResponse:
     """
@@ -2493,14 +2463,21 @@ async def trigger_analyst(
     the pair kept beside (`cv_live_shadow`, boards `cv_shadow`) and nothing a
     user sees reads any of it.
 
-    It has no cron job of its own: the daily-rankings trigger starts it once
-    the day's projection and boards are stored, and again on each later tick
-    until a run has succeeded. This route is the same run on demand, and a run
-    on demand is never a second bill: a player whose facts are the ones his
-    last completed read saw is not read again. The run takes minutes, so the
-    route answers at once unless `wait` is set; the reads show in the
+    cron-runner's 'analyst' job calls it with `if_due` on each `boards.stored`
+    event (a write to nba.daily_rankings, migration 0067) and on two clock
+    ticks after the morning build, which start a run again after a failed one:
+    it starts only once the day's projection and boards are stored, no run is
+    going and none has succeeded today, and otherwise answers skipped with the
+    reason (no run row). Without `if_due` it is the same run on demand, and a
+    run on demand is never a second bill: a player whose facts are the ones
+    his last completed read saw is not read again. The run takes minutes, so
+    the route answers at once unless `wait` is set; the reads show in the
     projections editor's digest as they finish.
     """
+    if if_due:
+        reason = await run_in_db_thread(_analyst_idle_reason, daily_rankings_today())
+        if reason:
+            return PipelineResponse(status=ApiStatus.SKIPPED, message=f"The analyst is not due ({reason})")
     if wait:
         result = await run_pipeline("analyst")
         return PipelineResponse(status=result.status, message=result.message, data=result)
