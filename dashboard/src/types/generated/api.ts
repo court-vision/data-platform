@@ -1238,12 +1238,14 @@ export interface paths {
          * Trigger Live Stats
          * @description Trigger the live game stats pipeline.
          *
-         *     Called every ~60 seconds by the cron-runner's live loop. Self-gates
+         *     Called every 15 seconds by cron-runner's live-stats job. Self-gates
          *     against the game schedule — returns immediately (no-op) if no games
          *     are scheduled today or if we're more than 15 minutes before tip-off.
          *
          *     The all_games_complete field in the response signals the cron-runner
-         *     loop to exit once all games for the day are final.
+         *     loop to exit once all games for the day are final. After a run the
+         *     answer carries the night's `sheet` (services/live_sheet.py), which
+         *     cron-runner hands to the live wire for the open screens.
          *
          *     Safe to call frequently — runs in milliseconds when outside game window.
          */
@@ -3220,6 +3222,97 @@ export interface components {
             requests: number;
         };
         /**
+         * LiveSheet
+         * @description The night as a live run left it, for the live wire (services/live_sheet.py).
+         */
+        LiveSheet: {
+            /** Game Date */
+            game_date: string;
+            /** Games */
+            games: components["schemas"]["LiveSheetGame"][];
+            /** Lines */
+            lines: components["schemas"]["LiveSheetLine"][];
+            /** Written At */
+            written_at?: string | null;
+        };
+        /**
+         * LiveSheetGame
+         * @description A game's newest score snapshot (nba.live_game_score_snapshots).
+         */
+        LiveSheetGame: {
+            /** Away Score */
+            away_score: number;
+            /** Away Team */
+            away_team: string;
+            /** Captured At */
+            captured_at?: string | null;
+            /** Game Clock */
+            game_clock?: string | null;
+            /** Game Id */
+            game_id: string;
+            /** Game Status */
+            game_status: number;
+            /** Home Score */
+            home_score: number;
+            /** Home Team */
+            home_team: string;
+            /** Period */
+            period?: number | null;
+        };
+        /**
+         * LiveSheetLine
+         * @description One player's line as the run left it: the fields of the backend's
+         *     GET /v1/live/players/today (LivePlayerItem).
+         */
+        LiveSheetLine: {
+            /** Ast */
+            ast: number;
+            /** Blk */
+            blk: number;
+            /** Espn Id */
+            espn_id?: number | null;
+            /** Fg3A */
+            fg3a: number;
+            /** Fg3M */
+            fg3m: number;
+            /** Fga */
+            fga: number;
+            /** Fgm */
+            fgm: number;
+            /** Fpts */
+            fpts: number;
+            /** Fta */
+            fta: number;
+            /** Ftm */
+            ftm: number;
+            /** Game Clock */
+            game_clock?: string | null;
+            /** Game Date */
+            game_date: string;
+            /** Game Id */
+            game_id: string;
+            /** Game Status */
+            game_status: number;
+            /** Last Updated */
+            last_updated?: string | null;
+            /** Min */
+            min: number;
+            /** Period */
+            period?: number | null;
+            /** Player Id */
+            player_id: number;
+            /** Player Name */
+            player_name: string;
+            /** Pts */
+            pts: number;
+            /** Reb */
+            reb: number;
+            /** Stl */
+            stl: number;
+            /** Tov */
+            tov: number;
+        };
+        /**
          * LiveSide
          * @description One player's live projection: the stored line, and the stretches it averages.
          */
@@ -3258,6 +3351,7 @@ export interface components {
              * @default 0
              */
             records_processed?: number;
+            sheet?: components["schemas"]["LiveSheet"] | null;
             /** Status */
             status: string;
         };

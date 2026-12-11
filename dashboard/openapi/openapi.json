@@ -3518,6 +3518,267 @@
         "title": "LatencyStats",
         "type": "object"
       },
+      "LiveSheet": {
+        "description": "The night as a live run left it, for the live wire (services/live_sheet.py).",
+        "properties": {
+          "game_date": {
+            "title": "Game Date",
+            "type": "string"
+          },
+          "games": {
+            "items": {
+              "$ref": "#/components/schemas/LiveSheetGame"
+            },
+            "title": "Games",
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LiveSheetLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "written_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written At"
+          }
+        },
+        "required": [
+          "game_date",
+          "games",
+          "lines"
+        ],
+        "title": "LiveSheet",
+        "type": "object"
+      },
+      "LiveSheetGame": {
+        "description": "A game's newest score snapshot (nba.live_game_score_snapshots).",
+        "properties": {
+          "away_score": {
+            "title": "Away Score",
+            "type": "integer"
+          },
+          "away_team": {
+            "title": "Away Team",
+            "type": "string"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "game_clock": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Clock"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "string"
+          },
+          "game_status": {
+            "title": "Game Status",
+            "type": "integer"
+          },
+          "home_score": {
+            "title": "Home Score",
+            "type": "integer"
+          },
+          "home_team": {
+            "title": "Home Team",
+            "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          }
+        },
+        "required": [
+          "game_id",
+          "home_team",
+          "away_team",
+          "home_score",
+          "away_score",
+          "game_status"
+        ],
+        "title": "LiveSheetGame",
+        "type": "object"
+      },
+      "LiveSheetLine": {
+        "description": "One player's line as the run left it: the fields of the backend's\nGET /v1/live/players/today (LivePlayerItem).",
+        "properties": {
+          "ast": {
+            "title": "Ast",
+            "type": "integer"
+          },
+          "blk": {
+            "title": "Blk",
+            "type": "integer"
+          },
+          "espn_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Espn Id"
+          },
+          "fg3a": {
+            "title": "Fg3A",
+            "type": "integer"
+          },
+          "fg3m": {
+            "title": "Fg3M",
+            "type": "integer"
+          },
+          "fga": {
+            "title": "Fga",
+            "type": "integer"
+          },
+          "fgm": {
+            "title": "Fgm",
+            "type": "integer"
+          },
+          "fpts": {
+            "title": "Fpts",
+            "type": "integer"
+          },
+          "fta": {
+            "title": "Fta",
+            "type": "integer"
+          },
+          "ftm": {
+            "title": "Ftm",
+            "type": "integer"
+          },
+          "game_clock": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Clock"
+          },
+          "game_date": {
+            "title": "Game Date",
+            "type": "string"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "string"
+          },
+          "game_status": {
+            "title": "Game Status",
+            "type": "integer"
+          },
+          "last_updated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Updated"
+          },
+          "min": {
+            "title": "Min",
+            "type": "integer"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "player_id": {
+            "title": "Player Id",
+            "type": "integer"
+          },
+          "player_name": {
+            "title": "Player Name",
+            "type": "string"
+          },
+          "pts": {
+            "title": "Pts",
+            "type": "integer"
+          },
+          "reb": {
+            "title": "Reb",
+            "type": "integer"
+          },
+          "stl": {
+            "title": "Stl",
+            "type": "integer"
+          },
+          "tov": {
+            "title": "Tov",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "player_id",
+          "player_name",
+          "game_id",
+          "game_date",
+          "game_status",
+          "fpts",
+          "pts",
+          "reb",
+          "ast",
+          "stl",
+          "blk",
+          "tov",
+          "min",
+          "fgm",
+          "fga",
+          "fg3m",
+          "fg3a",
+          "ftm",
+          "fta"
+        ],
+        "title": "LiveSheetLine",
+        "type": "object"
+      },
       "LiveSide": {
         "description": "One player's live projection: the stored line, and the stretches it averages.",
         "properties": {
@@ -3577,6 +3838,16 @@
             "default": 0,
             "title": "Records Processed",
             "type": "integer"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveSheet"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "title": "Status",
@@ -10557,7 +10828,7 @@
     },
     "/v1/internal/pipelines/live-stats": {
       "post": {
-        "description": "Trigger the live game stats pipeline.\n\nCalled every ~60 seconds by the cron-runner's live loop. Self-gates\nagainst the game schedule \u2014 returns immediately (no-op) if no games\nare scheduled today or if we're more than 15 minutes before tip-off.\n\nThe all_games_complete field in the response signals the cron-runner\nloop to exit once all games for the day are final.\n\nSafe to call frequently \u2014 runs in milliseconds when outside game window.",
+        "description": "Trigger the live game stats pipeline.\n\nCalled every 15 seconds by cron-runner's live-stats job. Self-gates\nagainst the game schedule \u2014 returns immediately (no-op) if no games\nare scheduled today or if we're more than 15 minutes before tip-off.\n\nThe all_games_complete field in the response signals the cron-runner\nloop to exit once all games for the day are final. After a run the\nanswer carries the night's `sheet` (services/live_sheet.py), which\ncron-runner hands to the live wire for the open screens.\n\nSafe to call frequently \u2014 runs in milliseconds when outside game window.",
         "operationId": "trigger_live_stats_v1_internal_pipelines_live_stats_post",
         "responses": {
           "200": {
