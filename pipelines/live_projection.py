@@ -89,10 +89,12 @@ def stored_on(season: str, day: date, source: str = SOURCE) -> int:
 
 
 def games_missing(inputs: LiveInputs, last_night: Optional[date]) -> list[str]:
-    """Regular-season games of the last game day that have no box score yet."""
+    """Regular-season games of the last game day that have no box score yet from the night's
+    batch. The lines the live-stats run writes at each final do not count: the batch replaces them
+    with the NBA's game log, and what the morning builds on (the boards too) waits for that."""
     if last_night is None:
         return []
-    landed = {l.game_id for l in inputs.lines if l.game_date == last_night}
+    landed = {l.game_id for l in inputs.lines if l.game_date == last_night and l.game_id not in inputs.early}
     scheduled = [
         game_id for (game_id,) in Game.select(Game.game_id)
         .where((Game.game_date == last_night) & (Game.season == inputs.season)

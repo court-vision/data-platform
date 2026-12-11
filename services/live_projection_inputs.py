@@ -1,8 +1,11 @@
 """
 What the live projection is built from, loaded once (services.live_projection_model).
 
-- **box scores**: this season's regular-season lines before the morning
-  (nba.player_game_stats);
+- **box scores**: this season's regular-season lines through the day
+  (nba.player_game_stats). A game of the day itself has lines only once it is
+  over (the live-stats run writes them at the final, the night's batch then
+  the NBA's game log), so those are the day's games already played
+  (`finished`), and the model counts them so;
 - **the schedule**: every team's regular-season games from the morning on
   (nba.games);
 - **the preseason projection**: the latest source='cv' snapshot, ESPN's where
@@ -40,6 +43,7 @@ from typing import Iterable, Mapping, Optional
 import pytz
 from peewee import fn
 
+from db.base import db
 from db.models.nba import (
     Game,
     Player,
@@ -102,6 +106,10 @@ class LiveInputs:
     # the editor needs to try a note on (services.projection_notes)
     known_before_notes: dict[int, Availability] = field(default_factory=dict)
     last_played: dict[int, datetime] = field(default_factory=dict)
+    # The games of `as_of` already over (lines in), and the recent games whose lines only the
+    # live-stats run has written so far (the night's box-score batch has not reached them)
+    finished: frozenset[str] = frozenset()
+    early: frozenset[str] = frozenset()
 
     def with_note(self, player_id: int, note: Optional[Note]) -> "LiveInputs":
         """These inputs with one player's season note replaced by `note` (None: with none)."""
@@ -129,6 +137,25 @@ def box_lines(season: str, before: date) -> list[BoxLine]:
                 stats={k: float(v or 0) for k, v in zip(LINE_KEYS, stats)})
         for pid, team, game_id, day, minutes, *stats in query
     ]
+
+
+# The live-stats pipeline (pipelines/live_game_stats.py), named here: that package imports this module
+LIVE_STATS_PIPELINE = "live_game_stats"
+# How far back `live_written_games` looks: a night the box-score batch has still not reached
+EARLY_DAYS = 3
+
+
+def live_written_games(season: str, since: date) -> frozenset[str]:
+    """The games from `since` on whose every line the live-stats run wrote: over, but not yet in
+    the NBA's game log as the night's box-score batch stores it."""
+    rows = db.execute_sql(
+        "SELECT s.game_id FROM nba.player_game_stats s "
+        "LEFT JOIN nba.pipeline_runs r ON r.id = s.pipeline_run_id "
+        "WHERE s.season = %s AND s.game_date >= %s AND s.game_id IS NOT NULL "
+        "GROUP BY s.game_id HAVING bool_and(r.pipeline_name IS NOT DISTINCT FROM %s)",
+        (season, since, LIVE_STATS_PIPELINE),
+    ).fetchall()
+    return frozenset(game_id for (game_id,) in rows)
 
 
 def games_ahead(season: str, from_day: date) -> dict[str, list[date]]:
@@ -201,7 +228,7 @@ def morning_of(inputs: LiveInputs, coeffs: Coefficients, day: Optional[date] = N
     with each missing teammate's minutes weighed by position under `coeffs`."""
     return build_morning(
         inputs.lines, inputs.priors, inputs.ahead, day or inputs.as_of, teams=inputs.teams, ages=inputs.ages,
-        positions=Positions(inputs.positions, coeffs.position_lift),
+        positions=Positions(inputs.positions, coeffs.position_lift), finished=inputs.finished,
     )
 
 
@@ -366,14 +393,17 @@ def with_analyst_notes(inputs: LiveInputs) -> tuple[LiveInputs, int]:
 def load_inputs(season: str, as_of: date) -> LiveInputs:
     """One trip to the database for everything the live projection reads, with the
     notes written by hand. The analyst's are not among them: `with_analyst_notes`."""
-    lines = box_lines(season, as_of)
+    through = as_of + timedelta(days=1)
+    lines = box_lines(season, through)
     source, prior_as_of, priors = preseason_priors(season)
-    tips = last_tips(lines, season, as_of)
+    tips = last_tips(lines, season, through)
     known = known_absences(season, as_of, {l.player_id for l in lines})
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
         teams=current_teams(), ages=player_ages(season, as_of), positions=player_positions(),
         known_before_notes=known, last_played=tips,
+        finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
+        early=live_written_games(season, as_of - timedelta(days=EARLY_DAYS)),
         **noted_inputs(known, season_notes(season), as_of, tips),
     )

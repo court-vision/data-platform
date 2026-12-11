@@ -85,6 +85,9 @@ POSITIONS = ("G", "G", "G", "F", "F", "F", "C", "C", "G-F", "F-G", "F-C", "C-F",
 # (season, offset) mornings also run under the flat coefficients, and ones run without the analyst
 FLAT = {("a", 24), ("b", 104)}
 NO_ANALYST = {("a", 6), ("b", 45)}
+# (season, offset) days also priced mid-day, with this many of the day's games already final (their
+# lines in the game log): the day's first half, all but its last game, and a last game day all done
+MIDDAY = {("a", 24): 0.5, ("b", 71): -1, ("a", -1): 1.0}
 
 
 # ---- the schedule -------------------------------------------------------------------------------
@@ -271,10 +274,12 @@ def team_on(moves: list, pid: int, as_of: date) -> Optional[str]:
     return team
 
 
-def morning_inputs(season: dict, games: list, as_of: date, seed: int) -> dict[str, Any]:
-    """Who is where, verdicts, return dates, notes and last tips on the morning of `as_of`."""
+def morning_inputs(season: dict, games: list, as_of: date, seed: int,
+                   finished: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Who is where, verdicts, return dates, notes and last tips on the morning of `as_of`, or later
+    that day once the games in `finished` are final."""
     r = random.Random(seed)
-    lines = [l for l in season["lines"] if l.game_date < as_of]
+    lines = [l for l in season["lines"] if l.game_date < as_of or l.game_id in finished]
     played = {l.player_id for l in lines}
     pids = [p.pid for p in season["players"]]
 
@@ -475,23 +480,30 @@ def main(out_dir: str) -> int:
                 }, f, default=iso, separators=(",", ":"))
 
             days = sorted({g[1] for g in games})
-            for offset in MORNINGS:
+            runs = [(offset, None) for offset in MORNINGS] + [(offset, share) for (which, offset), share in MIDDAY.items() if which == name]
+            for offset, share in runs:
                 as_of = days[offset] if offset >= 0 else (days[-1] if offset == -1 else days[-1] + timedelta(days=1))
-                extra = morning_inputs(season, games, as_of, seed * 1000 + (offset % 1000))
+                finished: frozenset[str] = frozenset()
+                if share is not None:
+                    today = [gid for gid, day, _h, _a, _tip in games if day == as_of]
+                    finished = frozenset(today[:len(today) - 1] if share < 0 else today[:round(len(today) * share)])
+                extra = morning_inputs(season, games, as_of, seed * 1000 + (offset % 1000), finished)
                 ahead: dict[str, list[date]] = {}
                 for _gid, day, home, away, _tip in games:
                     if day >= as_of:
                         for team in (home, away):
                             ahead.setdefault(team, []).append(day)
                 inputs = LiveInputs(
-                    season=label, as_of=as_of, lines=[l for l in season["lines"] if l.game_date < as_of],
+                    season=label, as_of=as_of,
+                    lines=[l for l in season["lines"] if l.game_date < as_of or l.game_id in finished],
                     ahead={t: sorted(d) for t, d in ahead.items()}, priors=priors, prior_source="cv",
                     prior_as_of=date(as_of.year if as_of.month > 9 else as_of.year - 1, 10, 15),
                     teams=dict(extra["teams"]), ages=ages, positions=positions, known_before_notes=extra["known"],
-                    last_played=extra["last_played"],
+                    last_played=extra["last_played"], finished=finished,
                     **noted_inputs(extra["known"], extra["notes"], as_of, extra["last_played"]),
                 )
-                for coeff_name in ("live", "flat") if (name, offset) in FLAT else ("live",):
+                midday = "" if share is None else f"/after-{len(finished)}-games"
+                for coeff_name in ("live", "flat") if (name, offset) in FLAT and share is None else ("live",):
                     analyst_live = (name, offset) not in NO_ANALYST
                     rows, projections = priced(replace(inputs), extra["analyst"], analyst_live, coeffs[coeff_name])
                     expected = []
@@ -503,9 +515,9 @@ def main(out_dir: str) -> int:
                             "per_game": [p.per_game[k] for k in LINE_KEYS],
                         }})
                     case = {
-                        "name": f"{name}/{as_of.isoformat()}/{coeff_name}{'' if analyst_live else '/no-analyst'}",
+                        "name": f"{name}/{as_of.isoformat()}/{coeff_name}{'' if analyst_live else '/no-analyst'}{midday}",
                         "season": name, "as_of": as_of, "coefficients": coeff_name, "analyst_live": analyst_live,
-                        "prior_source": "cv",
+                        "prior_source": "cv", "finished": sorted(finished),
                         "teams": extra["teams"],
                         "known": [[pid, availability(a)] for pid, a in extra["known"].items()],
                         "notes": [note_json(n) for n in extra["notes"].values()],

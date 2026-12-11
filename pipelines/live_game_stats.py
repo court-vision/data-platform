@@ -23,6 +23,7 @@ endpoint (POST /v1/internal/pipelines/live-stats).
 """
 
 import contextvars
+import json
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -32,12 +33,14 @@ from typing import NamedTuple
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
+from db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot, PlayerGameStats
+from db.models.nba.games import Game, season_type_for
 from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import NBAApiExtractor
+from pipelines.game_logs import LOADED_SEASON_TYPES, STAT_COLUMNS
 from pipelines.transformers import calculate_fantasy_points
 from pipelines.transformers.minutes import seconds_played
 
@@ -355,6 +358,81 @@ def store_game(game_id: str, game_date: date, state: Mapping, lines: list[dict],
         )
 
 
+# The game log gets a game's lines the moment its box score is final, not the next morning, so
+# what reads the game log (the pricing engine first) moves on as each game ends. The night's
+# box-score batch still stores the NBA's game log over them (PlayerGameLogs, with its corrections),
+# and a line that batch wrote is never written over from here. Each write is recorded as one event
+# (ops.emit_event), the kind the pricing engine reruns on: cron-runner is what acts on it.
+FINAL_LINES_EVENT = "box_scores.stored"
+LIVE_STATS_PIPELINE = "live_game_stats"
+# What a game-log line holds that a final box score says
+FINAL_LINE_KEYS = ("min", "fpts", *STAT_COLUMNS)
+
+FINAL_LINES_SQL = f"""
+    SELECT s.player_id, s.team_id, {", ".join(f"s.{k}" for k in FINAL_LINE_KEYS)}, r.pipeline_name
+    FROM nba.player_game_stats s
+    LEFT JOIN nba.pipeline_runs r ON r.id = s.pipeline_run_id
+    WHERE s.game_id = %s
+"""
+
+
+def box_score_teams(box: Mapping) -> dict[int, str]:
+    """Each player of a box score and the team he is listed under (its tricode, as nba.teams has it)."""
+    out: dict[int, str] = {}
+    for side in ("homeTeam", "awayTeam"):
+        team = box.get(side) or {}
+        tricode = team.get("teamTricode")
+        if not tricode:
+            continue
+        for player_data in team.get("players") or []:
+            if player_data.get("personId"):
+                out[int(player_data["personId"])] = tricode
+    return out
+
+
+def store_final_lines(game_id: str, game_date: date, lines: list[dict], teams: Mapping[int, str], run_id) -> int:
+    """Write a final box score's lines into the game log (nba.player_game_stats) and record the
+    event; returns the lines written. Blocking DB.
+
+    Only a line that is new or that moved since this run last wrote it: a final box score is read
+    again on every run until its game settles, and an unchanged read writes and records nothing. A
+    line the night's batch (or any other writer) stored stays as it is. A game the season does not
+    load (preseason, the All-Star game) or nba.games does not have yet is left to the batch.
+    """
+    if season_type_for(game_id) not in LOADED_SEASON_TYPES:
+        return 0
+    if not Game.select().where(Game.game_id == game_id).exists():
+        return 0
+    have = {row[0]: row for row in db.execute_sql(FINAL_LINES_SQL, (game_id,)).fetchall()}
+    changed = []
+    for line in lines:
+        pid, team = line["player_id"], teams.get(line["player_id"])
+        if team is None:
+            continue
+        stats = {k: int(line[k]) for k in FINAL_LINE_KEYS}
+        stored = have.get(pid)
+        if stored is not None:
+            if stored[-1] != LIVE_STATS_PIPELINE:
+                continue                        # the batch's line, or another writer's: it stands
+            if stored[1] == team and list(stored[2:-1]) == [stats[k] for k in FINAL_LINE_KEYS]:
+                continue
+        changed.append((pid, team, stats))
+    if not changed:
+        return 0
+    with db.atomic():
+        for pid, team, stats in changed:
+            PlayerGameStats.upsert_game_stats(player_id=pid, game_date=game_date, stats=stats, team_id=team,
+                                              pipeline_run_id=run_id, game_id=game_id)
+        keys = {
+            "games": [game_id],
+            "dates": [game_date.isoformat()],
+            "teams": sorted({team for _, team, _ in changed}),
+            "players": sorted(pid for pid, _, _ in changed),
+        }
+        db.execute_sql("SELECT ops.emit_event(%s, %s::jsonb)", (FINAL_LINES_EVENT, json.dumps(keys)))
+    return len(changed)
+
+
 class LiveGameStatsPipeline(BasePipeline):
     """
     Fetch in-progress game box scores from NBA API live endpoints.
@@ -364,6 +442,8 @@ class LiveGameStatsPipeline(BasePipeline):
     2. Fetches the live BoxScore of every game not yet settled, together
     3. For each game, appends a score snapshot and upserts the line of each
        player who has played into nba.live_player_stats
+    4. For a final game, writes its lines into the game log too
+       (`store_final_lines`), with one box_scores.stored event
 
     Records are continuously overwritten on each poll — this table is a
     snapshot of current game state, not a historical record. A game whose
@@ -489,9 +569,20 @@ class LiveGameStatsPipeline(BasePipeline):
                     continue
 
                 state = game_state(game, box)
-                written = store_game(game_id, game_date, state, box_score_lines(box), ctx.run_id)
+                lines = box_score_lines(box)
+                written = store_game(game_id, game_date, state, lines, ctx.run_id)
                 ctx.increment_records(written)
                 read[game_id] = (box, state["game_status"] >= 2)
+                if state["game_status"] == 3:
+                    try:
+                        final = store_final_lines(game_id, game_date, lines, box_score_teams(box), ctx.run_id)
+                    except Exception as e:
+                        # The run fails, so the game does not settle and the next run tries again
+                        ctx.log.warning("live_final_lines_failed", game_id=game_id, error=f"{type(e).__name__}: {e}")
+                        first_error = first_error or e
+                    else:
+                        if final:
+                            ctx.log.info("live_final_lines_stored", game_id=game_id, lines=final)
         games_seconds = time.monotonic() - started
 
         # In the scoreboard's order, whichever read came back first.

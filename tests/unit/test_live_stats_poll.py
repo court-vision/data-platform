@@ -25,7 +25,7 @@ from db.models.nba.live_game_score_snapshots import LatestSnapshot, clock_second
 from pipelines import live_game_stats
 from pipelines.availability import WriteResult
 from pipelines.context import PipelineContext
-from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames, game_state
+from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames, box_score_teams, game_state
 
 pytestmark = pytest.mark.unit
 
@@ -171,6 +171,7 @@ class Poll:
         self.handed: list[list] = []
         self.latest: dict[str, LatestSnapshot] = {}
         self.latest_reads = 0
+        self.final_lines: dict[str, tuple[list[dict], dict[int, str]]] = {}   # game id -> (lines, teams)
 
         monkeypatch.setattr(LivePlayerStats, "delete", classmethod(lambda cls: _NoRows()))
         monkeypatch.setattr(LiveGameScoreSnapshot, "delete", classmethod(lambda cls: _NoRows()))
@@ -179,6 +180,7 @@ class Poll:
             lambda _d, settle_minutes=None: StoredFinalGames(frozenset(), frozenset(), False),
         )
         monkeypatch.setattr(live_game_stats, "store_game", self._store_game)
+        monkeypatch.setattr(live_game_stats, "store_final_lines", self._store_final_lines)
         monkeypatch.setattr(
             LiveGameScoreSnapshot, "record_snapshot",
             classmethod(lambda cls, game_meta, **kw: self.scoreboard_snapshots.append(game_meta)),
@@ -191,6 +193,10 @@ class Poll:
 
     def _store_game(self, game_id, game_date, state, lines, run_id) -> int:
         self.stored[game_id] = (dict(state), lines)
+        return len(lines)
+
+    def _store_final_lines(self, game_id, game_date, lines, teams, run_id) -> int:
+        self.final_lines[game_id] = (lines, dict(teams))
         return len(lines)
 
     def _latest_by_game(self, _cls, game_ids):
@@ -240,6 +246,24 @@ def test_each_game_is_stored_under_its_own_box_scores_state(poll) -> None:
     assert [line["player_id"] for _, lines in poll.stored.values() for line in lines].count(1) == 1
     # No snapshot of the scoreboard's, and no look at the stored ones, while every box score is in.
     assert poll.scoreboard_snapshots == [] and poll.latest_reads == 0
+
+
+def test_a_final_game_goes_to_the_game_log_with_its_teams_and_a_live_one_does_not(poll) -> None:
+    _three_games(poll)
+
+    poll.run()
+
+    # SUNS is the final one: its lines, each under the team the box score lists him for
+    assert list(poll.final_lines) == [SUNS]
+    lines, teams = poll.final_lines[SUNS]
+    assert lines == poll.stored[SUNS][1]
+    assert set(teams) >= {line["player_id"] for line in lines} and set(teams.values()) <= {"NYK", "BOS"}
+
+
+def test_box_score_teams_lists_every_player_under_his_side() -> None:
+    box = _box(players=[_player(1), _player(2)])
+    box["awayTeam"]["players"] = [_player(3)]
+    assert box_score_teams(box) == {1: "NYK", 2: "NYK", 3: "BOS"}
 
 
 def test_the_nights_box_scores_are_read_together(poll) -> None:
