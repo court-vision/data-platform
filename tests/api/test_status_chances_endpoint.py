@@ -6,7 +6,7 @@ tests/integration/test_status_chances_reads.py.
 """
 
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -23,8 +23,9 @@ PATH = "/v1/dashboard/availability/status-chances"
 DAY = date(2026, 12, 1)
 
 
-def _chances(days: int, available: bool, gate_met: bool) -> status_chances.StatusChances:
-    reads = [summarize(read, [Sample(DAY, "questionable", True, True)] if available else []) for read in ("morning", "tip")]
+def _chances(days: int, available: bool, gate_met: bool, dates: int = 2) -> status_chances.StatusChances:
+    graded = [Sample(DAY + timedelta(days=i), "questionable", True, True) for i in range(dates)] if available else []
+    reads = [summarize(read, graded) for read in ("morning", "tip")]
     return status_chances.StatusChances(
         days=days, since=date(2026, 10, 13), until=date(2026, 12, 11),
         generated_at=datetime(2026, 12, 11, 11, 0, tzinfo=timezone.utc), available=available,
@@ -39,13 +40,14 @@ def client(monkeypatch):
     test_client.calls = []
     test_client.available = True
     test_client.gate_met = True
+    test_client.dates = 2
 
     async def direct(fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
     def build(days):
         test_client.calls.append(days)
-        return _chances(days, test_client.available, test_client.gate_met)
+        return _chances(days, test_client.available, test_client.gate_met, test_client.dates)
 
     monkeypatch.setattr(availability, "run_in_db_thread", direct)
     monkeypatch.setattr(status_chances, "build_status_chances", build)
@@ -67,7 +69,7 @@ def test_defaults_to_sixty_days_and_says_whether_the_fit_won(client):
     questionable = body["data"]["reads"][0]["statuses"][2]
     assert questionable["status"] == "questionable"
     assert questionable["fixed"] == 0.15
-    assert questionable["regulars"]["played"] == 1
+    assert questionable["regulars"]["played"] == 2
     assert client.calls == [60]
 
 
@@ -77,6 +79,14 @@ def test_a_lost_check_says_so(client):
     body = client.get(PATH, headers=_AUTH).json()
 
     assert body["message"] == "Fitted on 33 dates: the fitted table does not beat the fixed one on held-out dates"
+
+
+def test_too_few_dates_to_hold_any_out_says_so(client):
+    client.dates = 1
+
+    body = client.get(PATH, headers=_AUTH).json()
+
+    assert body["message"] == "Fitted on 33 dates: not enough dates yet to hold any out"
 
 
 def test_days_is_bounded(client):

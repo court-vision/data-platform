@@ -17,6 +17,10 @@ the resolver over the report log the way the scorecard does
     tip       his verdict at the tip: what the last lineup lock saw
 
 and graded by whether he played (a line in nba.player_game_stats for the game).
+A player named only by the box score's list at the tip is left out, as the
+scorecard leaves him out, so both reads grade the same players. His team on a
+date comes from his own lines around it, so a player traded since keeps his
+old team's games.
 A date counts only when both ESPN sources were read before its first tip (the
 scorecard's covered dates) and its games' lines are in.
 
@@ -85,10 +89,12 @@ ROLE_MINUTES = 15.0
 MORNING = time(10, 0)
 FIT_SHARE = 2 / 3
 READS = ("morning", "tip")
+# Fantasy games only: the role split and a traded player's team come from them.
 MINUTES_SQL = """
-    SELECT player_id, game_date, min
+    SELECT player_id, game_date, min, team_id
     FROM nba.player_game_stats
     WHERE game_date BETWEEN %s AND %s AND game_id IS NOT NULL
+      AND (season_type IN ('regular', 'cup_final') OR season_type IS NULL)
 """
 # The table's order, then the statuses that set no cap.
 STATUS_ORDER = (*NEXT_GAME_CHANCE, *sorted(VERDICTS - set(NEXT_GAME_CHANCE)))
@@ -211,9 +217,26 @@ def summarize(read: str, samples: Sequence[Sample], fixed: Mapping[str, float] =
     return StatusChanceRead(read=read, statuses=rows, check=check(samples, fixed))
 
 
-def is_regular(minutes: Sequence[tuple[date, float]], day: date) -> bool:
+def team_on(lines: Sequence[tuple[date, float, Optional[str]]], day: date, fallback: Optional[str]) -> Optional[str]:
+    """His team on `day` from his own lines (date order): that day's, else his last before it,
+    else his first after it, else `fallback` (his profile's). Over a long window a player traded
+    since keeps the team he was on."""
+    before = after = None
+    for d, _minutes, team in lines:
+        if not team:
+            continue
+        if d == day:
+            return team
+        if d < day:
+            before = team
+        elif after is None:
+            after = team
+    return before or after or fallback
+
+
+def is_regular(minutes: Sequence[tuple[date, float, Optional[str]]], day: date) -> bool:
     """`ROLE_GAMES` or more games in the `ROLE_DAYS` days before `day`, at `ROLE_MINUTES` or more a game."""
-    recent = [m for d, m in minutes if day - timedelta(days=ROLE_DAYS) <= d < day]
+    recent = [m for d, m, *_ in minutes if day - timedelta(days=ROLE_DAYS) <= d < day]
     return len(recent) >= ROLE_GAMES and sum(recent) / len(recent) >= ROLE_MINUTES
 
 
@@ -246,11 +269,13 @@ def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> Stat
     lines: dict[str, set[int]] = defaultdict(set)
     for game_id, player_id in db.execute_sql(PLAYED_SQL, (since, until)).fetchall():
         lines[game_id].add(player_id)
-    minutes: dict[int, list[tuple[date, float]]] = defaultdict(list)
-    for player_id, game_date, played_min in db.execute_sql(
+    minutes: dict[int, list[tuple[date, float, Optional[str]]]] = defaultdict(list)
+    for player_id, game_date, played_min, team in db.execute_sql(
         MINUTES_SQL, (since - timedelta(days=ROLE_DAYS), until)
     ).fetchall():
-        minutes[player_id].append((game_date, float(played_min or 0)))
+        minutes[player_id].append((game_date, float(played_min or 0), team))
+    for lines_of in minutes.values():
+        lines_of.sort(key=lambda line: line[0])
     _, teams = _players({pid for _, pid in reports})
 
     samples: dict[str, list[Sample]] = {read: [] for read in READS}
@@ -263,8 +288,10 @@ def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> Stat
         watched = [opening.get(day, {}).get(source) for source in WATCHED]
         if not all(at is not None and at < min(tips) for at in watched):
             continue
+        if all(r.source == BOX for r in rows):
+            continue        # named only by the box score's list at the tip, as the scorecard leaves him out
         box_game = next((r.game_id for r in rows if r.source == BOX and r.game_id), None)
-        game = game_context(slate, teams.get(pid), box_game)
+        game = game_context(slate, team_on(minutes.get(pid, ()), day, teams.get(pid)), box_game)
         scheduled = slate.by_id(game.game_id)
         if not game.has_game or scheduled is None or scheduled.tip is None or scheduled.tip > now:
             continue
@@ -274,8 +301,9 @@ def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> Stat
         graded_dates.add(day)
         played = pid in played_ids
         regular = is_regular(minutes.get(pid, ()), day)
-        morning = min(datetime.combine(day, MORNING, tzinfo=ET), scheduled.tip)
-        for read, at in (("morning", morning), ("tip", scheduled.tip - timedelta(microseconds=1))):
+        before_tip = scheduled.tip - timedelta(microseconds=1)
+        morning = min(datetime.combine(day, MORNING, tzinfo=ET), before_tip)
+        for read, at in (("morning", morning), ("tip", before_tip)):
             status = read_at(rows, game, at)
             if status is not None:
                 samples[read].append(Sample(day, status, played, regular))

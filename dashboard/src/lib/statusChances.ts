@@ -6,7 +6,7 @@ export type StatusChance = Schemas["StatusChance"]
 export type StatusGroup = Schemas["StatusGroup"]
 export type StatusChanceCheck = Schemas["StatusChanceCheck"]
 
-/** The window the fit reads: every date since the report log began, about. */
+/** The window the fit reads: the route's default, longer than any of the page's own windows. */
 export const STATUS_CHANCE_DAYS = 60
 
 export const READ_LABELS: Record<StatusChanceRead["read"], string> = {

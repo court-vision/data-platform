@@ -29,13 +29,16 @@ pytestmark = pytest.mark.integration
 TUESDAY, WEDNESDAY = date(2026, 11, 17), date(2026, 11, 18)
 NOW = datetime.fromisoformat("2026-11-19T06:00:00+00:00")
 SPURS_MAVS, KNICKS_CELTICS, TUESDAY_GAME = "0022600251", "0022600252", "0022600240"
-WEMBY, BENCH, DAVIS, IRVING, HART = 1641705, 1642990, 203076, 202681, 1628404
+WEMBY, BENCH, DAVIS, IRVING, HART, INACTIVE, TRADED = 1641705, 1642990, 203076, 202681, 1628404, 1642991, 1630162
 PLAYERS = {
     WEMBY: ("Victor Wembanyama", "SAS"),
     BENCH: ("Two Way Guard", "SAS"),
     DAVIS: ("Anthony Davis", "DAL"),
     IRVING: ("Kyrie Irving", "DAL"),
     HART: ("Josh Hart", "NYK"),
+    INACTIVE: ("Two Way Forward", "SAS"),
+    # Traded to the Knicks since; on Wednesday he played for Dallas.
+    TRADED: ("Traded Guard", "NYK"),
 }
 CONFIDENCE = {"nba_boxscore": 100, "espn_injuries": 80, "espn_fantasy": 70}
 
@@ -72,7 +75,7 @@ def log(integration_db):
         game_id = f"00226002{i:02d}"
         Game.create(game_id=game_id, game_date=earlier, season="2026-27", home_team="SAS", away_team="DAL",
                     start_time_et=time(20, 0))
-        for pid, team in ((WEMBY, "SAS"), (DAVIS, "DAL"), (IRVING, "DAL")):
+        for pid, team in ((WEMBY, "SAS"), (DAVIS, "DAL"), (IRVING, "DAL"), (TRADED, "DAL")):
             line(pid, team, game_id, earlier)
 
     # Tuesday: first polled at 10 PM ET, after its 7:30 tip.
@@ -88,12 +91,16 @@ def log(integration_db):
     report(IRVING, WEDNESDAY, "espn_fantasy", "out", "2026-11-18T11:00:00")
     report(IRVING, WEDNESDAY, "espn_fantasy", "available", "2026-11-18T20:00:00")
     report(HART, WEDNESDAY, "espn_injuries", "questionable", "2026-11-18T11:00:00")
+    # The traded guard was probable for Dallas that morning, and played for Dallas.
+    report(TRADED, WEDNESDAY, "espn_injuries", "probable", "2026-11-18T11:00:00")
 
     # The Spurs-Mavericks box score half an hour before the tip; the two-way guard is not in it.
-    for pid, status in ((WEMBY, "active"), (DAVIS, "inactive"), (IRVING, "active")):
+    # A two-way forward no source named is on its inactive list: left out, as the scorecard leaves him.
+    for pid, status in ((WEMBY, "active"), (DAVIS, "inactive"), (IRVING, "active"), (INACTIVE, "inactive")):
         report(pid, WEDNESDAY, "nba_boxscore", status, "2026-11-19T00:30:00", game_id=SPURS_MAVS)
     line(WEMBY, "SAS", SPURS_MAVS, WEDNESDAY)
     line(IRVING, "DAL", SPURS_MAVS, WEDNESDAY)
+    line(TRADED, "DAL", SPURS_MAVS, WEDNESDAY)
 
 
 def counts(read, status: str) -> tuple[tuple[int, int], tuple[int, int]]:
@@ -117,7 +124,11 @@ def test_reads_each_graded_player_at_ten_and_at_the_tip(log):
     assert counts(morning, "out") == ((1, 2), (0, 0))
     # At the tip the box score has spoken for the three in it; the guard is still questionable.
     assert counts(tip, "available") == ((2, 2), (0, 0))
+    # Davis alone: the two-way forward, named only by the box score, is not graded.
     assert counts(tip, "out") == ((0, 1), (0, 0))
+    # The traded guard is graded on Dallas's game, though his profile is the Knicks'.
+    assert counts(morning, "probable") == ((1, 1), (0, 0))
+    assert counts(tip, "probable") == ((1, 1), (0, 0))
     assert counts(tip, "questionable") == ((0, 0), (0, 1))
 
     questionable = next(r for r in morning.statuses if r.status == "questionable")

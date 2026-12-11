@@ -104,6 +104,8 @@ async def get_status_chances(
     data = await run_in_db_thread(status_chances.build_status_chances, days)
     if not data.available:
         message = f"No graded players in the last {_count(days, 'day')}"
+    elif any(read.check.test_since is None for read in data.reads):
+        message = f"Fitted on {_count(data.dates, 'date')}: not enough dates yet to hold any out"
     else:
         verdict = "beats" if data.gate_met else "does not beat"
         message = f"Fitted on {_count(data.dates, 'date')}: the fitted table {verdict} the fixed one on held-out dates"

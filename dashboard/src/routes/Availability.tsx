@@ -38,8 +38,8 @@ import s from "@/components/sheet.module.css"
  * who played. The gate for letting the verdicts drive anything is read from
  * the tiles. Under it, the shadow news reader's answers over the same window,
  * graded (NewsClaimsBlocks). Last, pricing's chance by status, fitted from the
- * same verdicts over every date since the log began (StatusChancesBlocks, its own
- * window). The window and the rows shown live in the URL.
+ * same verdicts over the last 60 days (StatusChancesBlocks, its own window). The
+ * window and the rows shown live in the URL.
  */
 export function Availability() {
   usePageContext("Availability")

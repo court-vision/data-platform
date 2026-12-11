@@ -8,6 +8,7 @@ import {
   READ_PHRASES,
   statusLabel,
   type StatusChance,
+  type StatusChanceCheck,
   type StatusChanceRead,
   type StatusChances,
   type StatusGroup,
@@ -46,19 +47,9 @@ export function StatusChancesBlocks({ data, error }: { data: StatusChances | und
       </Block>
     )
   }
-  const check = data.reads[0]?.check
   return (
     <>
-      <Block
-        title={TITLE}
-        count={data.dates}
-        note={
-          check?.test_since
-            ? `dates · fitted on ${formatDay(check.fit_since)} to ${formatDay(check.fit_until)}, checked on ${formatDay(check.test_since)} to ${formatDay(check.test_until)}`
-            : "dates · not enough to hold any out"
-        }
-        text={intro(data)}
-      >
+      <Block title={TITLE} count={data.dates} note={`graded dates in the last ${data.days} days`} text={intro(data)}>
         {error && <Notice>Could not refresh the chances by status: {error.message} Showing the last good data.</Notice>}
         <CheckTiles data={data} />
       </Block>
@@ -99,7 +90,7 @@ function CheckTiles({ data }: { data: StatusChances }) {
 function checkTile(read: StatusChanceRead): TileSpec {
   const c = read.check
   if (!c.test_since) {
-    return { label: READ_LABELS[read.read], value: "—", note: "not enough dates to hold any out" }
+    return { label: READ_LABELS[read.read], value: "—", note: "not enough dates yet to hold any out" }
   }
   return {
     label: READ_LABELS[read.read],
@@ -109,10 +100,17 @@ function checkTile(read: StatusChanceRead): TileSpec {
   }
 }
 
+/** Each read splits its own dates: a date can have players graded at the tip and none at 10 AM. */
+function splitNote(check: StatusChanceCheck): string {
+  return check.test_since
+    ? `graded players · fitted on ${formatDay(check.fit_since)} to ${formatDay(check.fit_until)}, checked on ${formatDay(check.test_since)} to ${formatDay(check.test_until)}`
+    : "graded players · not enough dates yet to hold any out"
+}
+
 function ReadBlock({ read }: { read: StatusChanceRead }) {
   const graded = read.statuses.reduce((sum, row) => sum + row.everyone.players, 0)
   return (
-    <Block title={`${TITLE} ${READ_PHRASES[read.read]}`} count={graded} note="graded players">
+    <Block title={`${TITLE} ${READ_PHRASES[read.read]}`} count={graded} note={splitNote(read.check)}>
       <div className={s.bleed}>
         <table className={s.table}>
           <thead>

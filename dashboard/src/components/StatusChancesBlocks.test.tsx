@@ -75,6 +75,15 @@ describe("StatusChancesBlocks", () => {
     expect(html.match(/class="[^"]*bad[^"]*">0\.50</)).toBeNull()
   })
 
+  test("each read says which dates it fitted on and which it checked on", () => {
+    const tip = read("tip", { ...CHECK, fit_until: "2026-11-24", test_since: "2026-11-25" })
+    const html = text(renderToStaticMarkup(<StatusChancesBlocks data={chances({ reads: [read("morning"), tip] })} error={null} />))
+
+    expect(html).toContain("33 graded dates in the last 60 days")
+    expect(html).toContain("fitted on Nov 4 to Nov 25, checked on Nov 27 to Dec 10")
+    expect(html).toContain("fitted on Nov 4 to Nov 24, checked on Nov 25 to Dec 10")
+  })
+
   test("a lost check reads as not met", () => {
     const html = text(renderToStaticMarkup(<StatusChancesBlocks data={chances({ gate_met: false })} error={null} />))
 

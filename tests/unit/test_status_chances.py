@@ -22,6 +22,7 @@ from services.status_chances import (
     is_regular,
     split,
     summarize,
+    team_on,
 )
 
 FIXED = {"out": 0.0, "questionable": 0.15, "probable": 0.9}
@@ -140,3 +141,14 @@ def test_a_regular_has_three_games_of_fifteen_minutes_in_the_sixty_days_before()
     assert not is_regular([(d, 10.0) for d, _ in games], DAY)                  # ten minutes
     assert not is_regular([(d - timedelta(days=60), m) for d, m in games], DAY)  # too long ago
     assert not is_regular([(DAY, 30.0)] + games[:2], DAY)                      # the day itself does not count
+
+
+def test_a_traded_players_team_on_a_date_comes_from_his_own_lines():
+    lines = [(DAY - timedelta(days=10), 30.0, "DAL"), (DAY - timedelta(days=2), 30.0, "DAL"),
+             (DAY, 30.0, "DAL"), (DAY + timedelta(days=5), 30.0, "LAL")]
+
+    assert team_on(lines, DAY, "LAL") == "DAL"                          # his line that day
+    assert team_on(lines, DAY - timedelta(days=1), "LAL") == "DAL"      # his last before it
+    assert team_on(lines, DAY + timedelta(days=7), "LAL") == "LAL"
+    assert team_on(lines[3:], DAY, "BOS") == "LAL"                      # only a line after it
+    assert team_on([], DAY, "BOS") == "BOS"                             # no lines: his profile's
