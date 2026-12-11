@@ -73,6 +73,7 @@ from schemas.pipeline import (
 )
 from schemas.common import ApiStatus
 from services.alert_service import AlertEvent, get_alert_service
+from services.live_sheet import live_sheet
 from services.schedule_service import get_season_phase
 
 # The gate routes here (pre-game, post-game, live-stats) are `async def`, so
@@ -1451,12 +1452,14 @@ async def trigger_live_stats(
     """
     Trigger the live game stats pipeline.
 
-    Called every ~60 seconds by the cron-runner's live loop. Self-gates
+    Called every 15 seconds by cron-runner's live-stats job. Self-gates
     against the game schedule — returns immediately (no-op) if no games
     are scheduled today or if we're more than 15 minutes before tip-off.
 
     The all_games_complete field in the response signals the cron-runner
-    loop to exit once all games for the day are final.
+    loop to exit once all games for the day are final. After a run the
+    answer carries the night's `sheet` (services/live_sheet.py), which
+    cron-runner hands to the live wire for the open screens.
 
     Safe to call frequently — runs in milliseconds when outside game window.
     """
@@ -1640,6 +1643,17 @@ async def trigger_live_stats(
         all_games_complete=all_complete,
     )
 
+    # The night as this run and the finalize steps above left it, for the live
+    # wire: cron-runner hands it on, and the wire streams what changed to the
+    # open screens (services/live_sheet.py). The answer is the push, so no one
+    # watches the tables. A sheet that can't be read leaves the run's answer as
+    # it was: the screens' own reads still find the rows.
+    try:
+        sheet = await run_in_db_thread(live_sheet, game_date, slate)
+    except Exception as e:
+        log.warning("live_sheet_failed", game_date=str(game_date), error=str(e))
+        sheet = None
+
     return LiveStatsResponse(
         status=result.status,
         message=result.message,
@@ -1651,6 +1665,7 @@ async def trigger_live_stats(
             all_games_complete=all_complete,
             done=all_complete,
             duration_seconds=result.duration_seconds,
+            sheet=sheet,
         ),
     )
 

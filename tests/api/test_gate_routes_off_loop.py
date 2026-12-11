@@ -244,6 +244,10 @@ def _live_stats_fakes(blocking: Blocking, *, db_games: bool, stored: StoredFinal
     blocking.fake(NBAApiExtractor, "check_all_games_final", True, kind="method")
     blocking.fake(LivePlayerStats, "finalize_stale_by_time", 0, kind="classmethod")
     blocking.fake(LivePlayerStats, "finalize_stale_games", 0, kind="classmethod")
+    # The night as the run left it, read back for the live wire (services/live_sheet.py).
+    blocking.fake(
+        pipelines_api, "live_sheet", {"game_date": "2026-03-04", "written_at": None, "games": [], "lines": []}
+    )
 
     # The pipeline's own run hops to a thread inside BasePipeline.run; this
     # stand-in only counts that it was started.
@@ -282,6 +286,7 @@ def test_live_stats_reads_the_schedule_scoreboard_and_finalizes_off_the_loop(cli
             "NBAApiExtractor.check_all_games_final",
             "LivePlayerStats.finalize_stale_by_time",
             "LivePlayerStats.finalize_stale_games",
+            "api.v1.pipelines.live_sheet",
         },
     )
 
@@ -304,6 +309,7 @@ def test_live_stats_scoreboard_fallback_runs_off_the_loop(client, blocking):
             "pipelines.live_game_stats.live_rows_open",
             "pipelines.live_game_stats.stored_final_games",
             "NBAApiExtractor.check_all_games_final",
+            "api.v1.pipelines.live_sheet",
         },
     )
 
