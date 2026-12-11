@@ -8,7 +8,8 @@ it writes actually runs through, and when it was last written.
 Where the facts come from:
 
 - The registry says which table each pipeline writes (`PipelineConfig.
-  target_table`), so a new pipeline appears here by being registered.
+  target_table`), so a new pipeline appears here by being registered. A table a
+  pipeline keeps beside its own is declared below (`SIDE_TABLES`).
 - The table's Peewee model says which column is its business date (`game_date`,
   `as_of_date`, `snapshot_date`, ...) and which is its write timestamp. A test
   checks that every registry target resolves to a model with both, so a config
@@ -89,6 +90,18 @@ RUN_DATE_LAG = {"stats_s2.daily_matchup_scores": timedelta(days=1)}
 # result, so the table runs through its last game day with a final.
 DATE_FILTERS = {"nba.games": "status = 'final'"}
 
+# Tables a pipeline keeps beside its own target, with the pipeline and the cadence
+# the table is held to. nba.player_injuries: the availability pipeline copies each
+# date's verdicts there for the table's readers (`write_injuries_compat`), every
+# hurt player on the date's first tick, so on a game day the table runs through
+# that day long before the first tip. That is the pre-game cadence its own writer
+# was held to (espn_injury_status, retired 2026-12), and the copy is now the only
+# thing that writes it: a copy that stops, or is switched off
+# (AVAILABILITY_WRITES_INJURIES), reads stale here after the next first tip.
+SIDE_TABLES: Mapping[str, tuple[str, PipelineCategory]] = {
+    "nba.player_injuries": ("availability", PipelineCategory.PRE_GAME),
+}
+
 # Most time-critical first: the category shown for a table with two writers
 # (nba.games: game_schedule nightly, game_start_times on its own cron).
 CATEGORY_PRIORITY = (
@@ -125,7 +138,7 @@ class TableTarget:
 
     table: str                       # "nba.player_game_stats"
     pipelines: tuple[str, ...]       # registry keys, registry order
-    category: PipelineCategory       # the most time-critical writer's
+    category: PipelineCategory       # the most time-critical writer's; a side table's own cadence
     model: Optional[type[Model]]     # None: no model declares this table
     date_column: Optional[str]
     write_column: Optional[str]
@@ -158,16 +171,23 @@ def _pick(model: type[Model], names: Iterable[str], kinds: tuple[type, ...]) -> 
 
 
 def targets() -> list[TableTarget]:
-    """The registry's target tables, in registry order, one entry per table."""
+    """The registry's target tables, in registry order, one entry per table, then
+    the side tables of the pipelines that are registered (`SIDE_TABLES`)."""
     models = _all_models()
     by_table: dict[str, list[str]] = {}
     for name, cls in PIPELINE_REGISTRY.items():
         by_table.setdefault(cls.config.target_table, []).append(name)
+    held_to: dict[str, PipelineCategory] = {}
+    for table, (name, cadence) in SIDE_TABLES.items():
+        # A table some pipeline targets is that pipeline's: its entry stands as it is.
+        if name in PIPELINE_REGISTRY and table not in by_table:
+            by_table[table] = [name]
+            held_to[table] = cadence
 
     out: list[TableTarget] = []
     for table, pipelines in by_table.items():
         categories = [PIPELINE_REGISTRY[p].config.category for p in pipelines]
-        category = next((c for c in CATEGORY_PRIORITY if c in categories), categories[0])
+        category = held_to.get(table) or next((c for c in CATEGORY_PRIORITY if c in categories), categories[0])
         model = models.get(table)
         out.append(TableTarget(
             table=table,

@@ -32,7 +32,7 @@ describe("pipelineRunsQuery", () => {
     client.setQueryData(pipelineRunsQuery("player_game_stats", 50).queryKey, payload("player_game_stats", 50))
     const observer = new QueryObserver(client, { ...pipelineRunsQuery("player_game_stats", 50), enabled: false })
 
-    observer.setOptions({ ...pipelineRunsQuery("espn_injury_status", 50), enabled: false })
+    observer.setOptions({ ...pipelineRunsQuery("lineup_alerts", 50), enabled: false })
 
     expect(observer.getCurrentResult().data).toBeUndefined()
   })

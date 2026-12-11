@@ -121,8 +121,8 @@ KNOWN_DIVERGED = {
     "pipelines/__init__.py": "dp has the registry; backend a stub package",
     "pipelines/extractors/__init__.py": "backend exports only base and nba_api",
     "pipelines/extractors/nba_api.py": "dp is ahead (playoff bracket, abbrevs)",
-    # pipelines/extractors/espn.py, yahoo.py, injuries.py: data-platform only since
-    # 2026-12-02 (backend's copies were imported by nothing and were deleted).
+    # pipelines/extractors/espn.py, yahoo.py: data-platform only since 2026-12-02
+    # (backend's copies were imported by nothing and were deleted).
     "schemas/common.py": "each repo keeps its own envelope extras",
     "schemas/pipeline.py": "dp adds partial-success fields",
     "services/credential_service.py": "backend is a superset (OAuth read path)",

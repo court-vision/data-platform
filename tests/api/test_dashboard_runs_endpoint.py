@@ -6,6 +6,7 @@ three reads it makes.
 """
 
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -130,7 +131,7 @@ class _Rows(list):
 
 def _row(status, started_at, seconds=12.0, **fields):
     completed_at = None if status == "running" else started_at + timedelta(seconds=seconds)
-    return PipelineRun(pipeline_name="espn_injury_status", started_at=started_at,
+    return PipelineRun(pipeline_name="lineup_alerts", started_at=started_at,
                        completed_at=completed_at, status=status, **fields)
 
 
@@ -158,16 +159,16 @@ class TestBuildRuns:
         success = _row("success", now - timedelta(hours=2))
         stub_runs(failures + [success])
 
-        data = dashboard._build_runs("espn_injury_status", 50)
+        data = dashboard._build_runs("lineup_alerts", 50)
 
         assert (data.summary.total, data.summary.succeeded) == (50, 0)
         assert data.summary.last_success_at == success.completed_at
         # ...and the tile does not move with the ?limit= buttons.
-        assert dashboard._build_runs("espn_injury_status", 100).summary.last_success_at == success.completed_at
+        assert dashboard._build_runs("lineup_alerts", 100).summary.last_success_at == success.completed_at
 
     def test_a_pipeline_that_never_succeeded_has_no_last_success(self, stub_runs):
         stub_runs([_row("failed", datetime.utcnow() - timedelta(minutes=5), error_message="boom")])
-        assert dashboard._build_runs("espn_injury_status", 50).summary.last_success_at is None
+        assert dashboard._build_runs("lineup_alerts", 50).summary.last_success_at is None
 
     def test_a_row_left_running_past_the_cutoff_comes_back_stuck(self, stub_runs):
         now = datetime.utcnow()
@@ -175,7 +176,7 @@ class TestBuildRuns:
         hung = _row("running", now - timedelta(minutes=RUNNING_MAX_AGE_MINUTES + 5))
         stub_runs([live, hung, _row("success", now - timedelta(hours=6))], is_running=True)
 
-        data = dashboard._build_runs("espn_injury_status", 50)
+        data = dashboard._build_runs("lineup_alerts", 50)
 
         assert [r.status for r in data.runs] == ["running", "stuck", "success"]
         assert (data.summary.running, data.summary.stuck) == (1, 1)
@@ -187,7 +188,7 @@ class TestBuildRuns:
         success = _row("success", now - timedelta(hours=6))
         stub_runs([hung, success])
 
-        data = dashboard._build_runs("espn_injury_status", 50)
+        data = dashboard._build_runs("lineup_alerts", 50)
 
         assert [r.status for r in data.runs] == ["stuck", "success"]
         assert data.summary.last_success_at == success.completed_at
@@ -225,7 +226,11 @@ class TestPipelineInfo:
             else:
                 assert window is None, name
         assert dashboard.pipeline_info("lineup_alerts").pre_game_window_minutes == 90
-        assert dashboard.pipeline_info("espn_injury_status").pre_game_window_minutes == 120
+        # A pipeline's own window wins over the setting. None declares one since
+        # espn_injury_status (120 minutes) was retired, so one is given here.
+        alerts = PIPELINE_REGISTRY["lineup_alerts"]
+        monkeypatch.setattr(alerts, "config", replace(alerts.config, pre_game_window_minutes=120))
+        assert dashboard.pipeline_info("lineup_alerts").pre_game_window_minutes == 120
 
     def test_the_timeout_nothing_enforces_is_not_presented_as_a_fact(self):
         # PipelineConfig.timeout_seconds is declared and never read: no code
