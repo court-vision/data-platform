@@ -9,12 +9,14 @@ the regular season this stores, in nba.daily_rankings:
 
 - **Court Vision's two standard boards** (`source='cv'`, boards `points` and
   `categories`), exactly as the Draft lab shows them to a room with no league.
-  The backend owns the valuation, so they are one call
-  (`ValuationClient.daily_boards`, POST /v1/internal/jobs/rankings/daily) and
-  this platform keeps no second copy of it. Since step 2 the boards are built
-  on the morning's live projection, which this platform writes just before
-  (`pipelines/live_projection.py`, the first link of the same trigger); each
-  row's `model` says so, or names the blend the backend falls back to.
+  They are one call (`ValuationClient.daily_boards`): this platform reads the
+  facts (`services.board_facts`) and the features service values them (POST
+  /v1/boards/daily, the Rust `fantasy` crate, since step 3a of "Facts in
+  Python, processing in Rust"), with the backend's Python behind it (POST
+  /v1/internal/jobs/rankings/daily). Since step 2 of the Live rankings plan the
+  boards are built on the morning's live projection, which this platform writes
+  just before (`pipelines/live_projection.py`, the first link of the same
+  trigger); each row's `model` says so, or names the blend the board falls back to.
 - **ESPN's two ranks that morning** (`source='espn'`): draftRanksByRankType
   STANDARD on the points board, ROTO on the categories one, from the same
   public-league read the preseason market snapshot uses. ESPN keeps updating
