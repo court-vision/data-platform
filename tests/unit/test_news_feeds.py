@@ -238,3 +238,69 @@ def test_each_tick_reads_its_slice_and_every_id_is_read_once_per_round():
     assert sorted(i for s in slices for i in s) == ids
     assert watch_slice(ids, 3, 3) == slices[0]
     assert watch_slice(ids, 7, 1) == ids
+
+
+# ---- fetching --------------------------------------------------------------------------
+
+
+class _Session:
+    """Stands in for the fetcher's requests session: records each get and answers `payload`."""
+
+    def __init__(self, payload):
+        self.payload, self.calls = payload, []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        session = self
+
+        class _Answer:
+            content = b"<rss><channel></channel></rss>"
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return session.payload
+
+        return _Answer()
+
+
+def test_espn_player_news_goes_through_the_proxy_when_one_is_set(monkeypatch):
+    """ESPN answers the service's egress with 403 on this feed too (since 2026-12-02), so it takes the proxy."""
+    from core.settings import settings
+    from pipelines.extractors.news_feeds import NewsFetcher
+
+    monkeypatch.setattr(settings, "nba_api_proxy_url", "http://user:pass@proxy.test:8000")
+    monkeypatch.setattr(settings, "espn_player_news_via_proxy", True)
+    session = _Session(BALL)
+    items = NewsFetcher(session).espn_player_news(4432816, 5)
+    _, kwargs = session.calls[0]
+    assert kwargs["proxies"] == {"http": "http://user:pass@proxy.test:8000",
+                                 "https": "http://user:pass@proxy.test:8000"}
+    assert kwargs["params"] == {"playerId": 4432816, "limit": 5}
+    assert items == parse_espn_player_news(BALL, 4432816)
+
+
+@pytest.mark.parametrize("proxy_url, via_proxy", [(None, True), ("http://proxy.test:8000", False)])
+def test_espn_player_news_goes_direct_without_a_proxy_or_when_turned_off(monkeypatch, proxy_url, via_proxy):
+    from core.settings import settings
+    from pipelines.extractors.news_feeds import NewsFetcher
+
+    monkeypatch.setattr(settings, "nba_api_proxy_url", proxy_url)
+    monkeypatch.setattr(settings, "espn_player_news_via_proxy", via_proxy)
+    session = _Session(BALL)
+    NewsFetcher(session).espn_player_news(4432816, 5)
+    assert session.calls[0][1]["proxies"] is None
+
+
+def test_the_rss_feeds_never_take_the_proxy(monkeypatch):
+    """Rotowire and RealGM load from the service's egress: only ESPN's feed spends the proxy."""
+    from core.settings import settings
+    from pipelines.extractors.news_feeds import NewsFetcher
+
+    monkeypatch.setattr(settings, "nba_api_proxy_url", "http://proxy.test:8000")
+    monkeypatch.setattr(settings, "espn_player_news_via_proxy", True)
+    session = _Session(None)
+    fetcher = NewsFetcher(session)
+    assert fetcher.rotowire() == [] and fetcher.realgm() == []
+    assert [kwargs["proxies"] for _, kwargs in session.calls] == [None, None]

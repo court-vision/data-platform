@@ -9,7 +9,8 @@ The news feed's sources (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 3, Sources):
                       (site.api.espn.com/apis/fantasy/v2/games/fba/news/players):
                       its `Rotowire` items, the same blurbs the injury list carries
                       plus the healthy players', by ESPN id. Video clips (`Media`)
-                      are not news and are left out
+                      are not news and are left out. Read through the NBA calls'
+                      proxy when one is set (`player_news_proxies`)
     rotowire_rss      Rotowire's NBA feed (its five newest items): "Name: headline"
                       and a blurb, by name
     realgm_rss        RealGM's Wiretap: league news (signings, trades, injuries) with
@@ -249,20 +250,37 @@ def parse_realgm_rss(xml: bytes | str) -> list[RawItem]:
 # ---- fetching --------------------------------------------------------------------------
 
 
+def player_news_proxies() -> Optional[dict[str, str]]:
+    """The proxy for ESPN's per-player news (`requests` form), or None to go direct.
+
+    ESPN has answered the service's cloud egress with 403 on this feed since
+    2026-12-02, as on the injury list (`espn_injuries.injuries_proxies`), so it goes
+    through the same residential proxy when one is set
+    (settings.espn_player_news_via_proxy turns that off). The fetcher's session keeps
+    the tunnel open across a tick's reads.
+    """
+    url = settings.nba_api_proxy_url
+    if not url or not settings.espn_player_news_via_proxy:
+        return None
+    return {"http": url, "https": url}
+
+
 class NewsFetcher:
     """The HTTP calls; each raises on a failure, which the pipeline counts and goes on without."""
 
     def __init__(self, session: Optional[requests.Session] = None):
         self.session = session or requests.Session()
 
-    def _get(self, url: str, **params: Any) -> requests.Response:
+    def _get(self, url: str, proxies: Optional[dict[str, str]] = None, **params: Any) -> requests.Response:
         response = self.session.get(url, params=params or None, timeout=settings.http_timeout,
-                                    headers={"User-Agent": _USER_AGENT, "Accept": "*/*"})
+                                    headers={"User-Agent": _USER_AGENT, "Accept": "*/*"},
+                                    proxies=proxies)
         response.raise_for_status()
         return response
 
     def espn_player_news(self, espn_id: int, limit: int = 5) -> list[RawItem]:
-        payload = self._get(ESPN_PLAYER_NEWS_URL, playerId=espn_id, limit=limit).json()
+        payload = self._get(ESPN_PLAYER_NEWS_URL, proxies=player_news_proxies(),
+                            playerId=espn_id, limit=limit).json()
         return parse_espn_player_news(payload, espn_id)
 
     def rotowire(self) -> list[RawItem]:
