@@ -189,13 +189,21 @@ class Settings(BaseSettings):
     # asks Jev with. Unset -> the reader never runs and nothing is spent.
     openrouter_api_key: Optional[SecretStr] = None
 
-    # The news-claims reader (pipelines/news_claims.py), in shadow: after each news tick
-    # it asks a decision model what the new injury, availability and lineup items say
-    # about each player's next game, and stores the answers in nba.news_claims, which no
-    # verdict reads. It spends money: each request is billed for its input (about 400
-    # tokens, at $0.042 a million on 2026-12-06). false stops the requests with the key
-    # still in place.
+    # The news-claims reader (pipelines/news_claims.py): after each news tick it asks a
+    # decision model what the new injury, availability and lineup items say about each
+    # player's next game, and stores the answers in nba.news_claims. It spends money:
+    # each request is billed for its input (about 800 tokens, at $0.042 a million on
+    # 2026-12-06). false stops the requests with the key still in place.
     news_claims_enabled: bool = True
+    # An answer it is sure of is a claim, written to the report log as a `news_claim`,
+    # where it moves the player's verdict until the NBA's report speaks (live since
+    # 2026-12-11). False puts the reader back in shadow: it asks and stores as before
+    # and writes no claim to the log, and the availability job's next tick takes the
+    # claims already there out of the verdicts, today's and those of the days ahead
+    # (one a claim decided is resolved again from the other sources, or is available
+    # again when no other source names him). True again, a claim in the log counts
+    # the next time its player's verdict is resolved.
+    news_claims_live: bool = True
     # Pinned, not `~typesafe/jev-latest`: thresholds drawn on one release do not carry to the next.
     news_claims_model: str = "typesafe/jev-1.14"
     # At most this many requests a run (one per item and player, every 5 minutes)

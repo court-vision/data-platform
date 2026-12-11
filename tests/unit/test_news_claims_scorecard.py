@@ -270,3 +270,5 @@ def test_an_empty_summary_has_every_row_and_no_rates():
 
     assert (s.readings, s.claims, s.jev.accuracy, s.median_lead_minutes) == (0, 0, None, None)
     assert len(s.agreements) == 5 and len(s.words) == 5 and len(s.floors) == len(FLOORS) and s.sources == []
+    # Whether the claims move verdicts is the caller's to say (NEWS_CLAIMS_LIVE): the grading is the same.
+    assert not s.live and summarize([], [], live=True).live

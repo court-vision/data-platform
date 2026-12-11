@@ -191,7 +191,7 @@ class Report:
 @dataclass(frozen=True)
 class Verdict:
     verdict: str
-    decided_by: str
+    decided_by: Optional[str]                # the source whose word it is; None when no source's
     final: bool = False
     game_id: Optional[str] = None
     reason: Optional[str] = None

@@ -1,5 +1,5 @@
 """
-News claims scorecard schemas: the shadow news reader's answers, graded.
+News claims scorecard schemas: the news reader's answers, graded.
 
 For each stored reading (one news item about one player, against his team's
 next game): what the decision model read, what our own text reader made of the
@@ -146,6 +146,11 @@ class NewsClaimsSummary(ApiModel):
     month_cap_usd: float = 0
     states_min: float = Field(description="The reader's floor for states_status")
     status_min: float = Field(description="The reader's floor for the status's own probability")
+    live: bool = Field(
+        default=False,
+        description="Whether a claim is written to the report log, where it moves the player's verdict "
+                    "(NEWS_CLAIMS_LIVE). False: the reader is in shadow",
+    )
 
 
 class NewsClaimsScorecard(ApiModel):

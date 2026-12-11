@@ -31,6 +31,17 @@ skips the tick, with no run row, when none is:
                    before. A player it named for a game and no longer does, on
                    a team whose list it carries, gets an `available` row.
 
+    news_claim     not polled here: the news-claims pipeline hands over what a
+                   stored news item says about a player's next game
+                   (`record_claims`), one row per item, under the game's own
+                   date. News can be days ahead of the report, so a claim
+                   stands until the team answers it: the report gives a player
+                   it leaves off an `available` row once his team's list has
+                   changed since the claim (`answered_claims`).
+                   NEWS_CLAIMS_LIVE=false stops the rows, and the next tick
+                   takes the stored ones out of the verdicts, today's and
+                   those of the days ahead.
+
 Each poll is compared with what that source last said about the player that
 date: a report row (nba.availability_reports) is written only when its status,
 reason or wording changed, so a quiet poll writes nothing. ESPN's lists name only the
@@ -53,9 +64,10 @@ whose Late scratches level is notify or act, makes it at act, and emails the
 owner of each team it swapped or suggested a swap on; and to Dime's events
 job, which records the change on the teams Dime runs that roster the player and
 starts a check-in about them. Which changes count is this run's decision, so it
-records the event itself rather than through a table trigger. An event that
-could not be recorded is logged and the run counted failed
-(`reaction_not_recorded`); the verdicts are committed either way. (Until step 2
+records the event itself rather than through a table trigger. It records it in
+the transaction that writes the verdicts, so a verdict never moves without its
+event: when the event cannot be recorded nothing of the write is kept, the run
+fails, and the next one reads the sources again and writes both. (Until step 2
 this run posted each change to the backend and sent the emails itself.)
 
 nba.player_injuries keeps its readers: each run copies the date's verdicts
@@ -116,6 +128,7 @@ from pipelines.transformers.availability import (
     Report,
     SOURCE_RANK,
     StoredVerdict,
+    Verdict,
     boxscore_players,
     boxscore_tipped,
     fantasy_status,
@@ -498,6 +511,11 @@ class Observation:
     player_id: int
     report: Report
     team: Optional[str] = None  # NBA tricode, when the source says (the box score, ESPN's list)
+    news_item_id: Optional[int] = None  # the stored news item a claim was read from
+    # Written even when it repeats that source's last row for him: a second news item
+    # that says the same, or the report leaving him off again after newer news. When it
+    # was said again is what the resolver weighs.
+    restates: bool = False
 
 
 # ESPN leaves a team with nobody hurt off its list, so a player whose whole team
@@ -604,10 +622,12 @@ def report_observations(
     slate: Slate,
     now: datetime,
     skips: Counter,
+    claims: Optional["StandingClaims"] = None,
 ) -> list[Observation]:
     """One date's part of the NBA's report (`InjuryReport.on`) as observations: one
-    per listed player, and an `available` one for each player the report named
-    for this date earlier and no longer does.
+    per listed player, an `available` one for each player the report named for
+    this date earlier and no longer does, and one for each player a news claim
+    named whom the team has since left off its list (`answered_claims`).
 
     A team is taken off the list only by a report that carries its list: one
     with a block of its own that is not NOT YET SUBMITTED, or, having no block,
@@ -627,6 +647,7 @@ def report_observations(
     listed: set[int] = set()
     sides: set[str] = set()
     unsettled: set[str] = set()      # teams whose list this report does not settle
+    changed: set[str] = set()        # teams with a line this report reads differently
     for block in teams:
         matchup = {block.away, block.home}
         sides |= matchup
@@ -654,7 +675,7 @@ def report_observations(
             if entry.status is None:
                 skips["nba_report_unknown_status"] += 1
                 continue
-            observations.append(Observation(player_id, Report(
+            line = Report(
                 source="nba_report",
                 status=entry.status,
                 observed_at=now,
@@ -662,20 +683,161 @@ def report_observations(
                 game_id=game.game_id if game else None,
                 reason=_reason(entry.reason),
                 detail=entry.detail,
-            ), team=block.team))
+            )
+            if should_record(latest.get(player_id), line):
+                changed.add(block.team)
+            observations.append(Observation(player_id, line, team=block.team))
 
     carried = sides - unsettled
+    dropped: set[int] = set()
     for player_id, report in latest.items():
         if player_id in listed or report.status == "available":
             continue
         team = index.team_of.get(player_id)
         if team not in carried:
             continue
+        dropped.add(player_id)
+        changed.add(team)
         observations.append(Observation(player_id, Report(
             source="nba_report", status="available", observed_at=now, source_time=issued_at,
             game_id=report.game_id,
         ), team=team))
+    if claims is not None:
+        observations += answered_claims(
+            claims, issued_at, latest, index, slate.game_date, now,
+            named=listed | dropped, carried=carried, changed=changed,
+        )
     return observations
+
+
+# The report lists a date's games from midnight Eastern of the day before (today's
+# games and tomorrow's), so no team's list for a date is older than that.
+def report_opens(game_date: date) -> datetime:
+    return datetime.combine(game_date - timedelta(days=1), time(0), tzinfo=ET)
+
+
+_CLAIMS_SQL = f"""
+    SELECT {_REPORT_COLUMNS}
+    FROM nba.availability_reports
+    WHERE game_date = %s AND source = 'news_claim'
+"""
+# When each team's list on the report last changed, for one date: the newest stamp among
+# its players' lines (a status, or the report's own "Available" with its reason) and the
+# rows that took a listed player off. The report's answers to claims are `available` rows
+# too, with nothing before them or another `available`: they are the report repeating a
+# list, not a team changing one, and do not count.
+_LISTS_CHANGED_SQL = """
+    SELECT p.team_id, MAX(r.source_time)
+    FROM (
+        SELECT player_id, status, reason, detail, source_time,
+               LAG(status) OVER (PARTITION BY player_id ORDER BY observed_at, id) AS said_before
+        FROM nba.availability_reports
+        WHERE game_date = %s AND source = 'nba_report'
+    ) r
+    JOIN nba.player_profiles p ON p.player_id = r.player_id AND p.team_id IS NOT NULL
+    WHERE r.source_time IS NOT NULL
+      AND (r.status <> 'available' OR r.reason IS NOT NULL OR r.detail IS NOT NULL
+           OR COALESCE(r.said_before, 'available') <> 'available')
+    GROUP BY p.team_id
+"""
+
+
+@dataclass(frozen=True)
+class StandingClaims:
+    """What the news says about one date's games, for the report to answer: each
+    player's newest claim, and when each team's list on the report last changed."""
+
+    newest: Mapping[int, Report] = field(default_factory=dict)
+    lists_changed: Mapping[str, datetime] = field(default_factory=dict)     # by NBA tricode
+
+    @classmethod
+    def load(cls, game_date: date, new: Iterable[tuple[int, Report]] = ()) -> "StandingClaims":
+        """The date's claims in the log, with `new` ones about to join them. Blocking DB:
+        one read, and a second when there is a claim. Read it inside the write
+        transaction, as the latest reports are."""
+        newest: dict[int, Report] = {}
+        stored = map(_stored_report, db.execute_sql(_CLAIMS_SQL, (game_date,)).fetchall())
+        for player_id, claim in (*stored, *new):
+            held = newest.get(player_id)
+            if held is None or (claim.when, claim.observed_at) > (held.when, held.observed_at):
+                newest[player_id] = claim
+        if not newest:
+            return cls()
+        lists_changed = {
+            team: _aware(at) for team, at in db.execute_sql(_LISTS_CHANGED_SQL, (game_date,)).fetchall()
+        }
+        return cls(newest, lists_changed)
+
+
+def answered_claims(
+    claims: StandingClaims,
+    issued_at: Optional[datetime],
+    latest: Mapping[int, Report],
+    index: PlayerIndex,
+    game_date: date,
+    now: datetime,
+    *,
+    named: set[int],
+    carried: set[str],
+    changed: set[str],
+) -> list[Observation]:
+    """The report's answer to news it does not repeat: an `available` row for each
+    player a claim gave another status, whom his team has left off its list since.
+
+    The report writes a row only for a player it names, or has named. A claim can
+    be days ahead of it ("out at least a week", before the report lists the
+    game), and nothing in the log would say so if he then got well and the team
+    never listed him: the claim would be the latest word until the box score.
+
+    "Since" is the team's doing, not the report's: a new file every quarter hour
+    repeats a list the team may not have touched for hours, and news is often
+    minutes ahead of the team's own filing (about one claim in ten, in the first
+    graded days). So a claim is answered only once his team's list has changed
+    after it (a line added, reworded or dropped, which is when the team last
+    looked at it and still left him off), or when the claim is older than the
+    report's listing of the game at all. The row is stamped with that change, so
+    news written after it stands again, until the list changes once more.
+
+    Not seen here: a team that files its first list for a game with nobody on it,
+    after a claim written the same day or the day before. That leaves no line to
+    date the list by, and the claim stands.
+
+    `issued_at`: the stamp of the report being read, or None when none is: a claim
+    is checked the same way as it is written to the log (`record_claims`), against
+    what the log has of the report, since a note can reach us after the list it
+    is about has changed.
+    `named`: the players the report names or has just dropped. `carried`: the
+    teams whose list it settles. `changed`: those with a line it reads anew.
+    """
+    opened = report_opens(game_date)
+    answers: list[Observation] = []
+    for player_id, claim in claims.newest.items():
+        if player_id in named or claim.status == "available":
+            continue
+        team = index.team_of.get(player_id)
+        if team not in carried:
+            continue
+        said = latest.get(player_id)
+        if said is not None and said.when >= claim.when:
+            continue        # the report has spoken about him since: the latest word decides
+        list_changed = issued_at if team in changed else claims.lists_changed.get(team)
+        if list_changed is not None and list_changed > claim.when:
+            stamp = list_changed
+        elif issued_at is not None and claim.when < opened:
+            stamp = issued_at
+        else:
+            continue
+        answers.append(Observation(player_id, Report(
+            source="nba_report", status="available", observed_at=now, source_time=stamp,
+            game_id=claim.game_id,
+        ), team=team, restates=True))
+    return answers
+
+
+def standing_claims(game_date: date) -> Optional[StandingClaims]:
+    """The date's news claims for the report to answer, or None while claims move no
+    verdict. Blocking DB; call inside the write transaction."""
+    return StandingClaims.load(game_date) if settings.news_claims_live else None
 
 
 def unmatched_names(report: InjuryReport, index: PlayerIndex) -> list[str]:
@@ -772,7 +934,7 @@ class VerdictChange:
     player_id: int
     verdict: str
     previous_verdict: Optional[str]
-    decided_by: str
+    decided_by: Optional[str]                # None: a claim's word withdrawn, with no other source (`_resolve_verdicts`)
     game_id: Optional[str]
     changed: bool
     reason: Optional[str] = None             # "Left Ankle; Sprain"
@@ -801,14 +963,39 @@ def day_began(game_date: date) -> datetime:
     return datetime.combine(game_date, time(DAY_ROLLOVER_HOUR_ET), tzinfo=ET)
 
 
-def decided_by_report(game_date: date) -> set[int]:
-    """The players whose verdict for `game_date` the NBA's report decided. With the
-    report switched off they are resolved again without it. Blocking DB."""
+def decided_by(game_date: date, sources: Iterable[str]) -> set[int]:
+    """The players whose verdict for `game_date` one of `sources` decided. With a
+    source switched off (the NBA's report, the news claims) they are resolved again
+    without it. Blocking DB."""
+    sources = list(sources)
+    if not sources:
+        return set()
     return {
         row.player_id
         for row in PlayerAvailability.select(PlayerAvailability.player)
-        .where((PlayerAvailability.game_date == game_date) & (PlayerAvailability.decided_by == "nba_report"))
+        .where((PlayerAvailability.game_date == game_date) & PlayerAvailability.decided_by.in_(sources))
     }
+
+
+def claimed_ahead(game_date: date) -> dict[date, set[int]]:
+    """The players whose verdict a news claim decided, for each date after `game_date`.
+    With the claims back in shadow these are resolved again without them, as today's
+    are (`decided_by`): the live prices read the days ahead too. Blocking DB."""
+    ahead: dict[date, set[int]] = {}
+    for row in PlayerAvailability.select(PlayerAvailability.game_date, PlayerAvailability.player).where(
+        (PlayerAvailability.game_date > game_date) & (PlayerAvailability.decided_by == "news_claim")
+    ):
+        ahead.setdefault(row.game_date, set()).add(row.player_id)
+    return ahead
+
+
+def switched_off() -> list[str]:
+    """The sources whose stored rows are kept out of the verdicts."""
+    return [
+        source for source, on in (("nba_report", settings.availability_reads_nba_report),
+                                  ("news_claim", settings.news_claims_live))
+        if not on
+    ]
 
 
 def written_ahead(game_date: date) -> set[int]:
@@ -848,7 +1035,7 @@ def write_observations(
             continue
         if o.team:
             teams[o.player_id] = o.team
-        if not should_record(latest.get(o.player_id, o.report.source), o.report):
+        if not (o.restates or should_record(latest.get(o.player_id, o.report.source), o.report)):
             continue
         latest.put(o.player_id, o.report)
         rows.append(_report_row(o, game_date, run_id))
@@ -881,6 +1068,7 @@ def _report_row(o: Observation, game_date: date, run_id) -> dict:
         "source_time": r.source_time,
         "observed_at": r.observed_at,
         "confidence": r.confidence if r.confidence is not None else CONFIDENCE[r.source],
+        "news_item": o.news_item_id,
         "pipeline_run_id": run_id,
     }
 
@@ -898,6 +1086,7 @@ def _resolve_verdicts(
     for pid, report in map(_stored_report, db.execute_sql(REPORTS_FOR_SQL, (game_date, ids)).fetchall()):
         reports.setdefault(pid, []).append(report)
     current: dict[int, StoredVerdict] = {}
+    stands_on: dict[int, Optional[str]] = {}     # the source each current row was decided by
     # Rows written before their date began (the NBA's report names tomorrow's game),
     # looked at now for the first time on the date itself: `next_row` reads each as
     # the date's first row, so what the report changed overnight is news once.
@@ -905,9 +1094,10 @@ def _resolve_verdicts(
     began = day_began(game_date)
     for row in PlayerAvailability.select(
         PlayerAvailability.player, PlayerAvailability.verdict, PlayerAvailability.previous_verdict,
-        PlayerAvailability.changed_at, PlayerAvailability.updated_at,
+        PlayerAvailability.changed_at, PlayerAvailability.updated_at, PlayerAvailability.decided_by,
     ).where((PlayerAvailability.game_date == game_date) & PlayerAvailability.player.in_(ids)):
         current[row.player_id] = StoredVerdict(row.verdict, row.previous_verdict, _aware(row.changed_at))
+        stands_on[row.player_id] = row.decided_by
         if _aware(row.updated_at) < began <= now:
             ahead.add(row.player_id)
     previous = _previous_game_verdicts(
@@ -916,18 +1106,26 @@ def _resolve_verdicts(
 
     rows: list[dict] = []
     out: list[VerdictChange] = []
+    off = switched_off()
     for pid in ids:
         mine = reports.get(pid, [])
-        if not settings.availability_reads_nba_report:
-            # Switched off: what the report already said stays in the log and out of the verdict.
-            mine = [r for r in mine if r.source != "nba_report"]
+        if off:
+            # Switched off: what the source already said stays in the log and out of the verdict.
+            mine = [r for r in mine if r.source not in off]
         # The game a source named him for, where his team as we have it has none that date:
         # the box score's, else the report's (a player just traded is listed with his new team).
         named_game = next((r.game_id for r in mine if r.source == "nba_boxscore" and r.game_id), None) or next(
             (r.game_id for r in mine if r.source == "nba_report" and r.game_id), None)
-        verdict = resolve(mine, slate.context(teams.get(pid), game_id=named_game))
+        game = slate.context(teams.get(pid), game_id=named_game)
+        verdict = resolve(mine, game)
         if verdict is None:
-            continue
+            if not ("news_claim" in off and stands_on.get(pid) == "news_claim"):
+                continue
+            # Only a claim spoke for him, and the claims are back in shadow: nothing says he
+            # is anything but available, and no source decides it. (A row the report alone
+            # decided is left as it is when the report is switched off: that stops the
+            # reading of a feed, not the trust in what it said.)
+            verdict = Verdict("available", decided_by=None, game_id=game.game_id if game.has_game else None)
         before, before_at = previous.get(pid, (None, None))
         row, changed = next_row(
             current.get(pid), verdict, now,
@@ -1024,7 +1222,9 @@ def reaction_event(game_date: date, held: Sequence[VerdictChange]) -> dict:
 
 
 def record_reactions(game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
-    """Record this run's late scratches as one event (its id), or None when there are none."""
+    """Record this run's late scratches as one event (its id), or None when there are none.
+    Call inside the `write_transaction()` that wrote their verdicts: the two are kept or
+    lost together, so a failure here leaves the change for the next run to find again."""
     if not held:
         return None
     row = db.execute_sql(
@@ -1052,6 +1252,50 @@ def record_boxscore(
                 game_id, boxscore_players(game), tipped or boxscore_tipped(game), box_latest, now,
             )
         return write_observations(game_date, observations, latest=latest, slate=slate, now=now, run_id=run_id)
+
+
+def record_claims(
+    game_date: date,
+    claims: Sequence[Observation],
+    *,
+    now: datetime,
+    run_id,
+) -> tuple[WriteResult, list[VerdictChange]]:
+    """The news-claims pipeline's hand-off: what stored news items say about games on
+    `game_date`, as news_claim reports, each with the team its player is on. Every
+    one is written (a claim is one item's word, not a poll of a list), so hand over
+    only items the log does not have.
+
+    A note can reach us after the list it is about has changed (a feed that runs
+    hours behind; the first run after the claims are switched on, which writes days
+    of them). Where the log already has the report's answer to a claim, his team's
+    list changed after the note without him on it, that answer is written with the
+    claim (`answered_claims`), so no verdict stands on it until the next report.
+
+    Returns the write and the late scratches among it: verdict changes for a game of
+    the run's own date that has not tipped, recorded here with the write
+    (`record_reactions`). When their event cannot be recorded this raises with
+    nothing written, so the claims are still the log's to get and the next run hands
+    them over again. A claim about a later date is written ahead, as the report's
+    rows are, and is news to the first run of that date. Blocking DB."""
+    slate = Slate.load(game_date)
+    with write_transaction():
+        latest = LatestReports.load(game_date, ("news_claim", "nba_report"))
+        on_report = latest.of("nba_report")
+        standing = StandingClaims.load(game_date, [(o.player_id, o.report) for o in claims])
+        answers = answered_claims(
+            standing, None, on_report,
+            PlayerIndex(team_of={o.player_id: o.team for o in claims if o.team}), game_date, now,
+            named={pid for pid, line in on_report.items() if line.status != "available"},
+            carried=set(standing.lists_changed), changed=set(),
+        )
+        result = write_observations(
+            game_date, [*(replace(o, restates=True) for o in claims), *answers],
+            latest=latest, slate=slate, now=now, run_id=run_id,
+        )
+        held = reaction_events(result.verdicts, slate, now) if game_date == nba_date_et(now) else []
+        record_reactions(game_date, held)
+    return result, held
 
 
 # ---- nba.player_injuries ---------------------------------------------------------------
@@ -1176,9 +1420,7 @@ class AvailabilityPipeline(BasePipeline):
         reads_report = due.nba_report and settings.availability_reads_nba_report
         stamp, report = self._read_report(ctx, now) if reads_report else (None, None)
         # Verdicts the report wrote for today before today began: this run looks at them.
-        unseen = written_ahead(game_date)
-        if not settings.availability_reads_nba_report:
-            unseen |= decided_by_report(game_date)
+        unseen = written_ahead(game_date) | decided_by(game_date, switched_off())
         # A new process has read no report yet: its first read resolves every player the
         # report names, not only the lines that changed, so a restart (a deploy, the switch
         # turned back on) leaves no verdict resolved under the rules of the process before.
@@ -1202,6 +1444,7 @@ class AvailabilityPipeline(BasePipeline):
                 skips["nba_report_unparsed"] += report.unparsed
                 from_report = report_observations(
                     report.on(game_date), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
+                    claims=standing_claims(game_date),
                 )
                 observations += from_report
                 if first_read:
@@ -1216,6 +1459,11 @@ class AvailabilityPipeline(BasePipeline):
                 game_date, observations, latest=latest, slate=slate, now=now,
                 run_id=ctx.run_id, team_of=index.team_of, also=unseen,
             )
+            # With the verdicts, or not at all: a late scratch whose event is lost is never
+            # news again, so a run that cannot record it keeps nothing and the next one
+            # finds the same change.
+            held = reaction_events(result.verdicts, slate, now)
+            event_id = record_reactions(game_date, held)
 
         ahead: list[WriteResult] = []
         if report is not None:
@@ -1242,7 +1490,6 @@ class AvailabilityPipeline(BasePipeline):
             if count:
                 ctx.increment_skipped(count, reason)
 
-        held = reaction_events(result.verdicts, slate, now)
         for event in held:
             ctx.log.info(
                 "availability_reaction",
@@ -1252,8 +1499,9 @@ class AvailabilityPipeline(BasePipeline):
                 decided_by=event.decided_by,
                 game_id=event.game_id,
             )
-        event_id = self._record_reactions(ctx, game_date, held)
         injuries_written = self._write_injuries(ctx, game_date)
+        if not settings.news_claims_live:
+            self._withdraw_claims_ahead(ctx, game_date, index, now)
         ctx.log.info(
             "availability_complete",
             game_date=str(game_date),
@@ -1317,6 +1565,7 @@ class AvailabilityPipeline(BasePipeline):
                 latest = LatestReports.load(day, ("nba_report",))
                 observations = report_observations(
                     report.on(day), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
+                    claims=standing_claims(day),
                 )
                 results.append(write_observations(
                     day, observations, latest=latest, slate=slate, now=now,
@@ -1324,6 +1573,27 @@ class AvailabilityPipeline(BasePipeline):
                     also={o.player_id for o in observations} if everyone else (),
                 ))
         return results
+
+    @staticmethod
+    def _withdraw_claims_ahead(ctx: PipelineContext, game_date: date, index: PlayerIndex, now: datetime) -> None:
+        """With the news claims back in shadow: the verdicts a claim decided for games after the
+        run's own date, resolved again without it (today's are, among the run's own). Nothing to
+        do once that is done. Never raises: today's verdicts are committed and posted."""
+        try:
+            ahead = claimed_ahead(game_date)
+            if not ahead:
+                return
+            team_of = index.team_of or PlayerIndex.load().team_of
+            for day, players in sorted(ahead.items()):
+                slate = Slate.load(day)
+                with write_transaction():
+                    write_observations(day, [], latest=LatestReports(), slate=slate, now=now,
+                                       run_id=ctx.run_id, team_of=team_of, also=players)
+            ctx.log.info("availability_claims_withdrawn", dates=[day.isoformat() for day in sorted(ahead)],
+                         verdicts=sum(len(players) for players in ahead.values()))
+        except Exception as exc:
+            ctx.increment_failed(1, "claims_not_withdrawn")
+            ctx.log.error("availability_claims_not_withdrawn", error=f"{type(exc).__name__}: {exc}")
 
     @staticmethod
     def _write_injuries(ctx: PipelineContext, game_date: date) -> int:
@@ -1338,19 +1608,6 @@ class AvailabilityPipeline(BasePipeline):
             ctx.log.error("availability_injuries_write_failed", game_date=str(game_date),
                           error=f"{type(exc).__name__}: {exc}")
             return 0
-
-    @staticmethod
-    def _record_reactions(ctx: PipelineContext, game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
-        """Record the run's late scratches as one verdict.reaction event for cron-runner (the backend's
-        late-scratch swap and Dime's events). Never raises: the verdicts are committed, so a failure here
-        is counted and logged, and the run goes on."""
-        try:
-            return record_reactions(game_date, held)
-        except Exception as exc:
-            ctx.increment_failed(len(held), "reaction_not_recorded")
-            ctx.log.error("availability_reactions_not_recorded", game_date=str(game_date), changes=len(held),
-                          error=f"{type(exc).__name__}: {exc}")
-            return None
 
     @staticmethod
     def _read(ctx: PipelineContext, source: str, fetch, *args):

@@ -24,10 +24,11 @@ import s from "@/components/sheet.module.css"
 const TITLE = "News claims"
 
 /**
- * The shadow news reader, graded: what Jev (a decision model) read each stored
- * news item as saying about a player's next game, against who played, against
- * our own text reader and against the NBA's injury report. Nothing here moves a
- * verdict; the reader's floors are set from it.
+ * The news reader, graded: what Jev (a decision model) read each stored news
+ * item as saying about a player's next game, against who played, against our
+ * own text reader and against the NBA's injury report. The grading is the same
+ * with the reader live (a claim moves the player's verdict) or in shadow; the
+ * intro says which it is (`summary.live`).
  *
  * `days` is the window the page asks for. While it loads, `data` can still be
  * another window's scorecard, and the head says whose counts these are. `right`
@@ -100,13 +101,21 @@ function intro(summary?: NewsClaimsSummary) {
     : "sure enough that the note gives the game a status, and sure enough which"
   return (
     <>
-      In shadow: nothing here moves a verdict. Jev, a decision model, is asked what each stored injury, availability and
+      {standing(summary)} Jev, a decision model, is asked what each stored injury, availability and
       lineup note says about the player's next game, and this is where its answers are graded. A claim is a status Jev
       was sure of: {floors}. Right means he did what the word leans toward: out and doubtful sit, probable and available
       play. Questionable leans neither way, so it is never right or wrong. Our reader is the resolver's own text
       matching, run on the same words.
     </>
   )
+}
+
+/** Whether the claims move verdicts: said first, since it is what the grades are for. */
+function standing(summary?: NewsClaimsSummary) {
+  if (!summary) return ""
+  return summary.live
+    ? "Live: a claim about a game still ahead moves the player's verdict, until the NBA's report speaks."
+    : "In shadow: nothing here moves a verdict."
 }
 
 function ClaimTiles({ summary }: { summary: NewsClaimsSummary }) {

@@ -1,6 +1,6 @@
 """
-News claims pipeline, in shadow: what each stored news item says about a
-player's next game, as a decision model reads it.
+News claims pipeline: what each stored news item says about a player's next
+game, as a decision model reads it, and the claims that moves a verdict.
 
 James (2026-12-05): news often comes before the NBA's official report, so a
 verdict should be able to move on news first; try a structured decision model
@@ -12,11 +12,25 @@ and which of the NBA report's five words does it give him for it
 (pipelines/transformers/news_claims.py has the questions and how an answer is
 read). Every answer is a row of nba.news_claims.
 
-**In shadow: nothing reads that table into a verdict.** The resolver already
-knows the `news_claim` source and weighs it by time against the report, but no
-row of that source is written. The table is the record the claims can be
-graded from, against who played and against the resolver's own reading of the
-same text (`blurb_status`), before any of it is let near a lineup.
+**Live since 2026-12-11 (James's pick, after four days in shadow).** An answer
+that clears both floors (`claim_of`) about a game still ahead is a claim, and
+is written to the report log (nba.availability_reports) as a `news_claim`
+under that game's date, timed by when the item was written. The resolver
+weighs it by that time against the NBA's report and ESPN's dated notes: news
+moves the verdict first, and the report takes over when it speaks
+(pipelines/transformers/availability.py; pipelines/availability.py for what
+the report does about a claim it never repeats). A verdict a claim moves for a
+game of today's that has not tipped is a late scratch like any other, and is
+recorded as one (`verdict.reaction`) in the transaction that writes the claim,
+so the two are kept or lost together. `NEWS_CLAIMS_LIVE=false` puts the reader
+back in shadow: it keeps asking and storing, writes no claim to the log, and
+the availability job takes the claims already there out of the verdicts on its
+next tick.
+
+Every answer stays in nba.news_claims whatever it led to: that table is what
+the claims are graded from, against who played and against the resolver's own
+reading of the same text (`blurb_status`), on the dashboard's Availability
+page.
 
 **It spends money**, a little: each request is billed for its input, about 400
 tokens at $0.042 a million when this was written, so a few hundredths of a
@@ -53,10 +67,17 @@ One run:
 4. The row, written as soon as its answer is in: the answers as given, the
    resolver's own reading of the text, the model that answered and what the
    request cost.
+5. The claims, once the asking is done: every stored answer that is a claim
+   about a game still ahead and is not in the report log yet (`unwritten`),
+   written there a date at a time (`record_claims`). Read from the table, not
+   from this run's answers, so a run that died after step 4 loses nothing: the
+   next one writes what it left, and the trigger starts one for that alone.
 
-Counters: records = rows written. Skipped = a pair not asked this run (the run
-ended on a failed request, ran out of time, or the month's cap was reached).
-Failed = the request that could not be made.
+Counters: records = rows written to nba.news_claims. Skipped = a pair not asked
+this run (the run ended on a failed request, ran out of time, or the month's
+cap was reached). Failed = the request that could not be made, or a date whose
+claims could not be written to the log (a late scratch among them that could
+not be recorded is one way: nothing of that date is written then).
 """
 
 from __future__ import annotations
@@ -67,24 +88,27 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+from core.nba_calendar import nba_date_et
 from core.settings import settings
 from db.base import db
 from db.models.nba import Game, NewsClaim, Player
-from pipelines.availability import NEXT_GAME_REACH
+from pipelines.availability import NEXT_GAME_REACH, Observation, record_claims
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.transformers.availability import ET
+from pipelines.transformers.availability import ET, Report
 from pipelines.transformers.news_claims import (
     CLAIM_KINDS,
     QUESTIONS,
     Reading,
     TeamGame,
+    claim_confidence,
     claim_of,
     next_game,
     read_answers,
     resolver_reading,
     state_for,
+    still_ahead,
 )
 from services.jev_client import Decision, jev_client_from_settings
 
@@ -129,6 +153,23 @@ UNREAD_SQL = """
     LIMIT %s OFFSET %s
 """
 MONTH_SPEND_SQL = "SELECT COALESCE(SUM(cost_usd), 0) FROM nba.news_claims WHERE created_at >= %s"
+# The stored answers about games from a date on that the report log has no row for,
+# oldest first. Which of them are claims, and still ahead, is decided in `unwritten`.
+UNWRITTEN_SQL = """
+    SELECT c.news_item_id, c.player_id, c.game_date, c.game_id, c.claimed_at, c.states_status, c.status,
+           c.confidence, c.probabilities, i.headline, p.team_id, g.start_time_et, g.home_team_id, g.away_team_id
+    FROM nba.news_claims c
+    JOIN nba.news_items i ON i.id = c.news_item_id
+    LEFT JOIN nba.player_profiles p ON p.player_id = c.player_id
+    LEFT JOIN nba.games g ON g.game_id = c.game_id AND g.game_date = c.game_date
+    LEFT JOIN nba.availability_reports r
+           ON r.game_date = c.game_date AND r.player_id = c.player_id AND r.source = 'news_claim'
+          AND r.news_item_id = c.news_item_id
+    WHERE c.game_date >= %s AND c.status IS NOT NULL AND r.id IS NULL
+    ORDER BY c.claimed_at, c.id
+"""
+# The item's words kept on a claim's row in the log, as the source's wording
+DETAIL_CHARS = 240
 
 
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
@@ -260,9 +301,46 @@ def unread(now: datetime, limit: int) -> list[Ask]:
     return asks[:limit]
 
 
+def unwritten(now: datetime) -> dict[date, list[Observation]]:
+    """The stored claims the report log does not have yet, by the date of the game each
+    is about: answers that clear both floors, about a game still ahead at `now` (one
+    that has tipped is past moving) that is still his team's that date (a game moved
+    since, or a player traded since, is not what the item spoke of).
+    Each as the `news_claim` report it becomes: the status, timed by when the item was
+    written, with the item's headline as its wording. Blocking DB."""
+    today = now.astimezone(ET).date()
+    waiting: dict[date, list[Observation]] = {}
+    for (item_id, player_id, game_date, game_id, claimed_at, states_status, status, confidence, probabilities,
+         headline, team, start_time, home, away) in db.execute_sql(UNWRITTEN_SQL, (today,)).fetchall():
+        reading = Reading(states_status=states_status, status=status, confidence=confidence,
+                          probabilities=dict(probabilities) if isinstance(probabilities, dict) else None)
+        claim = claim_of(reading)
+        if claim is None or team is None or team not in (home, away):
+            continue
+        tip = datetime.combine(game_date, start_time, tzinfo=ET) if start_time else None
+        if not still_ahead(TeamGame(game_id, game_date, away if team == home else home, team == home, tip), now):
+            continue
+        waiting.setdefault(game_date, []).append(Observation(
+            player_id,
+            Report(
+                source="news_claim", status=claim, observed_at=now, source_time=_aware(claimed_at),
+                game_id=game_id, detail=_clip(headline), confidence=claim_confidence(reading),
+            ),
+            team=team, news_item_id=item_id,
+        ))
+    return waiting
+
+
+def _clip(text: Optional[str]) -> Optional[str]:
+    text = " ".join((text or "").split())
+    if not text:
+        return None
+    return text if len(text) <= DETAIL_CHARS else text[: DETAIL_CHARS - 1].rstrip() + "…"
+
+
 def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
-    """Why a run now would ask nothing, or None when there is something to ask:
-    what the news trigger checks before it starts one. Blocking DB."""
+    """Why a run now would have nothing to do, or None when there is something to ask
+    or a claim to write: what the news trigger checks before it starts one. Blocking DB."""
     if not settings.news_claims_enabled:
         return "switched_off"
     if settings.openrouter_api_key is None or not settings.openrouter_api_key.get_secret_value().strip():
@@ -273,6 +351,8 @@ def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
         return f"held_after_{refusal}"
     if not table_ready():
         return "table_missing"
+    if settings.news_claims_live and unwritten(now):
+        return None         # a claim to write costs nothing, so the month's cap does not hold it
     if month_spend(now) >= settings.news_claims_monthly_cap_usd:
         return "month_cap_reached"
     if not unread(now, 1):
@@ -304,13 +384,14 @@ def store(ask: Ask, reading: Reading, decision: Decision, now: datetime, *, cost
 
 
 class NewsClaimsPipeline(BasePipeline):
-    """One run: ask Jev about every unread (item, player), store each answer."""
+    """One run: ask Jev about every unread (item, player), store each answer, and
+    write the claims among them to the report log."""
 
     config = PipelineConfig(
         name=NAME,
         display_name="News Claims",
         description="Asks a decision model (Jev) what each stored news item says about a player's next game; "
-                    "in shadow, read by no verdict",
+                    "a claim it is sure of moves his verdict until the NBA's report speaks",
         target_table="nba.news_claims",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="news-claims",
@@ -333,6 +414,12 @@ class NewsClaimsPipeline(BasePipeline):
             # A run forced before the backend's migration: idle, not a failure
             ctx.log.warning("news_claims_off", reason="table_missing")
             return
+        self._ask(ctx, now)
+        if settings.news_claims_live:
+            self._write_claims(ctx)
+
+    def _ask(self, ctx: PipelineContext, now: datetime) -> None:
+        """Steps 1 to 4: the unread, asked one after another, each answer stored."""
         cap = settings.news_claims_monthly_cap_usd
         spent = month_spend(now)
         if spent >= cap:
@@ -418,4 +505,47 @@ class NewsClaimsPipeline(BasePipeline):
             month_cap_usd=cap,
             model=model,
             stopped=stopped,
+        )
+
+    @staticmethod
+    def _write_claims(ctx: PipelineContext) -> None:
+        """Step 5: the stored claims the report log does not have, written a date at a time,
+        each date's late scratches recorded with it (`record_claims`). Never raises: the
+        answers are stored, so a date that could not be written is counted and logged, and
+        the next run writes it."""
+        now = datetime.now(timezone.utc)
+        try:
+            waiting = unwritten(now)
+        except Exception as exc:
+            ctx.increment_failed(1, "claims_not_read")
+            ctx.log.error("news_claims_not_written", error=f"{type(exc).__name__}: {exc}")
+            return
+        if not waiting:
+            return
+        written = changed = reactions = 0
+        for game_date, claims in sorted(waiting.items()):
+            try:
+                result, held = record_claims(game_date, claims, now=now, run_id=ctx.run_id)
+            except Exception as exc:
+                ctx.increment_failed(len(claims), "claims_not_written")
+                ctx.log.error("news_claims_not_written", game_date=game_date.isoformat(), claims=len(claims),
+                              error=f"{type(exc).__name__}: {exc}")
+                continue
+            written += result.reports
+            changed += len(result.changes)
+            for change in result.changes:
+                ctx.log.info(
+                    "news_claim_verdict", player_id=change.player_id, game_date=game_date.isoformat(),
+                    verdict=change.verdict, previous_verdict=change.previous_verdict,
+                    decided_by=change.decided_by, game_id=change.game_id,
+                )
+            reactions += len(held)
+        ctx.log.info(
+            "news_claims_written",
+            run_date=nba_date_et(now).isoformat(),
+            dates=[day.isoformat() for day in sorted(waiting)],
+            claims=sum(len(claims) for claims in waiting.values()),
+            reports_written=written,
+            verdicts_changed=changed,
+            reactions=reactions,
         )

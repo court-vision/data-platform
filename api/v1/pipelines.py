@@ -1397,10 +1397,12 @@ async def trigger_news_claims(
     force: bool = Query(False, description="Run even when nothing is unread (the dashboard's Run button)."),
 ) -> PipelineResponse:
     """
-    Trigger the news-claims reader, in shadow: a decision model (Jev, through
-    OpenRouter) is asked what each new injury, availability or lineup item says
-    about each of its players' next game, and the answers are stored in
-    nba.news_claims, which no verdict reads (pipelines/news_claims.py).
+    Trigger the news-claims reader: a decision model (Jev, through OpenRouter)
+    is asked what each new injury, availability or lineup item says about each
+    of its players' next game, and the answers are stored in nba.news_claims.
+    One it is sure of is written to the report log as a news claim, where it
+    moves the player's verdict until the NBA's report speaks
+    (pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).
 
     Called by cron-runner's 'news-claims' event job on each `news.stored`
     event (an insert into nba.news_items), and answers when the run is done.

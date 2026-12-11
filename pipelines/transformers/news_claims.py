@@ -17,13 +17,15 @@ The two are asked together and cannot see each other, as TypeSafe's guidance
 has it: a choice always picks one of its options, so "none of them" is a
 question of its own rather than a sixth option.
 
-Nothing here decides what is done with an answer. Both are stored as given
-(nba.news_claims), and `claim_of` is the reading a verdict would take: the
-status, when the model is sure enough the text gives one and sure enough which.
-Its two thresholds are a first guess, to be drawn again from what the shadow
-weeks show; the stored numbers let that be done without asking again. `grade`
-is how a status is judged once the game has been played
-(services/news_claims_scorecard.py).
+Both answers are stored as given (nba.news_claims), and `claim_of` is the
+reading a verdict takes: the status, when the model is sure enough the text
+gives one and sure enough which. Its two thresholds were first guesses, kept
+after the first graded days (2026-12-10: 157 of 158 graded claims right at
+them, the first misread just under the first, and nothing gained above either);
+the stored numbers let them be drawn again without asking again. A claim that
+passes is written to the report log as a `news_claim` (pipelines/news_claims.py)
+at `claim_confidence`. `grade` is how a status is judged once the game has been
+played (services/news_claims_scorecard.py).
 
 `resolver_reading` is the availability resolver's own reader (`blurb_status`,
 regular expressions over Rotowire's wording) on the same text, kept beside the
@@ -44,7 +46,7 @@ STATUSES: tuple[str, ...] = ("out", "doubtful", "questionable", "probable", "ava
 # The item kinds that can say whether a player plays (transformers/news.py `classify`).
 CLAIM_KINDS: frozenset[str] = frozenset({"injury", "availability", "lineup"})
 
-# A reading is a claim from these up. First guesses, not measured: see the module's note.
+# A reading is a claim from these up: see the module's note.
 STATES_MIN = 0.7
 STATUS_MIN = 0.5
 
@@ -107,9 +109,14 @@ def next_game(games: Sequence[TeamGame], at: datetime) -> Optional[TeamGame]:
     whole Eastern date, so a note written that night is read against it; the model
     is asked whether the text speaks for the game, and a recap does not.
     """
-    written_on = at.astimezone(ET).date()
-    ahead = [g for g in games if (g.tip > at if g.tip is not None else g.game_date >= written_on)]
+    ahead = [g for g in games if still_ahead(g, at)]
     return min(ahead, key=lambda g: (g.game_date, g.game_id)) if ahead else None
+
+
+def still_ahead(game: TeamGame, at: datetime) -> bool:
+    """Whether `game` is still to be played at `at`: until its tip, or, with no start
+    time yet, through its whole Eastern date."""
+    return game.tip > at if game.tip is not None else game.game_date >= at.astimezone(ET).date()
 
 
 def team_name(tricode: Optional[str]) -> str:
@@ -210,6 +217,23 @@ def claim_of(reading: Reading, *, states_min: float = STATES_MIN, status_min: fl
     if chance is None or chance < status_min:
         return None
     return reading.status
+
+
+# What a claim counts for in the report log (nba.availability_reports.confidence): under
+# every feed that states a status outright (the box score 100, the report 90, ESPN 80
+# and 70), since a claim is one reader's reading of somebody's sentence.
+CLAIM_CONFIDENCE_MIN = 40
+CLAIM_CONFIDENCE_MAX = 60
+
+
+def claim_confidence(reading: Reading) -> int:
+    """A claim's confidence in the report log, from the less sure of the model's two
+    answers: 40 for one it could not be less sure of, 60 for one it is certain of. The
+    resolver weighs sources by when they spoke, not by this; it is kept for the reader
+    of a verdict."""
+    chance = (reading.probabilities or {}).get(reading.status or "")
+    sure = min(reading.states_status or 0.0, chance or 0.0)
+    return round(CLAIM_CONFIDENCE_MIN + (CLAIM_CONFIDENCE_MAX - CLAIM_CONFIDENCE_MIN) * max(0.0, min(1.0, sure)))
 
 
 # Which way each word leans: True, he plays; False, he sits. Questionable leans

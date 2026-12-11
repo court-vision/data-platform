@@ -121,6 +121,27 @@ def test_scores_the_covered_dates_and_names_each_player(log):
     assert not s.gate_met  # Tatum's false out was ours
 
 
+def test_a_news_claim_written_days_ahead_is_no_first_read_of_the_date_and_wins_no_race_espn_opened_with(log):
+    # Hart, out at both of Wednesday's first reads, was out on a note two days before; so was
+    # LeBron, whom ESPN never had out and no stats line shows playing.
+    for pid, game_id in ((HART, KNICKS_CELTICS), (JAMES, LAKERS_WARRIORS)):
+        AvailabilityReport.create(
+            player=pid, game_date=WEDNESDAY, source="news_claim", status="out", game_id=game_id,
+            observed_at=datetime.fromisoformat("2026-11-02T20:00:00"),
+            source_time=datetime.fromisoformat("2026-11-02T19:50:00"), confidence=58,
+        )
+
+    card = build_scorecard(2, now=NOW)
+
+    assert card.dates[0].first_poll == datetime.fromisoformat("2026-11-04T11:00:00+00:00")     # not Monday evening
+    hart = next(c for c in card.calls if c.name == "Josh Hart")
+    assert (hart.outcome, hart.ours_by, hart.lead_minutes) == ("carried", "news_claim", 2340.0)
+    # LeBron's game has not tipped: the claim is a call of ours, waiting on the result.
+    james = next(c for c in card.calls if c.name == "LeBron James")
+    assert (james.outcome, james.ours_by, james.espn_at) == ("pending", "news_claim", None)
+    assert (card.summary.races, card.summary.us_first, card.summary.carried) == (1, 1, 1)
+
+
 def test_a_tipped_game_without_its_stats_is_not_graded_yet(log):
     PlayerGameStats.delete().execute()
 

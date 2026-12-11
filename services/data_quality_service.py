@@ -211,7 +211,7 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 #   dime_asks          every other tick without a run row, so a day with no
 #                      run is a day nobody asked (dime_asks failed every day)
 #   news_claims        only when the news feed leaves an item unread, and never
-#                      without an OpenRouter key: in shadow, nothing waits on it
+#                      without an OpenRouter key
 # dime_checkins skips an idle tick the same way but stays watched: a team is
 # switched on, so a day without a run would be news.
 NO_DAILY_RUN: frozenset[str] = frozenset({"game_start_times", "scheduled_pickups", "dime_asks", "news_claims"})
