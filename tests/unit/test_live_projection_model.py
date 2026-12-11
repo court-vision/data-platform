@@ -209,6 +209,34 @@ class TestTheMorning:
         assert morning.ahead["AAA"] == [AS_OF, _day(10)]
 
 
+class TestTheDaysFinishedGames:
+    """A game of the morning's own day counts once it is over (`finished`): the season moves on to
+    what the next morning would hold for its team, and nothing else changes."""
+
+    # AAA's fifth game is on AS_OF; BBB plays that day too, later
+    TODAY = [_line(STAR, "AAA", "a4", AS_OF, 34.0), _line(STARTER, "AAA", "a4", AS_OF, 30.0),
+             _line(BENCH, "AAA", "a4", AS_OF, 14.0)]
+    AHEAD = {"AAA": [_day(8 + 2 * i) for i in range(10)], "BBB": [AS_OF, _day(9)]}
+
+    def test_without_it_the_days_lines_are_not_played_yet(self):
+        assert build_morning(_aaa() + self.TODAY, PRIORS, self.AHEAD, AS_OF) == \
+            build_morning(_aaa(), PRIORS, self.AHEAD, AS_OF)
+
+    def test_a_finished_game_is_played_and_its_team_plays_next_after_the_day(self):
+        now = build_morning(_aaa() + self.TODAY, PRIORS, self.AHEAD, AS_OF, finished={"a4"})
+        tomorrow = build_morning(_aaa() + self.TODAY, PRIORS, self.AHEAD, _day(9))
+
+        assert now.players == tomorrow.players and now.rosters == tomorrow.rosters
+        assert now.players[BENCH].minutes == [12.0, 12.0, 22.0, 12.0, 14.0]
+        assert now.ahead["AAA"] == tomorrow.ahead["AAA"] == AHEAD["AAA"][1:]
+        # BBB has not played its game of the day: it is still ahead
+        assert now.ahead["BBB"] == [AS_OF, _day(9)]
+
+    def test_a_finished_game_on_another_day_changes_nothing(self):
+        assert build_morning(_aaa(), PRIORS, self.AHEAD, AS_OF, finished={"a1"}) == \
+            build_morning(_aaa(), PRIORS, self.AHEAD, AS_OF)
+
+
 class TestGames:
     DAYS = [_day(10 + 2 * i) for i in range(6)]
 

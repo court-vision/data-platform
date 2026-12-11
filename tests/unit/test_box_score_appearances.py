@@ -188,6 +188,13 @@ def live_rows(monkeypatch):
         return len(lines)
 
     monkeypatch.setattr(live_game_stats, "store_game", store_game)
+    # A final's lines into the game log, captured: (game_id, lines) per final.
+    finals: list[tuple[str, list]] = []
+    monkeypatch.setattr(
+        live_game_stats,
+        "store_final_lines",
+        lambda game_id, game_date, lines, teams, run_id: finals.append((game_id, list(lines))) or len(lines),
+    )
     # The availability hand-off, captured: (game_date, [(game_id, box score, tipped)]) per run.
     handed: list[tuple[date, list]] = []
     monkeypatch.setattr(
@@ -214,6 +221,7 @@ def live_rows(monkeypatch):
 
     run.handed = handed
     run.states = states
+    run.finals = finals
     return run
 
 
@@ -238,6 +246,24 @@ def test_live_stores_a_forty_second_appearance_with_its_stats(live_rows) -> None
     assert (cameo["pts"], cameo["fg3m"], cameo["fgm"], cameo["fga"]) == (3, 1, 1, 1)
     assert cameo["fpts"] == 5  # the same line scores the same live and settled
     assert stored[1628973]["min"] == 25
+
+
+@pytest.mark.unit
+def test_a_final_puts_a_dead_ball_appearance_into_the_game_log(live_rows) -> None:
+    """On for a dead ball: the box score says he played, with no time on the clock. The game log
+    counts his game, so the final's lines for it do too; the live table keeps to the clock."""
+    dead_ball = {**_live_player(201599, "DeAndre Jordan", "PT00M00.00S", "PT00M"), "played": "1"}
+    stored, _ = live_rows(
+        home=[dead_ball, _live_player(1641705, "Victor Wembanyama", "PT33M10.00S", "PT33M", points=27)],
+        game_status=3,
+    )
+
+    assert set(stored) == {1641705}
+    [(game_id, lines)] = live_rows.finals
+    assert game_id == GAME_ID
+    by_player = {line["player_id"]: line for line in lines}
+    assert set(by_player) == {201599, 1641705}
+    assert (by_player[201599]["min"], by_player[201599]["fpts"]) == (0, 0)
 
 
 @pytest.mark.unit

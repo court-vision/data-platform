@@ -1,8 +1,11 @@
 """
 What the live projection is built from, loaded once (services.live_projection_model).
 
-- **box scores**: this season's regular-season lines before the morning
-  (nba.player_game_stats);
+- **box scores**: this season's regular-season lines through the day
+  (nba.player_game_stats). A game of the day itself has lines only once it is
+  over (the live-stats run writes them at the final, the night's batch then
+  the NBA's game log), so those are the day's games already played
+  (`finished`), and the model counts them so;
 - **the schedule**: every team's regular-season games from the morning on
   (nba.games);
 - **the preseason projection**: the latest source='cv' snapshot, ESPN's where
@@ -35,11 +38,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Collection, Iterable, Mapping, Optional
 
 import pytz
 from peewee import fn
 
+from db.base import db
 from db.models.nba import (
     Game,
     Player,
@@ -102,6 +106,10 @@ class LiveInputs:
     # the editor needs to try a note on (services.projection_notes)
     known_before_notes: dict[int, Availability] = field(default_factory=dict)
     last_played: dict[int, datetime] = field(default_factory=dict)
+    # The games of `as_of` already over (lines in), and the recent games whose lines only the
+    # live-stats run has written so far (the night's box-score batch has not reached them)
+    finished: frozenset[str] = frozenset()
+    early: frozenset[str] = frozenset()
 
     def with_note(self, player_id: int, note: Optional[Note]) -> "LiveInputs":
         """These inputs with one player's season note replaced by `note` (None: with none)."""
@@ -129,6 +137,25 @@ def box_lines(season: str, before: date) -> list[BoxLine]:
                 stats={k: float(v or 0) for k, v in zip(LINE_KEYS, stats)})
         for pid, team, game_id, day, minutes, *stats in query
     ]
+
+
+# The live-stats pipeline (pipelines/live_game_stats.py), named here: that package imports this module
+LIVE_STATS_PIPELINE = "live_game_stats"
+# How far back `live_written_games` looks: a night the box-score batch has still not reached
+EARLY_DAYS = 3
+
+
+def live_written_games(season: str, since: date) -> frozenset[str]:
+    """The games from `since` on whose every line the live-stats run wrote: over, but not yet in
+    the NBA's game log as the night's box-score batch stores it."""
+    rows = db.execute_sql(
+        "SELECT s.game_id FROM nba.player_game_stats s "
+        "LEFT JOIN nba.pipeline_runs r ON r.id = s.pipeline_run_id "
+        "WHERE s.season = %s AND s.game_date >= %s AND s.game_id IS NOT NULL "
+        "GROUP BY s.game_id HAVING bool_and(r.pipeline_name IS NOT DISTINCT FROM %s)",
+        (season, since, LIVE_STATS_PIPELINE),
+    ).fetchall()
+    return frozenset(game_id for (game_id,) in rows)
 
 
 def games_ahead(season: str, from_day: date) -> dict[str, list[date]]:
@@ -201,24 +228,17 @@ def morning_of(inputs: LiveInputs, coeffs: Coefficients, day: Optional[date] = N
     with each missing teammate's minutes weighed by position under `coeffs`."""
     return build_morning(
         inputs.lines, inputs.priors, inputs.ahead, day or inputs.as_of, teams=inputs.teams, ages=inputs.ages,
-        positions=Positions(inputs.positions, coeffs.position_lift),
+        positions=Positions(inputs.positions, coeffs.position_lift), finished=inputs.finished,
     )
 
 
-def known_absences(season: str, as_of: date, played: set[int]) -> dict[int, Availability]:
-    """What the availability feed and the curated notes say beyond the box scores.
-
-    The newest verdict of the last two days per player: "out" rules him out of
-    his team's next game, and its expected return date is kept when it is still
-    to come. A preseason adjustment's return date stands in where the feed
-    gives none, and its season of no games is believed until he plays. The
-    season's own notes are laid over this afterwards (`with_notes`).
-    """
-    out: dict[int, Availability] = {}
+def out_verdicts(day: date) -> dict[int, Optional[date]]:
+    """The players whose newest verdict of the two days through `day` is "out", with its
+    expected return date when that is not before `day`."""
     A = PlayerAvailability
     newest = (
         A.select(A.player, fn.MAX(A.game_date).alias("day"))
-        .where((A.game_date <= as_of) & (A.game_date >= as_of - VERDICT_FRESH))
+        .where((A.game_date <= day) & (A.game_date >= day - VERDICT_FRESH))
         .group_by(A.player)
     )
     rows = (
@@ -227,8 +247,33 @@ def known_absences(season: str, as_of: date, played: set[int]) -> dict[int, Avai
         .where(A.verdict == "out")
         .tuples()
     )
-    for pid, _verdict, back in rows:
-        out[pid] = Availability(out_next=True, return_date=back if (back is not None and back >= as_of) else None)
+    return {pid: back if (back is not None and back >= day) else None for pid, _verdict, back in rows}
+
+
+def known_absences(
+    season: str, as_of: date, played: set[int], turned: Collection[int] = ()
+) -> dict[int, Availability]:
+    """What the availability feed and the curated notes say beyond the box scores.
+
+    The newest verdict of the last two days per player: "out" rules him out of
+    his team's next game, and its expected return date is kept when it is still
+    to come. A player in `turned` is one whose team's game of the day is over:
+    his verdicts are read as the next day will read them, so a verdict the
+    NBA's report already wrote for tomorrow's game counts. A preseason
+    adjustment's return date stands in where the feed gives none, and its
+    season of no games is believed until he plays. The season's own notes are
+    laid over this afterwards (`with_notes`).
+    """
+    turned = set(turned)
+    today = out_verdicts(as_of)
+    tomorrow = out_verdicts(as_of + timedelta(days=1)) if turned else {}
+    out: dict[int, Availability] = {}
+    for pid, back in today.items():
+        if pid not in turned:
+            out[pid] = Availability(out_next=True, return_date=back)
+    for pid, back in tomorrow.items():
+        if pid in turned:
+            out[pid] = Availability(out_next=True, return_date=back)
     for adj in ProjectionAdjustment.active_for(season):
         pid = adj.player_id
         have = out.get(pid)
@@ -296,6 +341,13 @@ def tips_of(player_ids: Iterable[int], season: str, before: date) -> dict[int, d
         if have is None or day > have[0]:
             latest[pid] = (day, game_id)
     return _tips(latest, season, before)
+
+
+def tips_through(player_ids: Iterable[int], season: str, day: date) -> dict[int, datetime]:
+    """`tips_of` through `day`: a game of the day counts once it is over (its lines are in), as the
+    projection's own inputs read the season (`load_inputs`), so how a note stands here is how the
+    model applies it."""
+    return tips_of(player_ids, season, day + timedelta(days=1))
 
 
 def _tips(latest: Mapping[int, tuple[date, str]], season: str, before: date) -> dict[int, datetime]:
@@ -366,14 +418,21 @@ def with_analyst_notes(inputs: LiveInputs) -> tuple[LiveInputs, int]:
 def load_inputs(season: str, as_of: date) -> LiveInputs:
     """One trip to the database for everything the live projection reads, with the
     notes written by hand. The analyst's are not among them: `with_analyst_notes`."""
-    lines = box_lines(season, as_of)
+    through = as_of + timedelta(days=1)
+    lines = box_lines(season, through)
     source, prior_as_of, priors = preseason_priors(season)
-    tips = last_tips(lines, season, as_of)
-    known = known_absences(season, as_of, {l.player_id for l in lines})
+    tips = last_tips(lines, season, through)
+    teams = current_teams()
+    # the players whose team's game of the day is over read their verdicts as tomorrow will
+    done = {l.team for l in lines if l.game_date == as_of}
+    known = known_absences(season, as_of, {l.player_id for l in lines},
+                           turned={pid for pid, team in teams.items() if team in done})
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
-        teams=current_teams(), ages=player_ages(season, as_of), positions=player_positions(),
+        teams=teams, ages=player_ages(season, as_of), positions=player_positions(),
         known_before_notes=known, last_played=tips,
+        finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
+        early=live_written_games(season, as_of - timedelta(days=EARLY_DAYS)),
         **noted_inputs(known, season_notes(season), as_of, tips),
     )

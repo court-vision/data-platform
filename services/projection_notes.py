@@ -117,7 +117,7 @@ def load_notes(season: str, today: date) -> dict[int, AdjustmentEntry]:
     if not records:
         return {}
     involved = {r.player_id for r in records} | {r.depends_on_player_id for r in records if r.depends_on_player_id}
-    tips = live_inputs.tips_of(involved, season, today)
+    tips = live_inputs.tips_through(involved, season, today)
     names = player_names(r.depends_on_player_id for r in records)
     return {
         r.player_id: note_entry(r, standing=standing(live_inputs.note_of(r), today, tips), names=names)
@@ -151,7 +151,7 @@ def note_history_entries(records: list[ProjectionAdjustment], season: str, today
     """Every version of a player's rows as entries; the live season note carries its standing."""
     names = player_names(r.depends_on_player_id for r in records)
     live = [r for r in records if r.scope == SCOPE_SEASON and r.superseded_by_id is None and r.retired_at is None]
-    tips = live_inputs.tips_of(
+    tips = live_inputs.tips_through(
         {r.player_id for r in live} | {r.depends_on_player_id for r in live if r.depends_on_player_id}, season, today
     )
     return [

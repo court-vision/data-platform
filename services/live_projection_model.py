@@ -312,12 +312,14 @@ class PlayerState:
 
 @dataclass
 class Morning:
-    """A season as known on the morning of `as_of`: games before it are played."""
+    """A season as known on `as_of`: games before it are played, and so are the games of `as_of`
+    already over (`build_morning`'s `finished`)."""
 
     as_of: date
     players: dict[int, PlayerState]
     rosters: dict[str, list[Member]]            # each team's regulars
     ahead: dict[str, list[date]]                # each team's remaining game dates, `as_of` included
+                                                # unless its game that day is over
     positions: Positions = field(default_factory=Positions)
 
 
@@ -337,6 +339,7 @@ def build_morning(
     teams: Optional[Mapping[int, str]] = None,
     ages: Optional[Mapping[int, float]] = None,
     positions: Optional[Positions] = None,
+    finished: Iterable[str] = (),
 ) -> Morning:
     """The season so far, with every game filed under who was missing from it.
 
@@ -347,11 +350,20 @@ def build_morning(
     one traded since his last game. Without it a player belongs to the team he
     last played for. `positions` weighs each missing regular's minutes by how
     close he plays to the player they are counted for.
+
+    `finished` are the games of `as_of` itself that are over (their lines are in): they count as
+    played, and their teams' remaining games start after `as_of`. So a team's outlook moves on the
+    moment its game ends, to what it would be the next morning. Without it (every morning, and the
+    fit) the day's games are all still ahead.
     """
     teams = teams or {}
     ages = ages or {}
     positions = positions or Positions()
-    played = sorted((l for l in lines if l.game_date < as_of), key=lambda l: (l.game_date, l.game_id, l.player_id))
+    finished = frozenset(finished)
+    played = sorted((l for l in lines if l.game_date < as_of or (l.game_date == as_of and l.game_id in finished)),
+                    key=lambda l: (l.game_date, l.game_id, l.player_id))
+    # the teams whose game of `as_of` is over: a team plays once a day
+    done = {l.team for l in played if l.game_date == as_of}
 
     # each team's games in order, and each player's games in order
     team_games: dict[str, list[tuple[date, str]]] = {}
@@ -491,7 +503,8 @@ def build_morning(
 
     return Morning(
         as_of=as_of, players=players, rosters=rosters,
-        ahead={team: sorted(d for d in days if d >= as_of) for team, days in ahead.items()},
+        ahead={team: sorted(d for d in days if d > as_of or (d == as_of and team not in done))
+               for team, days in ahead.items()},
         positions=positions,
     )
 

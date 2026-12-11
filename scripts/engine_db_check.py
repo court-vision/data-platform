@@ -15,7 +15,9 @@ season's N-th game day, then runs the real pipeline steps (`load_inputs`, `with_
 
 What it writes exercises the reads: verdicts older than two days and newer ones that are not
 "out", preseason adjustments, notes by hand and the analyst's in every state, profiles from an
-older run, games with no start time, an ESPN snapshot under the Court Vision one.
+older run, games with no start time, an ESPN snapshot under the Court Vision one, and the day
+half played (its first games final, their lines in, so they count as played, with tomorrow's
+verdicts written ahead for some of their players).
 
 It refuses any database that is not on this machine: it deletes rows.
 """
@@ -77,7 +79,10 @@ def main(day_index: int) -> int:
     r = random.Random(SEED * 7 + day_index)
     days = sorted({g[1] for g in games})
     as_of = days[day_index]
-    extra = corpus.morning_inputs(season, games, as_of, SEED * 1000 + day_index)
+    # the day's first games are already final, their lines in the game log as the live run writes them
+    today = [gid for gid, day, _h, _a, _tip in games if day == as_of]
+    finished = frozenset(today[:len(today) // 2])
+    extra = corpus.morning_inputs(season, games, as_of, SEED * 1000 + day_index, finished)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     pids = [p.pid for p in season["players"]]
 
@@ -93,16 +98,16 @@ def main(day_index: int) -> int:
         # the schedule, a few games with no start time
         run("INSERT INTO nba.games (game_id, game_date, season, home_team_id, away_team_id, status, start_time_et, "
             "season_type, updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            [(gid, day, SEASON, home, away, "final" if day < as_of else "scheduled",
+            [(gid, day, SEASON, home, away, "final" if day < as_of or gid in finished else "scheduled",
               None if r.random() < 0.05 else tip, "regular", now) for gid, day, home, away, tip in games])
 
-        # box scores before the morning; a few after it already in (a late west-coast game)
+        # box scores before the day, and the day's finished games (they count as played)
         cols = ", ".join(LINE_KEYS)
         run(f"INSERT INTO nba.player_game_stats (player_id, team_id, game_id, game_date, season, season_type, fpts, min, "
             f"{cols}, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s,0,%s,{', '.join(['%s'] * len(LINE_KEYS))},%s,%s)",
             [(l.player_id, l.team, l.game_id, l.game_date, SEASON, "regular", int(l.minutes),
               *[int(l.stats[k]) for k in LINE_KEYS], now, now)
-             for l in season["lines"] if l.game_date <= as_of])
+             for l in season["lines"] if l.game_date < as_of or l.game_id in finished])
 
         # the preseason projections: ESPN's older, Court Vision's newer (the one read), a few minutes of 0
         priors = {p.pid: prior for p in season["players"] if (prior := p.prior(r)) is not None}
@@ -139,7 +144,9 @@ def main(day_index: int) -> int:
         run("INSERT INTO nba.player_profiles (player_id, team_id, updated_at, birthdate) VALUES (%s,%s,%s,%s)", rows)
         run("INSERT INTO nba.player_history (player_id, season, player_name, age, gp) VALUES (%s,%s,%s,%s,%s)", history)
 
-        # the availability feed: an "out" for each player known out next, older and newer rows around it
+        # the availability feed: an "out" for each player known out next, older and newer rows around it;
+        # on a team whose game of the day is over, the report may already clear him for tomorrow's
+        done = {team for gid, _day, home, away, _tip in games if gid in finished for team in (home, away)}
         rows = []
         for pid, a in extra["known"].items():
             if pid not in on or not (a.out_next or a.return_date):
@@ -148,6 +155,8 @@ def main(day_index: int) -> int:
             rows.append((pid, day, "out", a.return_date))
             if r.random() < 0.3:
                 rows.append((pid, day - timedelta(days=1), "questionable", None))
+            if on[pid] in done and r.random() < 0.5:
+                rows.append((pid, as_of + timedelta(days=1), "available", None))
         for pid in r.sample(sorted(on), 12):
             if any(row[0] == pid for row in rows):
                 continue

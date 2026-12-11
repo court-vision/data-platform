@@ -150,7 +150,7 @@ def build(season: str, day: Optional[date], month: Month, today: date) -> Analys
     notes = {n.id: n for n in ProjectionAdjustment.select().where(ProjectionAdjustment.id.in_(note_ids))} if note_ids else {}
     live_notes = [n for n in notes.values() if n.superseded_by_id is None and n.retired_at is None]
     involved = {n.player_id for n in live_notes} | {n.depends_on_player_id for n in live_notes if n.depends_on_player_id}
-    tips = live_inputs.tips_of(involved, season, today)
+    tips = live_inputs.tips_through(involved, season, today)
     read_players = {r.player_id for r in reads}
     names = player_names(read_players | {pid for _gap, pid in moves}
                          | {n.depends_on_player_id for n in notes.values() if n.depends_on_player_id})

@@ -31,7 +31,7 @@ from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
 from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE
-from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_coefficients, load_inputs, tips_of
+from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_coefficients, load_inputs, tips_of, tips_through
 from services.live_projection_model import LINE_KEYS, Availability, expand
 from services.projection_model import season_label, season_start
 
@@ -325,6 +325,24 @@ def test_a_verdict_that_is_old_or_not_out_says_nothing_about_today():
     assert (known[BENCH].out_next, known[BENCH].return_date) == (True, None)
 
 
+def test_once_the_days_game_is_over_its_teams_read_tomorrows_verdicts():
+    # The report has already written tomorrow's: the star cleared, the starter ruled out
+    tomorrow = TODAY + timedelta(days=1)
+    PlayerAvailability.create(player=STAR, game_date=tomorrow, verdict="available")
+    PlayerAvailability.create(player=STARTER, game_date=tomorrow, verdict="out", expected_return=AHEAD[2])
+
+    # Before the final, today's verdicts are the ones read: the star sits tonight
+    known = load_inputs(SEASON, TODAY).known
+    assert known[STAR].out_next and STARTER not in known
+
+    # The game is over and its lines are in, so both teams read what tomorrow will read
+    for pid, team, minutes in ((STARTER, "DEN", 30), (BENCH, "DEN", 30), (CELTIC, "BOS", 32)):
+        _box(pid, team, len(PLAYED), TODAY, minutes)
+    known = load_inputs(SEASON, TODAY).known
+    assert STAR not in known
+    assert (known[STARTER].out_next, known[STARTER].return_date) == (True, AHEAD[2])
+
+
 # ---- the season's notes ------------------------------------------------------------------
 
 
@@ -437,3 +455,9 @@ def test_a_note_is_spent_only_by_a_game_that_tipped_after_it_was_written():
     assert tips_of([CELTIC, STAR, WAITING], SEASON, TODAY) == {
         CELTIC: datetime.combine(LAST_NIGHT, time(22, 0)), STAR: datetime.combine(PLAYED[1], DEFAULT_TIP)}
     assert {pid: inputs.last_played[pid] for pid in (CELTIC, STAR)} == tips_of([CELTIC, STAR], SEASON, TODAY)
+
+    # Once today's game is over and its lines are in, the model and the editor both read it
+    _box(CELTIC, "BOS", len(PLAYED), TODAY, 30)
+    inputs = load_inputs(SEASON, TODAY)
+    assert inputs.last_played[CELTIC] == datetime.combine(TODAY, DEFAULT_TIP)
+    assert tips_through([CELTIC], SEASON, TODAY) == {CELTIC: inputs.last_played[CELTIC]}
