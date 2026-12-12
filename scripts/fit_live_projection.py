@@ -155,7 +155,7 @@ def position_lift(lines: dict[int, list[BoxLine]], seasons: list[int], bio: dict
     """The position lift (services.live_projection_fit, step 5) over `coeffs`, and its record."""
     covered = [s for s in seasons if fitting.position_coverage(lines[s], positions) >= fitting.POSITION_COVERAGE]
     if not covered:
-        print("no season has enough positions to fit the lift on; it stays 0", file=sys.stderr)
+        print("no season has enough positions to fit the lift on (a full fit writes 0)", file=sys.stderr)
         return 0.0, {"seasons": [], "note": "no season with enough positions"}
     work = []
     for season in covered:
@@ -199,6 +199,9 @@ def main() -> int:
         committed = Coefficients.from_json(doc)
         lift, record = position_lift(lines, seasons, bio, positions, replace(committed, position_lift=0.0),
                                      history, season_coeffs, args.jobs)
+        if not record.get("players_scored"):
+            print("nothing written: the committed lift stays", file=sys.stderr)
+            return 1
         doc["version"] = f"{committed.version.split('+')[0]}+positions-{date.today().isoformat()}"
         doc["minutes"]["position_lift"] = lift
         doc["position_fit"] = {"fitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

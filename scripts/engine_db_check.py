@@ -91,9 +91,13 @@ def main(day_index: int) -> int:
         teams = sorted(season["teams"])
         run("INSERT INTO nba.teams (id, name, conference, division, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s)",
             [(t, f"Team {t}", "East" if i % 2 else "West", "Div", now, now) for i, t in enumerate(teams)])
-        # 7 and 9 stand for players a note depends on who never play
-        run("INSERT INTO nba.players (id, name, name_normalized, created_at, updated_at) VALUES (%s,%s,%s,%s,%s)",
-            [(pid, f"Player {pid}", f"player {pid}", now, now) for pid in pids + [7, 9]])
+        # 7 and 9 stand for players a note depends on who never play; positions drawn on their own (one or
+        # two letters, some none), so every other draw stays as it was
+        where = random.Random(SEED * 7 + 1)
+        run("INSERT INTO nba.players (id, name, name_normalized, position, created_at, updated_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            [(pid, f"Player {pid}", f"player {pid}", where.choice(corpus.POSITIONS), now, now)
+             for pid in pids + [7, 9]])
 
         # the schedule, a few games with no start time
         run("INSERT INTO nba.games (game_id, game_date, season, home_team_id, away_team_id, status, start_time_et, "
@@ -157,6 +161,19 @@ def main(day_index: int) -> int:
                 rows.append((pid, day - timedelta(days=1), "questionable", None))
             if on[pid] in done and r.random() < 0.5:
                 rows.append((pid, as_of + timedelta(days=1), "available", None))
+        # a player with no current profile whose last line's team has finished for the day, out
+        # tomorrow: only his line's team says he reads tomorrow's verdict (`turned_players`, both sides).
+        # Its own random stream, so the rest of the seed stays as it was.
+        latest: dict[int, tuple[tuple[date, str], str]] = {}
+        for l in season["lines"]:
+            if l.game_date >= as_of and l.game_id not in finished:
+                continue
+            at = (l.game_date, l.game_id)
+            if l.player_id not in latest or at > latest[l.player_id][0]:
+                latest[l.player_id] = (at, l.team)
+        loose = sorted(pid for pid, (_at, team) in latest.items() if pid not in on and team in done)
+        for pid in random.Random(SEED * 7 + 3).sample(loose, min(3, len(loose))):
+            rows.append((pid, as_of + timedelta(days=1), "out", None))
         for pid in r.sample(sorted(on), 12):
             if any(row[0] == pid for row in rows):
                 continue

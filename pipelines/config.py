@@ -116,7 +116,7 @@ class PipelineConfig:
 
     # The dashboard's Run button posts ?force=true to the trigger route. For a
     # route that gates on whether there is work and skips an idle cron tick
-    # without a run row (scheduled_pickups), so an operator's Run still runs;
+    # without a run row (availability, news_claims), so an operator's Run still runs;
     # cron-runner posts the bare route and stays gated. Not for a route whose
     # `force` means something else (cv-projection: outside the preseason window).
     force_on_run: bool = False

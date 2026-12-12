@@ -110,6 +110,13 @@ class Settings(BaseSettings):
     #   production: http://backend.railway.internal:8080  (service `api`, private domain `backend`)
     #   staging:    http://api-staging.railway.internal:8080
     backend_internal_url: Optional[str] = None
+    # The features service (the Rust valuation the standard boards and the projections
+    # editor's ranks are asked of first, services/valuation_client.py; "Facts in Python,
+    # processing in Rust" step 3a). Both set, or the backend answers as before. The token
+    # is the one the backend and cron-runner send it (FEATURES_TOKEN). Railway private
+    # networking only (validator below): production http://features.railway.internal:8080.
+    features_server_endpoint: Optional[str] = None
+    features_token: Optional[SecretStr] = None
     # The live rankings' analyst (pipelines/analyst.py): at most this many reads a
     # run, the strongest reasons first. Each is one model call on the backend,
     # which holds the switch (ANALYST_ENABLED, with AI_ENABLED) and the month's budget;
@@ -122,14 +129,14 @@ class Settings(BaseSettings):
     analyst_live: bool = True
     # Read timeout per evaluate call: > backend roster read + 30 s writer call + re-read.
     backend_timeout_seconds: float = 45.0
-    # The scheduled-pickups tick (POST /v1/internal/jobs/pickups/execute): up to
-    # `pickups_per_run` rows per call, each a few ESPN round trips (board, pool,
-    # write, re-read, then the seat on day D), so its read timeout is its own.
+    # Daily actions at Act (POST /v1/internal/jobs/daily-actions/run): board and
+    # free-agent reads and writes, each verified, so its read timeout is its own.
+    # (The name is the scheduled-pickups tick's, which went to cron-runner at the
+    # trigger runner's step 3.)
     pickups_backend_timeout_seconds: float = 120.0
     # The move ledger's nightly rebuild (POST /v1/internal/jobs/ledger/run): every
     # active league's season of lineup snapshots and box scores, read and scored.
     ledger_backend_timeout_seconds: float = 300.0
-    pickups_per_run: int = 4
 
     # Pre-game pipeline scheduling
     pre_game_window_minutes: int = 150  # how many minutes before first tip-off pre-game pipelines become eligible
@@ -310,6 +317,19 @@ class Settings(BaseSettings):
         if parsed.scheme != "http" or not hostname.endswith(".railway.internal"):
             raise ValueError(
                 "BACKEND_INTERNAL_URL must use an http://*.railway.internal private domain on Railway"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_private_features_on_railway(self) -> "Settings":
+        """The features token travels with every board request: on Railway it stays on the private network."""
+        if not self.railway_environment_name or not self.features_server_endpoint:
+            return self
+        parsed = urlsplit(self.features_server_endpoint)
+        hostname = parsed.hostname or ""
+        if parsed.scheme != "http" or not hostname.endswith(".railway.internal"):
+            raise ValueError(
+                "FEATURES_SERVER_ENDPOINT must use an http://*.railway.internal private domain on Railway"
             )
         return self
 

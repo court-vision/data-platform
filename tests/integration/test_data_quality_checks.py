@@ -573,9 +573,9 @@ class TestDailyTimingChecks:
 
         assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "failed"
 
-    @pytest.mark.parametrize("pipeline", ["season_history", "dime_asks", "scheduled_pickups", "game_start_times"])
+    @pytest.mark.parametrize("pipeline", ["season_history", "game_start_times"])
     def test_a_pipeline_with_no_run_to_expect_has_no_check(self, pipeline):
-        """season_history is run by hand once a year and dime_asks only when an ask is due: both failed daily."""
+        """season_history is run by hand once a year, game_start_times weekly: a daily check failed them."""
         assert not [check for check in DataQualityService().checks() if check.pipeline == pipeline]
 
 

@@ -1,8 +1,8 @@
 """
-Backend internal API client — the lineup-alerts and daily-actions pipelines' one call per team, the
-scheduled-pickups pipeline's one call per tick, the move-ledger pipeline's one
-call per night, the dime-checkins and dime-asks pipelines' one call per tick, and
-the events the availability and news pipelines hand to Dime.
+Backend internal API client — the lineup-alerts and daily-actions pipelines' one call per team and
+the move-ledger pipeline's one call per night. (Until the trigger runner's step 3 the scheduled-pickups,
+dime-checkins and dime-asks pipelines called the backend through here too; cron-runner calls those
+backend routes itself now.)
 
     POST {BACKEND_INTERNAL_URL}/v1/internal/jobs/lineup/evaluate
     Authorization: Bearer <PIPELINE_API_TOKEN>      (the token both services share)
@@ -27,39 +27,20 @@ One request per call, **no retry**: the pipeline already re-polls, and an
 Runs in the pipeline thread (`BasePipeline.run` uses `asyncio.to_thread`), so
 the synchronous `requests` call is fine here. The token is never logged.
 
-`execute_pickups` is the second route, POST /v1/internal/jobs/pickups/execute with
-`{"limit": int}`: the backend attempts up to that many due scheduled pickups and
-answers one `PickupResult` per row (`executed | skipped | failed | expired |
-deferred`). Same contract — one request, no retry (the backend's claim lease and
-its re-read before every attempt make a lost answer safe), transport problems
-come back as a `PickupsRun` that is not `ok`.
-
-`run_ledger` is the third, POST /v1/internal/jobs/ledger/run with `{}`: the backend
+`run_ledger` is the second route, POST /v1/internal/jobs/ledger/run with `{}`: the backend
 rebuilds the move ledger (usr.move_outcomes) of every league with a recent lineup
 snapshot and answers one result per league. A rebuild replaces a league's rows
 whole, so a lost answer is safe to repeat; still one request, no retry (the
 post-game batch's next poll is the retry). It reads a season of snapshots per
 league, so it has its own read timeout.
 
-`run_checkins` is the fourth, POST /v1/internal/jobs/checkins/run with `{}`: the
-backend starts the Dime check-ins that are due (the Dime autopilot plan, step 3)
-and answers what it started. The check-ins run on in the backend after the
-answer, so the call is quick; one request, no retry (each check-in is claimed
-once per team, kind and day, and the next tick fifteen minutes later is the retry).
-
-`run_daily_actions` is the seventh, POST /v1/internal/jobs/daily-actions/run with
+`run_daily_actions` is the third, POST /v1/internal/jobs/daily-actions/run with
 `{"team_id", "user_id", "nba_date"}`: one team's Daily actions at Act (the Week desk's
 IR moves and open-spot pickups, never a drop). It reads the board and the free-agent
-pool again after every write, so it gets the pickups read timeout. One request, no
-retry: the backend re-reads the list before every write, so a call repeated after a
-lost answer finds what went already done and answers `noop`.
-
-`run_asks` is the sixth, POST /v1/internal/jobs/asks/run with `{}`: the backend
-starts the asks that are due (what users asked Dime to do at a time; the Dime desk
-redesign, step 2), closes the ones an hour past their time, and answers what it
-started. Each runs on as a check-in in the backend after the answer, so the call is
-quick; one request, no retry (an ask is taken once, by a conditional write, and the
-next tick a minute later is the retry).
+pool again after every write, so it gets the pickups read timeout (the longest a
+board-writing call takes). One request, no retry: the backend re-reads the list before
+every write, so a call repeated after a lost answer finds what went already done and
+answers `noop`.
 """
 
 from __future__ import annotations
@@ -75,10 +56,7 @@ from core.logging import get_logger
 from core.settings import settings as default_settings
 
 EVALUATE_PATH = "/v1/internal/jobs/lineup/evaluate"
-EXECUTE_PICKUPS_PATH = "/v1/internal/jobs/pickups/execute"
 RUN_LEDGER_PATH = "/v1/internal/jobs/ledger/run"
-RUN_CHECKINS_PATH = "/v1/internal/jobs/checkins/run"
-RUN_ASKS_PATH = "/v1/internal/jobs/asks/run"
 RUN_DAILY_ACTIONS_PATH = "/v1/internal/jobs/daily-actions/run"
 CONNECT_TIMEOUT_SECONDS = 5.0
 
@@ -88,8 +66,6 @@ BACKEND_OUTCOMES = frozenset({"planned", "applied", "noop", "rejected", "failed"
 OUTCOME_UNAVAILABLE = "unavailable"
 # Outcomes the backend returns for one team's daily actions.
 DAILY_ACTIONS_OUTCOMES = frozenset({"applied", "noop", "skipped", "rejected", "failed"})
-# Outcomes the backend returns per scheduled pickup.
-PICKUP_OUTCOMES = frozenset({"executed", "skipped", "failed", "expired", "deferred"})
 
 _ERROR_EXCERPT_CHARS = 300
 
@@ -184,163 +160,6 @@ def _excerpt(text: Optional[str]) -> str:
 
 
 @dataclass(frozen=True)
-class PickupExecution:
-    """One scheduled pickup's outcome this run — the backend's PickupResult."""
-
-    pickup_id: int
-    team_id: int
-    user_id: int
-    outcome: str
-    reason: Optional[str] = None
-    detail: Optional[str] = None
-    team_name: str = ""
-    add: dict = field(default_factory=dict)       # {player_id, name, team}
-    drop: Optional[dict] = None
-    nba_date: Optional[str] = None                 # ISO date the pickup is for
-    scoring_period_id: Optional[int] = None
-    seated_slot: Optional[str] = None              # executed: "UT", "PG", ...; None = bench
-    verified: Optional[bool] = None
-    audit_id: Optional[int] = None
-    next_attempt_at: Optional[str] = None          # deferred: ISO datetime
-    lane: Optional[dict] = None                    # a stream lane's pickup: {lane_id, notify, projected, why, last_day}
-
-    def as_dict(self) -> dict:
-        return asdict(self)
-
-    @property
-    def desk_only(self) -> bool:
-        """A stream lane's pickup whose lane doesn't email."""
-        return bool(self.lane) and self.lane.get("notify") == "desk"
-
-    @classmethod
-    def from_payload(cls, item: Any) -> Optional["PickupExecution"]:
-        """Build from one `results` entry; None when it is not a usable result."""
-        if not isinstance(item, dict) or not isinstance(item.get("outcome"), str) or item["outcome"] not in PICKUP_OUTCOMES:
-            return None
-        try:
-            return cls(
-                pickup_id=int(item["pickup_id"]),
-                team_id=int(item["team_id"]),
-                user_id=int(item["user_id"]),
-                outcome=item["outcome"],
-                reason=item.get("reason"),
-                detail=item.get("detail"),
-                team_name=item.get("team_name") or "",
-                add=item["add"] if isinstance(item.get("add"), dict) else {},
-                drop=item["drop"] if isinstance(item.get("drop"), dict) else None,
-                nba_date=item.get("nba_date"),
-                scoring_period_id=item.get("scoring_period_id"),
-                seated_slot=item.get("seated_slot"),
-                verified=item.get("verified"),
-                audit_id=item.get("audit_id"),
-                next_attempt_at=item.get("next_attempt_at"),
-                lane=_pickup_lane(item.get("lane")),
-            )
-        except (KeyError, TypeError, ValueError):
-            return None
-
-
-def _pickup_lane(value: Any) -> Optional[dict]:
-    """A pickup's `lane`, or None. A `projected` that is not a player is dropped, so the email
-    renders without the projection rather than not at all."""
-    if not isinstance(value, dict):
-        return None
-    if value.get("projected") is not None and not isinstance(value["projected"], dict):
-        return {**value, "projected": None}
-    return value
-
-
-LANE_NOTICE_ACTIONS = frozenset({"paused", "blocked"})
-
-
-@dataclass(frozen=True)
-class LaneNotice:
-    """A stream lane decision the user hears about — the backend's LaneNotice: the lane paused
-    (`reason`: holder_gone, auth_expired, ...), or a day passed without a decision (blocked, missed)."""
-
-    lane_id: int
-    team_id: int
-    user_id: int
-    action: str
-    reason: str
-    notify: str = "email"                           # desk: no email
-    detail: Optional[str] = None
-    team_name: str = ""
-    holder: dict = field(default_factory=dict)      # {player_id, name, team}
-    nba_date: Optional[str] = None
-    scoring_period_id: Optional[int] = None
-    ended: bool = False                             # the lane ended with it: its matchup has no day left
-
-    def as_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_payload(cls, item: Any) -> Optional["LaneNotice"]:
-        """Build from one `lanes` entry; None when it is not a usable notice."""
-        if not isinstance(item, dict) or not isinstance(item.get("action"), str) or item["action"] not in LANE_NOTICE_ACTIONS:
-            return None
-        try:
-            return cls(
-                lane_id=int(item["lane_id"]),
-                team_id=int(item["team_id"]),
-                user_id=int(item["user_id"]),
-                action=item["action"],
-                reason=str(item["reason"]),
-                notify=item.get("notify") or "email",
-                detail=item.get("detail"),
-                team_name=item.get("team_name") or "",
-                holder=item["holder"] if isinstance(item.get("holder"), dict) else {},
-                nba_date=item.get("nba_date"),
-                scoring_period_id=item.get("scoring_period_id"),
-                ended=bool(item.get("ended")),       # absent from a backend that predates it
-            )
-        except (KeyError, TypeError, ValueError):
-            return None
-
-
-@dataclass(frozen=True)
-class PickupsRun:
-    """The backend's answer to one executor tick, or why there is none (`ok` False)."""
-
-    ok: bool
-    due: int = 0
-    results: list[PickupExecution] = field(default_factory=list)
-    lanes: list[LaneNotice] = field(default_factory=list)   # stream lane decisions to tell
-    reason: Optional[str] = None
-    error: Optional[str] = None
-
-    @classmethod
-    def unavailable(cls, reason: str, error: Optional[str] = None) -> "PickupsRun":
-        return cls(ok=False, reason=reason, error=error)
-
-    @classmethod
-    def from_payload(cls, data: Any) -> "PickupsRun":
-        """Build from the envelope's `data`; anything malformed is unavailable."""
-        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
-            return cls.unavailable(reason="malformed_response", error=f"unexpected data: {_excerpt(repr(data))}")
-        results: list[PickupExecution] = []
-        for item in data["results"]:
-            parsed = PickupExecution.from_payload(item)
-            if parsed is None:
-                return cls.unavailable(reason="malformed_response", error=f"unexpected result: {_excerpt(repr(item))}")
-            results.append(parsed)
-        raw_lanes = data.get("lanes") or []        # absent from a backend that predates stream lanes
-        if not isinstance(raw_lanes, list):
-            return cls.unavailable(reason="malformed_response", error=f"unexpected lane notices: {_excerpt(repr(raw_lanes))}")
-        lanes: list[LaneNotice] = []
-        for item in raw_lanes:
-            notice = LaneNotice.from_payload(item)
-            if notice is None:
-                return cls.unavailable(reason="malformed_response", error=f"unexpected lane notice: {_excerpt(repr(item))}")
-            lanes.append(notice)
-        try:
-            due = int(data.get("due") or 0)
-        except (TypeError, ValueError):
-            due = len(results)
-        return cls(ok=True, due=due, results=results, lanes=lanes)
-
-
-@dataclass(frozen=True)
 class LedgerLeague:
     """One league's rebuild: how many stored days it read and moves it found, by source."""
 
@@ -394,114 +213,6 @@ class LedgerRun:
                 return cls.unavailable(reason="malformed_response", error=f"unexpected league: {_excerpt(repr(item))}")
             leagues.append(league)
         return cls(ok=True, leagues=leagues)
-
-
-@dataclass(frozen=True)
-class CheckinStarted:
-    checkin_id: int
-    team_id: int
-    kind: str
-    date: str
-
-    @classmethod
-    def from_payload(cls, item: Any) -> Optional["CheckinStarted"]:
-        if not isinstance(item, dict):
-            return None
-        try:
-            return cls(checkin_id=int(item["checkin_id"]), team_id=int(item["team_id"]), kind=str(item["kind"]),
-                       date=str(item["date"]))
-        except (KeyError, TypeError, ValueError):
-            return None
-
-
-@dataclass(frozen=True)
-class CheckinsRun:
-    """The backend's answer to one check-ins tick, or why there is none (`ok` False)."""
-
-    ok: bool
-    off: bool = False
-    teams: int = 0
-    started: list[CheckinStarted] = field(default_factory=list)
-    missed: int = 0
-    skipped: int = 0
-    stale: int = 0
-    reason: Optional[str] = None
-    error: Optional[str] = None
-
-    @classmethod
-    def unavailable(cls, reason: str, error: Optional[str] = None) -> "CheckinsRun":
-        return cls(ok=False, reason=reason, error=error)
-
-    @classmethod
-    def from_payload(cls, data: Any) -> "CheckinsRun":
-        if not isinstance(data, dict) or not isinstance(data.get("started"), list):
-            return cls.unavailable(reason="malformed_response", error=f"unexpected data: {_excerpt(repr(data))}")
-        started: list[CheckinStarted] = []
-        for item in data["started"]:
-            one = CheckinStarted.from_payload(item)
-            if one is None:
-                return cls.unavailable(reason="malformed_response", error=f"unexpected check-in: {_excerpt(repr(item))}")
-            started.append(one)
-        try:
-            return cls(ok=True, off=bool(data.get("off")), teams=int(data.get("teams") or 0), started=started,
-                       missed=int(data.get("missed") or 0), skipped=int(data.get("skipped") or 0),
-                       stale=int(data.get("stale") or 0))
-        except (TypeError, ValueError):
-            return cls.unavailable(reason="malformed_response", error=f"unexpected data: {_excerpt(repr(data))}")
-
-
-@dataclass(frozen=True)
-class AskStarted:
-    ask_id: int
-    team_id: int
-    checkin_id: int
-
-    @classmethod
-    def from_payload(cls, item: Any) -> Optional["AskStarted"]:
-        if not isinstance(item, dict):
-            return None
-        try:
-            return cls(ask_id=int(item["ask_id"]), team_id=int(item["team_id"]), checkin_id=int(item["checkin_id"]))
-        except (KeyError, TypeError, ValueError):
-            return None
-
-
-@dataclass(frozen=True)
-class AsksRun:
-    """The backend's answer to one asks tick, or why there is none (`ok` False).
-
-    `waiting`: due asks left for the next tick (their team had a check-in running). `closed`: due asks
-    closed without running (missed an hour past their time, or refused by the budget). `stale`:
-    check-ins failed because their process died."""
-
-    ok: bool
-    off: bool = False
-    started: list[AskStarted] = field(default_factory=list)
-    waiting: int = 0
-    closed: int = 0
-    stale: int = 0
-    reason: Optional[str] = None
-    error: Optional[str] = None
-
-    @classmethod
-    def unavailable(cls, reason: str, error: Optional[str] = None) -> "AsksRun":
-        return cls(ok=False, reason=reason, error=error)
-
-    @classmethod
-    def from_payload(cls, data: Any) -> "AsksRun":
-        if not isinstance(data, dict) or not isinstance(data.get("started"), list):
-            return cls.unavailable(reason="malformed_response", error=f"unexpected data: {_excerpt(repr(data))}")
-        started: list[AskStarted] = []
-        for item in data["started"]:
-            one = AskStarted.from_payload(item)
-            if one is None:
-                return cls.unavailable(reason="malformed_response", error=f"unexpected ask: {_excerpt(repr(item))}")
-            started.append(one)
-        try:
-            return cls(ok=True, off=bool(data.get("off")), started=started, waiting=int(data.get("waiting") or 0),
-                       closed=int(data.get("closed") or 0), stale=int(data.get("stale") or 0))
-        except (TypeError, ValueError):
-            return cls.unavailable(reason="malformed_response", error=f"unexpected data: {_excerpt(repr(data))}")
 
 
 class BackendClient:
@@ -590,55 +301,6 @@ class BackendClient:
         )
         return evaluation
 
-    def execute_pickups(self, *, limit: int = 4, correlation_id: Optional[str] = None) -> PickupsRun:
-        """Ask the backend to attempt up to `limit` due scheduled pickups.
-
-        Never raises: transport and protocol failures come back as a run that is not `ok`.
-        """
-        if not self.enabled:
-            return PickupsRun.unavailable(reason="backend_not_configured")
-
-        headers = {
-            "Authorization": f"Bearer {self._token}",
-            "Accept": "application/json",
-        }
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-        body = {"limit": int(limit)}
-
-        started = time.monotonic()
-        status_code: Optional[int] = None
-        try:
-            response = requests.post(
-                f"{self._base_url}{EXECUTE_PICKUPS_PATH}",
-                json=body,
-                headers=headers,
-                timeout=self._pickups_timeout,
-            )
-            status_code = response.status_code
-            run = self._parse_pickups_response(response)
-        except requests.Timeout as exc:
-            run = PickupsRun.unavailable(reason="timeout", error=_excerpt(str(exc)))
-        except requests.RequestException as exc:
-            run = PickupsRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-        except Exception as exc:  # a client bug must degrade the tick, not the run
-            run = PickupsRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        log = self._log.info if run.ok else self._log.warning
-        log(
-            "backend_execute_pickups",
-            limit=limit,
-            ok=run.ok,
-            due=run.due,
-            results=len(run.results),
-            reason=run.reason,
-            status_code=status_code,
-            elapsed_ms=elapsed_ms,
-            error=run.error,
-        )
-        return run
-
     def run_ledger(self, *, correlation_id: Optional[str] = None) -> LedgerRun:
         """Ask the backend to rebuild the move ledger of every active league.
 
@@ -680,107 +342,6 @@ class BackendClient:
             leagues=len(run.leagues),
             failed=sum(1 for league in run.leagues if not league.ok),
             moves=sum(league.moves for league in run.leagues),
-            reason=run.reason,
-            status_code=status_code,
-            elapsed_ms=elapsed_ms,
-            error=run.error,
-        )
-        return run
-
-    def run_checkins(self, *, correlation_id: Optional[str] = None) -> CheckinsRun:
-        """Ask the backend to start the Dime check-ins that are due.
-
-        Never raises: transport and protocol failures come back as a run that is not `ok`.
-        """
-        if not self.enabled:
-            return CheckinsRun.unavailable(reason="backend_not_configured")
-
-        headers = {
-            "Authorization": f"Bearer {self._token}",
-            "Accept": "application/json",
-        }
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-
-        started = time.monotonic()
-        status_code: Optional[int] = None
-        try:
-            response = requests.post(
-                f"{self._base_url}{RUN_CHECKINS_PATH}",
-                json={},
-                headers=headers,
-                timeout=self._timeout,
-            )
-            status_code = response.status_code
-            run = self._parse_checkins_response(response)
-        except requests.Timeout as exc:
-            run = CheckinsRun.unavailable(reason="timeout", error=_excerpt(str(exc)))
-        except requests.RequestException as exc:
-            run = CheckinsRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-        except Exception as exc:  # a client bug must degrade the run, not raise
-            run = CheckinsRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        log = self._log.info if run.ok else self._log.warning
-        log(
-            "backend_run_checkins",
-            ok=run.ok,
-            off=run.off,
-            teams=run.teams,
-            started=len(run.started),
-            missed=run.missed,
-            skipped=run.skipped,
-            stale=run.stale,
-            reason=run.reason,
-            status_code=status_code,
-            elapsed_ms=elapsed_ms,
-            error=run.error,
-        )
-        return run
-
-    def run_asks(self, *, correlation_id: Optional[str] = None) -> AsksRun:
-        """Ask the backend to start the asks that are due (and close the ones past their grace).
-
-        Never raises: transport and protocol failures come back as a run that is not `ok`.
-        """
-        if not self.enabled:
-            return AsksRun.unavailable(reason="backend_not_configured")
-
-        headers = {
-            "Authorization": f"Bearer {self._token}",
-            "Accept": "application/json",
-        }
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-
-        started = time.monotonic()
-        status_code: Optional[int] = None
-        try:
-            response = requests.post(
-                f"{self._base_url}{RUN_ASKS_PATH}",
-                json={},
-                headers=headers,
-                timeout=self._timeout,
-            )
-            status_code = response.status_code
-            run = self._parse_asks_response(response)
-        except requests.Timeout as exc:
-            run = AsksRun.unavailable(reason="timeout", error=_excerpt(str(exc)))
-        except requests.RequestException as exc:
-            run = AsksRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-        except Exception as exc:  # a client bug must degrade the run, not raise
-            run = AsksRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        log = self._log.info if run.ok else self._log.warning
-        log(
-            "backend_run_asks",
-            ok=run.ok,
-            off=run.off,
-            started=len(run.started),
-            waiting=run.waiting,
-            closed=run.closed,
-            stale=run.stale,
             reason=run.reason,
             status_code=status_code,
             elapsed_ms=elapsed_ms,
@@ -872,48 +433,6 @@ class BackendClient:
         return DailyActionsRun.unavailable(reason=f"http_{status}", error=_excerpt(detail or response.text) or None)
 
     @staticmethod
-    def _parse_checkins_response(response: requests.Response) -> CheckinsRun:
-        status = response.status_code
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-
-        if status == 200:
-            data = payload.get("data") if isinstance(payload, dict) else None
-            return CheckinsRun.from_payload(data)
-
-        if status == 401:
-            detail = payload.get("detail") if isinstance(payload, dict) else None
-            return CheckinsRun.unavailable(reason="unauthorized", error=_excerpt(str(detail or response.text)))
-
-        detail: Optional[str] = None
-        if isinstance(payload, dict):
-            detail = str(payload.get("message") or payload.get("detail") or payload.get("error_code") or "")
-        return CheckinsRun.unavailable(reason=f"http_{status}", error=_excerpt(detail or response.text) or None)
-
-    @staticmethod
-    def _parse_asks_response(response: requests.Response) -> AsksRun:
-        status = response.status_code
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-
-        if status == 200:
-            data = payload.get("data") if isinstance(payload, dict) else None
-            return AsksRun.from_payload(data)
-
-        if status == 401:
-            detail = payload.get("detail") if isinstance(payload, dict) else None
-            return AsksRun.unavailable(reason="unauthorized", error=_excerpt(str(detail or response.text)))
-
-        detail: Optional[str] = None
-        if isinstance(payload, dict):
-            detail = str(payload.get("message") or payload.get("detail") or payload.get("error_code") or "")
-        return AsksRun.unavailable(reason=f"http_{status}", error=_excerpt(detail or response.text) or None)
-
-    @staticmethod
     def _parse_ledger_response(response: requests.Response) -> LedgerRun:
         status = response.status_code
         try:
@@ -933,27 +452,6 @@ class BackendClient:
         if isinstance(payload, dict):
             detail = str(payload.get("message") or payload.get("detail") or payload.get("error_code") or "")
         return LedgerRun.unavailable(reason=f"http_{status}", error=_excerpt(detail or response.text) or None)
-
-    @staticmethod
-    def _parse_pickups_response(response: requests.Response) -> PickupsRun:
-        status = response.status_code
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-
-        if status == 200:
-            data = payload.get("data") if isinstance(payload, dict) else None
-            return PickupsRun.from_payload(data)
-
-        if status == 401:
-            detail = payload.get("detail") if isinstance(payload, dict) else None
-            return PickupsRun.unavailable(reason="unauthorized", error=_excerpt(str(detail or response.text)))
-
-        detail: Optional[str] = None
-        if isinstance(payload, dict):
-            detail = str(payload.get("message") or payload.get("detail") or payload.get("error_code") or "")
-        return PickupsRun.unavailable(reason=f"http_{status}", error=_excerpt(detail or response.text) or None)
 
     @staticmethod
     def _parse_response(response: requests.Response) -> LineupEvaluation:

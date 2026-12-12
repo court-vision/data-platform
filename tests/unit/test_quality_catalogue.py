@@ -78,11 +78,8 @@ class TestCatalogue:
         # On a daily or faster cron job of their own.
         ("news_feed", DAILY, "news_feed_ran_within_24h"),
         ("player_profiles", DAILY, "player_profiles_ran_within_24h"),
-        ("dime_checkins", DAILY, "dime_checkins_ran_within_24h"),
-        # Weekly; only when a user's row is due; by hand.
+        # Weekly; by hand.
         ("game_start_times", None, None),
-        ("scheduled_pickups", None, None),
-        ("dime_asks", None, None),
         ("season_history", None, None),
     ])
     def test_what_a_pipeline_is_expected_to_have_run_for(self, pipeline, expectation, name):
