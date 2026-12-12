@@ -10,9 +10,9 @@ skips the tick, with no run row, when none is:
     espn_injuries  ESPN's league-wide injury list (extractors/espn_injuries.py):
                    every 10 minutes, and every tick from 90 minutes before any
                    tip until that tip (the plan's 3 minutes, on a 2-minute tick)
-    espn_fantasy   ESPN fantasy's injuryStatus for ~1,500 players, the call
-                   espn_injury_status makes: every 15 minutes on a game day from
-                   11 AM ET, hourly otherwise
+    espn_fantasy   ESPN fantasy's injuryStatus for ~1,500 players (the
+                   ownership pipeline's call): every 15 minutes on a game day
+                   from 11 AM ET, hourly otherwise
     nba_boxscore   a game's live box score from 35 minutes before its tip until
                    the tip, every tick (it is not up before about 30): its
                    inactive list is the one final source, though no game the
@@ -72,8 +72,11 @@ this run posted each change to the backend and sent the emails itself.)
 
 nba.player_injuries keeps its readers: each run copies the date's verdicts
 there (`write_injuries_compat`, settings.availability_writes_injuries), which
-gives off days and the offseason a status. The PRE_GAME espn_injury_status
-pipeline is retired after the parallel week (decision 9).
+gives off days and the offseason a status. This run is that table's only
+writer: the PRE_GAME espn_injury_status pipeline, which wrote it once a game
+day from ESPN fantasy alone, ran beside it from 2026-11-03 and was retired
+2026-12 (decision 9). The Freshness page still holds the table to that
+pipeline's cadence (services/freshness_service.py, `SIDE_TABLES`).
 
 Counters: records = report rows written. Skipped = an entry matched to no NBA
 player, a box score or a report not up yet, a report row that made no sense.
@@ -389,8 +392,8 @@ class PlayerIndex:
     @classmethod
     def load(cls) -> "PlayerIndex":
         """Blocking DB. Names are current players' only, and a name two of them
-        share maps to neither (as in espn_injury_status); `namesakes` keeps
-        those, for a source that also says which team he is on.
+        share maps to neither; `namesakes` keeps those, for a source that
+        also says which team he is on.
 
         The keys are folded with `normalize_name`, as every lookup's name is:
         nba.players keeps a name's accents in `name_normalized` ("nikola jokić"),

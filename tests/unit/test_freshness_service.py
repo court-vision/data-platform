@@ -157,7 +157,7 @@ class TestJudge:
         assert _judge(TARGETS["nba.games"], MAR_4) == ("fresh", MAR_4)
 
     def test_pre_game_tables_are_held_to_their_own_due_date(self):
-        injuries = _target(PipelineCategory.PRE_GAME, ("espn_injury_status",), "report_date", "created_at")
+        injuries = _target(PipelineCategory.PRE_GAME, ("availability",), "report_date", "created_at")
         assert _judge(injuries, MAR_4) == ("fresh", MAR_4)
         # After today's first tip, today's report is due: yesterday's is stale.
         after_tip = fs.Due(post_game=MAR_4, pre_game=MAR_5)
@@ -171,7 +171,7 @@ class TestJudge:
         # Opening night after tip: pre-game is due, post-game is not.
         opening = fs.Due(post_game=None, pre_game=OPENING)
         assert _judge(_target(), date(2025, 4, 13), due=opening) == ("idle", None)
-        injuries = _target(PipelineCategory.PRE_GAME, ("espn_injury_status",), "report_date", "created_at")
+        injuries = _target(PipelineCategory.PRE_GAME, ("availability",), "report_date", "created_at")
         assert _judge(injuries, date(2025, 4, 13), due=opening) == ("stale", OPENING)
 
     @pytest.mark.parametrize("category", [PipelineCategory.SCHEDULED, PipelineCategory.LIVE])
@@ -278,6 +278,28 @@ class TestTargets:
         # The table and its stored picks stay, written by nothing, so its age means nothing.
         assert "nba.breakout_candidates" not in TARGETS
         assert "breakout_detection" not in fs.CONDITIONAL_WRITERS
+
+    def test_the_injuries_table_is_still_watched_as_the_availability_pipelines_side_table(self):
+        # espn_injury_status, the pipeline that targeted it, was retired 2026-12. The table
+        # keeps its readers and the availability pipeline's copy is all that writes it, so
+        # it stays on the page, held to the cadence it always was.
+        injuries = TARGETS["nba.player_injuries"]
+        assert injuries.pipelines == ("availability",)
+        assert injuries.category == PipelineCategory.PRE_GAME
+        assert injuries.date_column == "report_date" and injuries.write_column
+        # A copy that stopped reads stale once a game day's first tip has passed.
+        after_tip = fs.Due(post_game=MAR_4, pre_game=MAR_5)
+        assert _judge(injuries, MAR_5, due=after_tip) == ("fresh", MAR_5)
+        assert _judge(injuries, MAR_4, due=after_tip) == ("stale", MAR_5)
+
+    def test_a_side_table_names_a_registered_pipeline_and_a_table_no_pipeline_targets(self):
+        # A renamed pipeline, or a pipeline given the table as its own, would otherwise
+        # drop the declaration without a word.
+        own = {cls.config.target_table for cls in PIPELINE_REGISTRY.values()}
+        for table, (name, cadence) in fs.SIDE_TABLES.items():
+            assert name in PIPELINE_REGISTRY, name
+            assert table not in own, table
+            assert TARGETS[table].category == cadence
 
     def test_a_reference_table_has_a_write_column_and_no_business_date(self):
         profiles = TARGETS["nba.player_profiles"]

@@ -10,7 +10,7 @@ export function FreshnessTable({ tables, now }: { tables: TableFreshness[]; now:
     <Block
       title="Tables"
       count={tables.length}
-      text="Nightly tables are judged against the schedule: post-game tables through the last settled night, pre-game tables through the last day whose first tip-off has passed. Live and scheduled writers, and pipelines that only write when there is something to say, are shown but not judged. Two tables keep their own dates: nba.games is the schedule, so it runs through its last game day with a result, and daily_matchup_scores is dated by its run, the morning after the game night."
+      text="Nightly tables are judged against the schedule: post-game tables through the last settled night, pre-game tables through the last day whose first tip-off has passed. Live and scheduled writers, and pipelines that only write when there is something to say, are shown but not judged. One scheduled writer's table is judged: nba.player_injuries, which the availability pipeline fills from each day's verdicts, is held to the pre-game rule. Two tables keep their own dates: nba.games is the schedule, so it runs through its last game day with a result, and daily_matchup_scores is dated by its run, the morning after the game night."
     >
       <div className={s.bleed}>
         <table className={s.table} style={{ minWidth: "52rem", tableLayout: "fixed" }}>
