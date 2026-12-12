@@ -41,14 +41,19 @@ night's box scores still coming, nothing is stored: the morning's own run
 would keep a snapshot short of last night's games all day, and it reads the
 note anyway when it builds.
 
+Before it builds, the morning refits the chance behind each injury status
+once a day (services/status_refit.py, pricing engine step 8b) and stores the
+table, adopted or not; the build reads the newest adopted one. A refit that
+fails is logged and the table in use stays.
+
 Everything is written in one transaction: a reader resolving "the latest
 snapshot" never finds half of one.
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import Optional
+from datetime import date, datetime, timezone
+from typing import TYPE_CHECKING, Optional
 
 from core.settings import settings
 from db.base import db
@@ -65,8 +70,19 @@ from pipelines.daily_rankings import (
     today_et,
 )
 from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, morning_of, with_analyst_notes
+from services.live_projection_inputs import (
+    LiveInputs,
+    load_coefficients,
+    load_inputs,
+    morning_of,
+    projection_version,
+    with_analyst_notes,
+    with_statuses,
+)
 from services.live_projection_model import Coefficients, LiveProjection, Morning, project
+
+if TYPE_CHECKING:
+    from services.status_refit import Refit
 
 SOURCE = "cv_live"
 BATCH_SIZE = 500
@@ -132,7 +148,7 @@ def row_of(p: LiveProjection, inputs: LiveInputs, coeffs: Coefficients, run_id, 
         **p.line(),
         "projected_gp": int(round(p.games)),
         "raw": {
-            "version": coeffs.version,
+            "version": projection_version(coeffs, inputs.status_table),
             "games": round(p.games, 2),
             "team": p.team,
             "rates": {k: round(v, RATE_DECIMALS) for k, v in p.rates.items()},
@@ -146,7 +162,7 @@ def row_of(p: LiveProjection, inputs: LiveInputs, coeffs: Coefficients, run_id, 
 
 def build_rows(inputs: LiveInputs, morning: Morning, coeffs: Coefficients, run_id, source: str = SOURCE) -> list[dict]:
     """The morning's projection of every player as rows, read with the notes `inputs` carries."""
-    projections = project(morning, coeffs, inputs.known, inputs.role_notes)
+    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
     for pid, note in inputs.notes.items():
         # Which note an absence was read from, for the reasons shown later
         if inputs.standings[pid].games and pid in projections:
@@ -237,6 +253,10 @@ class LiveProjectionPipeline(BasePipeline):
                 return
             raise DataNotReady(reason)
 
+        # the day's refit of the chance behind each status, before the build reads the table
+        if (refitted := self._refit(ctx, day)) is not None and refitted.adopted:
+            inputs = with_statuses(inputs)
+
         analyst_notes = 0
         if settings.analyst_live:
             inputs, analyst_notes = with_analyst_notes(inputs)
@@ -250,8 +270,28 @@ class LiveProjectionPipeline(BasePipeline):
             prior=inputs.prior_source, prior_as_of=str(inputs.prior_as_of) if inputs.prior_as_of else None,
             known_absences=len(inputs.known), newest_line=str(inputs.newest_line), coefficients=coeffs.version,
             notes=len(inputs.notes), notes_in_force=sum(1 for s in inputs.standings.values() if s.in_force),
-            analyst_notes=analyst_notes,
+            analyst_notes=analyst_notes, status_table=inputs.status_table, statuses=len(inputs.statuses),
         )
 
         store(rows, season, day)
         ctx.increment_records(len(rows))
+
+    def _refit(self, ctx: PipelineContext, day: date) -> Optional[Refit]:
+        """The day's status refit (`refit_once`), or None when the day has one or it failed."""
+        # here, not at the top: the refit reads the availability pipeline's replay, which imports
+        # the pipeline registry this module is part of
+        from services.status_refit import refit_once
+
+        try:
+            with db.atomic():
+                refitted = refit_once(day, datetime.now(timezone.utc), ctx.run_id)
+        except Exception as exc:        # the table in use stays; the build goes on
+            ctx.log.warning("status_refit_failed", as_of=str(day), error=f"{type(exc).__name__}: {exc}")
+            return None
+        if refitted is not None:
+            ctx.log.info(
+                "status_refit", as_of=str(day), id=refitted.id, adopted=refitted.adopted, dates=refitted.dates,
+                test_players=refitted.test_players, brier_fixed=refitted.brier_fixed,
+                brier_fitted=refitted.brier_fitted, chances=refitted.chances,
+            )
+        return refitted

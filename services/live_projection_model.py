@@ -32,7 +32,11 @@ the rest of the season in three parts that are updated separately:
   a player who is out comes back along the curve of players who were out as
   long. The whole curve is leaned on his projected games and on how many of
   this season's he has played. A known return date replaces the curve, and a
-  player ruled out of his team's next game misses it for certain.
+  player ruled out of his team's next game misses it for certain. A game his
+  verdict gives another status (questionable, probable, ...) takes the chance
+  behind that status instead, as players like him with it went on to play
+  (refitted each morning, `services.status_refit`; the hand-set chance where
+  too few games fit one).
 
 A season note (`services.live_notes`) is the one input that is not measured:
 its return date goes into the games part as a known absence, and its minutes
@@ -50,6 +54,7 @@ and backtests them, and `scripts/fit_live_projection.py` is its entry point.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Iterable, Mapping, Optional, Sequence
@@ -271,6 +276,11 @@ class Availability:
     return_date: Optional[date] = None          # expected back on this day
     out_for_season: bool = False
     out_now: bool = False                       # out as of this morning, whatever the box scores say (a note)
+
+
+# A player's standing verdicts, oldest first: each verdict's date, and the chance behind its status
+# (None: a status with none, out and available among them)
+Status = Sequence[tuple[date, Optional[float]]]
 
 
 @dataclass(frozen=True)
@@ -530,6 +540,21 @@ def play_lean(state: PlayerState, coeffs: Coefficients) -> float:
     return min(max(q + lean, MIN_PLAY_SHARE), MAX_PLAY_SHARE) / q
 
 
+def status_games(status: Optional[Status], days: Sequence[date], as_of: Optional[date]) -> dict[int, float]:
+    """Game index -> the fitted chance his verdicts give that game.
+
+    Each verdict speaks for his team's first game on or after its date (today's at the earliest),
+    and a later verdict for the same game replaces an earlier one, whatever its status. A verdict
+    whose status has no fitted chance says nothing more.
+    """
+    at: dict[int, Optional[float]] = {}
+    for day, chance in status or ():
+        i = bisect_left(days, max(day, as_of) if as_of is not None else day)
+        if i < len(days):
+            at[i] = chance
+    return {i: chance for i, chance in at.items() if chance is not None}
+
+
 def play_chances(
     streak: int,
     pre: bool,
@@ -538,6 +563,7 @@ def play_chances(
     coeffs: Coefficients,
     known: Optional[Availability] = None,
     as_of: Optional[date] = None,
+    status: Optional[Status] = None,
 ) -> list[float]:
     """The chance he plays each of his team's remaining games.
 
@@ -547,7 +573,9 @@ def play_chances(
     a player who is out: nothing before it, the share he plays once back from
     it. One that has passed while he is still out is no longer believed. A
     note can say he is out when the box scores cannot yet (hurt last night):
-    he is then a player who has missed a game.
+    he is then a player who has missed a game. A game his verdicts give a
+    fitted status (`status_games`) takes that status's chance, unless it is one
+    of those he misses for certain.
     """
     if known is not None and known.out_for_season:
         return [0.0] * len(days)
@@ -567,12 +595,17 @@ def play_chances(
         back_on = None
     curve = coeffs.plays[b]
     once_back = min(coeffs.played_once_back[b] * lean, MAX_PLAY_CHANCE)
+    fitted = status_games(status, days, as_of)
     chances: list[float] = []
     for k, day in enumerate(days, start=1):
         if shift and k == 1:
             chances.append(0.0)
+        elif back_on is not None and day < back_on:
+            chances.append(0.0)
+        elif k - 1 in fitted:
+            chances.append(min(fitted[k - 1], MAX_PLAY_CHANCE))
         elif back_on is not None:
-            chances.append(0.0 if day < back_on else once_back)
+            chances.append(once_back)
         else:
             chances.append(min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE))
     return chances
@@ -841,6 +874,7 @@ def outlooks(
     morning: Morning,
     coeffs: Coefficients,
     known: Optional[Mapping[int, Availability]] = None,
+    statuses: Optional[Mapping[int, Status]] = None,
 ) -> dict[int, Outlook]:
     """Every player's `Outlook`.
 
@@ -849,9 +883,11 @@ def outlooks(
     ways, so across the league they differ a little even when no one's
     situation has changed. That league-wide difference is taken out.
 
-    The minutes are weighed by position as the morning's were (`Morning.positions`).
+    The minutes are weighed by position as the morning's were (`Morning.positions`), and each
+    player's standing verdicts (`statuses`) set the chance of the games they speak for.
     """
     known = known or {}
+    statuses = statuses or {}
     positions = morning.positions
     # each team's regulars: the chance each misses each remaining game
     team_missing: dict[str, list[float]] = {}
@@ -864,7 +900,8 @@ def outlooks(
         total = [0.0] * len(days)
         usage = [0.0] * len(days)
         for m in members:
-            chances = play_chances(m.streak, m.pre, days, 1.0, coeffs, known.get(m.player_id), morning.as_of)
+            chances = play_chances(m.streak, m.pre, days, 1.0, coeffs, known.get(m.player_id), morning.as_of,
+                                   statuses.get(m.player_id))
             misses = [1.0 - c for c in chances]
             own[m.player_id] = (misses, m.established, m.usage)
             regulars.setdefault(team, []).append((m.player_id, misses, m.established))
@@ -877,7 +914,7 @@ def outlooks(
     for pid, state in morning.players.items():
         days = morning.ahead.get(state.team, []) if state.team else []
         chances = play_chances(state.streak, state.pre, days, play_lean(state, coeffs), coeffs,
-                               known.get(pid), morning.as_of)
+                               known.get(pid), morning.as_of, statuses.get(pid))
         missing = list(team_missing.get(state.team, [0.0] * len(days)))
         usage = list(team_usage.get(state.team, [0.0] * len(days)))
         mine = own.get(pid)
@@ -1035,16 +1072,18 @@ def project(
     coeffs: Coefficients,
     known: Optional[Mapping[int, Availability]] = None,
     notes: Optional[Mapping[int, RoleNote]] = None,
+    statuses: Optional[Mapping[int, Status]] = None,
 ) -> dict[int, LiveProjection]:
     """Every player's live projection for the morning.
 
     `known` is what is known about absences (the availability feed, and the
     games part of the season's notes); `notes` the role part of each player's
-    season note in force (`services.live_notes`). A note that depends on a
+    season note in force (`services.live_notes`); `statuses` each player's
+    standing verdicts with the fitted chance behind each. A note that depends on a
     teammate reads that teammate's own chances, so it ends when he is expected
     back. One that names a player on another team depends on nothing.
     """
-    looks = outlooks(morning, coeffs, known)
+    looks = outlooks(morning, coeffs, known, statuses)
     generic = generic_prior(morning)
     notes = notes or {}
     out: dict[int, LiveProjection] = {}

@@ -43,8 +43,9 @@ held-out games") is met when the table fitted by status and role scores lower
 than the fixed one at both reads.
 
 The fixed table is cautious on purpose (a start spent on a player who sits is
-the costly mistake), so it is not trying to be an honest chance. Step 8b, when
-it is picked, has the engine read honest fitted chances and leaves any caution
+the costly mistake), so it is not trying to be an honest chance. Step 8b
+(services/status_refit.py) refits honest chances every morning from the
+morning read, and the projection and the engine read them; any caution is left
 to the callers.
 
 Blocking DB: call `build_status_chances` through `run_in_db_thread`.
@@ -70,6 +71,7 @@ from schemas.status_chances import (
     StatusChances,
     StatusGroup,
 )
+from services.status_table import ROLE_DAYS, ROLE_GAMES, ROLE_MINUTES, is_regular
 from services.availability_scorecard import (
     BOX,
     CLAIM,
@@ -83,9 +85,6 @@ from services.availability_scorecard import (
 
 MAX_DAYS = 120
 PRIOR = 4.0
-ROLE_DAYS = 60
-ROLE_GAMES = 3
-ROLE_MINUTES = 15.0
 MORNING = time(10, 0)
 FIT_SHARE = 2 / 3
 READS = ("morning", "tip")
@@ -234,12 +233,6 @@ def team_on(lines: Sequence[tuple[date, float, Optional[str]]], day: date, fallb
     return before or after or fallback
 
 
-def is_regular(minutes: Sequence[tuple[date, float, Optional[str]]], day: date) -> bool:
-    """`ROLE_GAMES` or more games in the `ROLE_DAYS` days before `day`, at `ROLE_MINUTES` or more a game."""
-    recent = [m for d, m, *_ in minutes if day - timedelta(days=ROLE_DAYS) <= d < day]
-    return len(recent) >= ROLE_GAMES and sum(recent) / len(recent) >= ROLE_MINUTES
-
-
 def _round(value: Optional[float]) -> Optional[float]:
     return None if value is None else round(value, 4)
 
@@ -247,13 +240,12 @@ def _round(value: Optional[float]) -> Optional[float]:
 # ------------------------------- the reads ------------------------------- #
 
 
-def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> StatusChances:
-    """The last `days` game dates, today's included (today's games count once their lines are in)."""
-    days = max(1, min(days, MAX_DAYS))
-    now = now or datetime.now(timezone.utc)
-    until = nba_date_et(now)
-    since = until - timedelta(days=days - 1)
-
+def collect_samples(
+    since: date, until: date, now: datetime, reads: Sequence[str] = READS
+) -> tuple[dict[str, list[Sample]], set[date]]:
+    """Every graded (player, game date) from `since` through `until` at each of `reads`, and the
+    dates graded. A date's games count once their lines are in."""
+    at_reads = set(reads)
     reports: dict[tuple[date, int], list[Report]] = defaultdict(list)
     opening: dict[date, dict[str, datetime]] = defaultdict(dict)
     for row in db.execute_sql(REPORTS_SQL, (since, until)).fetchall():
@@ -278,7 +270,7 @@ def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> Stat
         lines_of.sort(key=lambda line: line[0])
     _, teams = _players({pid for _, pid in reports})
 
-    samples: dict[str, list[Sample]] = {read: [] for read in READS}
+    samples: dict[str, list[Sample]] = {read: [] for read in reads}
     graded_dates: set[date] = set()
     for (day, pid), rows in reports.items():
         slate = slates.get(day, Slate(day))
@@ -304,9 +296,21 @@ def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> Stat
         before_tip = scheduled.tip - timedelta(microseconds=1)
         morning = min(datetime.combine(day, MORNING, tzinfo=ET), before_tip)
         for read, at in (("morning", morning), ("tip", before_tip)):
+            if read not in at_reads:
+                continue
             status = read_at(rows, game, at)
             if status is not None:
                 samples[read].append(Sample(day, status, played, regular))
+    return samples, graded_dates
+
+
+def build_status_chances(days: int = 60, now: Optional[datetime] = None) -> StatusChances:
+    """The last `days` game dates, today's included (today's games count once their lines are in)."""
+    days = max(1, min(days, MAX_DAYS))
+    now = now or datetime.now(timezone.utc)
+    until = nba_date_et(now)
+    since = until - timedelta(days=days - 1)
+    samples, graded_dates = collect_samples(since, until, now)
 
     reads = [summarize(read, samples[read]) for read in READS]
     return StatusChances(
