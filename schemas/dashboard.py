@@ -32,7 +32,7 @@ class PipelineHealthEntry(ApiModel):
     # lineup-alerts and playoffs routes run for "now" only.
     accepts_date: bool = False
     # The Run button posts ?force=true: the route skips a cron tick with nothing
-    # to do (scheduled-pickups), and an operator's Run should still run.
+    # to do (availability, news-claims), and an operator's Run should still run.
     force_on_run: bool = False
 
 

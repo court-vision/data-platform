@@ -2,8 +2,7 @@
 The cron gate routes keep their blocking work off the event loop.
 
 pre-game, post-game, live-stats, availability and daily-rankings are `async def`, so they run
-on the private process's one event loop, next to /health, the scheduled-pickups
-tick and cron-run ingestion. Until 2026-10 live-stats called the NBA scoreboard (a sync
+on the private process's one event loop, next to /health and cron-run ingestion. Until 2026-10 live-stats called the NBA scoreboard (a sync
 retry that sleeps 2-30 s between attempts) and Peewee inline, and the post-game
 gate did the same plus an ESPN request: on game nights the loop stalled 0.3-8 s
 per call, which was about 21 false /health 503s and slow pickup ticks in a week.
