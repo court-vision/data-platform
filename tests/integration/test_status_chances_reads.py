@@ -145,3 +145,22 @@ def test_nothing_graded_before_the_lines_are_in(log):
 
     assert (result.available, result.dates) == (False, 0)
     assert all(row.everyone.players == 0 for read in result.reads for row in read.statuses)
+
+
+def test_the_role_counts_only_the_lines_the_projection_prices_him_from(log):
+    # Two regular-season games and the Cup final at 30 minutes: three games, but the live
+    # projection reads regular-season lines only, so he is fitted where he is priced, with the others
+    cup = 1642992
+    Player.create(id=cup, name="Cup Wing", name_normalized=normalize_name("Cup Wing"))
+    PlayerProfile.create(player=cup, team="SAS", to_year=None)
+    Game.create(game_id="0062600001", game_date=date(2026, 11, 15), season="2026-27", home_team="SAS",
+                away_team="NYK", start_time_et=time(20, 30))
+    for game_id, day in (("0022600200", date(2026, 11, 8)), ("0022600201", date(2026, 11, 11)),
+                         ("0062600001", date(2026, 11, 15))):
+        line(cup, "SAS", game_id, day)
+    report(cup, WEDNESDAY, "espn_injuries", "doubtful", "2026-11-18T11:00:00")
+    line(cup, "SAS", SPURS_MAVS, WEDNESDAY)
+
+    morning, _tip = build_status_chances(7, now=NOW).reads
+
+    assert counts(morning, "doubtful") == ((0, 0), (1, 1))

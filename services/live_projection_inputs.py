@@ -127,6 +127,9 @@ class LiveInputs:
     # adopted table they were read with (its nba.status_chances id; None: the hand-set chances alone)
     statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
     status_table: Optional[int] = None
+    # The standing verdicts they were read from (`standing_verdicts`), kept so a table adopted
+    # later prices the same verdicts the known absences were read with (`with_statuses`)
+    verdicts: tuple[tuple[int, date, str], ...] = ()
 
     def with_note(self, player_id: int, note: Optional[Note]) -> "LiveInputs":
         """These inputs with one player's season note replaced by `note` (None: with none)."""
@@ -379,12 +382,20 @@ def standing_statuses(
     return out
 
 
-def status_inputs(as_of: date, lines: Sequence[BoxLine], turned: Collection[int]) -> dict:
-    """The fields of `LiveInputs` read off the newest adopted status table."""
+def status_inputs(
+    as_of: date,
+    lines: Sequence[BoxLine],
+    turned: Collection[int],
+    verdicts: Optional[Sequence[tuple[int, date, str]]] = None,
+) -> dict:
+    """The fields of `LiveInputs` read off the newest adopted status table: `verdicts` (the
+    standing verdicts, read now when not given) with the chance behind each."""
     table = adopted_table()
+    verdicts = tuple(standing_verdicts(as_of) if verdicts is None else verdicts)
     return {
-        "statuses": standing_statuses(as_of, standing_verdicts(as_of), lines, turned, table),
+        "statuses": standing_statuses(as_of, verdicts, lines, turned, table),
         "status_table": table.id,
+        "verdicts": verdicts,
     }
 
 
@@ -540,7 +551,8 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
 
 def with_statuses(inputs: LiveInputs) -> LiveInputs:
     """`inputs` with the statuses read again off the newest adopted table (the morning's refit
-    may have just adopted one)."""
+    may have just adopted one). The verdicts are the ones read with the rest, so a verdict
+    written since (say questionable to out) cannot meet known absences read before it."""
     done = {l.team for l in inputs.lines if l.game_date == inputs.as_of}
     turned = turned_players(inputs.lines, inputs.teams, done)
-    return replace(inputs, **status_inputs(inputs.as_of, inputs.lines, turned))
+    return replace(inputs, **status_inputs(inputs.as_of, inputs.lines, turned, inputs.verdicts))

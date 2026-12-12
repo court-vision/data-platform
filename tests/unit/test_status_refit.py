@@ -10,7 +10,8 @@ from datetime import date, timedelta
 
 import pytest
 
-from services.live_projection_inputs import projection_version, standing_statuses
+from services import live_projection_inputs
+from services.live_projection_inputs import LiveInputs, projection_version, standing_statuses, with_statuses
 from services.live_projection_model import (
     MAX_PLAY_CHANCE,
     Availability,
@@ -142,6 +143,20 @@ class TestTheInputs:
         verdicts = [(1, self.AS_OF, "questionable"), (2, self.AS_OF, "day_to_day"), (3, self.AS_OF, "available")]
         assert standing_statuses(self.AS_OF, verdicts, [], (), StatusTable()) == {
             1: ((self.AS_OF, 0.15),), 2: ((self.AS_OF, 0.5),)}
+
+    def test_a_table_adopted_later_prices_the_verdicts_read_with_the_rest(self, monkeypatch):
+        lines = _lines(1, "AAA", self.RECENT, 30.0)
+        read = ((1, self.AS_OF, "questionable"),)
+        inputs = LiveInputs(season="2026-27", as_of=self.AS_OF, lines=lines, ahead={}, priors={},
+                            prior_source="cv", prior_as_of=None, teams={1: "AAA"}, ages={},
+                            statuses={1: ((self.AS_OF, 0.15),)}, verdicts=read)
+        # out since: the known absences were read before it, so the statuses must not see it either
+        monkeypatch.setattr(live_projection_inputs, "standing_verdicts", lambda _as_of: [(1, self.AS_OF, "out")])
+        monkeypatch.setattr(live_projection_inputs, "adopted_table", lambda: TABLE)
+
+        found = with_statuses(inputs)
+
+        assert (found.statuses, found.status_table, found.verdicts) == ({1: ((self.AS_OF, 0.57),)}, 7, read)
 
     def test_the_rows_name_the_table_they_read(self):
         coeffs = Coefficients.from_json({**_coeffs().to_json(), "version": "live-x"})
