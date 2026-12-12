@@ -437,7 +437,7 @@ class AnalystPipeline(BasePipeline):
     # ---- the boards ----------------------------------------------------------------------------
 
     def _boards(self, ctx: PipelineContext, season: str, day: date, *, shadow: bool, source: str) -> None:
-        """Store, as `source`, the backend's two boards built on one of this morning's
+        """Store, as `source`, the two standard boards built on one of this morning's
         projections: the second one (`shadow`), or the one everybody reads."""
         which = "shadow" if shadow else "live"
         boards = self.valuation_client.daily_boards(correlation_id=get_correlation_id(), shadow=shadow)
