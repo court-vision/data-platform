@@ -213,7 +213,7 @@ class AnalystPipeline(BasePipeline):
             return
         coeffs = load_coefficients()
         morning = morning_of(inputs, coeffs, day)
-        live = project(morning, coeffs, inputs.known, inputs.role_notes)
+        live = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
 
         cut_short = self._reads(ctx, inputs, morning, live, room=month.room)
 

@@ -25,7 +25,8 @@ Files, all in the output directory:
 - `season_<name>.json.gz`: one season's box scores (every regular-season game), projections,
   ages, positions and schedule;
 - `mornings.jsonl.gz`: one morning a line: its season and date, the inputs that are not the
-  season's (who is on which team, verdicts and return dates, notes, last tips), and `expected`,
+  season's (who is on which team, verdicts and return dates, standing statuses with their fitted
+  chances and the table they came from, notes, last tips), and `expected`,
   each row as `build_rows` makes it (less `pipeline_run_id`) with his unrounded expected games, minutes and line beside it.
 
     python scripts/dump_engine_corpus.py ../features/engine/tests/corpus/
@@ -88,6 +89,12 @@ NO_ANALYST = {("a", 6), ("b", 45)}
 # (season, offset) days also priced mid-day, with this many of the day's games already final (their
 # lines in the game log): the day's first half, all but its last game, and a last game day all done
 MIDDAY = {("a", 24): 0.5, ("b", 71): -1, ("a", -1): 1.0}
+# The adopted status table the mornings name (`+status-<id>` in each row's version), and the mornings
+# priced with none adopted (`+status-fixed`); the chances standing verdicts draw from (None: a status
+# with none)
+STATUS_TABLE = 7
+NO_STATUS_TABLE = {("a", 1), ("b", 141)}
+STATUS_CHANCES = (0.04, 0.0773, 0.5722, 0.8605, None)
 
 
 # ---- the schedule -------------------------------------------------------------------------------
@@ -393,7 +400,18 @@ def morning_inputs(season: dict, games: list, as_of: date, seed: int,
     # the analyst's: some on players with a note by hand, in force or not, some on their own
     for pid in r.sample(sorted(notes), min(6, len(notes))) + r.sample(sorted(played), min(8, len(played))):
         analyst.append(note(pid))
-    return {"teams": teams, "known": known, "notes": notes, "analyst": analyst, "last_played": last_played}
+
+    # standing verdicts with the fitted chance behind each (step 8b): one or two of the days around
+    # the morning, some with no chance. Drawn on their own, so every draw above stays as it was.
+    st = random.Random(seed * 13 + 5)
+    statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = {}
+    for pid in st.sample(sorted(pid for pid, _team in teams), min(40, len(teams))):
+        found = tuple((as_of + timedelta(days=back), st.choice(STATUS_CHANCES))
+                      for back in sorted(st.sample((-2, -1, 0, 1, 2, 3), st.choice((1, 1, 2)))))
+        if any(chance is not None for _day, chance in found):
+            statuses[pid] = found
+    return {"teams": teams, "known": known, "notes": notes, "analyst": analyst, "last_played": last_played,
+            "statuses": statuses}
 
 
 # ---- the pipeline's own steps --------------------------------------------------------------------------
@@ -411,7 +429,7 @@ def priced(inputs: LiveInputs, analyst: list[Note], analyst_live: bool, coeffs: 
             live_inputs.ProjectionAdjustment, live_inputs.note_of = real
     morning = live_inputs.morning_of(inputs, coeffs)
     rows = build_rows(inputs, morning, coeffs, None)
-    projections = project(morning, coeffs, inputs.known, inputs.role_notes)
+    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
     return rows, projections
 
 
@@ -488,6 +506,7 @@ def main(out_dir: str) -> int:
                     today = [gid for gid, day, _h, _a, _tip in games if day == as_of]
                     finished = frozenset(today[:len(today) - 1] if share < 0 else today[:round(len(today) * share)])
                 extra = morning_inputs(season, games, as_of, seed * 1000 + (offset % 1000), finished)
+                table = None if (name, offset) in NO_STATUS_TABLE else STATUS_TABLE
                 ahead: dict[str, list[date]] = {}
                 for _gid, day, home, away, _tip in games:
                     if day >= as_of:
@@ -500,6 +519,7 @@ def main(out_dir: str) -> int:
                     prior_as_of=date(as_of.year if as_of.month > 9 else as_of.year - 1, 10, 15),
                     teams=dict(extra["teams"]), ages=ages, positions=positions, known_before_notes=extra["known"],
                     last_played=extra["last_played"], finished=finished,
+                    statuses=extra["statuses"], status_table=table,
                     **noted_inputs(extra["known"], extra["notes"], as_of, extra["last_played"]),
                 )
                 midday = "" if share is None else f"/after-{len(finished)}-games"
@@ -520,6 +540,8 @@ def main(out_dir: str) -> int:
                         "prior_source": "cv", "finished": sorted(finished),
                         "teams": extra["teams"],
                         "known": [[pid, availability(a)] for pid, a in extra["known"].items()],
+                        "statuses": [[pid, [list(v) for v in found]] for pid, found in extra["statuses"].items()],
+                        "status_table": table,
                         "notes": [note_json(n) for n in extra["notes"].values()],
                         "analyst_notes": [note_json(n) for n in extra["analyst"]],
                         "last_played": [[pid, t] for pid, t in extra["last_played"].items()],

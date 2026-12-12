@@ -250,7 +250,7 @@ def live_side(projection: LiveProjection) -> LiveSide:
 def run_live(inputs: live_inputs.LiveInputs) -> dict[int, LiveProjection]:
     """The morning's live projection from `inputs`, as the pipeline builds it."""
     coeffs = live_inputs.load_coefficients()
-    return project(live_inputs.morning_of(inputs, coeffs), coeffs, inputs.known, inputs.role_notes)
+    return project(live_inputs.morning_of(inputs, coeffs), coeffs, inputs.known, inputs.role_notes, inputs.statuses)
 
 
 def preview(

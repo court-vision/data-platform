@@ -14,7 +14,8 @@ season's N-th game day, then runs the real pipeline steps (`load_inputs`, `with_
     ENGINE_TEST_DATABASE_URL=<the same url> cargo test --release --test postgres -- --ignored
 
 What it writes exercises the reads: verdicts older than two days and newer ones that are not
-"out", preseason adjustments, notes by hand and the analyst's in every state, profiles from an
+"out", other statuses read through an adopted status table (a newer one not adopted, verdicts a box
+score settled, verdicts for tomorrow), preseason adjustments, notes by hand and the analyst's in every state, profiles from an
 older run, games with no start time, an ESPN snapshot under the Court Vision one, and the day
 half played (its first games final, their lines in, so they count as played, with tomorrow's
 verdicts written ahead for some of their players).
@@ -24,6 +25,7 @@ It refuses any database that is not on this machine: it deletes rows.
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import sys
@@ -55,7 +57,7 @@ SEASON = "2026-27"
 SCHEDULE = "schedule_raw2026-2027.json"
 SEED = 11
 TABLES = (
-    "nba.player_projections", "nba.projection_adjustments", "nba.player_availability", "nba.player_history",
+    "nba.status_chances", "nba.player_projections", "nba.projection_adjustments", "nba.player_availability", "nba.player_history",
     "nba.player_profiles", "nba.player_game_stats", "nba.games", "nba.players", "nba.teams",
 )
 KINDS = ("injury_current", "role", "other", "injury_return")
@@ -187,6 +189,28 @@ def main(day_index: int) -> int:
                 rows.append((pid, as_of + timedelta(days=1), "out", None))                      # a later game's
         run("INSERT INTO nba.player_availability (player_id, game_date, verdict, expected_return) VALUES (%s,%s,%s,%s)",
             rows)
+
+        # the other statuses (step 8b): an adopted table and a newer one not adopted, and standing
+        # verdicts around the day, some settled by a box score, some on a team whose game is over.
+        # Their own random stream, so the rest of the seed stays as it was.
+        st = random.Random(SEED * 7 + 5)
+        table = {"regular": {"questionable": 0.5722, "probable": 0.8605},
+                 "other": {"questionable": 0.0773, "day_to_day": 0.04}}
+        run("INSERT INTO nba.status_chances (fitted_on, since, until, dates, read, chances, samples, test_players, "
+            "brier_fixed, brier_fitted, adopted) VALUES (%s,%s,%s,%s,'morning',%s::jsonb,'{}'::jsonb,%s,%s,%s,%s)",
+            [(as_of - timedelta(days=1), as_of - timedelta(days=61), as_of - timedelta(days=2), 33,
+              json.dumps(table), 133, 0.2868, 0.1742, True),
+             (as_of, as_of - timedelta(days=60), as_of - timedelta(days=1), 34,
+              json.dumps({"regular": {"questionable": 0.9}, "other": {"questionable": 0.9}}), 120, 0.2, 0.3, False)])
+        taken = {row[0] for row in rows}
+        free = [pid for pid in sorted(on) if pid not in taken]
+        statuses = ("questionable", "questionable", "probable", "doubtful", "day_to_day", "available", "out")
+        rows = []
+        for pid in st.sample(free, min(60, len(free))):
+            for back in sorted(st.sample((-3, -2, -1, 0, 1, 2), st.choice((1, 1, 2)))):
+                day = as_of + timedelta(days=back)
+                rows.append((pid, day, st.choice(statuses), back < 0 and st.random() < 0.3))
+        run("INSERT INTO nba.player_availability (player_id, game_date, verdict, final) VALUES (%s,%s,%s,%s)", rows)
 
         # preseason adjustments, season notes by hand and the analyst's
         rows = []

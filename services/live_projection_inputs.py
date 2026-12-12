@@ -21,6 +21,10 @@ What the live projection is built from, loaded once (services.live_projection_mo
   for each player (nba.player_availability: ruled out, and ESPN's expected
   return date when it gives one), and the curated return dates and seasons
   written off in nba.projection_adjustments;
+- **the other statuses**: each player's standing verdicts (the backend's caps
+  read the same ones) with the chance behind each from the newest adopted
+  table in nba.status_chances, for his role, the hand-set one where it has
+  none (`standing_statuses`; services.status_refit refits it every morning);
 - **the season's notes**: each player's live `scope='season'` row of
   nba.projection_adjustments, and how it stands this morning
   (services.live_notes). The games part of a note in force is believed over
@@ -34,6 +38,7 @@ the live projection reads once the analyst is live (`settings.analyst_live`).
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
@@ -67,6 +72,7 @@ from services.live_projection_model import (
     build_morning,
 )
 from services.projection_inputs import PROFILE_RUN_SLACK
+from services.status_table import StatusTable, adopted_table, is_regular
 from services.projection_model import season_label, season_start
 
 COEFFICIENTS_PATH = Path(__file__).resolve().parent.parent / "static" / "live_projection_coefficients.json"
@@ -81,6 +87,13 @@ DEFAULT_TIP = time(19, 0)
 @lru_cache(maxsize=1)
 def load_coefficients(path: str = str(COEFFICIENTS_PATH)) -> Coefficients:
     return Coefficients.from_json(json.loads(Path(path).read_text()))
+
+
+def projection_version(coeffs: Coefficients, status_table: Optional[int]) -> str:
+    """What a row's `raw.version` says it was built with: the coefficients, and the status table
+    read (`+status-<its id>`, `+status-fixed` for the hand-set chances alone). The engine names
+    its rows the same way."""
+    return f"{coeffs.version}+status-{'fixed' if status_table is None else status_table}"
 
 
 @dataclass
@@ -110,6 +123,10 @@ class LiveInputs:
     # live-stats run has written so far (the night's box-score batch has not reached them)
     finished: frozenset[str] = frozenset()
     early: frozenset[str] = frozenset()
+    # Each player's standing verdicts with the chance behind each (`standing_statuses`), and the
+    # adopted table they were read with (its nba.status_chances id; None: the hand-set chances alone)
+    statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
+    status_table: Optional[int] = None
 
     def with_note(self, player_id: int, note: Optional[Note]) -> "LiveInputs":
         """These inputs with one player's season note replaced by `note` (None: with none)."""
@@ -317,6 +334,60 @@ def known_absences(
     return out
 
 
+def standing_verdicts(as_of: date) -> list[tuple[int, date, str]]:
+    """Every verdict that can still speak for a game, as the backend's caps read them: not older
+    than `VERDICT_FRESH`, and either not settled by a box score yet or on a game from today on.
+    (player, date, verdict), by player and date."""
+    A = PlayerAvailability
+    return list(
+        A.select(A.player, A.game_date, A.verdict)
+        .where((A.game_date >= as_of - VERDICT_FRESH) & ((A.final == False) | (A.game_date >= as_of)))  # noqa: E712
+        .order_by(A.player, A.game_date)
+        .tuples()
+    )
+
+
+def standing_statuses(
+    as_of: date,
+    verdicts: Iterable[tuple[int, date, str]],
+    lines: Sequence[BoxLine],
+    turned: Collection[int],
+    table: StatusTable,
+) -> dict[int, tuple[tuple[date, Optional[float]], ...]]:
+    """Each player's standing verdicts (`standing_verdicts`), oldest first, with the chance behind
+    each status for his role (`StatusTable.chance`: fitted, else hand-set; None for out and
+    available). Only players with a chance among them.
+
+    A player in `turned` (his team's game of the day is over) keeps only the verdicts for a later
+    day, and his role counts that game.
+    """
+    turned = set(turned)
+    found: dict[int, list[tuple[date, str]]] = defaultdict(list)
+    for pid, day, verdict in verdicts:
+        if pid in turned and day <= as_of:
+            continue
+        found[pid].append((day, verdict))
+    minutes: dict[int, list[tuple[date, float]]] = defaultdict(list)
+    for line in lines:
+        minutes[line.player_id].append((line.game_date, line.minutes))
+    out: dict[int, tuple[tuple[date, Optional[float]], ...]] = {}
+    for pid, said in found.items():
+        regular = is_regular(minutes.get(pid, ()), as_of + timedelta(days=1) if pid in turned else as_of)
+        status = tuple((day, table.chance(verdict, regular)) for day, verdict in sorted(said))
+        if any(chance is not None for _day, chance in status):
+            out[pid] = status
+    return out
+
+
+def status_inputs(as_of: date, lines: Sequence[BoxLine], turned: Collection[int]) -> dict:
+    """The fields of `LiveInputs` read off the newest adopted status table."""
+    table = adopted_table()
+    return {
+        "statuses": standing_statuses(as_of, standing_verdicts(as_of), lines, turned, table),
+        "status_table": table.id,
+    }
+
+
 def eastern(utc_naive: datetime) -> datetime:
     """A stored UTC timestamp as Eastern wall-clock time."""
     return pytz.utc.localize(utc_naive).astimezone(EASTERN).replace(tzinfo=None)
@@ -453,7 +524,8 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
     teams = current_teams()
     # the players whose team's game of the day is over read their verdicts as tomorrow will
     done = {l.team for l in lines if l.game_date == as_of}
-    known = known_absences(season, as_of, {l.player_id for l in lines}, turned=turned_players(lines, teams, done))
+    turned = turned_players(lines, teams, done)
+    known = known_absences(season, as_of, {l.player_id for l in lines}, turned=turned)
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
@@ -461,5 +533,14 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
         known_before_notes=known, last_played=tips,
         finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
         early=live_written_games(season, early_since(season, as_of)),
+        **status_inputs(as_of, lines, turned),
         **noted_inputs(known, season_notes(season), as_of, tips),
     )
+
+
+def with_statuses(inputs: LiveInputs) -> LiveInputs:
+    """`inputs` with the statuses read again off the newest adopted table (the morning's refit
+    may have just adopted one)."""
+    done = {l.team for l in inputs.lines if l.game_date == inputs.as_of}
+    turned = turned_players(inputs.lines, inputs.teams, done)
+    return replace(inputs, **status_inputs(inputs.as_of, inputs.lines, turned))
