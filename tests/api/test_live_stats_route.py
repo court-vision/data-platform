@@ -45,6 +45,23 @@ GAME_DATE = date(2026, 3, 4)
 DURING_GAMES = "2026-03-05T01:00:00Z"  # 20:00 ET; first tip 19:00 ET
 BEFORE_TIP = "2026-03-04T22:00:00Z"    # 17:00 ET
 
+SHEET = {
+    "game_date": "2026-03-04",
+    "written_at": "2026-03-05T01:00:01.250000",
+    "games": [{
+        "game_id": "g1", "home_team": "SAS", "away_team": "DAL", "home_score": 31,
+        "away_score": 28, "period": 2, "game_clock": "PT07M12.00S", "game_status": 2,
+        "captured_at": "2026-03-05T01:00:01.250000",
+    }],
+    "lines": [{
+        "player_id": 1641705, "espn_id": 5104157, "player_name": "Victor Wembanyama",
+        "game_id": "g1", "game_date": "2026-03-04", "game_status": 2, "period": 2,
+        "game_clock": "PT07M12.00S", "fpts": 24, "pts": 12, "reb": 6, "ast": 1, "stl": 0,
+        "blk": 3, "tov": 1, "min": 14, "fgm": 5, "fga": 8, "fg3m": 1, "fg3a": 3, "ftm": 1,
+        "fta": 2, "last_updated": "2026-03-05T01:00:01.100000",
+    }],
+}
+
 ALL_STORED = StoredFinalGames(frozenset({"g1", "g2"}), frozenset({"g1", "g2"}), False)
 ONE_STILL_ON = StoredFinalGames(frozenset({"g1", "g2"}), frozenset({"g1"}), False)
 
@@ -121,6 +138,21 @@ def night(monkeypatch):
 
     monkeypatch.setattr(LivePlayerStats, "finalize_stale_by_time", classmethod(by_time))
     monkeypatch.setattr(LivePlayerStats, "finalize_stale_games", classmethod(all_final))
+
+    # The sheet the answer carries for the live wire, read back after the run.
+    did["sheet_reads"] = []
+    state["sheet"] = SHEET
+
+    def sheet(game_date, slate=()):
+        # What had happened by the time it was read.
+        did["sheet_reads"].append(
+            (game_date, sorted(slate), len(did["runs"]), did["finalize_by_time"], did["finalize_all"])
+        )
+        if isinstance(state["sheet"], Exception):
+            raise state["sheet"]
+        return state["sheet"]
+
+    monkeypatch.setattr(pipelines_api, "live_sheet", sheet)
     did["state"] = state
     return did
 
@@ -295,3 +327,70 @@ def test_before_tip_off_the_live_tables_are_not_read(client, night):
 )
 def test_complete_means_every_listed_game_settled_and_no_live_row(stored, complete):
     assert stored.complete is complete
+
+
+@pytest.mark.api
+def test_a_run_answers_with_the_night_it_left_for_the_live_wire(client, night):
+    """cron-runner hands the sheet to the live wire: it is read after the run and
+    the finalize steps, for the slate gated on, and carried whole."""
+    night["state"]["stored"] = ONE_STILL_ON
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    # One read, of tonight's slate, after the run and the time-based finalize.
+    assert night["sheet_reads"] == [(GAME_DATE, ["g1", "g2"], 1, 1, 0)]
+    assert body["data"]["sheet"] == SHEET
+
+
+@pytest.mark.api
+def test_the_sheet_is_read_after_the_full_finalize_too(client, night):
+    night["state"]["scoreboard_final"] = True
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert night["sheet_reads"] == [(GAME_DATE, ["g1", "g2"], 1, 1, 1)]
+    assert body["data"]["sheet"]["lines"][0]["player_name"] == "Victor Wembanyama"
+
+
+@pytest.mark.api
+def test_a_skip_carries_no_sheet(client, night):
+    """No run, nothing new for the screens: the wire keeps what it has."""
+    night["state"]["stored"] = ALL_STORED
+    with freeze_time(DURING_GAMES):
+        done = _post(client)
+    with freeze_time(BEFORE_TIP):
+        early = _post(client)
+
+    assert night["sheet_reads"] == []
+    assert done["data"]["sheet"] is None
+    assert early["data"]["sheet"] is None
+
+
+@pytest.mark.api
+def test_a_sheet_that_does_not_hold_together_leaves_the_answer_as_it_was(client, night):
+    """A row that fails the sheet's shape costs the wire this run's sheet, not
+    cron-runner the run's answer (its `done`)."""
+    bad = {**SHEET, "lines": [{**SHEET["lines"][0], "fpts": "not a number"}]}
+    night["state"]["sheet"] = bad
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert body["status"] == "success"
+    assert body["data"]["done"] is False
+    assert body["data"]["sheet"] is None
+
+
+@pytest.mark.api
+def test_a_sheet_that_cannot_be_read_leaves_the_answer_as_it_was(client, night):
+    night["state"]["sheet"] = RuntimeError("connection reset")
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert night["runs"] == [GAME_DATE]
+    assert body["status"] == "success"
+    assert body["data"]["records_processed"] == 40
+    assert body["data"]["sheet"] is None

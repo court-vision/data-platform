@@ -122,6 +122,58 @@ class JobListResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
 
+class LiveSheetLine(BaseModel):
+    """One player's line as the run left it: the fields of the backend's
+    GET /v1/live/players/today (LivePlayerItem)."""
+
+    player_id: int
+    espn_id: Optional[int] = None
+    player_name: str
+    game_id: str
+    game_date: str
+    game_status: int
+    period: Optional[int] = None
+    game_clock: Optional[str] = None
+    fpts: int
+    pts: int
+    reb: int
+    ast: int
+    stl: int
+    blk: int
+    tov: int
+    min: int
+    fgm: int
+    fga: int
+    fg3m: int
+    fg3a: int
+    ftm: int
+    fta: int
+    last_updated: Optional[str] = None  # UTC, no offset
+
+
+class LiveSheetGame(BaseModel):
+    """A game's newest score snapshot (nba.live_game_score_snapshots)."""
+
+    game_id: str
+    home_team: str
+    away_team: str
+    home_score: int
+    away_score: int
+    period: Optional[int] = None
+    game_clock: Optional[str] = None
+    game_status: int  # 1=scheduled, 2=in_progress, 3=final
+    captured_at: Optional[str] = None  # UTC, no offset
+
+
+class LiveSheet(BaseModel):
+    """The night as a live run left it, for the live wire (services/live_sheet.py)."""
+
+    game_date: str
+    written_at: Optional[str] = None  # the newest stamp on the sheet, UTC, no offset
+    games: list[LiveSheetGame]
+    lines: list[LiveSheetLine]
+
+
 class LiveStatsData(BaseModel):
     """Data payload for the live stats trigger endpoint."""
 
@@ -132,6 +184,9 @@ class LiveStatsData(BaseModel):
     all_games_complete: bool = False
     done: bool = False  # Generic loop completion signal read by cron-runner loop mode
     duration_seconds: Optional[float] = None
+    # The night as this run left it, when a run happened (not on a skip):
+    # cron-runner hands it to the live wire, which streams it to open screens.
+    sheet: Optional[LiveSheet] = None
 
 
 class LiveStatsResponse(BaseModel):

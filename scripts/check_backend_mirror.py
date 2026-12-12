@@ -13,12 +13,15 @@ and a rolling-stats freshness gate only one repo had.
 Exit codes: 0 clean, 1 drift found, 2 backend checkout not found (skip, not
 fail — CI without a sibling checkout should treat 2 as "not applicable").
 
-Three lists, maintained here:
+Four lists, maintained here:
 - MIRRORED: same path in both repos, must be byte-identical. Includes the
   cv-core shims — they are identical one-liners in both repos, so the guard
   watches them too.
 - RENAMED_MIRRORS: (backend path, data-platform path) pairs that must be
   byte-identical across different paths.
+- SHAPE_MIRRORS: a backend Pydantic class and a data-platform tuple of field
+  names that must name the same fields (a shape one repo builds and the other
+  serves, not a shared file).
 - KNOWN_DIVERGED: same path, deliberately different (two DB runtimes, forked
   settings, role-specific model helpers). Documented so the WARN list below
   only ever names *new* convergence candidates.
@@ -33,6 +36,7 @@ backend's main on main and nightly.
 from __future__ import annotations
 
 import argparse
+import ast
 import filecmp
 import os
 import sys
@@ -99,6 +103,16 @@ RENAMED_MIRRORS = [
     ("services/scoring/vocab.py", "utils/stat_vocab.py"),  # both shim cv_core.scoring_vocab
 ]
 
+# Shapes one repo builds and the other serves, kept by name rather than byte:
+# (backend file, Pydantic class, data-platform file, tuple of field names,
+# fields the data-platform adds outside the tuple). The class's fields must be
+# the tuple's names plus those extras.
+SHAPE_MIRRORS = [
+    # A pushed live line (services/live_sheet.py) is laid over the backend's
+    # GET /v1/live/players/today line by the frontend, so it needs every field.
+    ("schemas/live.py", "LivePlayerItem", "services/live_sheet.py", "LINE_FIELDS", ("game_date",)),
+]
+
 # Same path, deliberately different. Each entry is a decision, not an accident.
 KNOWN_DIVERGED = {
     "core/health.py": "reports each service's own dependencies",
@@ -144,6 +158,48 @@ def _pyfiles(root: Path) -> dict[str, Path]:
     return out
 
 
+def _class_fields(path: Path, name: str) -> set[str] | None:
+    """The annotated fields of class `name` in `path` (None when it isn't there)."""
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            return {
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+            }
+    return None
+
+
+def _tuple_names(path: Path, name: str) -> set[str] | None:
+    """The strings of the module-level tuple `name` in `path` (None when it isn't there)."""
+    for node in ast.parse(path.read_text()).body:
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)
+            and isinstance(node.value, (ast.Tuple, ast.List))
+        ):
+            return {e.value for e in node.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+    return None
+
+
+def shape_drift(backend: Path, dp_root: Path = DP_ROOT, shapes=SHAPE_MIRRORS) -> list[str]:
+    """One line per SHAPE_MIRRORS entry whose two sides name different fields."""
+    out: list[str] = []
+    for brel, cls, drel, tup, extra in shapes:
+        b, d = backend / brel, dp_root / drel
+        fields = _class_fields(b, cls) if b.exists() else None
+        names = _tuple_names(d, tup) if d.exists() else None
+        if fields is None or names is None:
+            out.append(f"MISSING  {brel}:{cls} <-> {drel}:{tup}")
+            continue
+        ours = names | set(extra)
+        if fields != ours:
+            gaps = [f"only in {cls}: {sorted(fields - ours)}"] if fields - ours else []
+            gaps += [f"only in {tup}: {sorted(ours - fields)}"] if ours - fields else []
+            out.append(f"SHAPE    {brel}:{cls} <-> {drel}:{tup} ({'; '.join(gaps)})")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument(
@@ -174,6 +230,8 @@ def main() -> int:
         elif not filecmp.cmp(b, d, shallow=False):
             failures.append(f"DIVERGED {brel} <-> {drel}")
 
+    failures += shape_drift(backend)
+
     # New convergence candidates: identical same-path files in neither list.
     known = set(MIRRORED) | set(KNOWN_DIVERGED)
     bfiles, dfiles = _pyfiles(backend), _pyfiles(DP_ROOT)
@@ -192,7 +250,10 @@ def main() -> int:
         )
         return 1
 
-    print(f"mirror check clean: {len(MIRRORED)} mirrored + {len(RENAMED_MIRRORS)} renamed pairs identical")
+    print(
+        f"mirror check clean: {len(MIRRORED)} mirrored + {len(RENAMED_MIRRORS)} renamed pairs identical,"
+        f" {len(SHAPE_MIRRORS)} shapes matched"
+    )
     if candidates:
         print("note — identical files not yet tracked (add to MIRRORED or KNOWN_DIVERGED):")
         for rel in candidates:
