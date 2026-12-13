@@ -41,6 +41,39 @@ def emit(kind: str, keys: dict) -> None:
         log.error("event_emit_failed", kind=kind, keys=keys, error=str(e)[:300])
 
 
+def emit_once(kind: str, keys: dict) -> bool:
+    """Record that something happened, unless an event of `kind` with exactly `keys` is on the bus already.
+
+    For an event that says a thing is done once (a night's game log stored): a
+    later look that finds it done records it if the run that did it never got to
+    (the process restarted in between), and records nothing if it did. The bus
+    keeps events 14 days, which is the memory this has. Two callers at once are
+    serialized on a transaction lock for the kind and keys. True when it
+    recorded the event. A bus that cannot be read records it anyway: a repeat
+    is a rerun of something idempotent, a missing one is a step that never
+    happens.
+    """
+    payload = json.dumps(keys)
+    try:
+        with db.atomic():
+            db.execute_sql(
+                "SELECT pg_advisory_xact_lock(hashtext(%s || ' ' || %s::jsonb::text))", (kind, payload)
+            )
+            recorded = db.execute_sql(
+                "SELECT EXISTS (SELECT 1 FROM ops.events WHERE kind = %s AND keys = %s::jsonb)",
+                (kind, payload),
+            ).fetchone()[0]
+            if recorded:
+                return False
+            db.execute_sql("SELECT ops.emit_event(%s, %s::jsonb)", (kind, payload))
+        log.info("event_emitted", kind=kind, keys=keys, once=True)
+        return True
+    except Exception as e:
+        log.error("event_emit_once_check_failed", kind=kind, keys=keys, error=str(e)[:300])
+    emit(kind, keys)
+    return True
+
+
 def emit_due(kind: str, keys: dict, due_at: datetime) -> None:
     """Set (or move) when `kind` for `keys` is next due (ops.emit_due). `due_at` must be aware."""
     if due_at.tzinfo is None:

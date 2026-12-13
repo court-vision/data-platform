@@ -154,7 +154,11 @@ class PipelineRun(BaseModel):
 
     @classmethod
     def was_successful_on_date(
-        cls, pipeline_name: str, nba_date: date, after: datetime | None = None
+        cls,
+        pipeline_name: str,
+        nba_date: date,
+        after: datetime | None = None,
+        before: datetime | None = None,
     ) -> bool:
         """
         Check if a pipeline completed successfully on a given NBA date.
@@ -168,27 +172,30 @@ class PipelineRun(BaseModel):
             after: Optional explicit cutoff (UTC naive). Only runs with
                    started_at >= this value count. When omitted, defaults to
                    midnight of nba_date.
+            before: Optional end (UTC naive). Only runs with started_at <
+                    this value count: a night's survey taken late (its look
+                    delayed past the next night) counts that night's runs only.
 
         Returns:
             True if the pipeline has a successful run recorded on or after the cutoff
         """
         cutoff = after if after is not None else datetime.combine(nba_date, time.min)
-        return (
-            cls.select()
-            .where(
-                (cls.pipeline_name == pipeline_name)
-                & (cls.status == "success")
-                & (cls.started_at >= cutoff)
-            )
-            .exists()
+        query = cls.select().where(
+            (cls.pipeline_name == pipeline_name)
+            & (cls.status == "success")
+            & (cls.started_at >= cutoff)
         )
+        if before is not None:
+            query = query.where(cls.started_at < before)
+        return query.exists()
 
     @classmethod
-    def failed_since(cls, pipeline_name: str, cutoff: datetime) -> datetime | None:
-        """When the newest run since `cutoff` (UTC naive) started, if it failed; else None.
+    def last_run_since(cls, pipeline_name: str, cutoff: datetime) -> tuple[datetime, str] | None:
+        """The newest run since `cutoff` (UTC naive): when it started (UTC naive) and its status.
 
-        The post-game night retries a failed pipeline 15 minutes after its
-        failed run started (gates.look_at_night), rather than on the next poll.
+        The post-game night holds a pipeline's next run until 15 minutes after
+        its last one started (gates.look_at_night): a failed run is retried
+        then, and a re-run of an ESPN-gated one keeps the old poll's pace.
         """
         newest = (
             cls.select(cls.status, cls.started_at)
@@ -196,9 +203,9 @@ class PipelineRun(BaseModel):
             .order_by(cls.started_at.desc())
             .first()
         )
-        if newest is not None and newest.status == "failed":
-            return newest.started_at
-        return None
+        if newest is None:
+            return None
+        return newest.started_at, newest.status
 
     @classmethod
     def count_since(cls, pipeline_name: str, cutoff: datetime) -> int:

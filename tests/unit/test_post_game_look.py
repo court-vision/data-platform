@@ -137,23 +137,68 @@ class TestTheEspnGate:
         assert late.waits["daily_matchup_scores"] == FALLBACK
         assert late.decisions["lineup_snapshots"]["reason"] == "waiting_on_dependencies"
 
-    def test_a_run_before_the_fallback_settles_it(self):
+    def test_a_run_on_tonights_batch_settles_it(self):
+        """The night is ESPN's period 54; its batch moved ESPN to 55, and every team stored 55."""
         look = look_at_night(
             night(**gated("period_unchanged_already_ran", succeeded=True),
                   lineup_snapshots={"succeeded": True}, move_ledger={"succeeded": True}),
-            at("08:05"), FALLBACK,
+            at("08:05"), FALLBACK, night_period=54,
         )
         assert look.complete
+        assert look.decisions["daily_matchup_scores"]["reason"] == "period_unchanged_already_ran"
 
-    def test_after_the_fallback_espn_is_watched_for_its_batch(self):
-        """A run on the fallback stored the old period: a period that advances later runs it again."""
+    @pytest.mark.parametrize("when", ["08:05", "08:45"])
+    def test_a_run_before_tonights_batch_is_watched_until_the_close(self, when):
+        """The night is period 55 and ESPN is still on 55: the run caught up on a missed
+        night (stored 54, ESPN 55, tonight's 56 still to come) before the fallback, or ran
+        on the fallback on the old period. A period that advances later runs it again."""
         look = look_at_night(
             night(**gated("period_unchanged_already_ran", succeeded=True),
                   lineup_snapshots={"succeeded": True}, move_ledger={"succeeded": True}),
-            at("08:45"), FALLBACK,
+            at(when), FALLBACK, night_period=55,
         )
-        assert look.waits == {"daily_matchup_scores": at("09:00")}
+        assert look.waits == {"daily_matchup_scores": at(when) + timedelta(minutes=15)}
+        assert look.decisions["daily_matchup_scores"]["reason"] == "period_unchanged_already_ran"
         assert not look.complete
+
+    def test_a_night_with_no_known_period_is_watched_until_the_close(self):
+        look = look_at_night(
+            night(**gated("period_unchanged_already_ran", succeeded=True)), at("08:05"), FALLBACK
+        )
+        assert look.waits["daily_matchup_scores"] == at("08:20")
+
+    def test_espn_unavailable_after_a_run_is_watched_too(self):
+        unread = {**gated("espn_unavailable_already_ran", succeeded=True)}
+        unread["daily_matchup_scores"] = {
+            **unread["daily_matchup_scores"],
+            "espn_gate": GateDecision(False, "espn_unavailable_already_ran", {"espn_period": None}),
+        }
+        look = look_at_night(night(**unread), at("08:05"), FALLBACK, night_period=54)
+        assert look.waits["daily_matchup_scores"] == at("08:20")
+
+    def test_a_rerun_while_a_team_is_behind_keeps_the_old_pace(self):
+        """ESPN's period moved but one team's totals were not in: the run wrote the
+        others and succeeded, and the gate still says a team is behind. The batch's
+        end looks at once; the retry waits until 15 minutes after the run started."""
+        look = look_at_night(
+            night(**gated("period_advanced", run=True, succeeded=True, last_started_at=at("08:00")),
+                  lineup_snapshots={"succeeded": True}, move_ledger={"succeeded": True}),
+            at("08:03"), FALLBACK,
+        )
+        assert look.run == ()
+        assert look.waits == {"daily_matchup_scores": at("08:15")}
+        assert look.decisions["daily_matchup_scores"]["reason"] == "retry_pacing"
+
+        later = look_at_night(
+            night(**gated("period_advanced", run=True, succeeded=True, last_started_at=at("08:00")),
+                  lineup_snapshots={"succeeded": True}, move_ledger={"succeeded": True}),
+            at("08:15"), FALLBACK,
+        )
+        assert later.run == ("daily_matchup_scores",)
+
+    def test_the_first_run_of_the_night_is_not_held(self):
+        look = look_at_night(night(**gated("period_advanced", run=True)), at("08:00"), FALLBACK)
+        assert "daily_matchup_scores" in look.run
 
     def test_a_gate_that_gave_up_is_settled_and_its_dependents_wait_for_the_close(self):
         look = look_at_night(night(**gated("attempts_exhausted")), at("09:00"), FALLBACK)

@@ -1,9 +1,10 @@
 """
 What a look at a post-game night reads and writes, against Postgres: the newest
-failed run, whether a night has begun, the next game night, and the bus's due
-events (ops.emit_due / ops.cancel_due, as the backend's migration 0069 leaves
-them, or a stand-in with their bodies on a database those migrations never ran
-on).
+run and how it ended, the night's successes between its last tip and the next
+night's, whether a night has begun, the next game night, the bus's due events
+(ops.emit_due / ops.cancel_due, as the backend's migration 0069 leaves them, or
+a stand-in with their bodies on a database those migrations never ran on), and
+an event recorded once.
 """
 
 from datetime import date, datetime, time, timedelta
@@ -26,24 +27,42 @@ def _run(name: str, started: datetime, status: str) -> None:
 
 
 @pytest.mark.integration
-class TestTheNewestFailedRun:
-    def test_a_failed_newest_run_gives_its_start(self, integration_db):
+class TestTheNewestRun:
+    def test_a_failed_newest_run_gives_its_start_and_status(self, integration_db):
         _run("player_game_stats", datetime(2026, 3, 5, 5, 45), "success")
         _run("player_game_stats", datetime(2026, 3, 5, 6, 0), "failed")
-        assert PipelineRun.failed_since("player_game_stats", SINCE) == datetime(2026, 3, 5, 6, 0)
+        assert PipelineRun.last_run_since("player_game_stats", SINCE) == (datetime(2026, 3, 5, 6, 0), "failed")
 
-    def test_a_success_after_a_failure_clears_it(self, integration_db):
+    def test_a_success_after_a_failure_is_the_newest(self, integration_db):
         _run("player_game_stats", datetime(2026, 3, 5, 5, 45), "failed")
         _run("player_game_stats", datetime(2026, 3, 5, 6, 0), "success")
-        assert PipelineRun.failed_since("player_game_stats", SINCE) is None
+        assert PipelineRun.last_run_since("player_game_stats", SINCE) == (datetime(2026, 3, 5, 6, 0), "success")
 
-    def test_last_nights_failure_is_not_tonights(self, integration_db):
+    def test_last_nights_run_is_not_tonights(self, integration_db):
         _run("player_game_stats", datetime(2026, 3, 4, 6, 0), "failed")
-        assert PipelineRun.failed_since("player_game_stats", SINCE) is None
+        assert PipelineRun.last_run_since("player_game_stats", SINCE) is None
 
-    def test_a_run_still_going_is_not_a_failure(self, integration_db):
+    def test_a_run_still_going_is_its_own_status(self, integration_db):
         _run("player_game_stats", datetime(2026, 3, 5, 6, 0), "running")
-        assert PipelineRun.failed_since("player_game_stats", SINCE) is None
+        assert PipelineRun.last_run_since("player_game_stats", SINCE) == (datetime(2026, 3, 5, 6, 0), "running")
+
+
+@pytest.mark.integration
+class TestTheNightsOwnSuccesses:
+    NEXT_SINCE = datetime(2026, 3, 7, 0, 30)   # the next game night's last tip, 19:30 ET on the 6th
+
+    def test_a_success_before_the_next_nights_tip_counts(self, integration_db):
+        _run("daily_matchup_scores", datetime(2026, 3, 5, 8, 5), "success")
+        assert PipelineRun.was_successful_on_date(
+            "daily_matchup_scores", NIGHT, after=SINCE, before=self.NEXT_SINCE
+        )
+
+    def test_the_next_nights_success_does_not(self, integration_db):
+        _run("daily_matchup_scores", datetime(2026, 3, 7, 8, 5), "success")
+        assert not PipelineRun.was_successful_on_date(
+            "daily_matchup_scores", NIGHT, after=SINCE, before=self.NEXT_SINCE
+        )
+        assert PipelineRun.was_successful_on_date("daily_matchup_scores", NIGHT, after=SINCE)
 
 
 @pytest.mark.integration
@@ -162,3 +181,44 @@ class TestDueEvents:
         bus.emit_due("test.post_game.due", bus.date_keys([NIGHT]), pytz.utc.localize(datetime(2026, 3, 5)))
         bus.cancel_due("test.post_game.due", bus.date_keys([NIGHT]))
         bus.emit("test.slate.final", bus.date_keys([NIGHT]))
+
+
+@pytest.fixture
+def once_bus(emit_event):
+    """ops.events with ops.emit_event (real or stand-in); the test's own events removed after."""
+    (last,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
+    yield
+    db.execute_sql("DELETE FROM ops.events WHERE id > %s AND kind LIKE 'test.%%'", (last,))
+
+
+def _events(kind: str) -> list:
+    return [keys for (keys,) in db.execute_sql("SELECT keys FROM ops.events WHERE kind = %s ORDER BY id", (kind,))]
+
+
+@pytest.mark.integration
+class TestAnEventRecordedOnce:
+    def test_the_first_records_it_and_a_repeat_does_not(self, once_bus):
+        assert bus.emit_once("test.game_logs.stored", bus.date_keys([NIGHT])) is True
+        assert bus.emit_once("test.game_logs.stored", bus.date_keys([NIGHT])) is False
+        assert bus.emit_once("test.game_logs.stored", bus.date_keys([NIGHT + timedelta(days=1)])) is True
+
+        assert _events("test.game_logs.stored") == [{"dates": ["2026-03-04"]}, {"dates": ["2026-03-05"]}]
+
+    def test_an_event_recorded_by_another_writer_counts(self, once_bus):
+        bus.emit("test.game_logs.stored", bus.date_keys([NIGHT]))
+        assert bus.emit_once("test.game_logs.stored", bus.date_keys([NIGHT])) is False
+        assert len(_events("test.game_logs.stored")) == 1
+
+    def test_a_bus_that_cannot_be_read_records_it_anyway(self, once_bus, monkeypatch):
+        """A repeat reruns something idempotent; a missing one is a step that never happens."""
+        real = type(db).execute_sql
+
+        def unreadable(self, sql, *args, **kwargs):
+            if "FROM ops.events" in sql:
+                raise RuntimeError("permission denied for table events")
+            return real(self, sql, *args, **kwargs)
+
+        monkeypatch.setattr(type(db), "execute_sql", unreadable)
+        assert bus.emit_once("test.game_logs.stored", bus.date_keys([NIGHT])) is True
+        monkeypatch.undo()
+        assert _events("test.game_logs.stored") == [{"dates": ["2026-03-04"]}]

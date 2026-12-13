@@ -327,6 +327,7 @@ class NightPipeline:
     running: bool = False
     succeeded: bool = False                     # a success tonight
     failed_at: Optional[datetime] = None        # tonight's newest run started then and failed
+    last_started_at: Optional[datetime] = None  # tonight's newest run started then, however it ended
     not_before: Optional[datetime] = None       # its time gate (`earliest_run_at`)
     espn_gate: Optional[GateDecision] = None    # its ESPN gate's answer, when it has one
 
@@ -359,19 +360,42 @@ class NightLook:
         return min([*self.waits.values(), closes_at])
 
 
+def _past_the_night(gate: GateDecision, night_period: Optional[int]) -> bool:
+    """Has the night's own batch been stored? ESPN is past the night's period, and no team is behind it.
+
+    A gate that says the pipeline ran with no team behind says every team's
+    stored period covers ESPN's; ESPN's period past the night's means that is
+    tonight's batch. With either unknown (ESPN unreadable, a night outside the
+    regular season), it has not been shown.
+    """
+    espn_period = (gate.detail or {}).get("espn_period")
+    return night_period is not None and espn_period is not None and espn_period > night_period
+
+
 def look_at_night(
-    pipelines: list[NightPipeline], now: datetime, espn_fallback: datetime
+    pipelines: list[NightPipeline],
+    now: datetime,
+    espn_fallback: datetime,
+    night_period: Optional[int] = None,
 ) -> NightLook:
     """Decide one look at a post-game night. `pipelines` in registry order (dependencies first).
 
     Per pipeline, in order: one already running is looked at again in 15
     minutes; one before its time gate waits for it; an ESPN-gated one does what
-    its gate says (run, wait for ESPN's batch until the fallback, or after the
-    fallback keep watching for the batch until the window closes); any other
-    one runs unless it ran tonight. A run that failed tonight is retried 15
-    minutes after it started. Last, a pipeline due to run whose dependency has
-    not run tonight and is not running in this batch waits on it, with no time
-    of its own: its dependency's run or wait is what brings the next look.
+    its gate says (run, or wait for ESPN's batch until the fallback), and once
+    it has run tonight it is settled only when what it stored is past the
+    night's own scoring period (`night_period`, ESPN's id for the night: its
+    batch moves ESPN one past it). Until then it is watched every 15 minutes
+    until the window closes, so a period that advances again runs it again: a
+    run that caught up on a missed night before tonight's batch, or ran on the
+    fallback, stored an older period. Any other one runs unless it ran tonight. A pipeline about to run again is held
+    until 15 minutes after its last run started tonight: a failed run is
+    retried then, and an ESPN-gated one that ran and left a team behind (a
+    success that skipped a team whose totals were not in yet) spends its retry
+    budget at the old poll's pace, not back to back. Last, a pipeline due to
+    run whose dependency has not run tonight and is not running in this batch
+    waits on it, with no time of its own: its dependency's run or wait is what
+    brings the next look.
     """
     decisions: dict[str, dict] = {}
     waits: dict[str, datetime] = {}
@@ -398,9 +422,11 @@ def look_at_night(
             if not gate.run:
                 if gate.reason in ESPN_WAITING:
                     wait(p, min(now + POST_GAME_RETRY, espn_fallback), gate.reason)
-                elif gate.reason in ESPN_RAN and now >= espn_fallback:
-                    # It ran on the fallback, or ESPN's batch is late: a period
-                    # that advances before the window closes runs it again.
+                elif gate.reason in ESPN_RAN and not _past_the_night(gate, night_period):
+                    # It ran tonight, but not on tonight's batch: one that caught
+                    # up on a missed night, or ran on the fallback, leaves ESPN's
+                    # next period still to come. A period that advances before
+                    # the window closes runs it again.
                     wait(p, now + POST_GAME_RETRY, gate.reason)
                 else:
                     settled.add(p.name)
@@ -414,6 +440,9 @@ def look_at_night(
 
         if p.failed_at is not None and now < p.failed_at + POST_GAME_RETRY:
             wait(p, p.failed_at + POST_GAME_RETRY, "retry_after_failure")
+            continue
+        if p.last_started_at is not None and now < p.last_started_at + POST_GAME_RETRY:
+            wait(p, p.last_started_at + POST_GAME_RETRY, "retry_pacing")
             continue
 
         unmet = [d for d in p.depends_on if d not in succeeded and d not in run]

@@ -18,6 +18,13 @@ class Bus(list):
     def cancelled(self, kind: str) -> list[dict]:
         return [keys for call, k, keys, *_ in self if call == "cancel_due" and k == kind]
 
+    def emit_once(self, kind: str, keys: dict) -> bool:
+        """ops.events as emit_once reads it: what a test put there (`on_bus`) and what was emitted."""
+        if (kind, keys) in self.on_bus or keys in self.emitted(kind):
+            return False
+        self.append(("emit", kind, keys))
+        return True
+
 
 @pytest.fixture(autouse=True)
 def bus():
@@ -28,8 +35,10 @@ def bus():
     tests/api/test_pipeline_auth.py's module reload depends on.
     """
     written = Bus()
+    written.on_bus = []   # (kind, keys) already on the bus before the test, for emit_once
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(bus_module, "emit", lambda kind, keys: written.append(("emit", kind, keys)))
+        patch.setattr(bus_module, "emit_once", written.emit_once)
         patch.setattr(
             bus_module, "emit_due", lambda kind, keys, due_at: written.append(("emit_due", kind, keys, due_at))
         )
