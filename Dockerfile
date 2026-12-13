@@ -14,8 +14,14 @@ FROM python:3.12-slim-bookworm
 # 1. Set environment variables
 # PYTHONDONTWRITEBYTECODE: Prevents Python from writing pyc files to disc
 # PYTHONUNBUFFERED: Ensures logs are flushed immediately to the stream
+# MALLOC_ARENA_MAX: glibc gives each thread that allocates its own memory arena,
+#   up to 8 per core of the host (not of the container), and seldom hands freed
+#   arena memory back. Pipelines run their blocking work through asyncio.to_thread,
+#   so the process grew from ~0.15 GB after a deploy to 0.6-1.2 GB a day later,
+#   and Railway bills memory by the minute. Two arenas keep the heap compact.
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /app
 
