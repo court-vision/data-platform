@@ -544,10 +544,11 @@ export interface paths {
          *     six hours, for the Overview's range selector. Newest first, without the
          *     response bodies.
          *
-         *     Up to 24 hours: every run, and `truncated` says the window held more than
-         *     the cap. Past that: `buckets` counts every run per job and column of the
-         *     timeline, and `runs` carries only the ones a mark can open (each column's
-         *     newest run, and its newest few that failed or were retried).
+         *     Up to 6 hours: every run, and `truncated` says the window held more than
+         *     the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets`
+         *     counts every run per job and column of the timeline, and `runs` carries
+         *     only the ones a mark can open (each column's newest run, and its newest few
+         *     that failed or were retried).
          */
         get: operations["get_scheduler_runs_v1_dashboard_scheduler_get"];
         put?: never;
@@ -1187,9 +1188,11 @@ export interface paths {
          * Trigger Live Stats
          * @description Trigger the live game stats pipeline.
          *
-         *     Called every 15 seconds by cron-runner's live-stats job. Self-gates
-         *     against the game schedule — returns immediately (no-op) if no games
-         *     are scheduled today or if we're more than 15 minutes before tip-off.
+         *     Called every 5 seconds by cron-runner's live-stats job while a game is on.
+         *     Self-gates against the game schedule — returns immediately (no-op) if no
+         *     games are scheduled today, if we're more than 15 minutes before tip-off,
+         *     or once every game is final and stored. Those answers say `quiet`, and
+         *     cron-runner then asks every 15 seconds until one isn't.
          *
          *     The all_games_complete field in the response signals the cron-runner
          *     loop to exit once all games for the day are final. After a run the
@@ -3307,6 +3310,11 @@ export interface components {
             games_total?: number;
             /** Pipeline Name */
             pipeline_name: string;
+            /**
+             * Quiet
+             * @default false
+             */
+            quiet?: boolean;
             /**
              * Records Processed
              * @default 0

@@ -310,8 +310,8 @@ class SchedulerRunsData(ApiModel):
     # the runs a mark can open, which are each column's newest and its newest
     # few that failed or were retried.
     runs: list[CronJobRunEntry]
-    # Past a day: every run in the window, counted per job and column. A week
-    # of 15-second polls is too many rows to carry, and is drawn as columns.
+    # Past six hours: every run in the window, counted per job and column. A
+    # day of 5-second polls is too many rows to carry, and is drawn as columns.
     buckets: Optional[list[SchedulerBucket]] = None
     bucket_seconds: Optional[int] = None   # a column's width; set with `buckets`
     truncated: bool              # `runs` was cut at the cap: the oldest are missing

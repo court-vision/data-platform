@@ -1,8 +1,8 @@
 """
 Live Game Score Snapshots Table
 
-Periodic snapshots of NBA game scores, captured every 15 seconds during
-active game windows by the LiveGameStatsPipeline. Used to build score-over-time
+Periodic snapshots of NBA game scores, captured every 5 seconds while games
+are on by the LiveGameStatsPipeline. Used to build score-over-time
 charts showing how leads changed throughout a game, and read by the backend as
 each game's current score, clock and status.
 
@@ -86,10 +86,11 @@ class LiveGameScoreSnapshot(BaseModel):
     """
     Score snapshot for an NBA game at a specific point in time.
 
-    One row per game per 15-second pipeline poll (30-second until 2026-11-11).
-    Records accumulate throughout a game night: about 600 in play per game (300
-    on the nights before that), plus the pre-tip polls, which are deleted when
-    the next game day starts; the rest are kept.
+    One row per game per pipeline run: every 5 seconds while a game is on
+    (every 15 from 2026-11-11, every 30 before). Records accumulate throughout
+    a game night: about 1,800 in play per game (600 at 15 s, 300 at 30), plus
+    the pre-tip polls, which are deleted when the next game day starts; the
+    rest are kept.
 
     Attributes:
         id: Auto-incrementing primary key

@@ -1433,9 +1433,11 @@ async def trigger_live_stats(
     """
     Trigger the live game stats pipeline.
 
-    Called every 15 seconds by cron-runner's live-stats job. Self-gates
-    against the game schedule — returns immediately (no-op) if no games
-    are scheduled today or if we're more than 15 minutes before tip-off.
+    Called every 5 seconds by cron-runner's live-stats job while a game is on.
+    Self-gates against the game schedule — returns immediately (no-op) if no
+    games are scheduled today, if we're more than 15 minutes before tip-off,
+    or once every game is final and stored. Those answers say `quiet`, and
+    cron-runner then asks every 15 seconds until one isn't.
 
     The all_games_complete field in the response signals the cron-runner
     loop to exit once all games for the day are final. After a run the
@@ -1485,6 +1487,7 @@ async def trigger_live_stats(
                 data=LiveStatsData(
                     pipeline_name="live_game_stats",
                     status="skipped",
+                    quiet=True,
                     games_total=0,
                     all_games_complete=True,
                     done=True,
@@ -1504,6 +1507,7 @@ async def trigger_live_stats(
                 data=LiveStatsData(
                     pipeline_name="live_game_stats",
                     status="skipped",
+                    quiet=True,
                     games_total=games_count,
                     all_games_complete=False,
                     done=False,
@@ -1538,6 +1542,7 @@ async def trigger_live_stats(
                     data=LiveStatsData(
                         pipeline_name="live_game_stats",
                         status="skipped",
+                        quiet=True,
                         games_total=games_count,
                         all_games_complete=False,
                         done=False,
@@ -1577,6 +1582,7 @@ async def trigger_live_stats(
             data=LiveStatsData(
                 pipeline_name="live_game_stats",
                 status="skipped",
+                quiet=True,
                 # The games the message names: the slate and any game a run's
                 # scoreboard listed that nba.games does not have.
                 games_total=len(stored.seen),

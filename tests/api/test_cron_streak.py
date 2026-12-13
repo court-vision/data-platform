@@ -1,7 +1,7 @@
 """
 POST /v1/internal/cron/job-runs: consecutive failures of a job trigger one
 `cron_failure_streak` alert exactly when the streak reaches the job's
-threshold (live-stats: 3, unknown jobs: 2, deploy: 1), nothing on the runs
+threshold (live-stats: 9, unknown jobs: 2, deploy: 1), nothing on the runs
 after it, and a "recovered" note when a success follows a streak that alerted.
 `CronJobRun` and the DB thread helper are stubbed — no database.
 """
@@ -84,33 +84,34 @@ def test_consecutive_failures_counts_from_the_newest_row():
 
 
 @pytest.mark.api
-def test_live_stats_alerts_at_three_then_once_and_recovers(client, alerts):
-    _report(client, "live-stats", "failure", 0)
-    _report(client, "live-stats", "failure", 1)
+def test_live_stats_alerts_at_nine_then_once_and_recovers(client, alerts):
+    """Nine misses at the 5 s tick are 45 s of trouble, as three were at 15 s."""
+    for n in range(8):
+        _report(client, "live-stats", "failure", n)
     assert alerts.events == []
 
-    _report(client, "live-stats", "failure", 2)
+    _report(client, "live-stats", "failure", 8)
     assert alerts.keys() == ["cron_failure_streak:live-stats"]
     event = alerts.events[0]
     assert event.severity == "critical"
-    assert event.title == "Cron job failing: live-stats (3 in a row)"
+    assert event.title == "Cron job failing: live-stats (9 in a row)"
     assert event.body == "HTTP 502 from data-platform"
-    assert event.fields["streak"] == 3 and event.fields["threshold"] == 3
+    assert event.fields["streak"] == 9 and event.fields["threshold"] == 9
     assert event.fields["http_status"] == 502
     assert event.dedupe == timedelta(hours=6)
 
-    _report(client, "live-stats", "failure", 3)  # a fourth: no new alert
+    _report(client, "live-stats", "failure", 9)  # a tenth: no new alert
     assert alerts.keys() == ["cron_failure_streak:live-stats"]
 
-    _report(client, "live-stats", "success", 4)
+    _report(client, "live-stats", "success", 10)
     assert alerts.keys() == ["cron_failure_streak:live-stats", "cron_failure_streak:live-stats:recovered"]
     recovered = alerts.events[1]
     assert recovered.severity == "info"
     assert recovered.title == "Cron job recovered: live-stats"
-    assert recovered.fields["failures_before"] == 4
+    assert recovered.fields["failures_before"] == 10
     assert alerts.last_sent_at("cron_failure_streak:live-stats") is None  # the next streak alerts again
 
-    assert len(FakeCronJobRun.rows) == 5  # every report was still recorded
+    assert len(FakeCronJobRun.rows) == 11  # every report was still recorded
 
 
 @pytest.mark.api

@@ -3907,6 +3907,11 @@
             "title": "Pipeline Name",
             "type": "string"
           },
+          "quiet": {
+            "default": false,
+            "title": "Quiet",
+            "type": "boolean"
+          },
           "records_processed": {
             "default": 0,
             "title": "Records Processed",
@@ -9928,7 +9933,7 @@
     },
     "/v1/dashboard/scheduler": {
       "get": {
-        "description": "The cron-runner's job runs over a longer window than the status payload's\nsix hours, for the Overview's range selector. Newest first, without the\nresponse bodies.\n\nUp to 24 hours: every run, and `truncated` says the window held more than\nthe cap. Past that: `buckets` counts every run per job and column of the\ntimeline, and `runs` carries only the ones a mark can open (each column's\nnewest run, and its newest few that failed or were retried).",
+        "description": "The cron-runner's job runs over a longer window than the status payload's\nsix hours, for the Overview's range selector. Newest first, without the\nresponse bodies.\n\nUp to 6 hours: every run, and `truncated` says the window held more than\nthe cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets`\ncounts every run per job and column of the timeline, and `runs` carries\nonly the ones a mark can open (each column's newest run, and its newest few\nthat failed or were retried).",
         "operationId": "get_scheduler_runs_v1_dashboard_scheduler_get",
         "parameters": [
           {
@@ -11160,7 +11165,7 @@
     },
     "/v1/internal/pipelines/live-stats": {
       "post": {
-        "description": "Trigger the live game stats pipeline.\n\nCalled every 15 seconds by cron-runner's live-stats job. Self-gates\nagainst the game schedule \u2014 returns immediately (no-op) if no games\nare scheduled today or if we're more than 15 minutes before tip-off.\n\nThe all_games_complete field in the response signals the cron-runner\nloop to exit once all games for the day are final. After a run the\nanswer carries the night's `sheet` (services/live_sheet.py), which\ncron-runner hands to the live wire for the open screens.\n\nSafe to call frequently \u2014 runs in milliseconds when outside game window.",
+        "description": "Trigger the live game stats pipeline.\n\nCalled every 5 seconds by cron-runner's live-stats job while a game is on.\nSelf-gates against the game schedule \u2014 returns immediately (no-op) if no\ngames are scheduled today, if we're more than 15 minutes before tip-off,\nor once every game is final and stored. Those answers say `quiet`, and\ncron-runner then asks every 15 seconds until one isn't.\n\nThe all_games_complete field in the response signals the cron-runner\nloop to exit once all games for the day are final. After a run the\nanswer carries the night's `sheet` (services/live_sheet.py), which\ncron-runner hands to the live wire for the open screens.\n\nSafe to call frequently \u2014 runs in milliseconds when outside game window.",
         "operationId": "trigger_live_stats_v1_internal_pipelines_live_stats_post",
         "responses": {
           "200": {
