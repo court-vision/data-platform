@@ -38,7 +38,10 @@ class JobEvents(BaseModel):
         for event in self.events:
             if event.kind not in wanted:
                 continue
-            for value in event.keys.get("dates") or []:
+            values = event.keys.get("dates")
+            if not isinstance(values, list):
+                continue
+            for value in values:
                 try:
                     out.add(date.fromisoformat(str(value)))
                 except ValueError:

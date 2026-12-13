@@ -18,6 +18,13 @@ class Bus(list):
     def cancelled(self, kind: str) -> list[dict]:
         return [keys for call, k, keys, *_ in self if call == "cancel_due" and k == kind]
 
+    def emit_due(self, kind: str, keys: dict, due_at) -> bool:
+        """Recorded; False (not written) for a kind a test put in `unwritable`."""
+        if kind in self.unwritable:
+            return False
+        self.append(("emit_due", kind, keys, due_at))
+        return True
+
     def emit_once(self, kind: str, keys: dict) -> bool:
         """ops.events as emit_once reads it: what a test put there (`on_bus`) and what was emitted."""
         if (kind, keys) in self.on_bus or keys in self.emitted(kind):
@@ -36,11 +43,10 @@ def bus():
     """
     written = Bus()
     written.on_bus = []   # (kind, keys) already on the bus before the test, for emit_once
+    written.unwritable = set()   # kinds whose due times fail to write
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(bus_module, "emit", lambda kind, keys: written.append(("emit", kind, keys)))
         patch.setattr(bus_module, "emit_once", written.emit_once)
-        patch.setattr(
-            bus_module, "emit_due", lambda kind, keys, due_at: written.append(("emit_due", kind, keys, due_at))
-        )
+        patch.setattr(bus_module, "emit_due", written.emit_due)
         patch.setattr(bus_module, "cancel_due", lambda kind, keys: written.append(("cancel_due", kind, keys)))
         yield written

@@ -171,11 +171,13 @@ class PipelineBatch(BaseModel):
             return True
 
     @classmethod
-    def started(cls, category: str, nba_date: date_type) -> bool:
-        """Has a batch of `category` that was not forced been recorded for this date? True when unreadable.
+    def started(cls, category: str, nba_date: date_type) -> Optional[bool]:
+        """Has a batch of `category` that was not forced been recorded for this date? None when unreadable.
 
         For post-game, a look only records a batch once the night's games are
-        final, so a night that has one is past that check.
+        final, so a night that has one is past that check. Unknown is not an
+        answer either way: the look asks the scoreboard, and the next night's
+        fallback look is still planned.
         """
         try:
             return (
@@ -190,7 +192,7 @@ class PipelineBatch(BaseModel):
                 nba_date=str(nba_date),
                 error=f"{type(exc).__name__}: {exc}",
             )
-            return True
+            return None
 
     @classmethod
     def recent(cls, limit: int = 50, days: int = 7) -> list["PipelineBatch"]:

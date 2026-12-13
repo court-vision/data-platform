@@ -936,28 +936,39 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
         return answer
 
     # A night whose looks have begun is past this check: a look records a batch
-    # only once the games are final.
-    final = final or await run_in_db_thread(PipelineBatch.started, "post_game", night)
+    # only once the games are final. Unknown (the batch table unreadable) is
+    # not begun: the scoreboard is asked.
+    final = final or bool(await run_in_db_thread(PipelineBatch.started, "post_game", night))
     if not final:
         # Not from live stats, and the night not begun (the fallback look, or a
         # call by hand): the scoreboard says whether the games are over. Not
         # yet: the next look is in 15 minutes, or at the fallback time if that
         # is later (a look long before the games could be over waits for it).
+        # Before the window opens it is not asked at all: before the night's
+        # games the scoreboard can still show the night before, and a scoreboard
+        # on another date reads as final.
         fallback_at = eastern.localize(window.opens_at) + POST_GAME_FALLBACK_AFTER_OPEN
         retry_at = min(max(now + POST_GAME_RETRY, fallback_at), sweep_at)
+        if window.state == "before":
+            log.info("post_game_before_window", nba_date=str(night), next_look=retry_at.isoformat())
+            await _post_game_due(keys, retry_at)
+            return PipelineResponse(
+                status=ApiStatus.SUCCESS,
+                message=f"Window not open yet for {night}; looks again at {_et(retry_at)}",
+            )
         nba_extractor = NBAApiExtractor()
         try:
             all_final = await asyncio.to_thread(nba_extractor.check_all_games_final, night)
         except Exception as e:
             log.error("post_game_scoreboard_error", nba_date=str(night), error=str(e))
-            await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, retry_at)
+            await _post_game_due(keys, retry_at)
             return PipelineResponse(
                 status=ApiStatus.SUCCESS,
                 message=f"Live scoreboard check failed; looks again at {_et(retry_at)}",
             )
         if not all_final:
             log.info("post_game_games_not_final", nba_date=str(night), next_look=retry_at.isoformat())
-            await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, retry_at)
+            await _post_game_due(keys, retry_at)
             return PipelineResponse(
                 status=ApiStatus.SUCCESS,
                 message=f"Games still in progress; looks again at {_et(retry_at)}",
@@ -968,9 +979,12 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
         log.info("post_game_pipeline_decision", pipeline=name, nba_date=str(night), **decision)
 
     if look.run:
-        # The batch's end looks again; this due time is for a batch that never
-        # ends (the process restarts under it).
-        await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, look.next_at(sweep_at))
+        # The batch's end looks again (a due time of now, over this one); this
+        # one is for a batch that never ends (the process restarts under it),
+        # in the window while there is time: a run the restart marked failed is
+        # retried then.
+        recover_at = min(look.next_at(sweep_at), now + POST_GAME_BATCH_RECOVERY)
+        await _post_game_due(keys, recover_at)
         return await _dispatch_post_game(night, list(look.run), look.decisions, since)
 
     if look.complete:
@@ -985,7 +999,7 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
         )
 
     next_at = look.next_at(sweep_at)
-    await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, next_at)
+    await _post_game_due(keys, next_at)
     reason = "time_gated" if look.time_gated else "waiting"
     log.info("post_game_waiting", nba_date=str(night), reason=reason, next_look=next_at.isoformat())
     await _record_batch("post_game", night, ALL_SKIPPED, reason, look.decisions)
@@ -1001,6 +1015,22 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
         status=ApiStatus.SUCCESS,
         message=f"Nothing to run for {night} now; looks again at {_et(next_at)}",
     )
+
+
+# A dispatched batch's look if its end never comes (the process restarted under
+# it). Its end normally looks first; a batch still running then is looked at
+# again 15 minutes on.
+POST_GAME_BATCH_RECOVERY = timedelta(minutes=30)
+
+
+async def _post_game_due(keys: dict, at: datetime) -> None:
+    """Set the night's next look. Nothing else would ask again, so a write that fails fails the call (503):
+    cron-runner sends the event again, and the look is taken again."""
+    if not await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, at):
+        raise HTTPException(
+            status_code=503,
+            detail=f"The night's next look ({_et(at)}) could not be set; ask again",
+        )
 
 
 def _look_at_post_game_night(
@@ -1189,7 +1219,9 @@ def _plan_next_post_game_night(after: date) -> None:
     from db.models.nba.games import Game
 
     night = Game.next_game_date_after(after)
-    if night is None or PipelineBatch.started("post_game", night):
+    # Unknown (the batch table unreadable) is planned: a fallback look over a
+    # begun night's due time only moves its next look.
+    if night is None or PipelineBatch.started("post_game", night) is True:
         return
     latest_game_time = Game.get_latest_game_time_on_date(night)
     if latest_game_time is None:
@@ -2090,7 +2122,12 @@ async def _run_pipelines_background(
         # Outside the try so a job that died halfway still leaves a durable
         # record of how far it got.
         if batch_id is not None:
-            await run_in_db_thread(PipelineBatch.close, batch_id, outcomes)
+            try:
+                await run_in_db_thread(PipelineBatch.close, batch_id, outcomes)
+            except Exception as e:
+                # No connection for the record (close itself never raises): the
+                # batch's end still records its game logs and looks again.
+                log.error("pipeline_batch_close_failed", batch_id=str(batch_id), error=str(e)[:300])
         if after is not None:
             await after(succeeded_in_batch)
 
@@ -2521,7 +2558,13 @@ async def _daily_rankings_again(result, *, lock_held: bool = False) -> None:
         # them before it is seen here.
         at = eastern.localize(datetime.combine(today, time(DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET)))
         await run_in_db_thread(bus.emit_due, DAILY_RANKINGS_DUE, keys, at)
-        if not await run_in_db_thread(_last_nights_game_logs_stored, today):
+        try:
+            stored = await run_in_db_thread(_last_nights_game_logs_stored, today)
+        except Exception as e:
+            # 10 AM stands; the call's own answer is what it was.
+            log.error("daily_rankings_game_logs_read_failed", today=str(today), error=str(e)[:300])
+            return
+        if not stored:
             return
         at = now + DAILY_RANKINGS_WAIT_RETRY
     elif lock_held:

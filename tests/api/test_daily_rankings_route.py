@@ -93,7 +93,12 @@ def gate(monkeypatch):
     monkeypatch.setattr(pipelines_api, "daily_rankings_stored_on", stored)
     monkeypatch.setattr(pipelines_api, "analyst_due_reason", analyst_due)
     monkeypatch.setattr(pipelines_api, "_start_in_background", background)
-    monkeypatch.setattr(pipelines_api, "_last_nights_game_logs_stored", lambda today: state["game_logs_stored"])
+    def game_logs_stored(today):
+        if isinstance(state["game_logs_stored"], Exception):
+            raise state["game_logs_stored"]
+        return state["game_logs_stored"]
+
+    monkeypatch.setattr(pipelines_api, "_last_nights_game_logs_stored", game_logs_stored)
     return state
 
 
@@ -390,3 +395,16 @@ def test_built_boards_and_forced_runs_set_nothing_due(run_calls, gate, results, 
         _waiting(results)
         client.post(f"{PATH}?force=true", headers=_auth())
     assert _due(bus) == []
+
+
+@pytest.mark.api
+def test_a_box_score_read_that_fails_leaves_ten_am_and_the_answer(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    _waiting(results)
+    gate["game_logs_stored"] = RuntimeError("connection reset")
+    client = _built_client()
+    with freeze_time(EARLY):
+        res = client.post(PATH, headers=_auth())
+    assert res.status_code == 200
+    assert _due(bus) == [(["2026-11-16"], f"2026-11-16T10:00:00{EASTERN_OFFSET}")]

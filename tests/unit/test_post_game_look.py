@@ -62,8 +62,13 @@ class TestTheNightsClock:
         assert TWO_CENTRAL == pytz.timezone("US/Central").localize(datetime(2026, 3, 5, 2, 0))
         assert at("05:45") < TWO_CENTRAL   # 23:45 CST on the 4th
 
+    def test_the_gate_on_the_spring_forward_morning(self):
+        # The night of 2026-03-07: clocks go forward at 2 AM on the 8th, so 02:00 does not
+        # exist; it is taken as 02:00 CST, which is 03:00 CDT (08:00Z).
+        assert earliest_run_at(date(2026, 3, 7), time(2, 0)).astimezone(UTC) == at("08:00", 8)
+
     def test_the_gate_follows_daylight_saving(self):
-        # The night of 2026-03-07: clocks go forward at 2 AM on the 8th, so 02:00 CST is 03:00 CDT.
+        # The night after: 02:00 CDT on the 9th is 07:00Z, an hour earlier in UTC than in winter.
         assert earliest_run_at(date(2026, 3, 8), time(2, 0)).astimezone(UTC) == at("07:00", 9)
 
 
@@ -218,7 +223,9 @@ class TestTheEspnGate:
 @pytest.mark.unit
 def test_a_wait_is_never_in_the_past():
     """A gate whose time has just gone by is looked at again in a minute, not at once in a loop."""
-    look = look_at_night(night(game_schedule={"failed_at": at("05:35")}), at("05:49"), FALLBACK)
-    assert look.waits["game_schedule"] == at("05:50")
-    assert all(when > at("05:49") for when in look.waits.values())
-    assert at("05:49") + timedelta(minutes=1) <= min(look.waits.values())
+    now = at("05:49") + timedelta(seconds=45)
+    # The raw retry (05:50) is 15 s away: the floor moves it to a minute from now.
+    look = look_at_night(night(game_schedule={"failed_at": at("05:35")}), now, FALLBACK)
+    assert look.waits["game_schedule"] == now + timedelta(minutes=1)
+    assert all(when > now for when in look.waits.values())
+    assert now + timedelta(minutes=1) <= min(look.waits.values())

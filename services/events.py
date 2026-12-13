@@ -10,7 +10,7 @@ drops it. Keys are arrays, as on every event ({"dates": ["2026-12-12"]}), and a 
 replaced only by one with exactly the same keys.
 
 Blocking DB: call through `run_in_db_thread` from a route. None of them raises: a bus that cannot
-be written to is logged as an error and the caller's own work stands (an event is how the next
+be written to is logged as an error (emit_due also answers False) and the caller's own work stands (an event is how the next
 step starts, so a lost one shows as a step that did not happen; the post-game sweep is what says
 so for a night).
 """
@@ -74,8 +74,13 @@ def emit_once(kind: str, keys: dict) -> bool:
     return True
 
 
-def emit_due(kind: str, keys: dict, due_at: datetime) -> None:
-    """Set (or move) when `kind` for `keys` is next due (ops.emit_due). `due_at` must be aware."""
+def emit_due(kind: str, keys: dict, due_at: datetime) -> bool:
+    """Set (or move) when `kind` for `keys` is next due (ops.emit_due). `due_at` must be aware.
+
+    False when it could not be written: a caller whose next step rests on it
+    alone (nothing else will ask again) answers with a failure, so cron-runner
+    sends the event again.
+    """
     if due_at.tzinfo is None:
         raise ValueError("a due time is aware")
     try:
@@ -83,8 +88,10 @@ def emit_due(kind: str, keys: dict, due_at: datetime) -> None:
             "SELECT ops.emit_due(%s, %s::jsonb, %s)", (kind, json.dumps(keys), due_at.isoformat())
         )
         log.info("due_event_set", kind=kind, keys=keys, due_at=due_at.isoformat())
+        return True
     except Exception as e:
         log.error("due_event_failed", kind=kind, keys=keys, due_at=due_at.isoformat(), error=str(e)[:300])
+        return False
 
 
 def cancel_due(kind: str, keys: dict) -> None:

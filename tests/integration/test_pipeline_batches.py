@@ -107,6 +107,14 @@ class TestAuditFailuresAreNotPipelineFailures:
         monkeypatch.setattr(PipelineBatch, "select", classmethod(boom))
         assert PipelineBatch.swept("post_game", NBA_DATE) is True
 
+    def test_an_unreadable_table_does_not_say_whether_a_night_began(self, integration_db, monkeypatch):
+        """Unknown, not begun: the look asks the scoreboard, and the next night's fallback is planned."""
+        def boom(cls):
+            raise RuntimeError("connection reset")
+
+        monkeypatch.setattr(PipelineBatch, "select", classmethod(boom))
+        assert PipelineBatch.started("post_game", NBA_DATE) is None
+
 
 @pytest.mark.integration
 class TestRetryBudget:

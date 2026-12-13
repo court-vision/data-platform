@@ -245,14 +245,22 @@ class TestCompletenessSweep:
     def test_before_the_games_are_final_nothing_is_swept_or_recorded(
         self, client, batches, alerts, bus, monkeypatch
     ):
-        """A look before the games are over (by hand: cron-runner only looks once they are)."""
+        """A look before the window opens (by hand: cron-runner only looks once the games are over).
+
+        The scoreboard is not asked: before the night's games it can still show the
+        night before, and a scoreboard on another date reads as final."""
+        from pipelines.extractors.nba_api import NBAApiExtractor
+
         _ran(monkeypatch, set())
+        asked = []
+        monkeypatch.setattr(NBAApiExtractor, "check_all_games_final", lambda self, d: asked.append(d) or True)
 
         with freeze_time(BEFORE_WINDOW):
             res = client.post(PATH, headers=_headers())
 
         # 23:00 ET: the next look is the fallback, an hour after the window's estimated opening.
-        assert res.json()["message"] == "Games still in progress; looks again at 01:30 ET"
+        assert res.json()["message"] == "Window not open yet for 2026-03-04; looks again at 01:30 ET"
+        assert asked == []
         assert bus.due("post_game.due") == [
             ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 6, 30, tzinfo=timezone.utc))
         ]
@@ -749,15 +757,64 @@ class TestNightLooks:
         assert asked == []
         assert set(dispatched[0]["pipeline_names"]) == STATS
         assert dispatched[0]["dependencies_since"] == TONIGHT_SINCE
-        # The snapshot's gate opens at 02:00 CST on the 5th, 08:00Z: the night's next look.
+        # The batch's end looks again (and that look sets the snapshot's 02:00 CST gate,
+        # 08:00Z); this due time is for a batch that never ends: 30 minutes on, in the window.
         assert bus.due("post_game.due") == [
-            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 8, 0, tzinfo=timezone.utc))
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 6, 20, tzinfo=timezone.utc))
         ]
         row = next(r for r in batches if r["decision"] == "dispatched")
         assert row["pipelines"]["daily_matchup_scores"]["reason"] == "time_gated"
         assert row["pipelines"]["move_ledger"] == {
             "decision": "skip", "reason": "waiting_on_dependencies", "unmet": ["lineup_snapshots"]
         }
+
+    def test_a_dispatch_near_the_close_recovers_at_the_close(self, client, batches, alerts, bus, monkeypatch):
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, _post_game_names() - {"game_schedule"})
+        monkeypatch.setattr(
+            pipelines_api,
+            "_espn_scoring_period_advanced",
+            lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
+                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
+            ),
+        )
+        monkeypatch.setattr(pipelines_api, "_night_period", lambda night: 54)
+
+        batches.begun.add(NBA_DATE)
+        with freeze_time("2026-03-05T09:20:00Z"):   # 03:20 CST; the window closes 03:30 CST
+            client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert dispatched[0]["pipeline_names"] == ["game_schedule"]
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 9, 31, tzinfo=timezone.utc))
+        ]
+
+    def test_a_next_look_that_cannot_be_set_fails_the_call(self, client, batches, alerts, bus, monkeypatch):
+        """Nothing else would look again: a 503, so cron-runner sends the event again."""
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, STATS)
+        bus.unwritable.add("post_game.due")
+
+        batches.begun.add(NBA_DATE)
+        with freeze_time("2026-03-05T06:00:00Z"):   # before 02:00 CST: the snapshot waits for its gate
+            res = client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert res.status_code == 503
+        assert dispatched == []
+        assert not [r for r in batches if r["decision"] == "all_skipped"]
+
+    def test_a_batch_that_cannot_set_its_recovery_look_is_not_started(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, set())
+        bus.unwritable.add("post_game.due")
+
+        with freeze_time("2026-03-05T05:50:00Z"):
+            res = client.post(PATH, headers=_headers(), json=_slate_final())
+
+        assert res.status_code == 503
+        assert dispatched == []
 
     def test_the_two_central_gate_is_the_morning_after_not_the_hour(
         self, client, batches, alerts, bus, monkeypatch
@@ -909,6 +966,38 @@ class TestNightLooks:
 @pytest.mark.api
 class TestTheEndOfABatch:
     """What a post-game batch's end starts: the night's game logs once, and the next look."""
+
+    def test_the_end_runs_when_the_batch_record_cannot_be_closed(self, monkeypatch):
+        """No connection for the batch's record (checked out before close runs): its end still runs."""
+        from schemas.pipeline import PipelineResult
+
+        async def fake_run_pipeline(name, date_override=None, nba_date=None):
+            return PipelineResult(status="success", message=name, started_at="2026-03-05T06:00:00")
+
+        async def no_connection(fn, *args, **kwargs):
+            if fn is PipelineBatch.close:
+                raise RuntimeError("connection pool exhausted")
+            return fn(*args, **kwargs)
+
+        ended = []
+
+        async def after(succeeded):
+            ended.append(set(succeeded))
+
+        monkeypatch.setattr(pipelines_api, "run_pipeline", fake_run_pipeline)
+        monkeypatch.setattr(pipelines_api, "run_in_db_thread", no_connection)
+        monkeypatch.setattr(pipelines_api, "_check_unmet_dependencies", lambda *a, **k: [])
+
+        async def batch():
+            manager = pipelines_api.get_job_manager()
+            job = await manager.create_job(1)
+            await pipelines_api._run_pipelines_background(
+                job.job_id, pipeline_names=["game_schedule"], nba_date=NBA_DATE, batch_id=1, after=after
+            )
+
+        asyncio.run(batch())
+        assert ended == [{"game_schedule"}]
+
 
     def _end(self, monkeypatch, succeeded: set[str], ran_tonight: set[str], *, look_again=True, since=TONIGHT_SINCE):
         _ran(monkeypatch, ran_tonight)
