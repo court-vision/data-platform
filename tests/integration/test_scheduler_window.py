@@ -1,15 +1,18 @@
 """
-The scheduler window past a day, against real rows at cron-runner's cadence.
+The scheduler window past six hours, against real rows at cron-runner's cadence.
 
 cron-runner reports every firing. Its registry (cron-runner
-internal/jobs/registry.go) has live-stats every 30 seconds for 16 hours a day,
-pre-game and post-game every 15 minutes for half a day each, two daily jobs
-and a weekly one: about 2,000 rows a day. A week of them has to come back
-whole, and small.
+internal/jobs/registry.go) has live-stats for 16 hours a day, every 5 seconds
+while a game is on and every 15 the rest of the time (the job rests on the
+endpoint's quiet answers), pre-game and post-game every 15 minutes for half a
+day each, two daily jobs and a weekly one: about 6,800 rows a day here, with
+six hours of games a night. A day and a week of them have to come back whole,
+and small.
 """
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -24,13 +27,14 @@ NOW = datetime(2026, 3, 5, 13, 0, tzinfo=timezone.utc)  # a Thursday
 SEEDED_FROM = datetime(2026, 2, 25, 0, 0)               # more than a week before
 WEEK, THREE_DAYS = 168, 72
 
-LIVE_HOURS = {*range(16, 24), *range(0, 8)}       # */30 * 16-23,0-7 * * * (with seconds)
+LIVE_HOURS = {*range(16, 24), *range(0, 8)}       # */5 * 16-23,0-7 * * * (with seconds)
+GAME_HOURS = {23, *range(0, 5)}                   # every 5 s; quiet answers rest it to 15 s otherwise
 PRE_GAME_HOURS = {*range(13, 24), 0, 1}           # 0/15 13-23,0-1 * * *
 POST_GAME_HOURS = set(range(2, 14))               # 0/15 2-13 * * *
 
 A_FAILURE = datetime(2026, 2, 27, 9, 15)          # post-game, six days back
 A_RETRY = datetime(2026, 3, 1, 20, 0, 30)         # live-stats, four days back
-AN_OUTAGE = datetime(2026, 3, 3, 3, 0)            # live-stats: eight polls in a row from here
+AN_OUTAGE = datetime(2026, 3, 3, 3, 0)            # live-stats, in game time: eight polls in a row from here
 
 
 def registry_firings(start: datetime, end: datetime) -> list[tuple[str, datetime]]:
@@ -41,7 +45,7 @@ def registry_firings(start: datetime, end: datetime) -> list[tuple[str, datetime
         on_the_minute = at.second == 0
         quarter = on_the_minute and at.minute in (0, 15, 30, 45)
         on_the_hour = on_the_minute and at.minute == 0
-        if at.hour in LIVE_HOURS:
+        if at.hour in LIVE_HOURS and (at.hour in GAME_HOURS or at.second % 15 == 0):
             firings.append(("live-stats", at))
         if quarter and at.hour in PRE_GAME_HOURS:
             firings.append(("pre-game", at))
@@ -53,12 +57,12 @@ def registry_firings(start: datetime, end: datetime) -> list[tuple[str, datetime
             firings.append(("preseason-market", at))
         if on_the_hour and at.hour == 12 and at.weekday() == 0:
             firings.append(("schedule-sync", at))
-        at += timedelta(seconds=30)
+        at += timedelta(seconds=5)
     return firings
 
 
 def _row(job: str, at: datetime) -> dict:
-    outage = job == "live-stats" and AN_OUTAGE <= at < AN_OUTAGE + timedelta(minutes=4)
+    outage = job == "live-stats" and AN_OUTAGE <= at < AN_OUTAGE + timedelta(seconds=40)
     failed = outage or (job, at) == ("post-game", A_FAILURE)
     return dict(
         job_name=job, triggered_at=at, completed_at=at + timedelta(seconds=2), duration_ms=2000,
@@ -92,12 +96,12 @@ def _within(firings, hours: int) -> list[tuple[str, datetime]]:
 def test_the_seed_is_the_registrys_cadence(firings):
     one_day = _within(firings, 24)
     per_job = {job: sum(1 for name, _ in one_day if name == job) for job, _ in one_day}
-    # 16 h of 30-second polls, 13 h and 12 h of quarter hours (and the one at
-    # this very minute), two daily jobs.
+    # 6 h of 5-second polls and 10 h of 15-second ones, 13 h and 12 h of
+    # quarter hours (and the one at this very minute), two daily jobs.
     assert per_job == {
-        "live-stats": 1920, "pre-game": 53, "post-game": 49, "playoffs": 1, "preseason-market": 1,
+        "live-stats": 6720, "pre-game": 53, "post-game": 49, "playoffs": 1, "preseason-market": 1,
     }
-    assert len(_within(firings, WEEK)) > 14_000
+    assert len(_within(firings, WEEK)) > 47_000
 
 
 def test_a_week_comes_back_whole(firings):
@@ -118,7 +122,7 @@ def test_a_week_comes_back_whole(firings):
 
 def test_a_week_is_a_small_reply(firings):
     data = dashboard._build_scheduler_counts(WEEK, now=NOW)
-    # 14,000 rows were megabytes. Counts and the rows a mark can open are not.
+    # 47,000 rows are megabytes. Counts and the rows a mark can open are not.
     assert len(data.buckets) < 400 and len(data.runs) < 400
     assert len(data.model_dump_json()) < 200_000
 
@@ -132,6 +136,16 @@ def test_three_days_and_a_week_are_different_windows(firings):
     since = (NOW - timedelta(hours=THREE_DAYS)).replace(tzinfo=None)
     assert min(b.first_triggered_at for b in three_days.buckets) == since
     assert sum(b.runs for b in three_days.buckets) < sum(b.runs for b in week.buckets)
+
+
+def test_a_day_comes_back_counted_and_small(firings):
+    """The Overview's 24 hours: a game night's rows pass the rows cap (8,000
+    with the other jobs' minute ticks), so a day is counted as longer windows are."""
+    data = dashboard._build_scheduler_counts(24, now=NOW)
+
+    assert data.bucket_seconds == 900  # a quarter hour a column
+    assert sum(b.runs for b in data.buckets) == len(_within(firings, 24))
+    assert len(data.model_dump_json()) < 100_000
 
 
 def test_every_run_is_counted_in_the_column_it_fired_in(firings):
@@ -172,7 +186,7 @@ def test_a_column_of_failures_is_counted_in_full_and_listed_in_part(firings):
     troubled = [run for run in carried if run.result == "failure"]
     # The newest five of the eight, and the column's newest run of all.
     assert [run.triggered_at for run in troubled] == [
-        AN_OUTAGE + timedelta(seconds=30 * i) for i in (7, 6, 5, 4, 3)
+        AN_OUTAGE + timedelta(seconds=5 * i) for i in (7, 6, 5, 4, 3)
     ]
     assert carried[0].triggered_at == column.last_triggered_at and len(carried) == 6
 
@@ -191,3 +205,36 @@ def test_runs_are_newest_first(firings):
     data = dashboard._build_scheduler_counts(WEEK, now=NOW)
     times = [run.triggered_at for run in data.runs]
     assert times == sorted(times, reverse=True)
+
+
+def test_a_run_reported_between_the_two_reads_is_in_neither(firings, monkeypatch):
+    """Counts and rows come from one snapshot: a failure cron-runner reports
+    while the window is read must not open from a mark whose counts say all
+    went well."""
+    late = (NOW - timedelta(seconds=58)).replace(tzinfo=None)  # off the 5-second grid
+
+    def report_elsewhere():
+        with db.connection_context():  # this thread's own connection, autocommit
+            CronJobRun.insert(**_row("live-stats", late) | dict(result="failure", http_status=503)).execute()
+
+    real_raw = CronJobRun.raw
+    reads = []
+
+    def raw(sql, *params):
+        if reads:  # the first read is done: the report lands before the second
+            reporter = threading.Thread(target=report_elsewhere)
+            reporter.start()
+            reporter.join()
+        reads.append(sql)
+        return real_raw(sql, *params)
+
+    monkeypatch.setattr(CronJobRun, "raw", raw)
+    try:
+        data = dashboard._build_scheduler_counts(24, now=NOW)
+    finally:
+        monkeypatch.undo()
+        CronJobRun.delete().where(CronJobRun.triggered_at == late).execute()
+
+    assert len(reads) == 2
+    assert sum(b.runs for b in data.buckets) == len(_within(firings, 24))
+    assert all(run.triggered_at != late for run in data.runs)

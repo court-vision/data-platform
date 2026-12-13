@@ -206,8 +206,19 @@ def test_get_alert_service_is_a_process_singleton(monkeypatch):
 
 @pytest.mark.unit
 def test_cron_streak_thresholds():
-    assert cron_streak_threshold("live-stats") == 3
+    assert cron_streak_threshold("live-stats") == 9  # 45 s at the 5 s tick
     assert cron_streak_threshold("pre-game") == 2
     assert cron_streak_threshold("schedule-sync") == 1
     assert cron_streak_threshold("deploy") == 1
     assert cron_streak_threshold("alert-test") == 2  # unknown jobs
+
+
+@pytest.mark.unit
+def test_the_streak_lookback_sees_past_every_threshold():
+    """A streak is counted from the newest STREAK_LOOKBACK rows: a threshold at
+    or over it could never alert, nor its recovery be told."""
+    from api.v1.cron import STREAK_LOOKBACK
+    from core.settings import settings
+
+    thresholds = [*settings.alert_cron_streak_thresholds.values(), settings.alert_cron_streak_default_threshold]
+    assert max(thresholds) < STREAK_LOOKBACK

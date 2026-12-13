@@ -13,7 +13,7 @@ The re-asks share one budget: answers that are slow as well as bad must not be
 multiplied by four under a trigger that runs inside its HTTP request.
 
 cdn.nba.com requests go over kept connections (`TestKeptConnections`): the
-live pipeline reads the same host every 15 s, and a connection per file was
+live pipeline reads the same host every 5 s, and a connection per file was
 most of what a run took. One that gets no answer is asked once more on a new
 connection (`TestTheSecondAsk`): the proxy's entry nodes go silent now and then.
 """

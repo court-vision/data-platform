@@ -1,8 +1,8 @@
 """
 POST /v1/internal/pipelines/live-stats once the night is over.
 
-cron-runner fires live-stats every 30 s until 4 AM ET, whatever the endpoint
-says. Until 2026-10 every one of those polls ran the pipeline after the last
+cron-runner fires live-stats until 4 AM ET, every 5 s while a game is on and
+every 15 s after an answer that says none is (`quiet`). Until 2026-10 every one of those polls ran the pipeline after the last
 final: it fetched every box score again and rewrote every row, 531 runs on
 2026-10-12 alone and half of all DB execution time in prod. When every game of
 the date has its final box score stored (`stored_final_games`, tested against
@@ -394,3 +394,58 @@ def test_a_sheet_that_cannot_be_read_leaves_the_answer_as_it_was(client, night):
     assert body["status"] == "success"
     assert body["data"]["records_processed"] == 40
     assert body["data"]["sheet"] is None
+
+
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "case",
+    ["no games", "scoreboard says not yet", "before tip", "all final and stored"],
+)
+def test_an_answer_from_the_gate_is_quiet(client, night, case):
+    """No game on, nothing read: cron-runner goes back to asking every 15 s
+    instead of every 5 (its live-stats job rests on `quiet`)."""
+    at = DURING_GAMES
+    if case == "no games":
+        night["state"]["schedule"] = []
+    elif case == "scoreboard says not yet":
+        night["state"]["schedule"] = []
+        night["state"]["scoreboard_games"] = [{"game_id": "g9", "game_status": 1}]
+    elif case == "before tip":
+        at = BEFORE_TIP
+    else:
+        night["state"]["stored"] = ALL_STORED
+
+    with freeze_time(at):
+        body = _post(client)
+
+    assert body["data"]["status"] == "skipped"
+    assert body["data"]["quiet"] is True
+    assert night["runs"] == []
+
+
+@pytest.mark.api
+def test_a_run_is_not_quiet(client, night):
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert night["runs"] == [GAME_DATE]
+    assert body["data"]["quiet"] is False
+
+
+@pytest.mark.api
+def test_a_run_that_lost_the_lock_is_not_quiet(client, night, monkeypatch):
+    """Another run holds the lock and is reading box scores right now: a game is
+    on, so the next tick must come at 5 s, not rest for 15."""
+    async def locked_out(self, date_override=None, options=None, nba_date=None):
+        night["runs"].append(nba_date)
+        return PipelineResult(
+            status=ApiStatus.SKIPPED, message="live_game_stats skipped — lock held",
+            started_at="2026-03-05T01:00:00", records_processed=0, duration_seconds=0.0,
+        )
+
+    monkeypatch.setattr(LiveGameStatsPipeline, "run", locked_out)
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert body["data"]["status"] == "skipped"
+    assert body["data"]["quiet"] is False
