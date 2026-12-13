@@ -64,7 +64,7 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     # when auto-lineup fills the slots.
     "daily_actions": DailyActionsPipeline,
     "lineup_alerts": LineupAlertsPipeline,
-    # LIVE — run every 15 s during active game windows
+    # LIVE — run every 5 s while games are on
     "live_game_stats": LiveGameStatsPipeline,
     # SCHEDULED — hardcoded Railway cron; each has its own service trigger
     "player_profiles": PlayerProfilesPipeline,

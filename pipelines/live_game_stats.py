@@ -4,7 +4,8 @@ Live Game Stats Pipeline
 Reads the NBA's live scoreboard and the live box score of each game still in
 play, and writes the players' current lines to nba.live_player_stats and one
 score snapshot a game to nba.live_game_score_snapshots. cron-runner triggers it
-every 15 seconds through the game window (every 30 until 2026-11-11).
+every 5 seconds while a game is on (every 15 from 2026-11-11, every 30 before),
+and every 15 around the games, where the endpoint answers quiet without a run.
 
 A game's clock, period, status and score are its box score's, read in the same
 run. They used to be the scoreboard's, and that one file moves about once in
@@ -70,8 +71,9 @@ from pipelines.transformers.minutes import seconds_played
 # (EXPLAIN ANALYZE, TIMING OFF) on the same data, returning the same rows. Its
 # cost grows with the night's snapshots, linearly now, so a 15-game slate stays
 # far under the threshold; tests/integration/test_live_stats_settled.py holds
-# it there. (Polled every 15 s, as since 2026-11-11, a night has twice the
-# snapshots: that test's five-game night costs 1,673, and 847 polled every 30.)
+# it there. (Polled every 5 s while games are on, a night has three times the
+# snapshots it had at 15 s: that test's five-game night costs 4,976 at 5 s,
+# 1,673 at 15 s and 847 at 30, so a fifteen-game night is some 15,000.)
 #
 # `seen` is every game the scoreboard has listed for the date on a run (each
 # run records a snapshot of each game it does not skip), so "every game of the

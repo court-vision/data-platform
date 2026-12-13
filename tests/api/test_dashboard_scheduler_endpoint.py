@@ -2,7 +2,7 @@
 GET /v1/dashboard/scheduler: the cron-runner's job runs over a chosen window,
 for the Overview's range selector. Token-gated, bounded in hours and in rows.
 The query is stubbed here (`CronJobRun` faked): no database. What a window
-past a day counts, against real rows at cron-runner's cadence, is in
+past six hours counts, against real rows at cron-runner's cadence, is in
 tests/integration/test_scheduler_window.py.
 """
 
@@ -98,25 +98,25 @@ def test_hours_are_bounded_to_a_week(hours) -> None:
 
 @pytest.mark.api
 def test_runs_come_newest_first_without_their_response_bodies(cron_rows) -> None:
-    response = TestClient(_make_app()).get("/v1/dashboard/scheduler?hours=12", headers=_AUTH)
+    response = TestClient(_make_app()).get("/v1/dashboard/scheduler?hours=6", headers=_AUTH)
     assert response.status_code == 200
     data = response.json()["data"]
-    assert (data["hours"], data["truncated"]) == (12, False)
+    assert (data["hours"], data["truncated"]) == (6, False)
     assert [run["id"] for run in data["runs"]] == [f"run-{i}" for i in range(8)]
-    # A day of 30-second polls is two thousand rows: the bodies stay behind.
+    # Six hours of 5-second polls is thousands of rows: the bodies stay behind.
     assert all(run["response_snippet"] is None for run in data["runs"])
     # Every run is in hand, so nothing is counted for the timeline.
     assert (data["buckets"], data["bucket_seconds"]) == (None, None)
     # The window asked of the database is the hours asked of the endpoint.
     age = datetime.now(timezone.utc) - cron_rows.window_start
-    assert timedelta(hours=12) <= age < timedelta(hours=12, minutes=1)
+    assert timedelta(hours=6) <= age < timedelta(hours=6, minutes=1)
 
 
 @pytest.mark.api
 def test_a_window_holding_more_than_the_cap_says_it_was_cut(cron_rows, monkeypatch) -> None:
     monkeypatch.setattr(dashboard, "SCHEDULER_MAX_RUNS", 5)
-    data = TestClient(_make_app()).get("/v1/dashboard/scheduler", headers=_AUTH).json()["data"]
-    assert data["hours"] == 24  # the default
+    data = TestClient(_make_app()).get("/v1/dashboard/scheduler?hours=3", headers=_AUTH).json()["data"]
+    assert data["hours"] == 3
     assert (len(data["runs"]), data["truncated"]) == (5, True)
     assert cron_rows.limited == 6  # one over the cap is how a cut page is told from a full one
 
@@ -124,7 +124,7 @@ def test_a_window_holding_more_than_the_cap_says_it_was_cut(cron_rows, monkeypat
 @pytest.mark.api
 def test_a_window_that_fits_is_not_marked_cut(cron_rows, monkeypatch) -> None:
     monkeypatch.setattr(dashboard, "SCHEDULER_MAX_RUNS", 8)
-    data = TestClient(_make_app()).get("/v1/dashboard/scheduler", headers=_AUTH).json()["data"]
+    data = TestClient(_make_app()).get("/v1/dashboard/scheduler?hours=6", headers=_AUTH).json()["data"]
     assert (len(data["runs"]), data["truncated"]) == (8, False)
 
 
@@ -144,7 +144,7 @@ def test_a_query_that_fails_is_an_error_not_an_empty_window(cron_rows, monkeypat
 
     monkeypatch.setattr(dashboard.CronJobRun, "select", staticmethod(broken))
     response = TestClient(_make_app(), raise_server_exceptions=False).get(
-        "/v1/dashboard/scheduler", headers=_AUTH,
+        "/v1/dashboard/scheduler?hours=6", headers=_AUTH,
     )
     assert response.status_code == 500
     assert response.json()["status"] != "success"
@@ -177,10 +177,10 @@ def counted(monkeypatch):
 
 
 @pytest.mark.api
-@pytest.mark.parametrize("hours, column_seconds", [(25, 937), (72, 2700), (168, 6300)])
-def test_past_a_day_the_runs_are_counted_not_carried(cron_rows, counted, hours, column_seconds) -> None:
-    # cron-runner reports some 2,000 runs a day: three days of rows was over
-    # the cap, so 3d and 7d came back as the same newest 57 hours.
+@pytest.mark.parametrize("hours, column_seconds", [(7, 262), (24, 900), (72, 2700), (168, 6300)])
+def test_past_six_hours_the_runs_are_counted_not_carried(cron_rows, counted, hours, column_seconds) -> None:
+    # cron-runner reports some 10,000 runs on a game night (live-stats every
+    # 5 s while a game is on): a day of rows is over the cap, and megabytes.
     response = TestClient(_make_app()).get(f"/v1/dashboard/scheduler?hours={hours}", headers=_AUTH)
     assert response.status_code == 200
     body = response.json()
@@ -196,7 +196,15 @@ def test_past_a_day_the_runs_are_counted_not_carried(cron_rows, counted, hours, 
 
 
 @pytest.mark.api
-def test_a_day_is_still_every_run(cron_rows, counted) -> None:
-    data = TestClient(_make_app()).get("/v1/dashboard/scheduler?hours=24", headers=_AUTH).json()["data"]
+def test_six_hours_are_still_every_run(cron_rows, counted) -> None:
+    data = TestClient(_make_app()).get("/v1/dashboard/scheduler?hours=6", headers=_AUTH).json()["data"]
     assert counted == [] and data["buckets"] is None
     assert len(data["runs"]) == 8
+
+
+@pytest.mark.api
+def test_the_default_day_is_counted(cron_rows, counted) -> None:
+    """The Overview's 24 hours: since live-stats asks every 5 s a game night's
+    rows pass the cap, so a day is counted like longer windows."""
+    data = TestClient(_make_app()).get("/v1/dashboard/scheduler", headers=_AUTH).json()["data"]
+    assert counted == [24] and data["bucket_seconds"] == 900

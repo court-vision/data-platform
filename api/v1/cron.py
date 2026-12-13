@@ -30,7 +30,10 @@ from services.alert_service import AlertEvent, cron_streak_threshold, get_alert_
 router = APIRouter(prefix="/cron", tags=["cron"])
 log = get_logger("cron_api")
 
-STREAK_LOOKBACK = 10
+# Over every job's threshold with room to spare: a streak is only seen as long
+# as the rows read, so a lookback at or under a threshold would never alert or
+# say recovered (live-stats' threshold is 9 since its 5-second tick).
+STREAK_LOOKBACK = 20
 STREAK_ALERT_DEDUPE = timedelta(hours=6)
 
 

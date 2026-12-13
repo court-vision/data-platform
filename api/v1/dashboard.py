@@ -394,18 +394,20 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 
 
 # The scheduler timeline: the status payload carries the last 6 hours; a longer
-# look comes from /scheduler. Up to a day that is every run, capped. Past a day
-# the runs are counted instead: cron-runner reports about 6,500 a day (live-stats
-# fires every 15 seconds, 16 hours a day, all year: 3,840 of them; then
-# scheduled-pickups every minute, availability every two and news every five),
-# so a week is some 45,000 rows and megabytes of JSON, while the timeline draws
-# one mark per column.
+# look comes from /scheduler, with the runs counted per column instead of
+# carried. cron-runner reports about 10,000 a day on a game night (live-stats
+# every 5 seconds while a game is on and every 15 the rest of its 16 hours,
+# some 6,000 of them; then scheduled-pickups and dime-asks every minute,
+# availability every two and news every five), and 14,000 on a day of noon
+# tips, so even one day is megabytes of JSON, while the timeline draws one
+# mark per column. Until live-stats went to 5 seconds a day came as rows,
+# capped at 8,000, which a game night now passes.
 SCHEDULER_DEFAULT_HOURS = 6
 SCHEDULER_MAX_HOURS = 7 * 24
-# Over a day's runs, so the 24-hour look is whole: at 5,000 it was cut once
-# live-stats went from every 30 seconds to every 15.
+# A window of up to 6 hours (?hours=1..6; the Overview's own six ride on the
+# status payload) still comes as rows: at most some 5,000 at the 5-second tick.
 SCHEDULER_MAX_RUNS = 8000
-SCHEDULER_ROWS_MAX_HOURS = 24
+SCHEDULER_ROWS_MAX_HOURS = SCHEDULER_DEFAULT_HOURS
 # Both mirror the timeline: SLOTS in dashboard/src/lib/timeline.ts, and LISTED
 # in SchedulerTimeline.tsx (the failed or retried runs one mark's popover lists).
 SCHEDULER_COLUMNS = 96
@@ -428,10 +430,11 @@ async def get_scheduler_runs(
     six hours, for the Overview's range selector. Newest first, without the
     response bodies.
 
-    Up to 24 hours: every run, and `truncated` says the window held more than
-    the cap. Past that: `buckets` counts every run per job and column of the
-    timeline, and `runs` carries only the ones a mark can open (each column's
-    newest run, and its newest few that failed or were retried).
+    Up to 6 hours: every run, and `truncated` says the window held more than
+    the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets`
+    counts every run per job and column of the timeline, and `runs` carries
+    only the ones a mark can open (each column's newest run, and its newest few
+    that failed or were retried).
     """
     if hours > SCHEDULER_ROWS_MAX_HOURS:
         data = await run_in_db_thread(_build_scheduler_counts, hours)
@@ -618,7 +621,7 @@ def _build_cron_runs(
     2026-09-06 move to deploy-on-merge.)
 
     `limit` caps the rows; `snippets=False` leaves each run's response body
-    out, which is most of a row's weight over a day of 15-second polls.
+    out, which is most of a row's weight over hours of 5-second polls.
 
     A failed query is an empty list here, so one broken section does not cost
     the status payload its others. `_query_cron_runs` is the same read that
@@ -706,9 +709,9 @@ _SCHEDULER_ROWS_SQL = """
 
 def _build_scheduler_counts(hours: int, now: Optional[datetime] = None) -> SchedulerRunsData:
     """
-    The scheduler window past a day: every run counted per job and column, and
+    The scheduler window past six hours: every run counted per job and column, and
     as rows only the runs a mark can open. A week at cron-runner's cadence is
-    a few hundred counts and rows, not forty-five thousand.
+    a few hundred counts and rows, not seventy thousand.
 
     A column is the window cut in SCHEDULER_COLUMNS, measured from the epoch
     rather than from the window's start, so a column holds the same runs from

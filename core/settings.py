@@ -244,7 +244,7 @@ class Settings(BaseSettings):
     # cron_failure_streak fires when a cron job's consecutive failures reach its
     # threshold (JSON in the env var; unknown jobs use the default).
     alert_cron_streak_thresholds: dict[str, int] = {
-        "live-stats": 3,
+        "live-stats": 9,          # five-second cadence while games are on: nine misses is 45 s, as three were at 15 s
         "pre-game": 2,
         "post-game": 2,
         "playoffs": 2,

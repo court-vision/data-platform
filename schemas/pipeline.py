@@ -184,6 +184,12 @@ class LiveStatsData(BaseModel):
     all_games_complete: bool = False
     done: bool = False  # Generic loop completion signal read by cron-runner loop mode
     duration_seconds: Optional[float] = None
+    # No game is on: the endpoint answered from its gate (no games today, before
+    # the window opens 15 min ahead of the first tip, or every game final and
+    # stored) and read nothing. cron-runner then asks every 15 s instead of
+    # every 5, so only game time is polled at the short tick. A run that read
+    # box scores, or lost the run lock to one that is reading them, is not quiet.
+    quiet: bool = False
     # The night as this run left it, when a run happened (not on a skip):
     # cron-runner hands it to the live wire, which streams it to open screens.
     sheet: Optional[LiveSheet] = None
