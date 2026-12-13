@@ -18,6 +18,7 @@ import pytest
 from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
+from pipelines.game_logs import box_score_stats
 from pipelines.player_game_stats import PlayerGameStatsPipeline
 from schemas.common import ApiStatus
 
@@ -280,3 +281,153 @@ def test_the_seasons_first_night_has_nothing_to_compare(integration_db):
 
     assert result.status == ApiStatus.SUCCESS and not result.partial
     assert asked == [] and result.records_processed == 1
+
+
+# ---------------------------------------------------------------------------
+# The Cup final, 2026-12-11: played on a night with no other game, three days
+# after its teams were known. No run stored it and no schedule read (weekly)
+# had brought its game, so its lines arrived by the next game night's pass
+# with no game to hang on, and read as regular-season games to whatever tells
+# the two apart by the game id.
+# ---------------------------------------------------------------------------
+
+SAS_BOS = "0062600001"
+DEC_11 = date(2026, 12, 11)
+DEC_12 = date(2026, 12, 12)
+DEC_12_GAME = "0022600361"
+
+WEMBANYAMA, CASTLE, TATUM = 1641705, 1642264, 1628369
+
+
+def _final(player_id: int, name: str, team: str, **stats) -> dict:
+    row = _row(player_id, name, SAS_BOS, DEC_11, team, 32.0, **stats)
+    row["MATCHUP"] = "SAS vs. BOS" if team == "SAS" else "BOS @ SAS"
+    return row
+
+
+WEMBANYAMA_FINAL = _final(WEMBANYAMA, "Victor Wembanyama", "SAS", PTS=30, REB=11, BLK=3, TOV=2, FGM=11, FGA=20, FTM=8, FTA=9)
+CASTLE_FINAL = _final(CASTLE, "Stephon Castle", "SAS", PTS=15, AST=6, FGM=6, FGA=13, FTM=3, FTA=4)
+TATUM_FINAL = _final(TATUM, "Jayson Tatum", "BOS", PTS=14, REB=8, FGM=5, FGA=16, FG3M=2, FG3A=8, FTM=2, FTA=2)
+THE_FINAL = [WEMBANYAMA_FINAL, CASTLE_FINAL, TATUM_FINAL]
+DEC_12_LINE = _row(BOOKER, "Devin Booker", DEC_12_GAME, DEC_12, "PHX", 34.0, PTS=27, FGM=10, FGA=19)
+
+
+def _stored_without_its_game(row: dict) -> PlayerGameStats:
+    """A line as the pass of 2026-12-12 stored it: nba.games had no such game, so the line has none."""
+    Player.upsert_player(player_id=row["PLAYER_ID"], name=row["PLAYER_NAME"])
+    line = PlayerGameStats.upsert_game_stats(
+        player_id=row["PLAYER_ID"], game_date=DEC_11, stats=box_score_stats(row),
+        team_id=row["TEAM_ABBREVIATION"], game_id=row["GAME_ID"],
+    )
+    assert (line.game_id, line.season, line.season_type) == (None, None, None)
+    return PlayerGameStats.get_by_id(line.id)
+
+
+def _the_night_after(season_log: list[dict]):
+    return _run(season_log, night=DEC_12, tonight=(DEC_12_LINE,))
+
+
+@pytest.fixture
+def after_the_final(season):
+    _game(DEC_12_GAME, DEC_12, "PHX", "DEN")
+    return [_stored_without_its_game(WEMBANYAMA_FINAL), _stored_without_its_game(TATUM_FINAL)]
+
+
+@pytest.mark.integration
+def test_the_cup_final_gets_its_game_from_its_lines_and_the_lines_get_their_game(after_the_final):
+    wembanyama, tatum = after_the_final
+
+    result, _ = _the_night_after(LOG + THE_FINAL)
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    final = Game.get_by_id(SAS_BOS)
+    assert (final.game_date, final.season, final.season_type, final.status) == (DEC_11, "2026-27", "cup_final", "final")
+    # Each score is the sum of its players' points, as the history load has it.
+    assert (final.home_team_id, final.home_score, final.away_team_id, final.away_score) == ("SAS", 45, "BOS", 14)
+
+    for stored, row in ((wembanyama, WEMBANYAMA_FINAL), (tatum, TATUM_FINAL)):
+        line = _line(row["PLAYER_ID"], SAS_BOS)
+        assert line.id == stored.id, "the line it had, linked: not a second one"
+        assert (line.season, line.season_type, line.game_date) == ("2026-27", "cup_final", DEC_11)
+        assert (line.pts, line.fpts, line.game_log_says) == (stored.pts, stored.fpts, None)
+    # A line of the final the table never had is stored with its game from the start.
+    assert _line(CASTLE, SAS_BOS).season_type == "cup_final"
+    assert PlayerGameStats.select().where(PlayerGameStats.game_date == DEC_11).count() == 3
+    assert not PlayerGameStats.select().where(PlayerGameStats.game.is_null()).exists()
+
+
+@pytest.mark.integration
+def test_once_linked_the_final_is_not_written_again(after_the_final):
+    _the_night_after(LOG + THE_FINAL)
+    final = Game.get_by_id(SAS_BOS).updated_at
+    stamps = {row.id: row.updated_at for row in PlayerGameStats.select().where(PlayerGameStats.game_date == DEC_11)}
+
+    result, _ = _the_night_after(LOG + THE_FINAL)
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    assert Game.get_by_id(SAS_BOS).updated_at == final
+    assert {
+        row.id: row.updated_at for row in PlayerGameStats.select().where(PlayerGameStats.game_date == DEC_11)
+    } == stamps
+
+
+@pytest.mark.integration
+def test_a_final_the_schedule_brought_is_left_as_the_schedule_has_it(after_the_final):
+    """The weekly schedule read gets there first: its teams and score stand, and the lines are linked to it."""
+    Game.create(
+        game_id=SAS_BOS, game_date=DEC_11, season="2026-27", home_team="BOS", away_team="SAS",
+        status="final", home_score=101, away_score=110,
+    )
+
+    result, _ = _the_night_after(LOG + THE_FINAL)
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    final = Game.get_by_id(SAS_BOS)
+    assert (final.home_team_id, final.home_score, final.away_team_id, final.away_score) == ("BOS", 101, "SAS", 110)
+    assert _line(WEMBANYAMA, SAS_BOS).pts == 30 and _line(TATUM, SAS_BOS).pts == 14
+
+
+@pytest.mark.integration
+def test_a_number_from_the_box_score_stays_when_its_line_is_linked(after_the_final):
+    wembanyama, _ = after_the_final
+    PlayerGameStats.update(tov=3, game_log_says={"tov": 2}).where(PlayerGameStats.id == wembanyama.id).execute()
+
+    _the_night_after(LOG + THE_FINAL)
+
+    line = _line(WEMBANYAMA, SAS_BOS)
+    assert (line.tov, line.game_log_says, line.season_type) == (3, {"tov": 2}, "cup_final")
+
+
+@pytest.mark.integration
+def test_a_final_the_log_has_one_teams_lines_of_waits_a_night(after_the_final):
+    """No game is made of half a final. Its lines stay as they were, and the night is not failed for it."""
+    wembanyama, _ = after_the_final
+
+    result, _ = _the_night_after(LOG + [WEMBANYAMA_FINAL, CASTLE_FINAL])
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    assert not Game.select().where(Game.game_id == SAS_BOS).exists()
+    line = PlayerGameStats.get_by_id(wembanyama.id)
+    assert (line.game_id, line.updated_at) == (None, wembanyama.updated_at)
+
+
+@pytest.mark.integration
+def test_a_regular_season_game_the_schedule_lacks_is_not_made_here(season):
+    """game_schedule marks those final under its own rules: the line waits without a game, and is not rewritten."""
+    _game(DEC_12_GAME, DEC_12, "PHX", "DEN")
+    unscheduled = _row(MURPHY, "Trey Murphy III", "0022600355", DEC_11, "NOP", 31.0, PTS=18, FGM=7, FGA=15)
+    unscheduled["MATCHUP"] = "NOP vs. POR"
+
+    _the_night_after(LOG + [unscheduled])
+    stored = PlayerGameStats.get((PlayerGameStats.player == MURPHY) & (PlayerGameStats.game_date == DEC_11))
+    result, _ = _the_night_after(LOG + [unscheduled])
+
+    assert result.status == ApiStatus.SUCCESS and not result.partial
+    assert not Game.select().where(Game.game_id == "0022600355").exists()
+    again = PlayerGameStats.get_by_id(stored.id)
+    assert (again.game_id, again.pts, again.updated_at) == (None, 18, stored.updated_at)
+
+    # The night the schedule has it, the line is linked.
+    _game("0022600355", DEC_11, "NOP", "POR")
+    _the_night_after(LOG + [unscheduled])
+    assert _line(MURPHY, "0022600355").id == stored.id

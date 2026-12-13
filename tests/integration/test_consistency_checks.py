@@ -227,6 +227,32 @@ class TestSeasonTotalsAgainstTheGameLog:
         PlayerGameStats.delete().where(PlayerGameStats.game_date == NIGHT).execute()
         assert GAMES not in failing(eve) and TOTALS not in failing(eve)
 
+    def test_cup_final_lines_stored_with_no_game_are_named_until_they_are_linked(self, world):
+        """2026-12-11: the final was played before nba.games had heard of it, and its
+        lines were stored with no game. A line with no game id counts as a
+        regular-season game, so each one read as a game the season totals never
+        took, beside the link check that named the real fault. The nightly pass
+        now makes the final's game and links its lines
+        (pipelines/game_log_corrections.py), which is what quiets both."""
+        eve = NIGHT - timedelta(days=1)
+        _played(CURRY, "GSW", pts=30, night=eve, game_id=None)
+        _played(JAMES, "LAL", pts=28, night=eve, game_id=None)
+        PlayerRollingStats.update(gp=2).execute()
+
+        assert failing() == {LINK: 2, GAMES: 2}
+        # One game more in the log than the season totals moved by.
+        assert {row["gap"] - row["gap_before"] for row in sample(GAMES)} == {-1}
+
+        Game.create(
+            game_id=CUP_FINAL, game_date=eve, season=SEASON,
+            home_team_id="GSW", away_team_id="LAL", status="final", home_score=30, away_score=28,
+        )
+        for line in PlayerGameStats.select().where(PlayerGameStats.game_date == eve):
+            line.game_id = CUP_FINAL
+            line.save()
+
+        assert failing() == {}
+
     def test_the_cup_final_does_not_bring_back_a_gap_that_has_aged_out(self, world):
         PlayerSeasonStats.delete().where(
             PlayerSeasonStats.player_id == CURRY, PlayerSeasonStats.as_of_date == NIGHT
