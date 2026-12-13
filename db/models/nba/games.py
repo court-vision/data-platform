@@ -307,6 +307,17 @@ class Game(BaseModel):
         return result
 
     @classmethod
+    def next_game_date_after(cls, game_date: date) -> date | None:
+        """The first date after `game_date` with a game that has a start time, or None."""
+        from peewee import fn
+
+        return (
+            cls.select(fn.MIN(cls.game_date))
+            .where((cls.game_date > game_date) & (cls.start_time_et.is_null(False)))
+            .scalar()
+        )
+
+    @classmethod
     def get_teams_playing_on_date(cls, game_date: date) -> set[str]:
         """
         Get set of team abbreviations with games on a given date.

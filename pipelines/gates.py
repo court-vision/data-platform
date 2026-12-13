@@ -1,8 +1,9 @@
 """
 Batch gate decisions, as pure functions.
 
-The pre-game and post-game endpoints decide, on every cron poll, whether there
-is work to do. Those decisions used to be inline in `api/v1/pipelines.py`,
+The pre-game and post-game endpoints decide, each time cron-runner calls them
+(a clock for pre-game; an event or a due time for post-game), whether there is
+work to do. Those decisions used to be inline in `api/v1/pipelines.py`,
 where the only way to test them was to re-implement them in the test file —
 which is what `tests/unit/test_gating.py` did, so a bug in the endpoint and its
 copy in the test agreed with each other. Everything here takes its inputs
@@ -143,6 +144,32 @@ def post_game_window(
     return Window(opens_at=opens_at, closes_at=closes_at, state=state)
 
 
+def tonight_since(nba_date: date, latest_game_time: time) -> datetime:
+    """The cutoff for "ran tonight": the night's last tip, as naive UTC (the run table's frame).
+
+    It was the window's opening (the last tip plus the estimated game length).
+    The night now starts when live stats says every game is final and stored
+    (`slate.final`), which on a quick night comes before that estimate, and a
+    run then has to count as tonight's. Last night's runs are all before
+    tonight's last tip.
+    """
+    return (
+        EASTERN.localize(datetime.combine(nba_date, latest_game_time))
+        .astimezone(pytz.utc)
+        .replace(tzinfo=None)
+    )
+
+
+def earliest_run_at(nba_date: date, earliest_cst: time) -> datetime:
+    """A pipeline's `earliest_run_time_cst` on the morning after `nba_date`, aware.
+
+    The gate compared the time of day alone, so on the night itself any hour
+    past it passed: at 23:45 CST on 2026-12-12 (05:45Z), `lineup_snapshots`
+    and `daily_matchup_scores` ran two hours before their 02:00 CST.
+    """
+    return CENTRAL.localize(datetime.combine(nba_date + timedelta(days=1), earliest_cst))
+
+
 def espn_fallback_at(nba_date: date) -> datetime:
     """02:30 CST on the morning **after** `nba_date` — aware.
 
@@ -267,6 +294,147 @@ def espn_batch_gate(
     if past_fallback:
         return decide(False, "attempts_exhausted")
     return decide(False, "period_unchanged")
+
+
+# ---------------------------------------------------------------------------
+# A look at a post-game night
+# ---------------------------------------------------------------------------
+#
+# The night is looked at when something happens (live stats calls every game
+# final, a batch ends) and when it is due: a time gate opens, a failed run's
+# retry comes round, ESPN's batch is waited for, the window closes. Each look
+# says what runs now and when the night is next due; nothing polls it.
+
+# How long a failed run, or a wait on ESPN's batch, holds before the next look:
+# the old poll's cadence, now only for a night that needs it.
+POST_GAME_RETRY = timedelta(minutes=15)
+
+# A night live stats never calls final is still looked at this long after the
+# window's estimated opening, and every 15 minutes from then until its games are.
+POST_GAME_FALLBACK_AFTER_OPEN = timedelta(minutes=60)
+
+# ESPN gate answers (espn_batch_gate's slugs) by what they leave to do.
+ESPN_WAITING = frozenset({"period_unchanged", "espn_unavailable_waiting"})
+ESPN_RAN = frozenset({"period_unchanged_already_ran", "espn_unavailable_already_ran"})
+
+
+@dataclass(frozen=True)
+class NightPipeline:
+    """What one look knows of one post-game pipeline. Times are aware."""
+
+    name: str
+    depends_on: tuple[str, ...] = ()
+    running: bool = False
+    succeeded: bool = False                     # a success tonight
+    failed_at: Optional[datetime] = None        # tonight's newest run started then and failed
+    not_before: Optional[datetime] = None       # its time gate (`earliest_run_at`)
+    espn_gate: Optional[GateDecision] = None    # its ESPN gate's answer, when it has one
+
+
+@dataclass(frozen=True)
+class NightLook:
+    """What a look found: what runs now, what waits and until when, what is settled."""
+
+    run: tuple[str, ...]
+    decisions: dict
+    waits: dict                                 # name -> aware time it is next due
+    settled: frozenset                          # nothing left to do tonight (ran, or gave up)
+    names: tuple[str, ...]
+
+    @property
+    def complete(self) -> bool:
+        """Nothing runs, nothing waits, and every pipeline is settled: the night is done."""
+        return not self.run and not self.waits and self.settled >= set(self.names)
+
+    @property
+    def time_gated(self) -> list[str]:
+        return [n for n, d in self.decisions.items() if d.get("reason") == "time_gated"]
+
+    def next_at(self, closes_at: datetime) -> datetime:
+        """When the night is next due: its soonest wait, and never after the window closes.
+
+        A night with nothing to wait for but not complete (a pipeline gave up,
+        or waits on one that did) is next due at the close, for the sweep.
+        """
+        return min([*self.waits.values(), closes_at])
+
+
+def look_at_night(
+    pipelines: list[NightPipeline], now: datetime, espn_fallback: datetime
+) -> NightLook:
+    """Decide one look at a post-game night. `pipelines` in registry order (dependencies first).
+
+    Per pipeline, in order: one already running is looked at again in 15
+    minutes; one before its time gate waits for it; an ESPN-gated one does what
+    its gate says (run, wait for ESPN's batch until the fallback, or after the
+    fallback keep watching for the batch until the window closes); any other
+    one runs unless it ran tonight. A run that failed tonight is retried 15
+    minutes after it started. Last, a pipeline due to run whose dependency has
+    not run tonight and is not running in this batch waits on it, with no time
+    of its own: its dependency's run or wait is what brings the next look.
+    """
+    decisions: dict[str, dict] = {}
+    waits: dict[str, datetime] = {}
+    settled: set[str] = set()
+    run: list[str] = []
+    succeeded = {p.name for p in pipelines if p.succeeded}
+
+    def wait(p: NightPipeline, until: datetime, reason: str) -> None:
+        until = max(until, now + timedelta(minutes=1))
+        waits[p.name] = until
+        decisions[p.name] = {"decision": "skip", "reason": reason, "until": until.isoformat()}
+
+    for p in pipelines:
+        if p.running:
+            wait(p, now + POST_GAME_RETRY, "already_running")
+            continue
+        if p.not_before is not None and now < p.not_before:
+            wait(p, p.not_before, "time_gated")
+            continue
+
+        reason = "due"
+        if p.espn_gate is not None:
+            gate = p.espn_gate
+            if not gate.run:
+                if gate.reason in ESPN_WAITING:
+                    wait(p, min(now + POST_GAME_RETRY, espn_fallback), gate.reason)
+                elif gate.reason in ESPN_RAN and now >= espn_fallback:
+                    # It ran on the fallback, or ESPN's batch is late: a period
+                    # that advances before the window closes runs it again.
+                    wait(p, now + POST_GAME_RETRY, gate.reason)
+                else:
+                    settled.add(p.name)
+                    decisions[p.name] = {"decision": "skip", "reason": gate.reason}
+                continue
+            reason = gate.reason
+        elif p.succeeded:
+            settled.add(p.name)
+            decisions[p.name] = {"decision": "skip", "reason": "already_ran"}
+            continue
+
+        if p.failed_at is not None and now < p.failed_at + POST_GAME_RETRY:
+            wait(p, p.failed_at + POST_GAME_RETRY, "retry_after_failure")
+            continue
+
+        unmet = [d for d in p.depends_on if d not in succeeded and d not in run]
+        if unmet:
+            decisions[p.name] = {"decision": "skip", "reason": "waiting_on_dependencies", "unmet": unmet}
+            continue
+
+        run.append(p.name)
+        decisions[p.name] = {"decision": "run", "reason": reason}
+
+    for p in pipelines:
+        if p.espn_gate is not None and p.espn_gate.detail and p.name in decisions:
+            decisions[p.name]["espn"] = dict(p.espn_gate.detail)
+
+    return NightLook(
+        run=tuple(run),
+        decisions=decisions,
+        waits=waits,
+        settled=frozenset(settled),
+        names=tuple(p.name for p in pipelines),
+    )
 
 
 # The preseason-market pull is only meaningful while draft prep is live:

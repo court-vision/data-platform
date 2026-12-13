@@ -171,6 +171,28 @@ class PipelineBatch(BaseModel):
             return True
 
     @classmethod
+    def started(cls, category: str, nba_date: date_type) -> bool:
+        """Has a batch of `category` that was not forced been recorded for this date? True when unreadable.
+
+        For post-game, a look only records a batch once the night's games are
+        final, so a night that has one is past that check.
+        """
+        try:
+            return (
+                cls.select()
+                .where((cls.category == category) & (cls.nba_date == nba_date) & (cls.forced == False))  # noqa: E712
+                .exists()
+            )
+        except Exception as exc:
+            log.warning(
+                "pipeline_batch_started_check_failed",
+                category=category,
+                nba_date=str(nba_date),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return True
+
+    @classmethod
     def recent(cls, limit: int = 50, days: int = 7) -> list["PipelineBatch"]:
         """Recent batches, newest first — for the ops dashboard."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)

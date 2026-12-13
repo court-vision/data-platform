@@ -184,6 +184,23 @@ class PipelineRun(BaseModel):
         )
 
     @classmethod
+    def failed_since(cls, pipeline_name: str, cutoff: datetime) -> datetime | None:
+        """When the newest run since `cutoff` (UTC naive) started, if it failed; else None.
+
+        The post-game night retries a failed pipeline 15 minutes after its
+        failed run started (gates.look_at_night), rather than on the next poll.
+        """
+        newest = (
+            cls.select(cls.status, cls.started_at)
+            .where((cls.pipeline_name == pipeline_name) & (cls.started_at >= cutoff))
+            .order_by(cls.started_at.desc())
+            .first()
+        )
+        if newest is not None and newest.status == "failed":
+            return newest.started_at
+        return None
+
+    @classmethod
     def count_since(cls, pipeline_name: str, cutoff: datetime) -> int:
         """How many runs of a pipeline started at or after `cutoff` (UTC naive).
 

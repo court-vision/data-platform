@@ -13,7 +13,7 @@ endpoint's decisions, not for Peewee.
 
 import asyncio
 import os
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -29,9 +29,12 @@ from db.models.pipeline_run import PipelineRun
 PATH = "/v1/internal/pipelines/post-game"
 NBA_DATE = date(2026, 3, 4)
 
-# Latest tip 22:00 ET -> window opens 00:30, closes 04:00 ET on the 5th.
+# Latest tip 22:00 ET -> window opens 00:30, closes 04:30 ET on the 5th (the 03:30 CST floor).
 AFTER_WINDOW = "2026-03-05T10:00:00Z"   # 05:00 ET
 BEFORE_WINDOW = "2026-03-05T04:00:00Z"  # 23:00 ET on the 4th
+# The night's last tip, 22:00 ET: what "ran tonight" is counted from.
+TONIGHT_SINCE = datetime(2026, 3, 5, 3, 0)
+NEXT_NIGHT = date(2026, 3, 6)
 
 
 @pytest.fixture
@@ -82,6 +85,19 @@ def batches(monkeypatch):
     monkeypatch.setattr(
         Game, "get_latest_game_time_on_date", classmethod(lambda cls, d: time(22, 0))
     )
+    # The rest of what a look reads, answered as a quiet night: nothing running,
+    # nothing failed, no ESPN to ask, games not final yet, the next night on the 6th.
+    from pipelines.extractors.nba_api import NBAApiExtractor
+
+    monkeypatch.setattr(PipelineRun, "is_running", classmethod(lambda cls, n, **kw: False))
+    monkeypatch.setattr(PipelineRun, "count_since", classmethod(lambda cls, n, c: 0))
+    monkeypatch.setattr(PipelineRun, "failed_since", classmethod(lambda cls, n, c: None))
+    monkeypatch.setattr(NBAApiExtractor, "check_all_games_final", lambda self, d: False)
+    monkeypatch.setattr(pipelines_api, "probe_espn_watermark", lambda: None)
+    monkeypatch.setattr(Game, "next_game_date_after", classmethod(lambda cls, d: NEXT_NIGHT))
+    # A night whose looks have begun (a batch recorded): only the ones a test names.
+    written.begun = begun = set()
+    monkeypatch.setattr(PipelineBatch, "started", classmethod(lambda cls, c, d: d in begun))
     return written
 
 
@@ -176,20 +192,28 @@ class TestCompletenessSweep:
         assert len([r for r in batches if r["decision"] == "window_closed"]) == 1
         assert len(alerts.events) == 1
 
-    def test_before_the_window_nothing_is_swept_or_recorded(self, client, batches, alerts, monkeypatch):
+    def test_before_the_games_are_final_nothing_is_swept_or_recorded(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        """A look before the games are over (by hand: cron-runner only looks once they are)."""
         _ran(monkeypatch, set())
 
         with freeze_time(BEFORE_WINDOW):
             res = client.post(PATH, headers=_headers())
 
-        assert res.json()["message"] == "Outside post-game window"
+        # 23:00 ET: the next look is the fallback, an hour after the window's estimated opening.
+        assert res.json()["message"] == "Games still in progress; looks again at 01:30 ET"
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 6, 30, tzinfo=timezone.utc))
+        ]
         assert batches == []
         assert alerts.events == []
 
-    def test_no_games_means_no_sweep(self, client, batches, alerts, monkeypatch):
-        """An off day is not an incomplete night."""
+    def test_no_games_means_no_sweep(self, client, batches, alerts, bus, monkeypatch):
+        """An off day is not an incomplete night: nothing is due for it, and the next night is set."""
         monkeypatch.setattr(
-            Game, "get_latest_game_time_on_date", classmethod(lambda cls, d: None)
+            Game, "get_latest_game_time_on_date",
+            classmethod(lambda cls, d: time(22, 0) if d == NEXT_NIGHT else None),
         )
         _ran(monkeypatch, set())
 
@@ -199,6 +223,8 @@ class TestCompletenessSweep:
         assert "No games scheduled" in res.json()["message"]
         assert batches == []
         assert alerts.events == []
+        assert bus.cancelled("post_game.due") == [{"dates": ["2026-03-04"]}]
+        assert [keys for keys, _ in bus.due("post_game.due")] == [{"dates": ["2026-03-06"]}]
 
 
 @pytest.mark.api
@@ -230,9 +256,10 @@ class TestBatchRecords:
             ),
         )
 
-        # 03:00 CST: past daily_matchup_scores' earliest_run_time_cst of 02:00,
-        # so the ESPN gate is what decides rather than the time gate.
-        with freeze_time("2026-03-05T09:00:00Z"):
+        # 02:15 CST: past daily_matchup_scores' earliest_run_time_cst of 02:00,
+        # so the ESPN gate is what decides rather than the time gate, and
+        # before its 02:30 fallback, so a run tonight settles it.
+        with freeze_time("2026-03-05T08:15:00Z"):
             res = client.post(PATH, headers=_headers())
 
         assert "already completed" in res.json()["message"]
@@ -246,15 +273,15 @@ class TestBatchRecords:
 
 
 @pytest.mark.api
-class TestTheProbeStillSamplesTheWholeNight:
-    """`probe_espn_watermark` runs on every poll of a night that has games.
+class TestTheProbeSamplesEveryLook:
+    """`probe_espn_watermark` runs on every look at a night that has games.
 
-    Not just inside the post-game window. The measurement it exists for
-    (`docs/PENDING_PROD_CHECKS.md` #4) is the interval between ESPN advancing
-    `latestScoringPeriod` and its totals absorbing the day, and that flip has to
-    be bracketed across the whole 20:00–07:59 CST span the cron polls. Narrowing
-    it to the window would leave the flag flip unmeasurable while every test
-    still passed.
+    The measurement it exists for (`docs/PENDING_PROD_CHECKS.md` #4) is the
+    interval between ESPN advancing `latestScoringPeriod` and its totals
+    absorbing the day. With the 15-minute polls gone it samples the night's
+    looks (the first after the games, the 02:00 CST gate, the ESPN waits
+    around it), before any gate can return early, including the one that
+    closes the night.
     """
 
     @pytest.fixture
@@ -287,8 +314,6 @@ class TestTheProbeStillSamplesTheWholeNight:
         assert probes == []
 
 
-# Window for NBA_DATE: latest tip 22:00 ET + 150 min = 00:30 ET on the 5th.
-WINDOW_OPEN_UTC = datetime(2026, 3, 5, 5, 30)
 IN_WINDOW = "2026-03-05T06:00:00Z"  # 01:00 ET
 # The run that covered the night before: 01:00 ET on the 4th, which is after
 # midnight UTC of NBA_DATE.
@@ -307,6 +332,19 @@ def _only_last_night_succeeded(monkeypatch):
     )
 
 
+def _slate_final(night: str = "2026-03-04") -> dict:
+    """cron-runner's body for the slate.final event live stats records."""
+    return {"trigger": "event", "events": [
+        {"id": 7, "kind": "slate.final", "keys": {"dates": [night]}, "at": "2026-03-05T05:50:00Z"}]}
+
+
+def _due_look(night: str = "2026-03-04") -> dict:
+    """cron-runner's body for a night's post_game.due coming due."""
+    return {"trigger": "event", "events": [
+        {"id": 9, "kind": "post_game.due", "keys": {"dates": [night]}, "at": "2026-03-05T05:51:00Z",
+         "due_at": "2026-03-05T08:00:00Z"}]}
+
+
 @pytest.mark.api
 class TestDependenciesMeanTonight:
     """A post-game dependency is met by tonight's run, not last night's.
@@ -319,7 +357,7 @@ class TestDependenciesMeanTonight:
     players a game behind.
     """
 
-    def test_last_nights_run_satisfies_the_date_cutoff_but_not_the_window(self, monkeypatch):
+    def test_last_nights_run_satisfies_the_date_cutoff_but_not_tonights(self, monkeypatch):
         from pipelines import PIPELINE_REGISTRY
 
         _only_last_night_succeeded(monkeypatch)
@@ -328,7 +366,7 @@ class TestDependenciesMeanTonight:
         with freeze_time(IN_WINDOW):
             loose = pipelines_api._check_unmet_dependencies(season_stats, set())
             tonight = pipelines_api._check_unmet_dependencies(
-                season_stats, set(), since=WINDOW_OPEN_UTC
+                season_stats, set(), since=TONIGHT_SINCE
             )
 
         assert loose == []  # the reading the pre-game batch still wants
@@ -343,12 +381,12 @@ class TestDependenciesMeanTonight:
             unmet = pipelines_api._check_unmet_dependencies(
                 PIPELINE_REGISTRY["team_stats"],
                 {"player_game_stats", "game_schedule"},
-                since=WINDOW_OPEN_UTC,
+                since=TONIGHT_SINCE,
             )
 
         assert unmet == []
 
-    def test_the_batch_hands_its_window_to_the_dependency_check(
+    def test_the_batch_hands_its_night_to_the_dependency_check(
         self, client, batches, alerts, monkeypatch
     ):
         from pipelines.extractors.nba_api import NBAApiExtractor
@@ -367,11 +405,11 @@ class TestDependenciesMeanTonight:
         monkeypatch.setattr(pipelines_api, "_run_pipelines_background", fake_background)
 
         with freeze_time(IN_WINDOW):
-            res = client.post(PATH, headers=_headers())
+            res = client.post(PATH, headers=_headers(), json=_slate_final())
 
         assert "triggered" in res.json()["message"]
         assert len(dispatched) == 1
-        assert dispatched[0]["dependencies_since"] == WINDOW_OPEN_UTC
+        assert dispatched[0]["dependencies_since"] == TONIGHT_SINCE
         assert "player_season_stats" in dispatched[0]["pipeline_names"]
 
     def test_a_forced_batch_keeps_the_date_cutoff(self, client, batches, alerts, monkeypatch):
@@ -435,7 +473,7 @@ class TestDependenciesMeanTonight:
             client.post(PATH, headers=_headers(), params={"force": "true"})
 
         assert len(dispatched) == 1
-        assert dispatched[0]["dependencies_since"] == WINDOW_OPEN_UTC
+        assert dispatched[0]["dependencies_since"] == TONIGHT_SINCE
         # Tonight's batch, not a backfill: the pipelines keep their own checks.
         assert dispatched[0]["date_override"] is None
 
@@ -509,7 +547,7 @@ class TestDependenciesMeanTonight:
                 job.job_id,
                 pipeline_names=names,
                 nba_date=NBA_DATE,
-                dependencies_since=WINDOW_OPEN_UTC,
+                dependencies_since=TONIGHT_SINCE,
             )
             job = await manager.get_job(job.job_id)
             return {name: result.status for name, result in job.results.items()}
@@ -605,3 +643,256 @@ class TestAnEarlyLastTip:
 
         row = next(r for r in batches if r["decision"] == "window_closed")
         assert row["reason"] == "incomplete"
+
+
+def _dispatches(monkeypatch) -> list[dict]:
+    """The batches the endpoint starts, captured instead of run."""
+    dispatched: list[dict] = []
+
+    def fake_background(job_id, **kwargs):
+        dispatched.append(kwargs)
+        return asyncio.sleep(0)
+
+    monkeypatch.setattr(pipelines_api, "_run_pipelines_background", fake_background)
+    return dispatched
+
+
+def _post_game_names() -> set[str]:
+    from pipelines import get_pipelines_by_category
+    from pipelines.config import PipelineCategory
+
+    return {cls.config.name for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)}
+
+
+STATS = {
+    "player_game_stats", "player_ownership", "player_season_stats", "player_rolling_stats",
+    "player_advanced_stats", "game_schedule", "team_stats",
+}
+AFTER_TWO_CENTRAL = {"daily_matchup_scores", "lineup_snapshots", "move_ledger"}
+
+
+@pytest.mark.api
+class TestNightLooks:
+    """The night is looked at when something happens or comes due, never on a poll.
+
+    `slate.final` (live stats: every game final and stored) starts it; each look
+    sets the night's next `post_game.due`, and the end of each batch looks again.
+    """
+
+    def test_slate_final_runs_the_stats_and_sets_the_night_due_at_two_central(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        from pipelines.extractors.nba_api import NBAApiExtractor
+
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, set())
+        asked = []
+        monkeypatch.setattr(NBAApiExtractor, "check_all_games_final", lambda self, d: asked.append(d) or False)
+
+        # 00:50 ET, before the window's estimated opening: live stats' word is enough.
+        with freeze_time("2026-03-05T05:50:00Z"):
+            res = client.post(PATH, headers=_headers(), json=_slate_final())
+
+        assert "triggered" in res.json()["message"]
+        assert asked == []
+        assert set(dispatched[0]["pipeline_names"]) == STATS
+        assert dispatched[0]["dependencies_since"] == TONIGHT_SINCE
+        # The snapshot's gate opens at 02:00 CST on the 5th, 08:00Z: the night's next look.
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 8, 0, tzinfo=timezone.utc))
+        ]
+        row = next(r for r in batches if r["decision"] == "dispatched")
+        assert row["pipelines"]["daily_matchup_scores"]["reason"] == "time_gated"
+        assert row["pipelines"]["move_ledger"] == {
+            "decision": "skip", "reason": "waiting_on_dependencies", "unmet": ["lineup_snapshots"]
+        }
+
+    def test_the_two_central_gate_is_the_morning_after_not_the_hour(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        """At 23:45 CST on 2026-12-12 the snapshot ran: 23:45 is past 02:00 as a time of day."""
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, set())
+
+        with freeze_time("2026-03-05T05:45:00Z"):   # 23:45 CST on the 4th
+            client.post(PATH, headers=_headers(), json=_slate_final())
+
+        assert not AFTER_TWO_CENTRAL & set(dispatched[0]["pipeline_names"])
+
+    def test_a_due_look_names_its_night(self, client, batches, alerts, bus, monkeypatch):
+        """At 07:00 ET the game date is the 5th; the due event for the 4th still looks at the 4th."""
+        _ran(monkeypatch, set())
+
+        with freeze_time("2026-03-05T12:00:00Z"):
+            client.post(PATH, headers=_headers(), json=_due_look())
+
+        row = next(r for r in batches if r["decision"] == "window_closed")
+        assert row["nba_date"] == NBA_DATE
+
+    def test_a_failed_run_is_retried_fifteen_minutes_after_it_started(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, STATS - {"player_game_stats", "player_season_stats", "player_rolling_stats", "team_stats"})
+        failed = datetime(2026, 3, 5, 5, 55)
+        monkeypatch.setattr(
+            PipelineRun, "failed_since",
+            classmethod(lambda cls, n, c: failed if n == "player_game_stats" else None),
+        )
+
+        batches.begun.add(NBA_DATE)   # the night's first look was live stats' slate.final
+        with freeze_time("2026-03-05T06:00:00Z"):
+            res = client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert dispatched == []
+        assert "looks again at 01:10 ET" in res.json()["message"]
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 6, 10, tzinfo=timezone.utc))
+        ]
+        row = next(r for r in batches if r["decision"] == "all_skipped")
+        assert row["reason"] == "time_gated"
+        assert row["pipelines"]["player_game_stats"]["reason"] == "retry_after_failure"
+        # What depends on the game log waits on it, with no time of its own.
+        for name in ("player_season_stats", "player_rolling_stats", "team_stats"):
+            assert row["pipelines"][name]["reason"] == "waiting_on_dependencies"
+
+    def test_the_look_that_finds_everything_run_closes_the_night(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, _post_game_names())
+        monkeypatch.setattr(
+            pipelines_api,
+            "_espn_scoring_period_advanced",
+            lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
+                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {})
+            ),
+        )
+
+        batches.begun.add(NBA_DATE)   # the night's first look was live stats' slate.final
+        with freeze_time("2026-03-05T08:05:00Z"):   # 02:05 CST
+            res = client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert dispatched == []
+        assert "already completed" in res.json()["message"]
+        closing = next(r for r in batches if r["decision"] == "window_closed")
+        assert closing["reason"] == "complete" and alerts.events == []
+        assert bus.cancelled("post_game.due") == [{"dates": ["2026-03-04"]}]
+        # The next game night's fallback look: its window opens at 00:30 ET on the 7th, plus an hour.
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-06"]}, datetime(2026, 3, 7, 6, 30, tzinfo=timezone.utc))
+        ]
+
+    def test_a_next_night_already_begun_is_left_alone(self, client, batches, alerts, bus, monkeypatch):
+        _ran(monkeypatch, set())
+        batches.begun.add(NEXT_NIGHT)
+
+        with freeze_time(AFTER_WINDOW):
+            client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert bus.due("post_game.due") == []
+
+    def test_espn_not_landed_waits_no_later_than_the_fallback(self, client, batches, alerts, bus, monkeypatch):
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, STATS)
+        monkeypatch.setattr(
+            pipelines_api,
+            "_espn_scoring_period_advanced",
+            lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
+                pipelines_api.GateDecision(False, "period_unchanged", {"espn_period": 55})
+            ),
+        )
+
+        batches.begun.add(NBA_DATE)   # the night's first look was live stats' slate.final
+        with freeze_time("2026-03-05T08:20:00Z"):   # 02:20 CST: the fallback is at 02:30
+            client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert dispatched == []
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 8, 30, tzinfo=timezone.utc))
+        ]
+        row = next(r for r in batches if r["decision"] == "all_skipped")
+        assert row["pipelines"]["daily_matchup_scores"]["espn"] == {"espn_period": 55}
+
+    def test_after_a_fallback_run_espn_is_watched_until_the_window_closes(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        _ran(monkeypatch, _post_game_names())
+        monkeypatch.setattr(
+            pipelines_api,
+            "_espn_scoring_period_advanced",
+            lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
+                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {})
+            ),
+        )
+
+        batches.begun.add(NBA_DATE)   # the night's first look was live stats' slate.final
+        with freeze_time("2026-03-05T09:20:00Z"):   # 03:20 CST; the window closes 03:30 CST
+            client.post(PATH, headers=_headers(), json=_due_look())
+
+        # Fifteen minutes on would pass the close, so the close (and a minute) it is.
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 9, 31, tzinfo=timezone.utc))
+        ]
+        assert not [r for r in batches if r["decision"] == "window_closed"]
+
+    def test_a_night_that_never_stored_its_season_lines_sets_the_boards_due_at_ten(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        _ran(monkeypatch, _post_game_names() - {"player_season_stats"})
+
+        with freeze_time(AFTER_WINDOW):
+            client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert bus.due("daily_rankings.due") == [
+            ({"dates": ["2026-03-05"]}, datetime(2026, 3, 5, 15, 0, tzinfo=timezone.utc))
+        ]
+
+
+@pytest.mark.api
+class TestTheEndOfABatch:
+    """What a post-game batch's end starts: the night's game logs once, and the next look."""
+
+    def _end(self, monkeypatch, succeeded: set[str], ran_tonight: set[str], *, look_again=True, since=TONIGHT_SINCE):
+        _ran(monkeypatch, ran_tonight)
+        monkeypatch.setattr(pipelines_api, "run_in_db_thread", _in_a_thread)
+        asyncio.run(pipelines_api._after_post_game_batch(NBA_DATE, since, succeeded, look_again=look_again))
+
+    def test_the_batch_that_completes_the_game_logs_records_them_and_looks_again(self, bus, monkeypatch):
+        with freeze_time("2026-03-05T06:00:00Z"):   # 01:00 ET, before the morning's boards are due
+            self._end(monkeypatch, {"player_game_stats", "player_season_stats"}, STATS)
+
+        assert bus.emitted("game_logs.stored") == [{"dates": ["2026-03-04"]}]
+        assert bus.due("daily_rankings.due") == []
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 6, 0, tzinfo=timezone.utc))
+        ]
+
+    def test_season_lines_after_the_day_turn_set_the_boards_due_now(self, bus, monkeypatch):
+        with freeze_time("2026-03-05T08:20:00Z"):   # 03:20 ET: the 03:15 build has been and waited
+            self._end(monkeypatch, {"player_season_stats"}, STATS)
+
+        assert bus.emitted("game_logs.stored") == [{"dates": ["2026-03-04"]}]
+        assert bus.due("daily_rankings.due") == [
+            ({"dates": ["2026-03-05"]}, datetime(2026, 3, 5, 8, 20, tzinfo=timezone.utc))
+        ]
+
+    def test_a_batch_that_leaves_the_season_lines_unwritten_records_nothing(self, bus, monkeypatch):
+        with freeze_time("2026-03-05T06:00:00Z"):
+            self._end(monkeypatch, {"player_game_stats"}, {"player_game_stats"})
+
+        assert bus.emitted("game_logs.stored") == []
+
+    def test_a_later_batch_records_the_game_logs_no_more(self, bus, monkeypatch):
+        with freeze_time("2026-03-05T08:05:00Z"):
+            self._end(monkeypatch, {"daily_matchup_scores", "lineup_snapshots", "move_ledger"}, _post_game_names())
+
+        assert bus.emitted("game_logs.stored") == []
+        assert len(bus.due("post_game.due")) == 1
+
+    def test_a_forced_batch_records_the_game_logs_but_sets_nothing_due(self, bus, monkeypatch):
+        with freeze_time("2026-03-05T08:20:00Z"):
+            self._end(monkeypatch, {"player_game_stats", "player_season_stats"}, set(), look_again=False, since=None)
+
+        assert bus.emitted("game_logs.stored") == [{"dates": ["2026-03-04"]}]
+        assert bus.due("post_game.due") == [] and bus.due("daily_rankings.due") == []

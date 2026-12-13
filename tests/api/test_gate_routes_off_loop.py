@@ -191,6 +191,8 @@ def test_post_game_gates_run_off_the_loop(client, blocking):
     blocking.fake(PipelineRun, "is_running", False, kind="classmethod")
     blocking.fake(PipelineRun, "was_successful_on_date", False, kind="classmethod")
     blocking.fake(PipelineRun, "count_since", 0, kind="classmethod")
+    blocking.fake(PipelineRun, "failed_since", None, kind="classmethod")
+    blocking.fake(PipelineBatch, "started", False, kind="classmethod")
     blocking.fake(
         pipelines_api,
         "_espn_scoring_period_advanced",
@@ -211,6 +213,8 @@ def test_post_game_gates_run_off_the_loop(client, blocking):
             "PipelineRun.is_running",
             "PipelineRun.was_successful_on_date",
             "PipelineRun.count_since",
+            "PipelineRun.failed_since",
+            "PipelineBatch.started",
             "api.v1.pipelines._espn_scoring_period_advanced",
             "PipelineBatch.open",
         },
