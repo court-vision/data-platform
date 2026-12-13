@@ -250,10 +250,10 @@ class Settings(BaseSettings):
         "playoffs": 2,
         "schedule-sync": 1,
         "deploy": 1,
-        "scheduled-pickups": 5,   # one-minute cadence: five misses is five minutes
+        "scheduled-pickups": 5,   # runs when a pickup falls due; a failed run's are retried a minute later
         "availability": 3,        # two-minute cadence: three misses is six minutes
-        "dime-checkins": 3,       # fifteen-minute cadence: three misses is most of a check-in's window
-        "dime-asks": 5,           # one-minute cadence: five misses is five minutes late on an ask
+        "dime-checkins": 3,       # runs when a check-in falls due; a failed run's are retried a minute later
+        "dime-asks": 5,           # runs when an ask falls due; a failed run's are retried a minute later
     }
     alert_cron_streak_default_threshold: int = 2
 
