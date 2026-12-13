@@ -37,6 +37,19 @@ the line then notes the log's number for that stat in `game_log_says`. While
 the log goes on saying the noted number, that stat is left as it stands
 (`kept_from_box_score`), whatever else on the line is rewritten. The night the
 log says another number, the line takes the log's again and the note goes.
+
+A line's game can be missing as well as its numbers. A line is stored without a
+game when nba.games does not hold the game yet (the column is a foreign key),
+and the per-date read links it once the game is there. The Cup final gets no
+per-date read: it is played on a night with no other game, three days after
+its teams are known, and the schedule is read weekly, so on 2026-12-11 nothing
+ran for it and its 22 lines arrived here on the next game night with no game to
+hang on. They then read as regular-season games to everything that tells the two
+apart by the game id: the Quality page's games check, and the box score
+settlement, which closes the book of a player whose lines and season totals
+count different games. So the pass makes the Cup final's game from its own
+lines when the schedule has not brought it (`cup_finals_to_add`), and a stored
+line with no game is written again once its game is known (`corrections`).
 """
 
 from __future__ import annotations
@@ -44,7 +57,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Any, Callable, Iterable, Mapping, Optional
+from typing import Any, Callable, Collection, Iterable, Mapping, Optional
 
 from peewee import fn
 
@@ -54,18 +67,22 @@ from pipelines.game_logs import (
     EXTRA_COLUMNS,
     STAT_COLUMNS,
     box_score_stats,
+    games_from_logs,
     parse_game_date,
     player_identity,
     team_id,
 )
+
+CUP_FINAL = "cup_final"
 
 # What a correction is: a change to the NBA's own numbers on a line. `fpts` is
 # ours, and is recomputed with the line whenever one is rewritten.
 COMPARED = (*STAT_COLUMNS, "min")
 
 # The columns of a PlayerGameLogs row a line is built from (it sends about 70).
+# MATCHUP is not on a line: it is how a game made from its lines knows its home team.
 LOG_COLUMNS = (
-    "GAME_ID", "GAME_DATE", "PLAYER_ID", "PLAYER_NAME", "TEAM_ABBREVIATION", "MIN",
+    "GAME_ID", "GAME_DATE", "PLAYER_ID", "PLAYER_NAME", "TEAM_ABBREVIATION", "MATCHUP", "MIN",
     *STAT_COLUMNS.values(), *EXTRA_COLUMNS.values(),
 )
 
@@ -163,6 +180,41 @@ def _fantasy_lines(rows: Iterable[Mapping[str, Any]], through: date):
         yield row, identity[0], game_id, game_date
 
 
+def cup_finals_to_add(
+    rows: Iterable[Mapping[str, Any]],
+    through: date,
+    known_games: Collection[str],
+) -> tuple[list[dict], list[str]]:
+    """(nba.games rows, unreadable game ids) for the Cup finals up to `through` that `known_games` lacks.
+
+    Only the Cup final. Every regular-season game is on the schedule months
+    ahead and is marked final by game_schedule under rules of its own (a log
+    row can be a fourth-quarter moment); the final is the one fantasy game the
+    schedule can miss altogether. The nights read here ended at least a day
+    ago, and the game is built as the history load builds every game
+    (`games_from_logs`): its teams from the lines, each score the sum of its
+    players' points.
+    """
+    lines = [
+        row for row, _, game_id, _ in _fantasy_lines(rows, through)
+        if season_type_for(game_id) == CUP_FINAL and game_id not in known_games
+    ]
+    games, unreadable = games_from_logs(lines)
+    # A final has a winner and both teams scored: anything else is a log that
+    # has one team's lines or none of the points yet, and waits a night.
+    decided = [
+        game for game in games
+        if game["home_score"] > 0 and game["away_score"] > 0 and game["home_score"] != game["away_score"]
+    ]
+    return decided, sorted({*unreadable, *(game["game_id"] for game in games if game not in decided)})
+
+
+def known_games(season: str) -> set[str]:
+    """The ids of the season's fantasy games in nba.games. Blocking DB."""
+    query = Game.select(Game.game_id).where((Game.season == season) & Game.season_type.in_(FANTASY_SEASON_TYPES))
+    return {game_id for (game_id,) in query.tuples()}
+
+
 def first_game_night(season: str, through: date) -> Optional[date]:
     """The season's first night with a fantasy game in nba.games, or None when it has none up to `through`. Blocking DB."""
     return (
@@ -238,6 +290,7 @@ def corrections(
     rows: Iterable[Mapping[str, Any]],
     stored: Iterable[Mapping[str, Any]],
     through: date,
+    known_games: Collection[str] = frozenset(),
 ) -> tuple[list[Correction], list[Mapping[str, Any]]]:
     """(lines to store, stored lines the log does not have) for the nights up to `through`.
 
@@ -245,6 +298,11 @@ def corrections(
     nights (`stored_lines` from the earliest night the rows were read for). A
     row finds its stored line the way the upsert does: by game, then by date
     for a line stored before its game was known.
+
+    `known_games` are the game ids nba.games holds. A stored line with no game
+    whose game is among them is a difference of its own, `game`: its numbers
+    may be the log's to the unit, and it is written again so the upsert links
+    it. Until the game is known there is nothing to link it to, and it waits.
     """
     stored = list(stored)
     by_game = {(line["player"], line["game"]): line for line in stored if line["game"]}
@@ -264,6 +322,8 @@ def corrections(
             # Found by its game under another night: the upsert finds it the
             # same way and moves it, rather than storing the game twice.
             changed["game_date"] = (held["game_date"], game_date)
+        if not held["game"] and game_id in known_games:
+            changed["game"] = (None, game_id)
         if changed:
             found.append(Correction(row, player_id, game_id, game_date, changed, kept_from_box_score(line, held)))
 

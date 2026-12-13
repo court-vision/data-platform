@@ -16,6 +16,7 @@ from pipelines.game_log_corrections import (
     LOG_COLUMNS,
     changes,
     corrections,
+    cup_finals_to_add,
     kept_from_box_score,
     log_rows,
     read_log_back,
@@ -28,7 +29,10 @@ PHX_UTA = "0022600229"
 BOOKER = 1626164
 
 
-def _row(player_id=BOOKER, game_id=PHX_UTA, day="2026-11-20T00:00:00", team="PHX", minutes=36.4, **stats) -> dict:
+def _row(
+    player_id=BOOKER, game_id=PHX_UTA, day="2026-11-20T00:00:00", team="PHX", minutes=36.4,
+    matchup="PHX vs. UTA", **stats,
+) -> dict:
     """One PlayerGameLogs row. Booker against Utah, as the log has it now."""
     line = {
         "PTS": 31, "REB": 4, "AST": 7, "STL": 1, "BLK": 0, "TOV": 4,
@@ -38,7 +42,7 @@ def _row(player_id=BOOKER, game_id=PHX_UTA, day="2026-11-20T00:00:00", team="PHX
     line.update(stats)
     return {
         "GAME_ID": game_id, "GAME_DATE": day, "PLAYER_ID": player_id, "PLAYER_NAME": f"Player {player_id}",
-        "TEAM_ABBREVIATION": team, "MIN": minutes, **line,
+        "TEAM_ABBREVIATION": team, "MATCHUP": matchup, "MIN": minutes, **line,
     }
 
 
@@ -164,6 +168,26 @@ class TestCorrections:
         found, _ = corrections([row], [_stored(row, game=False, stl=0)], THROUGH)
         assert [c.changed for c in found] == [{"stl": (0, 1)}]
 
+    def test_a_line_stored_before_its_game_was_known_is_linked_once_the_game_is(self):
+        """Right to the unit, and hanging on no game: written again so the upsert links it."""
+        row = _row()
+        found, not_in_log = corrections([row], [_stored(row, game=False)], THROUGH, known_games={PHX_UTA})
+
+        (correction,) = found
+        assert correction.changed == {"game": (None, PHX_UTA)}
+        assert not correction.missing and correction.game_id == PHX_UTA
+        assert not_in_log == []
+
+    def test_a_line_that_has_its_game_is_not_written_again(self):
+        row = _row()
+        assert corrections([row], [_stored(row)], THROUGH, known_games={PHX_UTA}) == ([], [])
+
+    def test_a_number_from_the_box_score_stays_on_a_line_that_is_linked(self):
+        row = _row()
+        settled = _stored(row, game=False, tov=5, game_log_says={"tov": 4})
+        (correction,) = corrections([row], [settled], THROUGH, known_games={PHX_UTA})[0]
+        assert correction.changed == {"game": (None, PHX_UTA)} and correction.kept == {"tov": 5}
+
     def test_a_line_stored_under_another_night_is_to_be_moved(self):
         """Found by its game, with the same numbers: the night is part of the line too."""
         row = _row()
@@ -199,6 +223,49 @@ class TestCorrections:
             [row, dict(row, TOV=9), _row(player_id=None), _row(player_id=4, day=None)], [_stored(row)], THROUGH
         )
         assert found == []
+
+
+SAS_BOS = "0062600001"
+DEC_11 = date(2026, 12, 11)
+
+
+def _final(player_id: int, team: str, pts: int) -> dict:
+    """A line of the 2026 Cup final, Boston at San Antonio's end of a neutral floor."""
+    matchup = "SAS vs. BOS" if team == "SAS" else "BOS @ SAS"
+    return _row(player_id=player_id, game_id=SAS_BOS, day="2026-12-11T00:00:00", team=team, matchup=matchup, PTS=pts)
+
+
+@pytest.mark.unit
+class TestTheCupFinal:
+    """The one fantasy game the schedule can miss: its game is made from its own lines."""
+
+    LINES = [_final(1, "SAS", 30), _final(2, "SAS", 15), _final(3, "BOS", 14), _final(4, "BOS", 22)]
+
+    def test_its_game_is_made_from_its_lines(self):
+        games, unreadable = cup_finals_to_add(self.LINES, DEC_11, set())
+
+        assert games == [{
+            "game_id": SAS_BOS, "game_date": DEC_11, "season": "2026-27", "season_type": "cup_final",
+            "home_team": "SAS", "away_team": "BOS", "home_score": 45, "away_score": 36, "status": "final",
+        }]
+        assert unreadable == []
+
+    def test_a_final_the_schedule_brought_is_left_to_it(self):
+        assert cup_finals_to_add(self.LINES, DEC_11, {SAS_BOS}) == ([], [])
+
+    def test_a_regular_season_game_is_never_made_here(self):
+        """game_schedule marks those final, under rules a night's log row does not meet."""
+        assert cup_finals_to_add([_row(), _row(player_id=2, team="UTA", matchup="UTA @ PHX")], DEC_11, set()) == ([], [])
+
+    def test_a_final_later_than_the_nights_read_waits(self):
+        assert cup_finals_to_add(self.LINES, DEC_11 - timedelta(days=1), set()) == ([], [])
+
+    def test_a_final_with_one_teams_lines_waits_and_is_named(self):
+        assert cup_finals_to_add(self.LINES[:2], DEC_11, set()) == ([], [SAS_BOS])
+
+    def test_a_final_with_no_winner_waits_and_is_named(self):
+        level = [_final(1, "SAS", 36), _final(3, "BOS", 14), _final(4, "BOS", 22)]
+        assert cup_finals_to_add(level, DEC_11, set()) == ([], [SAS_BOS])
 
 
 OPENING_NIGHT = date(2026, 10, 20)

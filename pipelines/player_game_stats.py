@@ -28,7 +28,9 @@ from pipelines.extractors import ESPNExtractor, NBAApiExtractor
 from pipelines.game_log_corrections import (
     READ_TIMEOUT,
     corrections,
+    cup_finals_to_add,
     first_game_night,
+    known_games,
     read_log_back,
     stored_lines,
 )
@@ -299,11 +301,54 @@ class PlayerGameStatsPipeline(BasePipeline):
             )
             ctx.increment_failed(1, COMPARISON_FAILED)
 
+    def _add_cup_finals(self, ctx: PipelineContext, rows: list[dict], through: date, known: set[str]) -> set[str]:
+        """Give nba.games the Cup final the log has lines for and the schedule has not brought: the ids added.
+
+        Before the lines are compared, so that a line of the final is stored
+        with its game, and one stored without it is linked (see
+        game_log_corrections on why only the final). A final the lines cannot
+        make a game of, or the table refuses, is said and left for the next
+        night: its lines are stored without a game meanwhile, as they were.
+        """
+        games, unreadable = cup_finals_to_add(rows, through, known)
+        added: set[str] = set()
+        for game in games:
+            detail = {
+                "game_id": game["game_id"],
+                "game_date": str(game["game_date"]),
+                "home_team": game["home_team"],
+                "away_team": game["away_team"],
+                "home_score": game["home_score"],
+                "away_score": game["away_score"],
+            }
+            try:
+                with db.atomic():
+                    Game.upsert_game(game["game_id"], {
+                        "game_date": game["game_date"],
+                        "season": game["season"],
+                        "home_team_id": game["home_team"],
+                        "away_team_id": game["away_team"],
+                        "home_score": game["home_score"],
+                        "away_score": game["away_score"],
+                        "status": "final",
+                    })
+            except Exception as exc:
+                ctx.log.warning("cup_final_not_added", error=f"{type(exc).__name__}: {exc}", **detail)
+                ctx.increment_failed(1, CORRECTION_FAILED)
+                continue
+            added.add(game["game_id"])
+            ctx.log.info("cup_final_added_from_game_log", **detail)
+        if unreadable:
+            ctx.log.warning("cup_final_unreadable_in_game_log", game_ids=unreadable)
+        return added
+
     def _store_corrections(
         self, ctx: PipelineContext, season: str, since: date, through: date, rows: list[dict], espn_data: dict
     ) -> None:
         """Store the log's lines for `since`..`through` that the table has differently or not at all, and say which."""
-        found, not_in_log = corrections(rows, stored_lines(since, through), through)
+        games = known_games(season)
+        games |= self._add_cup_finals(ctx, rows, through, games)
+        found, not_in_log = corrections(rows, stored_lines(since, through), through, games)
 
         for correction in found:
             detail = {
