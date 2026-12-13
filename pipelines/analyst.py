@@ -49,11 +49,12 @@ So `cv_live_shadow` is the projection nobody is shown, whichever that is that
 day, and the board source stored beside `cv` says which it was. The
 projections editor shows the morning as a digest either way.
 
-It has no cron job of its own: the daily-rankings trigger starts it in the
-background once the day's projection and boards are stored, and each later
-tick that morning starts it again until a run has succeeded. A run that could
-not ask for its reads, or could not store its boards, fails, and the next tick
-picks up where it stopped: the reads that came to an answer are not asked
+cron-runner's analyst job starts it (`if_due`) when the day's boards are
+stored (boards.stored), and its two fallback ticks that morning start it again
+until a run has succeeded. Its own boards are written as the analyst's
+(`BOARD_WRITER`), so they record no boards.stored and start nothing. A run that
+could not ask for its reads, or could not store its boards, fails, and the next
+tick picks up where it stopped: the reads that came to an answer are not asked
 again.
 
 Counters: a read logged and a projection or board row written are processed
@@ -99,6 +100,10 @@ SHADOW_SOURCE = "cv_live_shadow"
 # nba.daily_rankings: the boards built on it, named for what they are that day
 SHADOW_BOARDS = "cv_shadow"                 # with the analyst's notes, while it is in shadow
 PLAIN_BOARDS = "cv_plain"                   # without them, once it is live
+# Who stores the boards, for the database's boards.stored trigger (backend migration 0071): a
+# transaction that says it is the analyst's records no event, so the analyst's own boards don't
+# start cron-runner's analyst job again. `cv` alone can't tell: the morning build writes it too.
+BOARD_WRITER = "analyst"
 # The second projection is read once, by the boards built on it and the digest beside
 # them; the boards are what is graded and are kept for good
 SHADOW_KEEP_DAYS = 7
@@ -461,6 +466,7 @@ class AnalystPipeline(BasePipeline):
             ctx.increment_failed(1, "backend:empty_board")
             raise AnalystFailed(f"the backend's {which} boards ranked no players")
         with db.atomic():
+            db.execute_sql("SELECT set_config('cv.board_writer', %s, true)", (BOARD_WRITER,))  # SET LOCAL
             written = sum(
                 DailyRanking.replace_day(day, boards.season or season, source, board, cv_rows(boards, board),
                                          ctx.run_id)

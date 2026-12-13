@@ -823,6 +823,50 @@ def test_live_its_notes_reach_the_projection_and_boards_everybody_sees(refs, mon
     assert DailyRanking.ranks_on(TODAY, SOURCE_CV, BOARD_POINTS)[STAR] == 3
 
 
+@pytest.fixture
+def board_writers(refs):
+    """What the backend's boards.stored trigger (migration 0071) sees of each board write: the
+    sources a statement wrote and the writer its transaction named, if any."""
+    db.execute_sql("CREATE TABLE IF NOT EXISTS public.test_board_writes (source text, writer text)")
+    db.execute_sql("TRUNCATE public.test_board_writes")
+    db.execute_sql("""
+        CREATE OR REPLACE FUNCTION public.test_board_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO public.test_board_writes
+            SELECT DISTINCT n.source, nullif(current_setting('cv.board_writer', true), '') FROM new_rows n;
+            RETURN NULL;
+        END $$""")
+    db.execute_sql("DROP TRIGGER IF EXISTS test_board_write ON nba.daily_rankings")
+    db.execute_sql("CREATE TRIGGER test_board_write AFTER INSERT ON nba.daily_rankings REFERENCING NEW TABLE AS"
+                   " new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.test_board_write()")
+
+    def writes() -> set[tuple[str, str | None]]:
+        return set(db.execute_sql("SELECT source, writer FROM public.test_board_writes").fetchall())
+
+    yield writes
+    db.execute_sql("DROP TRIGGER IF EXISTS test_board_write ON nba.daily_rankings")
+    db.execute_sql("DROP FUNCTION IF EXISTS public.test_board_write()")
+    db.execute_sql("DROP TABLE IF EXISTS public.test_board_writes")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_its_boards_are_written_as_the_analysts_so_they_start_nothing(board_writers, monkeypatch, live):
+    """The analyst's boards (`cv` itself once live) are its own writes: backend migration 0071 records
+    no boards.stored for them, so they don't start the analyst job again. Another writer's are unmarked."""
+    if live:
+        _go_live(monkeypatch)
+    result, _, _ = _run(boards=_boards(LIVE_ORDER), live_boards=_boards(SHADOW_ORDER))
+    assert result.status == ApiStatus.SUCCESS
+    mine = {SOURCE_CV, PLAIN_BOARDS} if live else {SHADOW_BOARDS}
+    assert board_writers() == {(source, analyst.BOARD_WRITER) for source in mine}
+
+    # The mark ended with the analyst's transaction: the next board written (the morning build's) has none
+    assert db.execute_sql("SELECT nullif(current_setting('cv.board_writer', true), '')").fetchone()[0] is None
+    with db.atomic():
+        DailyRanking.replace_day(TODAY + timedelta(days=1), SEASON, SOURCE_CV, BOARD_POINTS, [{"player_id": STAR, "rank": 1}])
+    assert (SOURCE_CV, None) in board_writers()
+
+
 def test_live_the_days_projection_reads_the_notes_standing_whoever_builds_it(refs, monkeypatch):
     _go_live(monkeypatch)
     _run({STAR: _later(refs), BENCH: _starts(refs)})
