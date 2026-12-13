@@ -12,6 +12,7 @@ and small.
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -204,3 +205,36 @@ def test_runs_are_newest_first(firings):
     data = dashboard._build_scheduler_counts(WEEK, now=NOW)
     times = [run.triggered_at for run in data.runs]
     assert times == sorted(times, reverse=True)
+
+
+def test_a_run_reported_between_the_two_reads_is_in_neither(firings, monkeypatch):
+    """Counts and rows come from one snapshot: a failure cron-runner reports
+    while the window is read must not open from a mark whose counts say all
+    went well."""
+    late = (NOW - timedelta(seconds=58)).replace(tzinfo=None)  # off the 5-second grid
+
+    def report_elsewhere():
+        with db.connection_context():  # this thread's own connection, autocommit
+            CronJobRun.insert(**_row("live-stats", late) | dict(result="failure", http_status=503)).execute()
+
+    real_raw = CronJobRun.raw
+    reads = []
+
+    def raw(sql, *params):
+        if reads:  # the first read is done: the report lands before the second
+            reporter = threading.Thread(target=report_elsewhere)
+            reporter.start()
+            reporter.join()
+        reads.append(sql)
+        return real_raw(sql, *params)
+
+    monkeypatch.setattr(CronJobRun, "raw", raw)
+    try:
+        data = dashboard._build_scheduler_counts(24, now=NOW)
+    finally:
+        monkeypatch.undo()
+        CronJobRun.delete().where(CronJobRun.triggered_at == late).execute()
+
+    assert len(reads) == 2
+    assert sum(b.runs for b in data.buckets) == len(_within(firings, 24))
+    assert all(run.triggered_at != late for run in data.runs)

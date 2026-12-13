@@ -31,7 +31,7 @@ from core.job_manager import get_job_manager
 from core.logging import get_logger
 from core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
-from db.base import run_in_db_thread
+from db.base import db, run_in_db_thread
 from db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
 from db.models.nba.cron_job_run import CronJobRun
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
@@ -724,6 +724,13 @@ def _build_scheduler_counts(hours: int, now: Optional[datetime] = None) -> Sched
     # triggered_at is stored naive, in UTC: held to a naive value, the
     # session's timezone has no say in the comparison.
     since = _naive(now - timedelta(hours=hours))
+    # One snapshot for both reads: a run reported between them would otherwise
+    # open from a mark whose counts leave it out (a green column that lists a
+    # failure). The connection is in autocommit, so each read alone would see
+    # its own moment.
+    with db.atomic(isolation_level="REPEATABLE READ"):
+        counted = list(CronJobRun.raw(_SCHEDULER_COUNTS_SQL, seconds, since).dicts())
+        rows = list(CronJobRun.raw(_SCHEDULER_ROWS_SQL, seconds, since, SCHEDULER_LISTED))
     buckets = [
         SchedulerBucket(
             job_name=row["job_name"],
@@ -734,9 +741,8 @@ def _build_scheduler_counts(hours: int, now: Optional[datetime] = None) -> Sched
             first_triggered_at=row["first_triggered_at"],
             last_triggered_at=row["last_triggered_at"],
         )
-        for row in CronJobRun.raw(_SCHEDULER_COUNTS_SQL, seconds, since).dicts()
+        for row in counted
     ]
-    rows = CronJobRun.raw(_SCHEDULER_ROWS_SQL, seconds, since, SCHEDULER_LISTED)
     return SchedulerRunsData(
         hours=hours,
         runs=[_cron_run_entry(r, snippets=False) for r in rows],
