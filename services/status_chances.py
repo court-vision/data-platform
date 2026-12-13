@@ -88,9 +88,12 @@ PRIOR = 4.0
 MORNING = time(10, 0)
 FIT_SHARE = 2 / 3
 READS = ("morning", "tip")
-# Fantasy games only: the role split and a traded player's team come from them.
+# Fantasy games only: a traded player's team and the role split come from them. The role counts
+# only the lines the live projection reads to price him (regular season, with a team), so a
+# status is fitted and priced for the same role.
 MINUTES_SQL = """
-    SELECT player_id, game_date, min, team_id
+    SELECT player_id, game_date, min, team_id,
+           (season_type = 'regular' AND team_id IS NOT NULL) IS TRUE AS for_role
     FROM nba.player_game_stats
     WHERE game_date BETWEEN %s AND %s AND game_id IS NOT NULL
       AND (season_type IN ('regular', 'cup_final') OR season_type IS NULL)
@@ -262,10 +265,13 @@ def collect_samples(
     for game_id, player_id in db.execute_sql(PLAYED_SQL, (since, until)).fetchall():
         lines[game_id].add(player_id)
     minutes: dict[int, list[tuple[date, float, Optional[str]]]] = defaultdict(list)
-    for player_id, game_date, played_min, team in db.execute_sql(
+    role_minutes: dict[int, list[tuple[date, float]]] = defaultdict(list)
+    for player_id, game_date, played_min, team, for_role in db.execute_sql(
         MINUTES_SQL, (since - timedelta(days=ROLE_DAYS), until)
     ).fetchall():
         minutes[player_id].append((game_date, float(played_min or 0), team))
+        if for_role:
+            role_minutes[player_id].append((game_date, float(played_min or 0)))
     for lines_of in minutes.values():
         lines_of.sort(key=lambda line: line[0])
     _, teams = _players({pid for _, pid in reports})
@@ -292,7 +298,7 @@ def collect_samples(
             continue        # its lines are not in yet
         graded_dates.add(day)
         played = pid in played_ids
-        regular = is_regular(minutes.get(pid, ()), day)
+        regular = is_regular(role_minutes.get(pid, ()), day)
         before_tip = scheduled.tip - timedelta(microseconds=1)
         morning = min(datetime.combine(day, MORNING, tzinfo=ET), before_tip)
         for read, at in (("morning", morning), ("tip", before_tip)):
