@@ -927,7 +927,8 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
     )
     since = tonight_since(night, latest_game_time)
     # A minute past the close, so the look it brings finds the window closed.
-    sweep_at = eastern.localize(window.closes_at) + timedelta(minutes=1)
+    window_close = eastern.localize(window.closes_at)
+    sweep_at = window_close + timedelta(minutes=1)
 
     if window.closed:
         answer = await _close_post_game_night(night, since, window_closed=True)
@@ -982,9 +983,8 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
         # The batch's end looks again (a due time of now, over this one); this
         # one is for a batch that never ends (the process restarts under it),
         # in the window while there is time: a run the restart marked failed is
-        # retried then.
-        recover_at = min(look.next_at(sweep_at), now + POST_GAME_BATCH_RECOVERY)
-        await _post_game_due(keys, recover_at)
+        # retried then. Near the close, 15 minutes on if that is still inside.
+        await _post_game_due(keys, min(look.next_at(sweep_at), _recovery_look(now, window_close)))
         return await _dispatch_post_game(night, list(look.run), look.decisions, since)
 
     if look.complete:
@@ -1021,6 +1021,14 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
 # it). Its end normally looks first; a batch still running then is looked at
 # again 15 minutes on.
 POST_GAME_BATCH_RECOVERY = timedelta(minutes=30)
+
+
+def _recovery_look(now: datetime, closes_at: datetime) -> datetime:
+    """A dispatched batch's look if its end never comes: 30 minutes on, else 15, inside the window; else the sweep."""
+    for after in (POST_GAME_BATCH_RECOVERY, POST_GAME_RETRY):
+        if now + after < closes_at:
+            return now + after
+    return closes_at + timedelta(minutes=1)
 
 
 async def _post_game_due(keys: dict, at: datetime) -> None:

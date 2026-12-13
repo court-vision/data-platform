@@ -768,7 +768,15 @@ class TestNightLooks:
             "decision": "skip", "reason": "waiting_on_dependencies", "unmet": ["lineup_snapshots"]
         }
 
-    def test_a_dispatch_near_the_close_recovers_at_the_close(self, client, batches, alerts, bus, monkeypatch):
+    @pytest.mark.parametrize("now, recover_at", [
+        # 03:05 CST: 30 minutes on is past the 03:30 close, 15 is inside it.
+        ("2026-03-05T09:05:00Z", datetime(2026, 3, 5, 9, 20, tzinfo=timezone.utc)),
+        # 03:20 CST: neither fits; the sweep a minute past the close.
+        ("2026-03-05T09:20:00Z", datetime(2026, 3, 5, 9, 31, tzinfo=timezone.utc)),
+    ])
+    def test_a_dispatch_near_the_close_recovers_inside_it_if_it_can(
+        self, client, batches, alerts, bus, monkeypatch, now, recover_at
+    ):
         dispatched = _dispatches(monkeypatch)
         _ran(monkeypatch, _post_game_names() - {"game_schedule"})
         monkeypatch.setattr(
@@ -781,13 +789,11 @@ class TestNightLooks:
         monkeypatch.setattr(pipelines_api, "_night_period", lambda night: 54)
 
         batches.begun.add(NBA_DATE)
-        with freeze_time("2026-03-05T09:20:00Z"):   # 03:20 CST; the window closes 03:30 CST
+        with freeze_time(now):
             client.post(PATH, headers=_headers(), json=_due_look())
 
         assert dispatched[0]["pipeline_names"] == ["game_schedule"]
-        assert bus.due("post_game.due") == [
-            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 9, 31, tzinfo=timezone.utc))
-        ]
+        assert bus.due("post_game.due") == [({"dates": ["2026-03-04"]}, recover_at)]
 
     def test_a_next_look_that_cannot_be_set_fails_the_call(self, client, batches, alerts, bus, monkeypatch):
         """Nothing else would look again: a 503, so cron-runner sends the event again."""
