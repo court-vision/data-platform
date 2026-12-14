@@ -46,6 +46,23 @@ class TestTheNewestRun:
         _run("player_game_stats", datetime(2026, 3, 5, 6, 0), "running")
         assert PipelineRun.last_run_since("player_game_stats", SINCE) == (datetime(2026, 3, 5, 6, 0), "running")
 
+    def test_a_timestamptz_start_comes_back_naive_utc(self, integration_db):
+        # Production's nba.pipeline_runs.started_at is timestamptz (backend 0001),
+        # so Postgres answers an aware time. Dec 14 2026: the post-game look
+        # crashed localizing one.
+        db.execute_sql(
+            "ALTER TABLE nba.pipeline_runs ALTER COLUMN started_at TYPE timestamptz "
+            "USING started_at AT TIME ZONE 'UTC'"
+        )
+        try:
+            _run("player_game_stats", datetime(2026, 3, 5, 6, 0, tzinfo=pytz.utc), "failed")
+            assert PipelineRun.last_run_since("player_game_stats", SINCE) == (datetime(2026, 3, 5, 6, 0), "failed")
+        finally:
+            db.execute_sql(
+                "ALTER TABLE nba.pipeline_runs ALTER COLUMN started_at TYPE timestamp "
+                "USING started_at AT TIME ZONE 'UTC'"
+            )
+
 
 @pytest.mark.integration
 class TestTheNightsOwnSuccesses:

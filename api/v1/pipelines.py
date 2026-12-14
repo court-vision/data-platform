@@ -1058,7 +1058,7 @@ def _look_at_post_game_night(
         )
         succeeded = PipelineRun.was_successful_on_date(name, night, after=since)
         last = PipelineRun.last_run_since(name, since)
-        last_started = pytz.utc.localize(last[0]) if last is not None else None
+        last_started = _as_utc(last[0]) if last is not None else None
         gate = None
         if cls.config.espn_gated and not running and (not_before is None or now >= not_before):
             # The ESPN gate subsumes dedup for these pipelines: "every team's
@@ -1080,6 +1080,12 @@ def _look_at_post_game_night(
             espn_gate=gate,
         ))
     return look_at_night(pipelines, now, espn_fallback_at(night), _night_period(night))
+
+
+def _as_utc(at: datetime) -> datetime:
+    """A stored time as aware UTC. nba.pipeline_runs.started_at is timestamptz,
+    so Postgres hands back an aware time; a naive one is read as UTC."""
+    return pytz.utc.localize(at) if at.tzinfo is None else at.astimezone(pytz.utc)
 
 
 def _night_period(night: date) -> Optional[int]:

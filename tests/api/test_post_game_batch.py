@@ -871,6 +871,28 @@ class TestNightLooks:
         for name in ("player_season_stats", "player_rolling_stats", "team_stats"):
             assert row["pipelines"][name]["reason"] == "waiting_on_dependencies"
 
+    def test_an_aware_start_from_postgres_is_read_as_utc(
+        self, client, batches, alerts, bus, monkeypatch
+    ):
+        # nba.pipeline_runs.started_at is timestamptz, so a real read is aware.
+        dispatched = _dispatches(monkeypatch)
+        _ran(monkeypatch, STATS - {"player_game_stats", "player_season_stats", "player_rolling_stats", "team_stats"})
+        failed = datetime(2026, 3, 5, 5, 55, tzinfo=timezone.utc)
+        monkeypatch.setattr(
+            PipelineRun, "last_run_since",
+            classmethod(lambda cls, n, c: (failed, "failed") if n == "player_game_stats" else None),
+        )
+
+        batches.begun.add(NBA_DATE)
+        with freeze_time("2026-03-05T06:00:00Z"):
+            res = client.post(PATH, headers=_headers(), json=_due_look())
+
+        assert res.status_code == 200
+        assert dispatched == []
+        assert bus.due("post_game.due") == [
+            ({"dates": ["2026-03-04"]}, datetime(2026, 3, 5, 6, 10, tzinfo=timezone.utc))
+        ]
+
     def test_the_look_that_finds_everything_run_closes_the_night(
         self, client, batches, alerts, bus, monkeypatch
     ):

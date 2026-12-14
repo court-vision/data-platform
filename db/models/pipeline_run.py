@@ -6,7 +6,7 @@ Each pipeline execution creates a record with status, timing, and error info.
 """
 
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from peewee import (
     UUIDField,
@@ -205,7 +205,10 @@ class PipelineRun(BaseModel):
         )
         if newest is None:
             return None
-        return newest.started_at, newest.status
+        started = newest.started_at
+        if started.tzinfo is not None:   # the column is timestamptz: Postgres answers aware
+            started = started.astimezone(timezone.utc).replace(tzinfo=None)
+        return started, newest.status
 
     @classmethod
     def count_since(cls, pipeline_name: str, cutoff: datetime) -> int:
