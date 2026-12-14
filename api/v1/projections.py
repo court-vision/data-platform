@@ -87,7 +87,7 @@ _PLAYER_ID = Path(..., ge=1, description="NBA player id (nba.players.id)")
 
 
 def _valuation(players: list[dict]) -> Valuation:
-    """Ask the backend to rank a pool. Blocking: call it off the event loop."""
+    """Ask the features service to rank a pool. Blocking: call it off the event loop."""
     return valuation_client_from_settings(settings).standard(players)
 
 

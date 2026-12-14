@@ -428,7 +428,7 @@ function PreviewPanel({ preview }: { preview: ProjectionPreview }) {
             {rank("9-cat", before.ranks.categories, after.ranks.categories)}
           </>
         ) : (
-          <span>ranks unavailable ({preview.ranks_reason ?? "the backend did not answer"})</span>
+          <span>ranks unavailable ({preview.ranks_reason ?? "the features service did not answer"})</span>
         )}
       </p>
       <div className={p.miniWrap}>

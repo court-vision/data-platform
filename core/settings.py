@@ -134,9 +134,6 @@ class Settings(BaseSettings):
     # (The name is the scheduled-pickups tick's, which went to cron-runner at the
     # trigger runner's step 3.)
     pickups_backend_timeout_seconds: float = 120.0
-    # The move ledger's nightly rebuild (POST /v1/internal/jobs/ledger/run): every
-    # active league's season of lineup snapshots and box scores, read and scored.
-    ledger_backend_timeout_seconds: float = 300.0
 
     # Pre-game pipeline scheduling
     pre_game_window_minutes: int = 150  # how many minutes before first tip-off pre-game pipelines become eligible

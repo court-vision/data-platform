@@ -30,6 +30,7 @@ from datetime import date, timedelta
 from typing import Any, Mapping, Optional
 
 from cv_core import season_calendar
+from cv_core.espn_vocab import report_status
 from cv_core.nba_calendar import nba_date_et
 from cv_core.season import previous_season
 
@@ -49,17 +50,6 @@ BASELINE_MIN_GP = 10
 # The stats a stored line carries
 ROW_KEYS = ("pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "min")
 _COLUMNS = ", ".join(ROW_KEYS)
-
-# nba.player_injuries' statuses in the board's vocabulary; Probable and Available play
-_LIVE_TO_BOARD: dict[str, Optional[str]] = {
-    "out": "OUT",
-    "doubtful": "DOUBTFUL",
-    "questionable": "QUESTIONABLE",
-    "day-to-day": "DAY_TO_DAY",
-    "probable": None,
-    "available": None,
-}
-
 
 @dataclass(frozen=True)
 class DailyFacts:
@@ -109,16 +99,6 @@ def calendar(season: str) -> list[dict[str, Any]]:
                                if played and (played.get(key) or played.get(day))))
         out.append({"number": int(w["matchup_number"]), "start": w["start_date"].isoformat(), "days": days})
     return out
-
-
-def board_status(status: Optional[str]) -> Optional[str]:
-    """A report's status in the board's vocabulary; None for a player who plays."""
-    if not status:
-        return None
-    key = str(status).strip().lower()
-    if key in _LIVE_TO_BOARD:
-        return _LIVE_TO_BOARD[key]
-    return str(status).strip().upper().replace(" ", "_") or None
 
 
 def _number(value: Any) -> float:
@@ -238,7 +218,7 @@ def injuries(as_of: date) -> dict[int, str]:
     who isn't cleared to play."""
     out: dict[int, str] = {}
     for report in PlayerInjury.get_injured_players(as_of):
-        status = board_status(report.status)
+        status = report_status(report.status)
         if status is not None:
             out[int(report.player_id)] = status
     return out

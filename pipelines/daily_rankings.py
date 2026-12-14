@@ -12,8 +12,7 @@ the regular season this stores, in nba.daily_rankings:
   They are one call (`ValuationClient.daily_boards`): this platform reads the
   facts (`services.board_facts`) and the features service values them (POST
   /v1/boards/daily, the Rust `fantasy` crate, since step 3a of "Facts in
-  Python, processing in Rust"), with the backend's Python behind it (POST
-  /v1/internal/jobs/rankings/daily). Since step 2 of the Live rankings plan the
+  Python, processing in Rust"). Since step 2 of the Live rankings plan the
   boards are built on the morning's live projection, which this platform writes
   just before (`pipelines/live_projection.py`, the first link of the same
   trigger); each row's `model` says so, or names the blend the board falls back to.
@@ -49,8 +48,8 @@ Everything of one source is written in one transaction: a reader resolving "the
 latest board" never finds half of one.
 
 Counters: a row written is a processed record; an ESPN-ranked player with no
-nba.players row is a skip; a backend or an ESPN that could not be read is one
-failed record with its reason, and then fails the run, so cron-runner's next
+nba.players row is a skip; boards the features service could not value, or an
+ESPN that could not be read, is one failed record with its reason, and then fails the run, so cron-runner's next
 tick retries it.
 """
 
@@ -222,7 +221,7 @@ def waiting_on(
 
 
 def cv_rows(boards: DailyBoards, board: str) -> list[dict]:
-    """One of the backend's boards as nba.daily_rankings rows."""
+    """One of the day's boards as nba.daily_rankings rows."""
     rows = []
     for player in boards.players:
         place = player.points if board == BOARD_POINTS else player.categories
@@ -289,9 +288,9 @@ class DailyRankingsPipeline(BasePipeline):
         season_stats = batch_mark(SEASON_STATS_PIPELINE)
         boards = self.valuation_client.daily_boards(correlation_id=get_correlation_id())
         if not boards.available or boards.as_of is None:
-            reason = boards.reason or "backend_unavailable"
-            ctx.increment_failed(1, f"backend:{reason}")
-            raise DailyRankingsFailed(f"the backend could not be asked for the boards ({reason})")
+            reason = boards.reason or "features_unavailable"
+            ctx.increment_failed(1, f"boards:{reason}")
+            raise DailyRankingsFailed(f"the features service could not value the boards ({reason})")
         if not boards.in_season:
             ctx.log.info("daily_rankings_out_of_season", as_of=str(boards.as_of))
             return
@@ -318,8 +317,8 @@ class DailyRankingsPipeline(BasePipeline):
                 # An in-season board always ranks someone: an empty one would
                 # replace a stored day with nothing, so the day is kept, the
                 # run fails and the next tick asks again.
-                ctx.increment_failed(1, "backend:empty_board")
-                failures.append("the backend's in-season boards ranked no players")
+                ctx.increment_failed(1, "boards:empty_board")
+                failures.append("the in-season boards ranked no players")
             else:
                 with db.atomic():
                     written = sum(

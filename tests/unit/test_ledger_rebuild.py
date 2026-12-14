@@ -262,7 +262,9 @@ def pipeline(monkeypatch, enabled: bool):
     return p
 
 
-def test_with_the_features_service_each_league_is_rebuilt_here(monkeypatch):
+def test_each_league_is_rebuilt_here_and_a_failed_one_fails_the_run(monkeypatch):
+    # A failed run, not a successful one with a failure counted: the post-game batch
+    # skips a pipeline that already succeeded that night, so only this gets retried.
     keys = [ml.LeagueKey("espn", "1001", 2027), ml.LeagueKey("espn", "2002", 2027)]
     monkeypatch.setattr(ml, "active_leagues", lambda today: keys)
 
@@ -272,17 +274,21 @@ def test_with_the_features_service_each_league_is_rebuilt_here(monkeypatch):
         return ml.LeagueRebuild(key=key, days=14, moves=9, by_source={"you": 3, "outside": 6})
 
     monkeypatch.setattr(ml, "rebuild_league", rebuild)
-    p = pipeline(monkeypatch, enabled=True)
-    p.backend_client = SimpleNamespace(run_ledger=lambda **_: pytest.fail("the backend is not asked"))
     ctx = PipelineContext("move_ledger")
     with pytest.raises(MoveLedgerFailed, match="1 of 2 leagues not rebuilt: 2002/2027"):
-        p.execute(ctx)
+        pipeline(monkeypatch, enabled=True).execute(ctx)
     assert (ctx.records_processed, ctx.records_failed) == (1, 1)
 
 
-@pytest.mark.parametrize("reason", ["features_ConnectionError", "features_http_404: not found",
-                                    "features_http_503: busy", "features_http_400: LEDGER_BAD_REQUEST"])
-def test_a_league_the_features_service_can_t_score_hands_the_run_to_the_backend(monkeypatch, reason):
+@pytest.mark.parametrize("reason,counted", [
+    ("features_ConnectionError", "features_ConnectionError"),
+    ("features_http_404: not found", "features_http_404"),
+    ("features_http_503: busy", "features_http_503"),
+    ("features_http_400: LEDGER_BAD_REQUEST", "features_http_400"),
+])
+def test_a_league_the_features_service_can_t_score_stops_and_fails_the_run(monkeypatch, reason, counted):
+    # No fallback since step 7: the rest of the leagues would wait out the same failure,
+    # so the run stops there and the next poll rebuilds every league again.
     keys = [ml.LeagueKey("espn", "1001", 2027), ml.LeagueKey("espn", "2002", 2027), ml.LeagueKey("espn", "3003", 2027)]
     monkeypatch.setattr(ml, "active_leagues", lambda today: keys)
     tried = []
@@ -294,37 +300,34 @@ def test_a_league_the_features_service_can_t_score_hands_the_run_to_the_backend(
         return ml.LeagueRebuild(key=key, days=14, moves=9, by_source={"you": 9})
 
     monkeypatch.setattr(ml, "rebuild_league", rebuild)
-    p = pipeline(monkeypatch, enabled=True)
-    league = SimpleNamespace(ok=True, provider_league_id="1001", season=2027, days=14, moves=9, by_source={}, error=None)
-    asked = []
-    p.backend_client = SimpleNamespace(run_ledger=lambda **kw: asked.append(kw) or SimpleNamespace(
-        ok=True, reason=None, error=None, leagues=[league, league, league]))
     ctx = PipelineContext("move_ledger")
-    p.execute(ctx)
-    # it stops at the first league it can't score; the backend rebuilds every league, counted once
-    assert tried == ["1001", "2002"] and len(asked) == 1
-    assert (ctx.records_processed, ctx.records_failed) == (3, 0)
+    with pytest.raises(MoveLedgerFailed, match=f"could not score 2002/2027 \\({counted}\\)"):
+        pipeline(monkeypatch, enabled=True).execute(ctx)
+    assert tried == ["1001", "2002"]
+    assert (ctx.records_processed, ctx.records_failed) == (1, 1)
 
 
-def test_a_backend_that_can_t_be_asked_either_fails_the_run(monkeypatch):
-    monkeypatch.setattr(ml, "active_leagues", lambda today: [ml.LeagueKey("espn", "1001", 2027)])
-
-    def rebuild(key, scorer, correlation_id=None):
-        raise ml.LedgerScoringFailed("features_Timeout")
-
-    monkeypatch.setattr(ml, "rebuild_league", rebuild)
-    p = pipeline(monkeypatch, enabled=True)
-    p.backend_client = SimpleNamespace(run_ledger=lambda **_: SimpleNamespace(
-        ok=False, reason="timeout", error="read timed out", leagues=[]))
-    with pytest.raises(MoveLedgerFailed, match="backend could not be asked"):
-        p.execute(PipelineContext("move_ledger"))
+def test_every_league_rebuilt_is_a_successful_run(monkeypatch):
+    keys = [ml.LeagueKey("espn", "1001", 2027), ml.LeagueKey("espn", "2002", 2027)]
+    monkeypatch.setattr(ml, "active_leagues", lambda today: keys)
+    monkeypatch.setattr(ml, "rebuild_league", lambda key, scorer, correlation_id=None: ml.LeagueRebuild(
+        key=key, days=3, moves=0, by_source={}))
+    ctx = PipelineContext("move_ledger")
+    pipeline(monkeypatch, enabled=True).execute(ctx)
+    assert (ctx.records_processed, ctx.records_failed) == (2, 0)
 
 
-def test_without_it_the_backend_rebuilds_as_before(monkeypatch):
-    monkeypatch.setattr(ml, "active_leagues", lambda today: pytest.fail("not read here"))
-    p = pipeline(monkeypatch, enabled=False)
-    asked = []
-    p.backend_client = SimpleNamespace(run_ledger=lambda **kw: asked.append(kw) or SimpleNamespace(
-        ok=True, reason=None, error=None, leagues=[]))
-    p.execute(PipelineContext("move_ledger"))
-    assert len(asked) == 1
+def test_no_active_league_is_a_quiet_night(monkeypatch):
+    monkeypatch.setattr(ml, "active_leagues", lambda today: [])
+    monkeypatch.setattr(ml, "rebuild_league", lambda *a, **k: pytest.fail("nothing to rebuild"))
+    ctx = PipelineContext("move_ledger")
+    pipeline(monkeypatch, enabled=True).execute(ctx)
+    assert (ctx.records_processed, ctx.records_failed) == (0, 0)
+
+
+def test_without_the_features_service_the_run_fails(monkeypatch):
+    monkeypatch.setattr(ml, "active_leagues", lambda today: pytest.fail("not read without a scorer"))
+    ctx = PipelineContext("move_ledger")
+    with pytest.raises(MoveLedgerFailed, match="not configured"):
+        pipeline(monkeypatch, enabled=False).execute(ctx)
+    assert (ctx.records_processed, ctx.records_failed) == (0, 1)

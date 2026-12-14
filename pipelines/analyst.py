@@ -28,7 +28,8 @@ One run, in order:
    built from what is stored after the reads, and the one everybody sees is
    written under the live projection's own lock (`_publish`): a note saved in
    the editor while the reads were out is never written over.
-5. **The boards**: the backend's two standard boards built on each.
+5. **The boards**: the two standard boards built on each (the features service
+   values them).
 
 Which of the two everybody sees is `settings.analyst_live` (the plan's step 5):
 
@@ -447,14 +448,14 @@ class AnalystPipeline(BasePipeline):
         which = "shadow" if shadow else "live"
         boards = self.valuation_client.daily_boards(correlation_id=get_correlation_id(), shadow=shadow)
         if not boards.available or boards.as_of is None:
-            reason = boards.reason or "backend_unavailable"
-            ctx.increment_failed(1, f"backend:{reason}")
-            raise AnalystFailed(f"the backend could not be asked for the {which} boards ({reason})")
+            reason = boards.reason or "features_unavailable"
+            ctx.increment_failed(1, f"boards:{reason}")
+            raise AnalystFailed(f"the features service could not value the {which} boards ({reason})")
         if not boards.in_season:
             ctx.log.info("analyst_boards_out_of_season", as_of=str(boards.as_of), source=source)
             return
         if boards.as_of != day or boards.live_as_of != day:
-            # Yesterday's projection, or the blend the backend falls back to: not this morning's notes
+            # Yesterday's projection, or the blend the boards fall back to: not this morning's notes
             ctx.increment_failed(1, f"boards_not_on_{which}")
             raise AnalystFailed(
                 f"the {which} boards were not built on this morning's {which} projection "
@@ -463,8 +464,8 @@ class AnalystPipeline(BasePipeline):
         if not boards.players:
             # An in-season board always ranks someone: an empty one would replace the
             # day's with nothing (pipelines/daily_rankings.py keeps the day for the same reason)
-            ctx.increment_failed(1, "backend:empty_board")
-            raise AnalystFailed(f"the backend's {which} boards ranked no players")
+            ctx.increment_failed(1, "boards:empty_board")
+            raise AnalystFailed(f"the {which} boards ranked no players")
         with db.atomic():
             db.execute_sql("SELECT set_config('cv.board_writer', %s, true)", (BOARD_WRITER,))  # SET LOCAL
             written = sum(

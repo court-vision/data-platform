@@ -754,7 +754,7 @@ def test_an_answer_that_is_no_proposal_or_was_declined_is_logged_and_asked_again
 
 
 @pytest.mark.parametrize("boards, why", [
-    (DailyBoards.unavailable("http_500"), "could not be asked for the shadow boards (http_500)"),
+    (DailyBoards.unavailable("http_500"), "could not value the shadow boards (http_500)"),
     (_boards(live_as_of=TODAY - timedelta(days=1)), "not built on this morning's shadow projection"),
     (_boards(live_as_of=None), "not built on this morning's shadow projection"),
     (_boards(as_of=TODAY - timedelta(days=1), live_as_of=TODAY - timedelta(days=1)),
@@ -895,7 +895,7 @@ def test_live_the_days_projection_reads_the_notes_standing_whoever_builds_it(ref
 
 
 @pytest.mark.parametrize("live_boards, why", [
-    (DailyBoards.unavailable("http_500"), "could not be asked for the live boards (http_500)"),
+    (DailyBoards.unavailable("http_500"), "could not value the live boards (http_500)"),
     (_boards(live_as_of=TODAY - timedelta(days=1)), "not built on this morning's live projection"),
     (_boards(live_as_of=None), "not built on this morning's live projection"),
     (_boards(()), "live boards ranked no players"),
