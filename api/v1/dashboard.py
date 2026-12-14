@@ -395,13 +395,14 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 
 # The scheduler timeline: the status payload carries the last 6 hours; a longer
 # look comes from /scheduler, with the runs counted per column instead of
-# carried. cron-runner reports about 10,000 a day on a game night (live-stats
+# carried. cron-runner reports about 7,000 a day on a game night (live-stats
 # every 5 seconds while a game is on and every 15 the rest of its 16 hours,
-# some 6,000 of them; then scheduled-pickups and dime-asks every minute,
-# availability every two and news every five), and 14,000 on a day of noon
-# tips, so even one day is megabytes of JSON, while the timeline draws one
-# mark per column. Until live-stats went to 5 seconds a day came as rows,
-# capped at 8,000, which a game night now passes.
+# some 6,000 of them; then availability every two minutes and news every five;
+# scheduled-pickups and Dime's asks, every minute until the trigger runner's
+# step 4, now run only when a pickup or an ask falls due), and 11,000 on a day
+# of noon tips, so even one day is megabytes of JSON, while the timeline draws
+# one mark per column. Until live-stats went to 5 seconds a day came as rows,
+# capped at 8,000, which a day of noon tips still passes.
 SCHEDULER_DEFAULT_HOURS = 6
 SCHEDULER_MAX_HOURS = 7 * 24
 # A window of up to 6 hours (?hours=1..6; the Overview's own six ride on the
