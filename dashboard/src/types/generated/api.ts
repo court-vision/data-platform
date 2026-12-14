@@ -1490,18 +1490,28 @@ export interface paths {
         put?: never;
         /**
          * Trigger Pre Game
-         * @description Pre-game pipeline trigger with per-pipeline self-gating.
+         * @description Pre-game: each team's daily actions and lineup alert, at the team's own times.
          *
-         *     Called every 15 minutes by the cron-runner. For each PRE_GAME pipeline:
-         *     1. Window gate: skips if current time is before (first_game - window_minutes)
-         *     2. Dedup gate: skips if the pipeline already ran successfully today
-         *     3. Concurrency gate: skips if the pipeline is already running
+         *     cron-runner calls this on events (the trigger runner's bus), with no clock:
          *
-         *     Each pipeline has its own window override (pre_game_window_minutes); otherwise
-         *     the global settings.pre_game_window_minutes default applies.
+         *     - `pre_game.due {teams}`: a team's next pre-game time, which this route sets
+         *       after each look at it (services.pre_game_schedule): its daily actions'
+         *       window opening (150 min before the first tip), its lineup alert's (its own
+         *       minutes before), a retry 15 min after a failed run, or the next game day's
+         *       first. The backend sets it due at once when the team's settings change or
+         *       the team is added (migration 0073). One with no teams looks at every team.
+         *     - `schedule.changed {dates}` (a game moved, added or dropped): every team's
+         *       times again.
          *
-         *     Safe to call frequently — gates return immediately with no-ops.
-         *     Pass ?force=true to skip all gates.
+         *     A look runs what is due on the teams named, daily actions before the lineup
+         *     alert, and answers once they have run (each team is a backend call or two);
+         *     then it sets each team's next time, or drops it when nothing is switched on.
+         *     A time that cannot be written fails the call (503) so cron-runner sends the
+         *     events again: a run already settled is not run twice (usr.notification_log).
+         *
+         *     Called with no events (by hand), every PRE_GAME pipeline gates itself as on
+         *     the old 15-minute tick: the window from the first tip, the dedup, a running
+         *     pipeline. Pass ?force=true to skip those gates.
          *     Pass ?date=YYYY-MM-DD to target a specific date (implies force=true).
          */
         post: operations["trigger_pre_game_v1_internal_pipelines_pre_game_post"];
@@ -7211,7 +7221,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["JobEvents"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

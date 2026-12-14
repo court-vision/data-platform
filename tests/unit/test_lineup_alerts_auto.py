@@ -608,3 +608,42 @@ def test_a_team_that_raises_is_counted_and_the_run_continues(pipeline, in_window
     assert len(calls) == 2
     assert ctx.failure_reasons == {"RuntimeError": 1}
     assert [r.status for r in logs(good)] == ["skipped"]
+
+
+# ---- teams named by the pre-game route (their pre_game.due came) -------------------------
+
+
+def execute_named(pipeline, monkeypatch, utc, team_ids):
+    monkeypatch.setattr(module.Game, "get_earliest_game_time_on_date", classmethod(lambda cls, d: FIRST_GAME))
+    monkeypatch.setattr(module.Game, "get_teams_playing_on_date", classmethod(lambda cls, d: {"LAL", "BOS"}))
+    with freeze_time(utc):
+        pipeline.execute(PipelineContext("lineup_alerts", options={"team_ids": team_ids}))
+
+
+@pytest.mark.unit
+def test_a_named_team_runs_before_the_broad_window_and_the_rest_wait(pipeline, monkeypatch):
+    # 16:00 ET: before the 150-minute broad window (17:00) and the team's own (19:00); named means due
+    user, _ = make_user(alert_minutes_before=30)
+    named, other = make_team(user, team_name="Named"), make_team(user, team_name="Other")
+    execute_named(pipeline, monkeypatch, "2026-03-04T21:00:00Z", [named.team_id])
+    assert [c["team_id"] for c in pipeline.backend_client.calls] == [named.team_id]
+    assert other.team_id not in {r.team_id for r in NotificationLog.select()}
+
+
+@pytest.mark.unit
+def test_a_named_team_after_its_last_call_is_not_run(pipeline, monkeypatch):
+    # 19:20 ET: past 15 minutes before the 19:30 tip
+    user, _ = make_user()
+    team = make_team(user)
+    execute_named(pipeline, monkeypatch, "2026-03-05T00:20:00Z", [team.team_id])
+    assert pipeline.backend_client.calls == [] and logs(team) == []
+
+
+@pytest.mark.unit
+def test_a_named_team_already_settled_today_is_not_asked_again(pipeline, monkeypatch):
+    user, _ = make_user()
+    team = make_team(user)
+    execute_named(pipeline, monkeypatch, "2026-03-04T23:00:00Z", [team.team_id])
+    execute_named(pipeline, monkeypatch, "2026-03-04T23:15:00Z", [team.team_id])
+    assert len(pipeline.backend_client.calls) == 1
+    assert [r.status for r in logs(team)] == ["skipped"]

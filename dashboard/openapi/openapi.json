@@ -11643,7 +11643,7 @@
     },
     "/v1/internal/pipelines/pre-game": {
       "post": {
-        "description": "Pre-game pipeline trigger with per-pipeline self-gating.\n\nCalled every 15 minutes by the cron-runner. For each PRE_GAME pipeline:\n1. Window gate: skips if current time is before (first_game - window_minutes)\n2. Dedup gate: skips if the pipeline already ran successfully today\n3. Concurrency gate: skips if the pipeline is already running\n\nEach pipeline has its own window override (pre_game_window_minutes); otherwise\nthe global settings.pre_game_window_minutes default applies.\n\nSafe to call frequently \u2014 gates return immediately with no-ops.\nPass ?force=true to skip all gates.\nPass ?date=YYYY-MM-DD to target a specific date (implies force=true).",
+        "description": "Pre-game: each team's daily actions and lineup alert, at the team's own times.\n\ncron-runner calls this on events (the trigger runner's bus), with no clock:\n\n- `pre_game.due {teams}`: a team's next pre-game time, which this route sets\n  after each look at it (services.pre_game_schedule): its daily actions'\n  window opening (150 min before the first tip), its lineup alert's (its own\n  minutes before), a retry 15 min after a failed run, or the next game day's\n  first. The backend sets it due at once when the team's settings change or\n  the team is added (migration 0073). One with no teams looks at every team.\n- `schedule.changed {dates}` (a game moved, added or dropped): every team's\n  times again.\n\nA look runs what is due on the teams named, daily actions before the lineup\nalert, and answers once they have run (each team is a backend call or two);\nthen it sets each team's next time, or drops it when nothing is switched on.\nA time that cannot be written fails the call (503) so cron-runner sends the\nevents again: a run already settled is not run twice (usr.notification_log).\n\nCalled with no events (by hand), every PRE_GAME pipeline gates itself as on\nthe old 15-minute tick: the window from the first tip, the dedup, a running\npipeline. Pass ?force=true to skip those gates.\nPass ?date=YYYY-MM-DD to target a specific date (implies force=true).",
         "operationId": "trigger_pre_game_v1_internal_pipelines_pre_game_post",
         "parameters": [
           {
@@ -11678,6 +11678,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/JobEvents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

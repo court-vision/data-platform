@@ -12,13 +12,15 @@ account's is. The account's lineup email has no say here: this is its own
 automation. A team whose row is at AI (Dime does it) is answered `skipped` by the
 backend, which knows the autopilot rows.
 
-Runs on the pre-game tick (every 15 min) from when the pre-game window opens, 150
-min before the night's first tip, until that tip. It sits before lineup_alerts in
-the registry, so on the tick both run the pickup is already on the roster when
-auto-lineup fills the slots. One `usr.notification_log` row per (user, team,
-'daily_actions', day): applied, rejected, noop and skipped settle the day; failed
-(the backend or ESPN couldn't be reached) is retried by the next tick and updated
-in place.
+Its window opens with the pre-game window, 150 min before the night's first tip,
+and closes at that tip (`services.pre_game_schedule.windows`). The pre-game route
+runs it on the teams whose window has opened (`team_ids`, from each team's
+pre_game.due event); run without them (by hand) it takes every team at Act. It
+runs before lineup_alerts, so when both are due on a team the pickup is already
+on the roster when auto-lineup fills the slots. One `usr.notification_log` row
+per (user, team, 'daily_actions', day): applied, rejected, noop and skipped settle
+the day; failed (the backend or ESPN couldn't be reached) is retried (the route
+sets the team due again 15 minutes on) and updated in place.
 """
 
 import json
@@ -89,7 +91,12 @@ class DailyActionsPipeline(BasePipeline):
             return
 
         teams = self._teams_at_act()
-        ctx.log.info("teams_at_act", count=len(teams))
+        named = ctx.options.get("team_ids")
+        if named is not None:
+            # The pre-game route's due teams: the rest are not due now
+            named = {int(t) for t in named}
+            teams = [(user, team, recipient) for user, team, recipient in teams if int(team.team_id) in named]
+        ctx.log.info("teams_at_act", count=len(teams), named=None if named is None else sorted(named))
         for user, team, recipient in teams:
             try:
                 self._process_team(ctx, user, team, recipient, today)
