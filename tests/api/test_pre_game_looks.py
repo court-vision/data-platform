@@ -63,9 +63,10 @@ def world(monkeypatch):
         runs: list = []           # the kwargs of each run
         batches: list = []
         running: set = set()
+        outcomes: dict = {}       # a pipeline's status in the run (default success)
 
     w = World()
-    w.before, w.after, w.looks, w.runs, w.batches, w.running = {}, {}, [], [], [], set()
+    w.before, w.after, w.looks, w.runs, w.batches, w.running, w.outcomes = {}, {}, [], [], [], set(), {}
 
     def fake_look(team_ids, now, ran=None):
         w.looks.append((None if team_ids is None else sorted(team_ids), ran))
@@ -78,6 +79,7 @@ def world(monkeypatch):
 
     async def fake_run(job_id, **kwargs):
         w.runs.append(kwargs)
+        return {name: {"status": w.outcomes.get(name, "success")} for name in kwargs["pipeline_names"]}
 
     def fake_open(cls, category, nba_date, decision, reason, pipelines=None, job_id=None, forced=False,
                   alerted=False):
@@ -168,6 +170,75 @@ def test_a_team_due_while_its_pipeline_runs_by_hand_looks_again_shortly(client, 
     assert response.status_code == 200
     assert world.runs == []
     assert bus.due(PRE_GAME_DUE) == [({"teams": [5]}, NOW + pipelines_api.PRE_GAME_BUSY_WAIT)]
+
+
+@pytest.mark.api
+def test_a_team_whose_run_never_started_looks_again_shortly(client, world, bus):
+    """A by-hand run took the pipeline's lock between the check and the run: the run answered
+    `skipped` without starting, so it is not a failure and the team does not lose its window."""
+    world.before = {5: TeamLook(5, run=(LINEUP_ALERTS,), day=DAY)}
+    world.after = {5: TeamLook(5, run=(LINEUP_ALERTS,), day=DAY)}
+    world.outcomes = {LINEUP_ALERTS: "skipped"}
+
+    response = _post(client, _body(_due(5)))
+
+    assert response.status_code == 200
+    assert world.looks[-1] == ([5], {5: ()})
+    assert bus.due(PRE_GAME_DUE) == [({"teams": [5]}, NOW + pipelines_api.PRE_GAME_BUSY_WAIT)]
+
+
+@pytest.mark.api
+def test_only_what_ran_counts_as_tried_when_the_other_never_started(client, world, bus):
+    """Daily actions ran and the alert never started: the look after is told only daily actions
+    ran, and what it then finds due now (the alert) waits the short time, not the failure retry."""
+    world.before = {5: TeamLook(5, run=(DAILY_ACTIONS, LINEUP_ALERTS), day=DAY)}
+    world.after = {5: TeamLook(5, next_at=NOW, day=DAY)}
+    world.outcomes = {LINEUP_ALERTS: "skipped"}
+
+    response = _post(client, _body(_due(5)))
+
+    assert response.status_code == 200
+    assert world.looks[-1] == ([5], {5: (DAILY_ACTIONS,)})
+    assert bus.due(PRE_GAME_DUE) == [({"teams": [5]}, NOW + pipelines_api.PRE_GAME_BUSY_WAIT)]
+
+
+@pytest.mark.api
+def test_a_team_settled_by_the_run_that_held_the_lock_keeps_its_next_time(client, world, bus):
+    world.before = {5: TeamLook(5, run=(LINEUP_ALERTS,), day=DAY)}
+    world.after = {5: TeamLook(5, next_at=TOMORROW, day=DAY)}
+    world.outcomes = {LINEUP_ALERTS: "skipped"}
+
+    response = _post(client, _body(_due(5)))
+
+    assert response.status_code == 200
+    assert bus.due(PRE_GAME_DUE) == [({"teams": [5]}, TOMORROW)]
+
+
+@pytest.mark.api
+def test_the_runner_answers_each_pipelines_outcome(monkeypatch):
+    """What the pre-game route reads: a lock-skipped run is `skipped`, the others their status."""
+    from schemas.pipeline import PipelineResult
+
+    async def same_thread(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    async def fake_run_pipeline(name, date_override=None, nba_date=None, options=None):
+        status = "skipped" if name == LINEUP_ALERTS else "success"
+        return PipelineResult(status=status, message=name, started_at="2026-12-14T21:30:00")
+
+    monkeypatch.setattr(pipelines_api, "run_in_db_thread", same_thread)
+    monkeypatch.setattr(pipelines_api, "_check_unmet_dependencies", lambda *args: [])
+    monkeypatch.setattr(pipelines_api, "run_pipeline", fake_run_pipeline)
+
+    async def run():
+        job = await pipelines_api.get_job_manager().create_job(2)
+        return await pipelines_api._run_pipelines_background(
+            job.job_id, pipeline_names=[DAILY_ACTIONS, LINEUP_ALERTS], nba_date=DAY,
+            options={DAILY_ACTIONS: {"team_ids": [5]}, LINEUP_ALERTS: {"team_ids": [5]}},
+        )
+
+    outcomes = asyncio.run(run())
+    assert {name: o["status"] for name, o in outcomes.items()} == {DAILY_ACTIONS: "success", LINEUP_ALERTS: "skipped"}
 
 
 @pytest.mark.api

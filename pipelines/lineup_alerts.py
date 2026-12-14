@@ -145,11 +145,17 @@ class LineupAlertsPipeline(BasePipeline):
         users_with_prefs = self._get_eligible_users()
         ctx.log.info("eligible_users", count=len(users_with_prefs))
 
-        # Step 6: Process each user's teams
+        # Step 6: Process each user's teams (only the named teams' owners, when teams are named)
+        owners = None
+        if named is not None:
+            owners = {int(t.user_id_id) for t in Team.select(Team.user_id).where(Team.team_id.in_(sorted(named)))}
         for user, prefs in users_with_prefs:
-            teams = list(Team.select().where(Team.user_id == user.user_id))
+            if owners is not None and int(user.user_id) not in owners:
+                continue
+            query = Team.select().where(Team.user_id == user.user_id)
             if named is not None:
-                teams = [team for team in teams if int(team.team_id) in named]
+                query = query.where(Team.team_id.in_(sorted(named)))
+            teams = list(query)
 
             for team in teams:
                 try:

@@ -26,6 +26,7 @@ sets the team due again 15 minutes on) and updated in place.
 import json
 import time as time_mod
 from datetime import datetime
+from typing import Optional
 
 import pytz
 
@@ -90,12 +91,11 @@ class DailyActionsPipeline(BasePipeline):
             ctx.log.warning("backend_not_configured", detail="BACKEND_INTERNAL_URL is unset; no daily actions made")
             return
 
-        teams = self._teams_at_act()
         named = ctx.options.get("team_ids")
         if named is not None:
             # The pre-game route's due teams: the rest are not due now
             named = {int(t) for t in named}
-            teams = [(user, team, recipient) for user, team, recipient in teams if int(team.team_id) in named]
+        teams = self._teams_at_act(named)
         ctx.log.info("teams_at_act", count=len(teams), named=None if named is None else sorted(named))
         for user, team, recipient in teams:
             try:
@@ -158,10 +158,10 @@ class DailyActionsPipeline(BasePipeline):
     # ---- which teams ----------------------------------------------------------------
 
     @staticmethod
-    def _teams_at_act() -> list[tuple]:
+    def _teams_at_act(team_ids: Optional[set[int]] = None) -> list[tuple]:
         """(user, team, recipient prefs) for every team whose effective Daily actions level is act:
         the team's override, else its account's. `recipient` carries the address the email goes to
-        (the team's own, else the account's, else none: the user's)."""
+        (the team's own, else the account's, else none: the user's). `team_ids`: only these teams."""
         account = {int(p.user_id): p for p in NotificationPreference.select()}
         overrides = {(int(o.user_id), int(o.team_id)): o for o in NotificationTeamPreference.select()}
         users = {u for u, p in account.items() if p.daily_actions_level == ACT}
@@ -175,7 +175,12 @@ class DailyActionsPipeline(BasePipeline):
 
         out = []
         people = {int(u.user_id): u for u in User.select().where(User.user_id.in_(sorted(users)))}
-        for team in Team.select().where(Team.user_id.in_(sorted(users))).order_by(Team.team_id):
+        query = Team.select().where(Team.user_id.in_(sorted(users)))
+        if team_ids is not None:
+            if not team_ids:
+                return []
+            query = query.where(Team.team_id.in_(sorted(team_ids)))
+        for team in query.order_by(Team.team_id):
             user_id = int(team.user_id_id)
             user = people.get(user_id)
             if user is None:

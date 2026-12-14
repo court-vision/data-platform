@@ -848,6 +848,13 @@ async def _pre_game_due(looks: list) -> list[int]:
     return failed
 
 
+def _pre_game_held(look, now: datetime):
+    """A team one of whose automations did not start: what is still due now waits a little."""
+    if look.run or (look.next_at is not None and look.next_at <= now):
+        return pre_game_schedule.TeamLook(look.team_id, next_at=now + PRE_GAME_BUSY_WAIT, day=look.day)
+    return look
+
+
 async def _pre_game_looks(body: JobEvents) -> PipelineResponse:
     """Look at the teams named: run what is due on each, then set when each is next due."""
     from db.models.pipeline_run import PipelineRun
@@ -899,14 +906,25 @@ async def _pre_game_looks(body: JobEvents) -> PipelineResponse:
         batch = await _record_batch("pre_game", day, DISPATCHED, "dispatched", decisions, job_id=job.job_id)
         log.info("pre_game_triggered", nba_date=str(day), job_id=job.job_id, pipelines=names,
                  teams=sorted(ran), forced=False)
-        await _run_pipelines_background(
+        outcomes = await _run_pipelines_background(
             job.job_id,
             pipeline_names=names,
             nba_date=day,
             batch_id=batch,
             options={name: {"team_ids": decisions[name]["teams"]} for name in names},
-        )
-        after = await run_in_db_thread(pre_game_schedule.look, sorted(ran), datetime.now(pytz.utc), ran)
+        ) or {}
+        # A pipeline answered `skipped` never started (another run held its lock), and
+        # one with no outcome never got its turn: neither counts as tried, so neither
+        # takes the 15-minute retry after a failure. Its teams look again shortly.
+        started = {name for name in names
+                   if (outcomes.get(name) or {}).get("status") not in (None, ApiStatus.SKIPPED)}
+        if started != set(names):
+            log.info("pre_game_not_started", pipelines=sorted(set(names) - started), teams=sorted(ran))
+        tried = {team: tuple(kind for kind in kinds if kind in started) for team, kinds in ran.items()}
+        held = {team for team, kinds in ran.items() if len(tried[team]) < len(kinds)}
+        later = datetime.now(pytz.utc)
+        after = await run_in_db_thread(pre_game_schedule.look, sorted(ran), later, tried)
+        after = [_pre_game_held(look, later) if look.team_id in held else look for look in after]
         failed += await _pre_game_due(after)
         for look in after:
             log.info(
@@ -914,7 +932,7 @@ async def _pre_game_looks(body: JobEvents) -> PipelineResponse:
                 team_id=look.team_id,
                 next_look=look.next_at.isoformat() if look.next_at else None,
                 game_day=str(look.day) if look.day else None,
-                ran=list(ran.get(look.team_id, ())),
+                ran=list(tried.get(look.team_id, ())),
             )
 
     if failed:
@@ -2119,7 +2137,7 @@ async def _run_pipelines_background(
     dependencies_since: Optional[datetime] = None,
     after=None,
     options: Optional[dict[str, dict]] = None,
-) -> None:
+) -> dict[str, dict]:
     """
     Run pipelines in the background and update job status.
 
@@ -2135,6 +2153,10 @@ async def _run_pipelines_background(
         batch's end starts (the post-game night's next look).
     options: each pipeline's run options, by name (the pre-game route's
         `team_ids`).
+
+    Returns each pipeline's outcome by name (the pre-game route awaits it to tell a
+    run that never started, its lock held elsewhere, from one that ran). A name
+    missing never started: the job died before it.
     """
     job_manager = get_job_manager()
     outcomes: dict[str, dict] = {}
@@ -2279,6 +2301,7 @@ async def _run_pipelines_background(
                 log.error("pipeline_batch_close_failed", batch_id=str(batch_id), error=str(e)[:300])
         if after is not None:
             await after(succeeded_in_batch)
+    return outcomes
 
 
 # ── Deployment ────────────────────────────────────────────────────────────────
