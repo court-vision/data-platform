@@ -3220,6 +3220,79 @@
         "title": "JobCreatedResponse",
         "type": "object"
       },
+      "JobEvent": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "keys": {
+            "additionalProperties": true,
+            "title": "Keys",
+            "type": "object"
+          },
+          "kind": {
+            "maxLength": 64,
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "JobEvent",
+        "type": "object"
+      },
+      "JobEvents": {
+        "description": "POST body of a cron-runner event run.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/JobEvent"
+            },
+            "maxItems": 1000,
+            "title": "Events",
+            "type": "array"
+          },
+          "trigger": {
+            "default": "event",
+            "enum": [
+              "event",
+              "clock"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "title": "JobEvents",
+        "type": "object"
+      },
       "JobListResponse": {
         "description": "Response for listing jobs.",
         "properties": {
@@ -10497,7 +10570,7 @@
     },
     "/v1/internal/pipelines/daily-rankings": {
       "post": {
-        "description": "Trigger the morning's rankings: the live-projection pipeline (every\nplayer's line for each game left), then the daily-rankings pipeline: Court\nVision's two standard boards (points and 9-cat, from the backend, which\nreads that projection) and ESPN's ranks that morning, into\nnba.daily_rankings.\n\nCalled hourly through the morning by the 'daily-rankings' cron job. Gates\non the calendar and on the day (no run row): outside the regular season\nthere is nothing to store, and once today's boards and ESPN's ranks are\nboth in, the later ticks have nothing to do. A tick before last night's box\nscores have landed, or while the batch that writes them is not done, fails\nas waiting and the next one tries again.\n\nThe boards wait for the projection through the early morning: a tick whose\nprojection was not built (it is waiting, or it failed) stores no boards,\nand answers with the projection's result. From 10 AM ET they are stored on\nwhat there is: the backend reads the newest projection it has and, with\nnone in the last days, the blend it used before, and the board's `model`\nsays which.\n\nA projection run that was skipped because another one holds its lock (a\nnote saved in the editor, the dashboard's Run button, a request retried\nwhile the first is still going) is still building today's projection, so\nno boards are built on this tick, forced or not: they would read\nyesterday's projection and, kept for the day, never see today's. The next\ntick builds them.\n\n`force` skips both gates and those waits, and replaces today's rows.\nBetween midnight and 3 AM ET the backend's day is still yesterday, and a\nrun then, forced or not, stores nothing: yesterday morning's projection\nand boards are never replaced by ones that have seen last night's games.",
+        "description": "Trigger the morning's rankings: the live-projection pipeline (every\nplayer's line for each game left), then the daily-rankings pipeline: Court\nVision's two standard boards (points and 9-cat, from the backend, which\nreads that projection) and ESPN's ranks that morning, into\nnba.daily_rankings.\n\ncron-runner's 'daily-rankings' job calls it at 03:15 ET, once the\nbackend's day has turned (DAILY_RANKINGS_AT_ET), and when\n`daily_rankings.due {dates}` comes due. Gates on the calendar and on the\nday (no run row): outside the regular season there is nothing to store, and\nonce today's boards and ESPN's ranks are both in there is nothing to do. A\ncall before last night's box scores have landed, or while the batch that\nwrites them is not done, fails as waiting and sets the boards due at 10 AM\nET; the post-game batch that stores them sets them due at once over that.\nAny other failure, or a wait once the night's box scores are in, is due\nagain sooner (_daily_rankings_again).\n\nThe boards wait for the projection through the early morning: a tick whose\nprojection was not built (it is waiting, or it failed) stores no boards,\nand answers with the projection's result. From 10 AM ET they are stored on\nwhat there is: the backend reads the newest projection it has and, with\nnone in the last days, the blend it used before, and the board's `model`\nsays which.\n\nA projection run that was skipped because another one holds its lock (a\nnote saved in the editor, the dashboard's Run button, a request retried\nwhile the first is still going) is still building today's projection, so\nno boards are built on this tick, forced or not: they would read\nyesterday's projection and, kept for the day, never see today's. They are\ndue again five minutes later.\n\n`force` skips both gates and those waits, and replaces today's rows.\nBetween midnight and 3 AM ET the backend's day is still yesterday, and a\nrun then, forced or not, stores nothing: yesterday morning's projection\nand boards are never replaced by ones that have seen last night's games.",
         "operationId": "trigger_daily_rankings_v1_internal_pipelines_daily_rankings_post",
         "parameters": [
           {
@@ -10513,6 +10586,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/JobEvents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -11466,7 +11556,7 @@
     },
     "/v1/internal/pipelines/post-game": {
       "post": {
-        "description": "Post-game pipeline trigger with per-pipeline self-gating.\n\nCalled every 15 minutes by the cron-runner. Applies two batch-level gates\n(time window and data readiness) then per-pipeline dedup:\n1. Time window: only attempt within [estimated_last_game_end, estimated_last_game_end + window]\n2. Data readiness: all games on the NBA date are Final (live scoreboard check)\n3. Per-pipeline dedup: skip if the pipeline already ran successfully today\n4. Per-pipeline concurrency: skip if the pipeline is already running\n\nPer-pipeline dedup enables partial batch retries \u2014 if one pipeline fails, the\nnext cron invocation will retry only the failed pipeline, not the whole batch.\nA pipeline skipped for an unmet dependency has no successful run either, so\nit is retried on the same terms, and a dependency counts as met only by a\nsuccess since the window opened.\n\nOnce the window has **closed**, one last poll sweeps the night: any pipeline\nwith no successful run for the date is recorded and alerted\n(`post_game_incomplete`). That is the check that turns a silent skip into a\nmessage \u2014 a night where every poll decided \"nothing to do\" otherwise leaves\nno trace outside the logs.\n\nPass ?force=true to skip all gates (useful for manual re-triggers or backfills).\nThe dependency rule is not a gate: a forced run of tonight's batch still\nskips a pipeline whose dependency has not succeeded since the window opened.\nPass ?date=YYYY-MM-DD to backfill a specific date (implies force=true).",
+        "description": "Post-game pipelines for a night, started by what happens rather than a poll.\n\ncron-runner calls this on two kinds of event (the trigger runner's bus):\n\n- `slate.final {dates}`: live stats has every game of the night final and\n  its box score stored (`/live-stats` records it once a night).\n- `post_game.due {dates}`: the night is due another look, at a time this\n  route set itself: a time gate opens (02:00 CST for the ESPN snapshot),\n  a failed run's retry comes round (15 minutes), ESPN's batch is waited\n  for, the window closes. The night before's look also sets one for the\n  next game night, an hour after its window's estimated opening, in case\n  live stats never says final.\n\nEach look decides per pipeline (gates.look_at_night): run now, wait until a\ntime, or settled. A pipeline runs once the ones it depends on have run\ntonight (or run before it in the same batch), so dependents start on their\ndependency's success. The look sets the night's next due time\n(ops.emit_due replaces the one before), and so does the end of every batch\nit dispatches, so nothing asks again in between. A call with no event (by\nhand) looks at tonight.\n\nThe first look that finds every pipeline run closes the night: its\ndurable row (`window_closed`, reason `complete`) and nothing due after.\nA night still unfinished when the window closes is swept as before: any\npipeline with no successful run is recorded and alerted\n(`post_game_incomplete`). The night the batch that stored the game log and\nseason lines ends, `game_logs.stored {dates}` is recorded once, which is\nwhat reprices the engine and (after the 03:15 ET day turn) builds the\nmorning's boards.\n\nPass ?force=true to skip all gates (manual re-triggers or backfills). The\ndependency rule is not a gate: a forced run of tonight's batch still skips\na pipeline whose dependency has not succeeded since the night's last tip.\nPass ?date=YYYY-MM-DD to backfill a specific date (implies force=true).",
         "operationId": "trigger_post_game_v1_internal_pipelines_post_game_post",
         "parameters": [
           {
@@ -11501,6 +11591,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/JobEvents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

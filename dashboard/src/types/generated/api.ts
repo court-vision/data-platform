@@ -902,12 +902,16 @@ export interface paths {
          *     reads that projection) and ESPN's ranks that morning, into
          *     nba.daily_rankings.
          *
-         *     Called hourly through the morning by the 'daily-rankings' cron job. Gates
-         *     on the calendar and on the day (no run row): outside the regular season
-         *     there is nothing to store, and once today's boards and ESPN's ranks are
-         *     both in, the later ticks have nothing to do. A tick before last night's box
-         *     scores have landed, or while the batch that writes them is not done, fails
-         *     as waiting and the next one tries again.
+         *     cron-runner's 'daily-rankings' job calls it at 03:15 ET, once the
+         *     backend's day has turned (DAILY_RANKINGS_AT_ET), and when
+         *     `daily_rankings.due {dates}` comes due. Gates on the calendar and on the
+         *     day (no run row): outside the regular season there is nothing to store, and
+         *     once today's boards and ESPN's ranks are both in there is nothing to do. A
+         *     call before last night's box scores have landed, or while the batch that
+         *     writes them is not done, fails as waiting and sets the boards due at 10 AM
+         *     ET; the post-game batch that stores them sets them due at once over that.
+         *     Any other failure, or a wait once the night's box scores are in, is due
+         *     again sooner (_daily_rankings_again).
          *
          *     The boards wait for the projection through the early morning: a tick whose
          *     projection was not built (it is waiting, or it failed) stores no boards,
@@ -920,8 +924,8 @@ export interface paths {
          *     note saved in the editor, the dashboard's Run button, a request retried
          *     while the first is still going) is still building today's projection, so
          *     no boards are built on this tick, forced or not: they would read
-         *     yesterday's projection and, kept for the day, never see today's. The next
-         *     tick builds them.
+         *     yesterday's projection and, kept for the day, never see today's. They are
+         *     due again five minutes later.
          *
          *     `force` skips both gates and those waits, and replaces today's rows.
          *     Between midnight and 3 AM ET the backend's day is still yesterday, and a
@@ -1433,30 +1437,39 @@ export interface paths {
         put?: never;
         /**
          * Trigger Post Game
-         * @description Post-game pipeline trigger with per-pipeline self-gating.
+         * @description Post-game pipelines for a night, started by what happens rather than a poll.
          *
-         *     Called every 15 minutes by the cron-runner. Applies two batch-level gates
-         *     (time window and data readiness) then per-pipeline dedup:
-         *     1. Time window: only attempt within [estimated_last_game_end, estimated_last_game_end + window]
-         *     2. Data readiness: all games on the NBA date are Final (live scoreboard check)
-         *     3. Per-pipeline dedup: skip if the pipeline already ran successfully today
-         *     4. Per-pipeline concurrency: skip if the pipeline is already running
+         *     cron-runner calls this on two kinds of event (the trigger runner's bus):
          *
-         *     Per-pipeline dedup enables partial batch retries — if one pipeline fails, the
-         *     next cron invocation will retry only the failed pipeline, not the whole batch.
-         *     A pipeline skipped for an unmet dependency has no successful run either, so
-         *     it is retried on the same terms, and a dependency counts as met only by a
-         *     success since the window opened.
+         *     - `slate.final {dates}`: live stats has every game of the night final and
+         *       its box score stored (`/live-stats` records it once a night).
+         *     - `post_game.due {dates}`: the night is due another look, at a time this
+         *       route set itself: a time gate opens (02:00 CST for the ESPN snapshot),
+         *       a failed run's retry comes round (15 minutes), ESPN's batch is waited
+         *       for, the window closes. The night before's look also sets one for the
+         *       next game night, an hour after its window's estimated opening, in case
+         *       live stats never says final.
          *
-         *     Once the window has **closed**, one last poll sweeps the night: any pipeline
-         *     with no successful run for the date is recorded and alerted
-         *     (`post_game_incomplete`). That is the check that turns a silent skip into a
-         *     message — a night where every poll decided "nothing to do" otherwise leaves
-         *     no trace outside the logs.
+         *     Each look decides per pipeline (gates.look_at_night): run now, wait until a
+         *     time, or settled. A pipeline runs once the ones it depends on have run
+         *     tonight (or run before it in the same batch), so dependents start on their
+         *     dependency's success. The look sets the night's next due time
+         *     (ops.emit_due replaces the one before), and so does the end of every batch
+         *     it dispatches, so nothing asks again in between. A call with no event (by
+         *     hand) looks at tonight.
          *
-         *     Pass ?force=true to skip all gates (useful for manual re-triggers or backfills).
-         *     The dependency rule is not a gate: a forced run of tonight's batch still
-         *     skips a pipeline whose dependency has not succeeded since the window opened.
+         *     The first look that finds every pipeline run closes the night: its
+         *     durable row (`window_closed`, reason `complete`) and nothing due after.
+         *     A night still unfinished when the window closes is swept as before: any
+         *     pipeline with no successful run is recorded and alerted
+         *     (`post_game_incomplete`). The night the batch that stored the game log and
+         *     season lines ends, `game_logs.stored {dates}` is recorded once, which is
+         *     what reprices the engine and (after the 03:15 ET day turn) builds the
+         *     morning's boards.
+         *
+         *     Pass ?force=true to skip all gates (manual re-triggers or backfills). The
+         *     dependency rule is not a gate: a forced run of tonight's batch still skips
+         *     a pipeline whose dependency has not succeeded since the night's last tip.
          *     Pass ?date=YYYY-MM-DD to backfill a specific date (implies force=true).
          */
         post: operations["trigger_post_game_v1_internal_pipelines_post_game_post"];
@@ -2999,6 +3012,35 @@ export interface components {
             /** Message */
             message: string;
             status: components["schemas"]["ApiStatus"];
+        };
+        /** JobEvent */
+        JobEvent: {
+            /** At */
+            at?: string | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Id */
+            id: number;
+            /** Keys */
+            keys?: {
+                [key: string]: unknown;
+            };
+            /** Kind */
+            kind: string;
+        };
+        /**
+         * JobEvents
+         * @description POST body of a cron-runner event run.
+         */
+        JobEvents: {
+            /** Events */
+            events?: components["schemas"]["JobEvent"][];
+            /**
+             * Trigger
+             * @default event
+             * @enum {string}
+             */
+            trigger?: "event" | "clock";
         };
         /**
          * JobListResponse
@@ -6568,7 +6610,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["JobEvents"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -7127,7 +7173,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["JobEvents"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

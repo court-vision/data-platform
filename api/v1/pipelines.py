@@ -11,13 +11,14 @@ The /all endpoint uses a fire-and-forget pattern:
 """
 
 import asyncio
+import functools
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal, NamedTuple, Optional
 
 import httpx
 import pytz
-from fastapi import APIRouter, Security, HTTPException, Query
+from fastapi import APIRouter, Body, Security, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from core.job_manager import (
@@ -52,11 +53,19 @@ from pipelines.daily_rankings import (
 )
 from pipelines.game_logs import GAME_HISTORY_FIRST_YEAR, SEASON_TYPE_PARAMS
 from pipelines.gates import (
+    POST_GAME_FALLBACK_AFTER_OPEN,
+    POST_GAME_RETRY,
     GateDecision,
+    NightLook,
+    NightPipeline,
+    earliest_run_at,
     espn_batch_gate,
+    espn_fallback_at,
+    look_at_night,
     post_game_close_floor,
     post_game_window,
     pre_game_window,
+    tonight_since,
 )
 from pipelines.news_claims import idle_reason as news_claims_idle_reason
 from schemas.pipeline import (
@@ -73,7 +82,10 @@ from schemas.pipeline import (
     LiveSheet,
 )
 from schemas.common import ApiStatus
+from schemas.job_events import JobEvents
+from services import events as bus
 from services.alert_service import AlertEvent, get_alert_service
+from services.events import date_keys
 from services.live_sheet import live_sheet
 from services.schedule_service import get_season_phase
 
@@ -95,6 +107,18 @@ DEPLOY_ALERT_DEDUPE = timedelta(hours=12)
 # `PipelineBatch.swept` latch — long enough that a restart mid-sweep cannot
 # produce a second message for the same night.
 POST_GAME_INCOMPLETE_DEDUPE = timedelta(hours=12)
+
+# The trigger runner's bus (ops.events; services/events.py). cron-runner starts post-game on the
+# first two, the engine's rerun on the third, and the morning's boards on the fourth.
+SLATE_FINAL = "slate.final"              # every game of a night final and stored (live stats)
+POST_GAME_DUE = "post_game.due"          # a night's next look (this module's post-game looks)
+GAME_LOGS_STORED = "game_logs.stored"    # a night's game log and season lines stored, once a night
+DAILY_RANKINGS_DUE = "daily_rankings.due"
+# What the engine and the morning's boards read of a night: its game log and its season lines.
+GAME_LOG_PIPELINES = ("player_game_stats", "player_season_stats")
+# cron-runner builds the morning's boards on a clock at this Eastern time, after the backend's day
+# turns at 3 AM ET (its daily-rankings job). Keep the two the same.
+DAILY_RANKINGS_AT_ET = time(3, 15)
 _SEASON_RE = re.compile(r"^\d{4}-\d{2}$")
 
 
@@ -780,298 +804,464 @@ async def trigger_post_game(
     _: str = Security(verify_pipeline_token),
     force: bool = Query(False, description="Bypass all gates and dedup check. Use for backfills."),
     date: Optional[date] = Query(None, description="Override game date (YYYY-MM-DD). Implies force=true."),
+    body: Optional[JobEvents] = Body(None),
 ) -> PipelineResponse:
     """
-    Post-game pipeline trigger with per-pipeline self-gating.
+    Post-game pipelines for a night, started by what happens rather than a poll.
 
-    Called every 15 minutes by the cron-runner. Applies two batch-level gates
-    (time window and data readiness) then per-pipeline dedup:
-    1. Time window: only attempt within [estimated_last_game_end, estimated_last_game_end + window]
-    2. Data readiness: all games on the NBA date are Final (live scoreboard check)
-    3. Per-pipeline dedup: skip if the pipeline already ran successfully today
-    4. Per-pipeline concurrency: skip if the pipeline is already running
+    cron-runner calls this on two kinds of event (the trigger runner's bus):
 
-    Per-pipeline dedup enables partial batch retries — if one pipeline fails, the
-    next cron invocation will retry only the failed pipeline, not the whole batch.
-    A pipeline skipped for an unmet dependency has no successful run either, so
-    it is retried on the same terms, and a dependency counts as met only by a
-    success since the window opened.
+    - `slate.final {dates}`: live stats has every game of the night final and
+      its box score stored (`/live-stats` records it once a night).
+    - `post_game.due {dates}`: the night is due another look, at a time this
+      route set itself: a time gate opens (02:00 CST for the ESPN snapshot),
+      a failed run's retry comes round (15 minutes), ESPN's batch is waited
+      for, the window closes. The night before's look also sets one for the
+      next game night, an hour after its window's estimated opening, in case
+      live stats never says final.
 
-    Once the window has **closed**, one last poll sweeps the night: any pipeline
-    with no successful run for the date is recorded and alerted
-    (`post_game_incomplete`). That is the check that turns a silent skip into a
-    message — a night where every poll decided "nothing to do" otherwise leaves
-    no trace outside the logs.
+    Each look decides per pipeline (gates.look_at_night): run now, wait until a
+    time, or settled. A pipeline runs once the ones it depends on have run
+    tonight (or run before it in the same batch), so dependents start on their
+    dependency's success. The look sets the night's next due time
+    (ops.emit_due replaces the one before), and so does the end of every batch
+    it dispatches, so nothing asks again in between. A call with no event (by
+    hand) looks at tonight.
 
-    Pass ?force=true to skip all gates (useful for manual re-triggers or backfills).
-    The dependency rule is not a gate: a forced run of tonight's batch still
-    skips a pipeline whose dependency has not succeeded since the window opened.
+    The first look that finds every pipeline run closes the night: its
+    durable row (`window_closed`, reason `complete`) and nothing due after.
+    A night still unfinished when the window closes is swept as before: any
+    pipeline with no successful run is recorded and alerted
+    (`post_game_incomplete`). The night the batch that stored the game log and
+    season lines ends, `game_logs.stored {dates}` is recorded once, which is
+    what reprices the engine and (after the 03:15 ET day turn) builds the
+    morning's boards.
+
+    Pass ?force=true to skip all gates (manual re-triggers or backfills). The
+    dependency rule is not a gate: a forced run of tonight's batch still skips
+    a pipeline whose dependency has not succeeded since the night's last tip.
     Pass ?date=YYYY-MM-DD to backfill a specific date (implies force=true).
     """
-    from core.settings import settings
-    from db.models.nba.games import Game
-    from db.models.pipeline_run import PipelineRun
-    from pipelines.extractors.nba_api import NBAApiExtractor
-
-    # A date override implies force — skip all time/readiness gating
     force = force or (date is not None)
-    observed: Optional[EspnObservation] = None
+    if force:
+        return await _force_post_game(date)
 
-    eastern = pytz.timezone("US/Eastern")
-    now_et = datetime.now(eastern)
-    nba_date = nba_date_et(now_et)
+    nights = body.dates((SLATE_FINAL, POST_GAME_DUE)) if body else []
+    final = set(body.dates((SLATE_FINAL,))) if body else set()
+    if not nights:
+        nights = [nba_date_et(datetime.now(pytz.timezone("US/Eastern")))]
 
-    # Cutoff for "tonight": runs at or after the window opened. Assigned where
-    # the window is known: just below for a forced run of tonight's batch,
-    # inside the gated path otherwise. A `?date=` backfill has none.
-    window_open_utc: Optional[datetime] = None
+    answers = [await _look_at_post_game(night, night in final) for night in nights]
+    if len(answers) == 1:
+        return answers[0]
+    return PipelineResponse(
+        status=ApiStatus.SUCCESS,
+        message=" | ".join(f"{night}: {answer.message}" for night, answer in zip(nights, answers)),
+    )
 
-    if force and date is None:
-        # A forced run of tonight's batch skips the gates, not the dependency
-        # rule. The night it is reached for is a night things are being held:
-        # on the date cutoff, a game log that fails in this batch leaves its
-        # dependents running on last night's success, and that run then dedups
-        # them for the rest of the night. A day without games has no window.
+
+async def _force_post_game(backfill: Optional[date]) -> PipelineResponse:
+    """`?force=true` (tonight) or `?date=` (a backfill): every post-game pipeline, no gates.
+
+    A forced run of tonight's batch still counts dependencies from the night's
+    last tip: the night it is reached for is a night things are being held, and
+    on the date cutoff a game log that fails in this batch would leave its
+    dependents running on last night's success (and that run would then count
+    as theirs for the rest of the night). A day without games has no last tip,
+    nor does a backfill: both keep the date rule. A forced batch sets no due
+    time; the night's own looks go on as they were.
+    """
+    from db.models.nba.games import Game
+
+    nba_date = nba_date_et(datetime.now(pytz.timezone("US/Eastern")))
+    since: Optional[datetime] = None
+    if backfill is None:
         latest_game_time = await run_in_db_thread(Game.get_latest_game_time_on_date, nba_date)
         if latest_game_time:
-            opens_at = post_game_window(
-                now_et.replace(tzinfo=None),
-                latest_game_time,
-                nba_date,
-                settings.estimated_game_duration_minutes,
-                settings.post_game_pipeline_window_minutes,
-            ).opens_at
-            window_open_utc = (
-                eastern.localize(opens_at).astimezone(pytz.utc).replace(tzinfo=None)
-            )
+            since = tonight_since(nba_date, latest_game_time)
 
-    if not force:
-        # Check if there are any scheduled games on the NBA date
-        latest_game_time = await run_in_db_thread(Game.get_latest_game_time_on_date, nba_date)
-        if not latest_game_time:
-            log.info("post_game_no_games", nba_date=str(nba_date))
-            return PipelineResponse(
-                status=ApiStatus.SUCCESS,
-                message=f"No games scheduled for NBA date {nba_date}",
-            )
+    names = [cls.config.name for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)]
+    decisions = {name: {"decision": "run", "reason": "forced"} for name in names}
+    target_date = backfill or nba_date
+    return await _dispatch_post_game(
+        target_date, names, decisions, since, forced=True, backfill=backfill is not None
+    )
 
-        # One watermark observation per poll, taken before any gate can return
-        # early — the ESPN flip happens partway through this window and the
-        # whole point is to bracket it across the full 20:00–07:59 CST span the
-        # cron polls, not just the post-game window. Only on nights that have
-        # games, so it costs nothing in the offseason. The gate below is handed
-        # the result rather than making a second request.
-        # See docs/PENDING_PROD_CHECKS.md #4. A DB read plus an ESPN GET with a
-        # 10 s timeout, so it runs in a worker thread with its own connection.
-        observed = await run_in_db_thread(probe_espn_watermark)
 
-        now_et_naive = now_et.replace(tzinfo=None)
-        window = post_game_window(
-            now_et_naive,
-            latest_game_time,
-            nba_date,
-            settings.estimated_game_duration_minutes,
-            settings.post_game_pipeline_window_minutes,
-            # However early the last tip, the window outlasts ESPN's nightly
-            # batch, so the ESPN-gated snapshot still gets its polls.
-            closes_no_earlier_than=post_game_close_floor(nba_date),
-        )
-        window_open_utc = (
-            eastern.localize(window.opens_at).astimezone(pytz.utc).replace(tzinfo=None)
-        )
+async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
+    """One look at one night: run what is due, and set when the night is next due."""
+    from core.settings import settings
+    from db.models.nba.games import Game
+    from pipelines.extractors.nba_api import NBAApiExtractor
 
-        if window.closed:
-            return await _sweep_closed_post_game_window(nba_date, window_open_utc)
+    eastern = pytz.timezone("US/Eastern")
+    keys = date_keys([night])
 
-        if not window.open:
-            log.info(
-                "post_game_outside_window",
-                nba_date=str(nba_date),
-                estimated_end=str(window.opens_at),
-                window_end=str(window.closes_at),
-                current_time=str(now_et_naive),
-            )
-            return PipelineResponse(
-                status=ApiStatus.SUCCESS,
-                message="Outside post-game window",
-            )
-
-        # Gate 2: Data readiness — verify all games are actually Final via live scoreboard
-        nba_extractor = NBAApiExtractor()
-        try:
-            all_final = await asyncio.to_thread(nba_extractor.check_all_games_final, nba_date)
-        except Exception as e:
-            log.error("post_game_scoreboard_error", nba_date=str(nba_date), error=str(e))
-            return PipelineResponse(
-                status=ApiStatus.SUCCESS,
-                message="Live scoreboard check failed, will retry",
-            )
-
-        if not all_final:
-            log.info(
-                "post_game_games_not_final",
-                nba_date=str(nba_date),
-            )
-            return PipelineResponse(
-                status=ApiStatus.SUCCESS,
-                message="Games still in progress, will retry next interval",
-            )
-
-    # Per-pipeline dedup: determine which pipelines still need to run
-    post_game_pipelines = get_pipelines_by_category(PipelineCategory.POST_GAME)
-    pipelines_to_run = []
-    time_gated_pipelines = []
-    decisions: dict[str, dict] = {}
-
-    for cls in post_game_pipelines:
-        name = cls.config.name
-
-        if not force:
-            if await run_in_db_thread(PipelineRun.is_running, name):
-                log.info("post_game_pipeline_concurrency_skip", pipeline=name)
-                decisions[name] = {"decision": "skip", "reason": "already_running"}
-                continue
-
-            # Time gate: skip until the pipeline's earliest_run_time_cst is reached.
-            # Tracked separately so the response can distinguish "deferred" from "done".
-            if cls.config.earliest_run_time_cst is not None:
-                central = pytz.timezone("US/Central")
-                now_cst = datetime.now(central)
-                if now_cst.time() < cls.config.earliest_run_time_cst:
-                    log.info(
-                        "post_game_pipeline_time_gated",
-                        pipeline=name,
-                        earliest_cst=str(cls.config.earliest_run_time_cst),
-                        current_cst=now_cst.strftime("%H:%M"),
-                    )
-                    time_gated_pipelines.append(name)
-                    decisions[name] = {"decision": "skip", "reason": "time_gated"}
-                    continue
-
-            already_ran = await run_in_db_thread(
-                PipelineRun.was_successful_on_date, name, nba_date, after=window_open_utc
-            )
-
-            if cls.config.espn_gated:
-                # The ESPN gate subsumes dedup for these pipelines: "every team's
-                # stored watermark already covers ESPN's current period" is a
-                # stronger statement than "a run succeeded", because a run that
-                # succeeded before ESPN's batch landed wrote stale totals. It is
-                # handed the success and attempt counts so it can stop retrying
-                # rather than re-running every poll for the rest of the window.
-                # The attempt count is read in its own thread hop: as an
-                # argument to the call below it ran on the event loop.
-                attempts = (
-                    await run_in_db_thread(PipelineRun.count_since, name, window_open_utc)
-                    if window_open_utc
-                    else 0
-                )
-                gate = await run_in_db_thread(
-                    _espn_scoring_period_advanced,
-                    nba_date,
-                    observed,
-                    already_ran,
-                    attempts,
-                )
-                if not gate.run:
-                    log.info(
-                        "post_game_espn_gate_not_ready",
-                        pipeline=name,
-                        reason=gate.reason,
-                        **gate.detail,
-                    )
-                    decisions[name] = {"decision": "skip", "reason": gate.reason}
-                    continue
-                log.info(
-                    "post_game_espn_gate_open",
-                    pipeline=name,
-                    reason=gate.reason,
-                    **gate.detail,
-                )
-                decisions[name] = {"decision": "run", "reason": gate.reason}
-            else:
-                if already_ran:
-                    log.info("post_game_pipeline_dedup_skip", pipeline=name, nba_date=str(nba_date))
-                    decisions[name] = {"decision": "skip", "reason": "already_ran"}
-                    continue
-                decisions[name] = {"decision": "run", "reason": "due"}
-        else:
-            decisions[name] = {"decision": "run", "reason": "forced"}
-
-        pipelines_to_run.append(name)
-
-    if not pipelines_to_run:
-        if time_gated_pipelines:
-            log.info(
-                "post_game_pipelines_time_gated",
-                nba_date=str(nba_date),
-                time_gated=time_gated_pipelines,
-            )
-            await _record_batch(
-                "post_game", nba_date, ALL_SKIPPED, "time_gated", decisions, forced=force
-            )
-            return PipelineResponse(
-                status=ApiStatus.SUCCESS,
-                message=f"Post-game pipelines deferred for {nba_date}: {time_gated_pipelines} waiting for earliest_run_time_cst, will retry",
-            )
-        log.info("post_game_all_complete", nba_date=str(nba_date))
-        await _record_batch(
-            "post_game", nba_date, ALL_SKIPPED, "already_complete", decisions, forced=force
-        )
+    latest_game_time = await run_in_db_thread(Game.get_latest_game_time_on_date, night)
+    if not latest_game_time:
+        log.info("post_game_no_games", nba_date=str(night))
+        await run_in_db_thread(bus.cancel_due, POST_GAME_DUE, keys)
+        await run_in_db_thread(_plan_next_post_game_night, night)
         return PipelineResponse(
             status=ApiStatus.SUCCESS,
-            message=f"All post-game pipelines already completed for {nba_date}",
+            message=f"No games scheduled for NBA date {night}",
         )
 
-    target_date = date or nba_date
+    # One ESPN watermark observation per look at a night with games, before any
+    # gate can return early (docs/PENDING_PROD_CHECKS.md #4). With the polls
+    # gone it samples the night's looks only: the first after the games, the
+    # 02:00 CST gate and the ESPN waits around it. The gate below is handed the
+    # result rather than making a second request.
+    observed = await run_in_db_thread(probe_espn_watermark)
+
+    now = datetime.now(pytz.utc)
+    window = post_game_window(
+        now.astimezone(eastern).replace(tzinfo=None),
+        latest_game_time,
+        night,
+        settings.estimated_game_duration_minutes,
+        settings.post_game_pipeline_window_minutes,
+        # However early the last tip, the window outlasts ESPN's nightly
+        # batch, so the ESPN-gated snapshot still gets its looks.
+        closes_no_earlier_than=post_game_close_floor(night),
+    )
+    since = tonight_since(night, latest_game_time)
+    # A minute past the close, so the look it brings finds the window closed.
+    window_close = eastern.localize(window.closes_at)
+    sweep_at = window_close + timedelta(minutes=1)
+
+    if window.closed:
+        answer = await _close_post_game_night(night, since, window_closed=True)
+        await run_in_db_thread(bus.cancel_due, POST_GAME_DUE, keys)
+        await run_in_db_thread(_plan_next_post_game_night, night)
+        return answer
+
+    # A night whose looks have begun is past this check: a look records a batch
+    # only once the games are final. Unknown (the batch table unreadable) is
+    # not begun: the scoreboard is asked.
+    final = final or bool(await run_in_db_thread(PipelineBatch.started, "post_game", night))
+    if not final:
+        # Not from live stats, and the night not begun (the fallback look, or a
+        # call by hand): the scoreboard says whether the games are over. Not
+        # yet: the next look is in 15 minutes, or at the fallback time if that
+        # is later (a look long before the games could be over waits for it).
+        # Before the window opens it is not asked at all: before the night's
+        # games the scoreboard can still show the night before, and a scoreboard
+        # on another date reads as final.
+        fallback_at = eastern.localize(window.opens_at) + POST_GAME_FALLBACK_AFTER_OPEN
+        retry_at = min(max(now + POST_GAME_RETRY, fallback_at), sweep_at)
+        if window.state == "before":
+            log.info("post_game_before_window", nba_date=str(night), next_look=retry_at.isoformat())
+            await _post_game_due(keys, retry_at)
+            return PipelineResponse(
+                status=ApiStatus.SUCCESS,
+                message=f"Window not open yet for {night}; looks again at {_et(retry_at)}",
+            )
+        nba_extractor = NBAApiExtractor()
+        try:
+            all_final = await asyncio.to_thread(nba_extractor.check_all_games_final, night)
+        except Exception as e:
+            log.error("post_game_scoreboard_error", nba_date=str(night), error=str(e))
+            await _post_game_due(keys, retry_at)
+            return PipelineResponse(
+                status=ApiStatus.SUCCESS,
+                message=f"Live scoreboard check failed; looks again at {_et(retry_at)}",
+            )
+        if not all_final:
+            log.info("post_game_games_not_final", nba_date=str(night), next_look=retry_at.isoformat())
+            await _post_game_due(keys, retry_at)
+            return PipelineResponse(
+                status=ApiStatus.SUCCESS,
+                message=f"Games still in progress; looks again at {_et(retry_at)}",
+            )
+
+    look = await run_in_db_thread(_look_at_post_game_night, night, since, observed, now)
+    for name, decision in look.decisions.items():
+        log.info("post_game_pipeline_decision", pipeline=name, nba_date=str(night), **decision)
+
+    if look.run:
+        # The batch's end looks again (a due time of now, over this one); this
+        # one is for a batch that never ends (the process restarts under it),
+        # in the window while there is time: a run the restart marked failed is
+        # retried then. Near the close, 15 minutes on if that is still inside.
+        await _post_game_due(keys, min(look.next_at(sweep_at), _recovery_look(now, window_close)))
+        return await _dispatch_post_game(night, list(look.run), look.decisions, since)
+
+    if look.complete:
+        log.info("post_game_all_complete", nba_date=str(night))
+        await _record_batch("post_game", night, ALL_SKIPPED, "already_complete", look.decisions)
+        await _close_post_game_night(night, since, window_closed=False)
+        await run_in_db_thread(bus.cancel_due, POST_GAME_DUE, keys)
+        await run_in_db_thread(_plan_next_post_game_night, night)
+        return PipelineResponse(
+            status=ApiStatus.SUCCESS,
+            message=f"All post-game pipelines already completed for {night}",
+        )
+
+    next_at = look.next_at(sweep_at)
+    await _post_game_due(keys, next_at)
+    reason = "time_gated" if look.time_gated else "waiting"
+    log.info("post_game_waiting", nba_date=str(night), reason=reason, next_look=next_at.isoformat())
+    await _record_batch("post_game", night, ALL_SKIPPED, reason, look.decisions)
+    if look.time_gated:
+        return PipelineResponse(
+            status=ApiStatus.SUCCESS,
+            message=(
+                f"Post-game pipelines deferred for {night}: {look.time_gated} waiting for "
+                f"earliest_run_time_cst; looks again at {_et(next_at)}"
+            ),
+        )
+    return PipelineResponse(
+        status=ApiStatus.SUCCESS,
+        message=f"Nothing to run for {night} now; looks again at {_et(next_at)}",
+    )
+
+
+# A dispatched batch's look if its end never comes (the process restarted under
+# it). Its end normally looks first; a batch still running then is looked at
+# again 15 minutes on.
+POST_GAME_BATCH_RECOVERY = timedelta(minutes=30)
+
+
+def _recovery_look(now: datetime, closes_at: datetime) -> datetime:
+    """A dispatched batch's look if its end never comes: 30 minutes on, else 15, inside the window; else the sweep."""
+    for after in (POST_GAME_BATCH_RECOVERY, POST_GAME_RETRY):
+        if now + after < closes_at:
+            return now + after
+    return closes_at + timedelta(minutes=1)
+
+
+async def _post_game_due(keys: dict, at: datetime) -> None:
+    """Set the night's next look. Nothing else would ask again, so a write that fails fails the call (503):
+    cron-runner sends the event again, and the look is taken again."""
+    if not await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, at):
+        raise HTTPException(
+            status_code=503,
+            detail=f"The night's next look ({_et(at)}) could not be set; ask again",
+        )
+
+
+def _look_at_post_game_night(
+    night: date, since: datetime, observed: Optional["EspnObservation"], now: datetime
+) -> NightLook:
+    """What one look knows of each post-game pipeline, and what it decides. Blocking (DB, ESPN)."""
+    from db.models.pipeline_run import PipelineRun
+
+    pipelines = []
+    for cls in get_pipelines_by_category(PipelineCategory.POST_GAME):
+        name = cls.config.name
+        running = PipelineRun.is_running(name)
+        not_before = (
+            earliest_run_at(night, cls.config.earliest_run_time_cst)
+            if cls.config.earliest_run_time_cst is not None
+            else None
+        )
+        succeeded = PipelineRun.was_successful_on_date(name, night, after=since)
+        last = PipelineRun.last_run_since(name, since)
+        last_started = pytz.utc.localize(last[0]) if last is not None else None
+        gate = None
+        if cls.config.espn_gated and not running and (not_before is None or now >= not_before):
+            # The ESPN gate subsumes dedup for these pipelines: "every team's
+            # stored watermark already covers ESPN's current period" is a
+            # stronger statement than "a run succeeded", because a run that
+            # succeeded before ESPN's batch landed wrote stale totals. It is
+            # handed the success and attempt counts so it can stop retrying.
+            gate = _espn_scoring_period_advanced(
+                night, observed, succeeded, PipelineRun.count_since(name, since)
+            )
+        pipelines.append(NightPipeline(
+            name=name,
+            depends_on=tuple(cls.config.depends_on or ()),
+            running=running,
+            succeeded=succeeded,
+            failed_at=last_started if last is not None and last[1] == "failed" else None,
+            last_started_at=last_started,
+            not_before=not_before,
+            espn_gate=gate,
+        ))
+    return look_at_night(pipelines, now, espn_fallback_at(night), _night_period(night))
+
+
+def _night_period(night: date) -> Optional[int]:
+    """ESPN's scoring period for the night (its batch moves ESPN one past it), or None outside the season."""
+    from services import schedule_service
+
+    try:
+        return schedule_service.season_day(night)
+    except Exception as e:
+        log.warning("post_game_night_period_unknown", nba_date=str(night), error=str(e)[:200])
+        return None
+
+
+async def _dispatch_post_game(
+    nba_date: date,
+    names: list[str],
+    decisions: dict[str, dict],
+    since: Optional[datetime],
+    *,
+    forced: bool = False,
+    backfill: bool = False,
+) -> PipelineResponse:
+    """Record the batch and start it in the background; its end looks at the night again."""
     job_manager = get_job_manager()
-    job = await job_manager.create_job(len(pipelines_to_run))
+    job = await job_manager.create_job(len(names))
     batch = await _record_batch(
-        "post_game",
-        target_date,
-        DISPATCHED,
-        "dispatched",
-        decisions,
-        job_id=job.job_id,
-        forced=force,
+        "post_game", nba_date, DISPATCHED, "dispatched", decisions, job_id=job.job_id, forced=forced
     )
     asyncio.create_task(
         _run_pipelines_background(
             job.job_id,
-            date_override=target_date if date else None,
-            pipeline_names=pipelines_to_run,
-            nba_date=target_date,
+            date_override=nba_date if backfill else None,
+            pipeline_names=names,
+            nba_date=nba_date,
             batch_id=batch,
-            # The same cutoff the dedup above uses for "tonight". None for a
-            # `?date=` backfill, which keeps the date-based rule.
-            dependencies_since=window_open_utc,
+            # The same cutoff the look uses for "tonight". None for a backfill,
+            # which keeps the date-based rule.
+            dependencies_since=since,
+            after=functools.partial(
+                _after_post_game_batch, nba_date, since, look_again=not forced
+            ),
         )
     )
-
     log.info(
         "post_game_triggered",
-        nba_date=str(target_date),
+        nba_date=str(nba_date),
         job_id=job.job_id,
-        pipeline_count=len(pipelines_to_run),
-        pipelines=pipelines_to_run,
-        forced=force,
+        pipeline_count=len(names),
+        pipelines=names,
+        forced=forced,
     )
-
     return PipelineResponse(
         status=ApiStatus.SUCCESS,
-        message=f"Post-game pipelines triggered for {target_date}. Job ID: {job.job_id}",
+        message=f"Post-game pipelines triggered for {nba_date}. Job ID: {job.job_id}",
     )
 
 
-async def _sweep_closed_post_game_window(
-    nba_date: date, window_open_utc: datetime
+async def _after_post_game_batch(
+    night: date, since: Optional[datetime], succeeded: set[str], *, look_again: bool
+) -> None:
+    """The end of a post-game batch: record the night's game logs once, and look at the night again.
+
+    `game_logs.stored {dates}` is recorded once a night, by the first batch
+    that ends with every one of GAME_LOG_PIPELINES run for the night (in this
+    batch, or earlier tonight), and only if no event for the night is on the
+    bus yet: a batch whose process restarted before it got here leaves the
+    event to the next batch's end, or to the look that closes the night.
+    cron-runner reprices the engine on it, and after the 03:15 ET day turn it
+    also sets the morning's boards due now (before it, the day-turn clock
+    builds them). A forced batch that ran them records it again: it rewrote
+    them. A backfill records it when the batch ran them.
+
+    A batch of tonight's looks (not a forced one) then looks again in place of
+    a poll: run what its success let through (a due time of now, so cron-runner
+    starts it), or set the next due time, or close the night.
+    """
+    try:
+        stored = await run_in_db_thread(_game_logs_stored, night, since, frozenset(succeeded))
+        if stored and look_again:
+            await run_in_db_thread(_record_game_logs, night)
+        elif stored and succeeded & set(GAME_LOG_PIPELINES):
+            await run_in_db_thread(bus.emit, GAME_LOGS_STORED, date_keys([night]))
+        if look_again:
+            await run_in_db_thread(
+                bus.emit_due, POST_GAME_DUE, date_keys([night]), datetime.now(pytz.utc)
+            )
+    except Exception as e:
+        # A batch's data stands whatever happens here; the due time set when it
+        # was dispatched still brings the night's next look.
+        log.error("post_game_after_batch_failed", nba_date=str(night), error=str(e)[:300])
+
+
+def _next_night_since(night: date) -> Optional[datetime]:
+    """Where the next game night's runs start (its last tip, naive UTC), or None. Blocking DB.
+
+    The end of `night`'s runs, as `tonight_since` is their start.
+    """
+    from db.models.nba.games import Game
+
+    following = Game.next_game_date_after(night)
+    if following is None:
+        return None
+    latest_game_time = Game.get_latest_game_time_on_date(following)
+    if latest_game_time is None:
+        return None
+    return tonight_since(following, latest_game_time)
+
+
+def _record_game_logs(night: date) -> None:
+    """`game_logs.stored` for the night, unless it is on the bus already; then the morning's boards. Blocking DB."""
+    if bus.emit_once(GAME_LOGS_STORED, date_keys([night])):
+        _morning_boards_due_after_game_logs(night)
+
+
+def _game_logs_stored(night: date, since: Optional[datetime], in_batch: frozenset) -> bool:
+    """Has every game-log pipeline run for `night` (in this batch, or since the last tip)? Blocking DB."""
+    from db.models.pipeline_run import PipelineRun
+
+    return all(
+        name in in_batch
+        or (since is not None and PipelineRun.was_successful_on_date(name, night, after=since))
+        for name in GAME_LOG_PIPELINES
+    )
+
+
+def _morning_boards_due_after_game_logs(night: date) -> None:
+    """After the day turn the clock has already been: the morning's boards are due now. Blocking DB."""
+    eastern = pytz.timezone("US/Eastern")
+    morning = night + timedelta(days=1)
+    turn = eastern.localize(datetime.combine(morning, DAILY_RANKINGS_AT_ET))
+    now = datetime.now(pytz.utc)
+    # Only on that morning: a later day's boards are that day's own.
+    if now >= turn and daily_rankings_today(now) == morning:
+        bus.emit_due(DAILY_RANKINGS_DUE, date_keys([morning]), now)
+
+
+def _plan_next_post_game_night(after: date) -> None:
+    """The next game night's fallback look, an hour after its window's estimated opening. Blocking DB.
+
+    Normally live stats starts that night (`slate.final`) and its own looks
+    replace this due time; this is the night's look if live stats never says
+    final. A night that has already begun is left as it is.
+    """
+    from core.settings import settings
+    from db.models.nba.games import Game
+
+    night = Game.next_game_date_after(after)
+    # Unknown (the batch table unreadable) is planned: a fallback look over a
+    # begun night's due time only moves its next look.
+    if night is None or PipelineBatch.started("post_game", night) is True:
+        return
+    latest_game_time = Game.get_latest_game_time_on_date(night)
+    if latest_game_time is None:
+        return
+    opens_at = datetime.combine(night, latest_game_time) + timedelta(
+        minutes=settings.estimated_game_duration_minutes
+    )
+    fallback_at = pytz.timezone("US/Eastern").localize(opens_at) + POST_GAME_FALLBACK_AFTER_OPEN
+    bus.emit_due(POST_GAME_DUE, date_keys([night]), fallback_at)
+
+
+def _et(moment: datetime) -> str:
+    """A due time as the answer shows it: Eastern, to the minute."""
+    return moment.astimezone(pytz.timezone("US/Eastern")).strftime("%H:%M ET")
+
+
+async def _close_post_game_night(
+    nba_date: date, since: datetime, *, window_closed: bool
 ) -> PipelineResponse:
     """The night's last word: did every post-game pipeline actually run?
 
-    Runs on the first poll after the window closes and never again for that
-    date — `PipelineBatch.swept` is the latch, durable so it survives the
-    redeploy that happens at 03:00 CST every night. Anything that never
-    succeeded is written into the batch row and alerted once.
+    Written once a night, by the first look that finds every pipeline run, or
+    by the look the window's close brings — `PipelineBatch.swept` is the
+    latch, durable so it survives a redeploy. A success counts for the night
+    if it started after the night's last tip and before the next game night's
+    (a night's due event can be late, and by then the next night has run).
+    Anything that never succeeded is written into the row and alerted once,
+    and since the morning's boards wait for the night's season lines, a night
+    that never stored them sets the boards due at 10 AM ET, when they are
+    built on what there is. A night that stored them and whose
+    `game_logs.stored` is not on the bus (the batch's process restarted before
+    its end) records it here.
 
     This is the check that was missing when `daily_matchup_scores` went five
     days without running (PENDING_PROD_CHECKS #3): every individual poll
@@ -1083,12 +1273,13 @@ async def _sweep_closed_post_game_window(
     def _survey() -> Optional[dict[str, dict]]:
         if PipelineBatch.swept("post_game", nba_date):
             return None
+        before = _next_night_since(nba_date)
         return {
             cls.config.name: {
                 "status": (
                     "success"
                     if PipelineRun.was_successful_on_date(
-                        cls.config.name, nba_date, after=window_open_utc
+                        cls.config.name, nba_date, after=since, before=before
                     )
                     else "never_ran"
                 )
@@ -1112,7 +1303,21 @@ async def _sweep_closed_post_game_window(
             ran=len(survey) - len(missing),
         )
     else:
-        log.info("post_game_window_closed_complete", nba_date=str(nba_date))
+        log.info("post_game_window_closed_complete", nba_date=str(nba_date), window_closed=window_closed)
+
+    # Before the latch: a look that dies between the two surveys again, and
+    # the event is recorded once whichever look records it.
+    if not set(missing) & set(GAME_LOG_PIPELINES):
+        await run_in_db_thread(_record_game_logs, nba_date)
+    else:
+        eastern = pytz.timezone("US/Eastern")
+        morning = nba_date + timedelta(days=1)
+        at = eastern.localize(
+            datetime.combine(morning, time(DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET))
+        )
+        await run_in_db_thread(
+            bus.emit_due, DAILY_RANKINGS_DUE, date_keys([morning]), max(at, datetime.now(pytz.utc))
+        )
 
     await run_in_db_thread(
         PipelineBatch.open,
@@ -1148,6 +1353,11 @@ async def _sweep_closed_post_game_window(
             dedupe=POST_GAME_INCOMPLETE_DEDUPE,
         ))
 
+    if not window_closed:
+        return PipelineResponse(
+            status=ApiStatus.SUCCESS,
+            message=f"Every post-game pipeline ran for {nba_date}; the night is closed",
+        )
     return PipelineResponse(
         status=ApiStatus.SUCCESS,
         message=(
@@ -1510,6 +1720,25 @@ async def trigger_live_stats(
         all_games_complete=all_complete,
     )
 
+    # The run that leaves every game of the night final and stored says so,
+    # once: `slate.final {dates}` starts the night's post-game batch (cron-runner's
+    # post-game job). Every later call returns above without a run, so this is
+    # the only run that finds the night newly complete. Asked only when the check
+    # above found no live row (`stored` is None while one is open, and a run
+    # cannot close a game and settle it at once: a game settles minutes after its
+    # final is stored), so the polls while games are on read nothing more. Not
+    # when the check could not be read either: the night may have been complete
+    # already, and the post-game route's own fallback look still finds it.
+    if stored is not None:
+        try:
+            now_stored = await run_in_db_thread(stored_final_night, game_date, slate)
+        except Exception as e:
+            log.warning("live_stats_stored_final_check_failed", error=str(e))
+            now_stored = None
+        if now_stored is not None and now_stored.complete:
+            log.info("live_stats_slate_final", game_date=str(game_date), games=len(now_stored.seen))
+            await run_in_db_thread(bus.emit, SLATE_FINAL, date_keys([game_date]))
+
     # The night as this run and the finalize steps above left it, for the live
     # wire: cron-runner hands it on, and the wire streams what changed to the
     # open screens (services/live_sheet.py). The answer is the push, so no one
@@ -1751,6 +1980,7 @@ async def _run_pipelines_background(
     nba_date: Optional[date] = None,
     batch_id=None,
     dependencies_since: Optional[datetime] = None,
+    after=None,
 ) -> None:
     """
     Run pipelines in the background and update job status.
@@ -1763,6 +1993,8 @@ async def _run_pipelines_background(
     dependencies_since: a dependency that is not in this batch counts as met
         only if it succeeded at or after this moment (UTC naive). See
         `_check_unmet_dependencies`.
+    after: awaited last, with the names that succeeded in this batch: what the
+        batch's end starts (the post-game night's next look).
     """
     job_manager = get_job_manager()
     outcomes: dict[str, dict] = {}
@@ -1898,7 +2130,14 @@ async def _run_pipelines_background(
         # Outside the try so a job that died halfway still leaves a durable
         # record of how far it got.
         if batch_id is not None:
-            await run_in_db_thread(PipelineBatch.close, batch_id, outcomes)
+            try:
+                await run_in_db_thread(PipelineBatch.close, batch_id, outcomes)
+            except Exception as e:
+                # No connection for the record (close itself never raises): the
+                # batch's end still records its game logs and looks again.
+                log.error("pipeline_batch_close_failed", batch_id=str(batch_id), error=str(e)[:300])
+        if after is not None:
+            await after(succeeded_in_batch)
 
 
 # ── Deployment ────────────────────────────────────────────────────────────────
@@ -2234,6 +2473,7 @@ async def trigger_daily_rankings(
         False,
         description="Rebuild today's projection and boards even when they are stored (the dashboard's Run button).",
     ),
+    body: Optional[JobEvents] = Body(None),
 ) -> PipelineResponse:
     """
     Trigger the morning's rankings: the live-projection pipeline (every
@@ -2242,12 +2482,16 @@ async def trigger_daily_rankings(
     reads that projection) and ESPN's ranks that morning, into
     nba.daily_rankings.
 
-    Called hourly through the morning by the 'daily-rankings' cron job. Gates
-    on the calendar and on the day (no run row): outside the regular season
-    there is nothing to store, and once today's boards and ESPN's ranks are
-    both in, the later ticks have nothing to do. A tick before last night's box
-    scores have landed, or while the batch that writes them is not done, fails
-    as waiting and the next one tries again.
+    cron-runner's 'daily-rankings' job calls it at 03:15 ET, once the
+    backend's day has turned (DAILY_RANKINGS_AT_ET), and when
+    `daily_rankings.due {dates}` comes due. Gates on the calendar and on the
+    day (no run row): outside the regular season there is nothing to store, and
+    once today's boards and ESPN's ranks are both in there is nothing to do. A
+    call before last night's box scores have landed, or while the batch that
+    writes them is not done, fails as waiting and sets the boards due at 10 AM
+    ET; the post-game batch that stores them sets them due at once over that.
+    Any other failure, or a wait once the night's box scores are in, is due
+    again sooner (_daily_rankings_again).
 
     The boards wait for the projection through the early morning: a tick whose
     projection was not built (it is waiting, or it failed) stores no boards,
@@ -2260,8 +2504,8 @@ async def trigger_daily_rankings(
     note saved in the editor, the dashboard's Run button, a request retried
     while the first is still going) is still building today's projection, so
     no boards are built on this tick, forced or not: they would read
-    yesterday's projection and, kept for the day, never see today's. The next
-    tick builds them.
+    yesterday's projection and, kept for the day, never see today's. They are
+    due again five minutes later.
 
     `force` skips both gates and those waits, and replaces today's rows.
     Between midnight and 3 AM ET the backend's day is still yesterday, and a
@@ -2276,6 +2520,8 @@ async def trigger_daily_rankings(
     projection = await run_pipeline("live_projection", options=options)
     if projection.status == ApiStatus.SKIPPED:
         log.info("daily_rankings_projection_in_progress", live_projection=projection.message)
+        if not force:
+            await _daily_rankings_again(projection, lock_held=True)
         return PipelineResponse(
             status=ApiStatus.SKIPPED,
             message=f"Today's projection is being built by another run; the boards wait for it ({projection.message})",
@@ -2283,10 +2529,71 @@ async def trigger_daily_rankings(
         )
     if projection.status == ApiStatus.ERROR and not force and daily_rankings_now().hour < DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET:
         log.info("daily_rankings_wait_for_projection", live_projection=projection.message)
+        await _daily_rankings_again(projection)
         return PipelineResponse(status=projection.status, message=projection.message, data=projection)
     result = await run_pipeline("daily_rankings", options=options)
     log.info("daily_rankings_chain_complete", live_projection=projection.status, daily_rankings=result.status)
+    if result.status == ApiStatus.ERROR and not force:
+        await _daily_rankings_again(result)
     return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+# How soon the morning's boards are due again after a call that could not build them.
+DAILY_RANKINGS_LOCK_RETRY = timedelta(minutes=5)      # another run holds the projection's lock
+DAILY_RANKINGS_WAIT_RETRY = timedelta(minutes=15)     # waiting, with the night's box scores in
+DAILY_RANKINGS_ERROR_RETRY = timedelta(minutes=30)    # the backend or ESPN could not be read
+DAILY_RANKINGS_LAST_RETRY_HOUR_ET = 23                # none set later than this: the next day starts fresh
+
+
+async def _daily_rankings_again(result, *, lock_held: bool = False) -> None:
+    """Set the morning's boards due again after a call that could not build them.
+
+    Waiting for last night's box scores (`DataNotReady`) before 10 AM ET sets
+    10 AM ET, when they are built on what there is; the post-game batch that
+    stores the box scores sets them due at once (and replaces this). If those
+    box scores are already in, the wait is for something else (the batch's
+    run was being written during the read), so 15 minutes. Another run holding
+    the projection's lock: 5 minutes. A failure: 30 minutes.
+    """
+    eastern = pytz.timezone("US/Eastern")
+    now = datetime.now(pytz.utc)
+    today = daily_rankings_today()
+    keys = date_keys([today])
+    waiting = (result.error or "").startswith("DataNotReady")
+    if waiting and not lock_held and daily_rankings_now().hour < DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET:
+        # Set first, then read: a post-game batch that stores the box scores
+        # after the read sets the boards due now over this; one that stored
+        # them before it is seen here.
+        at = eastern.localize(datetime.combine(today, time(DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET)))
+        await run_in_db_thread(bus.emit_due, DAILY_RANKINGS_DUE, keys, at)
+        try:
+            stored = await run_in_db_thread(_last_nights_game_logs_stored, today)
+        except Exception as e:
+            # 10 AM stands; the call's own answer is what it was.
+            log.error("daily_rankings_game_logs_read_failed", today=str(today), error=str(e)[:300])
+            return
+        if not stored:
+            return
+        at = now + DAILY_RANKINGS_WAIT_RETRY
+    elif lock_held:
+        at = now + DAILY_RANKINGS_LOCK_RETRY
+    else:
+        at = now + DAILY_RANKINGS_ERROR_RETRY
+    if at.astimezone(eastern).date() != today or at.astimezone(eastern).hour >= DAILY_RANKINGS_LAST_RETRY_HOUR_ET:
+        log.info("daily_rankings_no_retry_today", today=str(today))
+        return
+    await run_in_db_thread(bus.emit_due, DAILY_RANKINGS_DUE, keys, at)
+
+
+def _last_nights_game_logs_stored(today: date) -> bool:
+    """Has the night before `today` stored its game log and season lines? True with no games. Blocking DB."""
+    from db.models.nba.games import Game
+
+    night = today - timedelta(days=1)
+    latest_game_time = Game.get_latest_game_time_on_date(night)
+    if latest_game_time is None:
+        return True
+    return _game_logs_stored(night, tonight_since(night, latest_game_time), frozenset())
 
 
 def _daily_rankings_idle_reason(today: date) -> Optional[str]:

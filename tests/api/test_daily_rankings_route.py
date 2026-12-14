@@ -62,7 +62,9 @@ def gate(monkeypatch):
     """The gate's three reads, answered from memory: the date, the season's phase, the day's rows."""
     state = {"phase": "regular", "stored": Stored(cv=0, espn=0), "asked": [],
              # Why the analyst is not started (None: it is due), and what was started behind the answer
-             "analyst": "the analyst has run this morning", "analyst_asked": [], "background": []}
+             "analyst": "the analyst has run this morning", "analyst_asked": [], "background": [],
+             # Whether last night's game log and season lines are stored (the post-game batch's)
+             "game_logs_stored": False}
 
     async def thread_hop(fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -91,6 +93,12 @@ def gate(monkeypatch):
     monkeypatch.setattr(pipelines_api, "daily_rankings_stored_on", stored)
     monkeypatch.setattr(pipelines_api, "analyst_due_reason", analyst_due)
     monkeypatch.setattr(pipelines_api, "_start_in_background", background)
+    def game_logs_stored(today):
+        if isinstance(state["game_logs_stored"], Exception):
+            raise state["game_logs_stored"]
+        return state["game_logs_stored"]
+
+    monkeypatch.setattr(pipelines_api, "_last_nights_game_logs_stored", game_logs_stored)
     return state
 
 
@@ -286,3 +294,117 @@ def test_the_analyst_has_its_own_route_for_a_run_on_demand(run_calls, gate, resu
     assert run_calls == [("analyst", None)]
     # A run on demand does not ask whether one is due
     assert gate["analyst_asked"] == []
+
+
+# ---- when the boards are due again: cron-runner's daily_rankings.due -------------------------
+#
+# The job runs at 03:15 ET on a clock and on daily_rankings.due. A call that could not build the
+# boards sets the next one itself, except a wait for last night's box scores: the post-game batch
+# that stores them sets the boards due then (api/v1/pipelines._after_post_game_batch).
+
+EARLY = "2026-11-16T11:00:00Z"   # 06:00 ET
+EASTERN_OFFSET = "-05:00"
+
+
+def _due(bus) -> list[tuple[list[str], str]]:
+    return [(keys["dates"], at.isoformat()) for keys, at in bus.due("daily_rankings.due")]
+
+
+def _built_client() -> TestClient:
+    """A client whose routes are built before freeze_time swaps `date` for FakeDate."""
+    from fastapi.routing import iter_route_contexts
+
+    client = _client()
+    list(iter_route_contexts(client.app.routes))
+    return client
+
+
+@pytest.mark.api
+def test_waiting_for_last_nights_box_scores_sets_ten_am_and_leaves_the_rest_to_post_game(
+    run_calls, gate, results, bus
+):
+    from freezegun import freeze_time
+
+    _waiting(results)
+    client = _built_client()
+    with freeze_time(EARLY):
+        client.post(PATH, headers=_auth())
+    assert _due(bus) == [(["2026-11-16"], f"2026-11-16T10:00:00{EASTERN_OFFSET}")]
+
+
+@pytest.mark.api
+def test_waiting_with_the_box_scores_in_tries_again_in_fifteen_minutes(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    _waiting(results)
+    gate["game_logs_stored"] = True
+    client = _built_client()
+    with freeze_time(EARLY):
+        client.post(PATH, headers=_auth())
+    # Ten o'clock first (set before the read), then fifteen minutes on over it.
+    assert _due(bus) == [
+        (["2026-11-16"], f"2026-11-16T10:00:00{EASTERN_OFFSET}"),
+        (["2026-11-16"], "2026-11-16T11:15:00+00:00"),
+    ]
+
+
+@pytest.mark.api
+def test_a_projection_being_built_by_another_run_is_due_again_in_five_minutes(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    _locked(results)
+    client = _built_client()
+    with freeze_time(EARLY):
+        client.post(PATH, headers=_auth())
+    assert _due(bus) == [(["2026-11-16"], "2026-11-16T11:05:00+00:00")]
+
+
+@pytest.mark.api
+def test_a_failure_to_read_the_backend_is_due_again_in_thirty_minutes(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    results["daily_rankings"] = PipelineResult(
+        status=ApiStatus.ERROR, message="daily_rankings failed", started_at="2026-11-16T05:00:00",
+        error="DailyRankingsFailed: the backend could not be asked for the boards (timeout)")
+    client = _built_client()
+    with freeze_time(EARLY):
+        client.post(PATH, headers=_auth())
+    assert _due(bus) == [(["2026-11-16"], "2026-11-16T11:30:00+00:00")]
+
+
+@pytest.mark.api
+def test_no_retry_is_set_for_the_night(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    results["daily_rankings"] = PipelineResult(
+        status=ApiStatus.ERROR, message="daily_rankings failed", started_at="2026-11-16T05:00:00",
+        error="DailyRankingsFailed: espn:no_ranks")
+    client = _built_client()
+    with freeze_time("2026-11-17T03:45:00Z"):   # 22:45 ET: the next try would be past 23:00
+        client.post(PATH, headers=_auth())
+    assert _due(bus) == []
+
+
+@pytest.mark.api
+def test_built_boards_and_forced_runs_set_nothing_due(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    client = _built_client()
+    with freeze_time(EARLY):
+        client.post(PATH, headers=_auth())
+        _waiting(results)
+        client.post(f"{PATH}?force=true", headers=_auth())
+    assert _due(bus) == []
+
+
+@pytest.mark.api
+def test_a_box_score_read_that_fails_leaves_ten_am_and_the_answer(run_calls, gate, results, bus):
+    from freezegun import freeze_time
+
+    _waiting(results)
+    gate["game_logs_stored"] = RuntimeError("connection reset")
+    client = _built_client()
+    with freeze_time(EARLY):
+        res = client.post(PATH, headers=_auth())
+    assert res.status_code == 200
+    assert _due(bus) == [(["2026-11-16"], f"2026-11-16T10:00:00{EASTERN_OFFSET}")]
