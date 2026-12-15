@@ -70,7 +70,7 @@ yarl==1.22.0
 # Envelope encryption for stored provider credentials (core/crypto.py).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/d2226d78c800853eb63b991152e5bfd8ff5a1363.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/c1ed6988aa8d78c49ffbe02db4ef348a8f9b3d89.tar.gz
 cryptography==50.0.0
 # Web push for alerts (cv_core.web_push, migration 0074): pywebpush and what it signs and
 # encrypts with; aiohttp, requests and cryptography above are its other needs
