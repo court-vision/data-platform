@@ -8,14 +8,14 @@ earned afterwards in the box scores, scored with the league's own scoring.
 
 Since the Rust plan's step 3b the rebuild runs here (services/ledger_rebuild.py):
 this pipeline reads each league's stored days, writes and box scores, and the
-features service scores the moves (POST /v1/ledger/score). It asks the backend
-to rebuild as before (POST /v1/internal/jobs/ledger/run) when the features
-service is not configured (FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN), and
-when it could not score a league (unreachable, an error status, a refusal: the
-boards' rule): the rest of that run is the backend's, which rebuilds every
-league again. The backend's copy goes at step 7. Each league's rows are replaced whole, so a
-rerun (a forced Run, the next poll) is always safe, and the first run
-back-fills the season from opening night.
+features service scores the moves (POST /v1/ledger/score). The backend's own
+rebuild, the fallback until the plan's step 7, is gone: with the features
+service not configured (FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN) the run
+fails, and the first league it could not score (unreachable, an error status, a
+refusal) stops and fails the run, since the rest would wait out the same
+failure. Each league's rows are replaced whole, so a rerun (a forced Run, the
+next poll) is always safe, and the first run back-fills the season from opening
+night.
 
 Timing: POST_GAME after `lineup_snapshots` (the night's rosters) and
 `player_game_stats` (the night's box scores); an unmet dependency is a silent
@@ -24,8 +24,8 @@ back too.
 
 Counters: a league rebuilt is a processed record; a league that could not be
 rebuilt (a read, the features service, the write) is a failed record with its
-error; a backend that could not be asked is one failed record. Either failure
-then fails the run: the post-game batch skips a pipeline that already
+error; a features service that is not configured is one failed record. Any
+failure then fails the run: the post-game batch skips a pipeline that already
 succeeded that night, so only a failed run is retried by the next poll (which
 rebuilds every league again, safely).
 """
@@ -36,7 +36,6 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from services import ledger_rebuild
-from services.backend_client import backend_client_from_settings
 
 
 class MoveLedgerFailed(RuntimeError):
@@ -59,68 +58,37 @@ class MoveLedgerPipeline(BasePipeline):
 
     def __init__(self):
         super().__init__()
-        self.backend_client = backend_client_from_settings()
         self.scorer = ledger_rebuild.ledger_scorer_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
-        if self.scorer.enabled:
-            unscored = self._rebuild(ctx)
-            if unscored is None:
-                return
-            ctx.log.warning("move_ledger_features_failed", reason=unscored, fallback="backend")
-        self._relay(ctx)
+        if not self.scorer.enabled:
+            ctx.increment_failed(1, "features_not_configured")
+            ctx.log.warning("move_ledger_features_not_configured")
+            raise MoveLedgerFailed("the features service is not configured (FEATURES_SERVER_ENDPOINT, FEATURES_TOKEN)")
+        self._rebuild(ctx)
 
-    def _relay(self, ctx: PipelineContext) -> None:
-        """The backend rebuilds every active league (its copy, until step 7)."""
-        run = self.backend_client.run_ledger(correlation_id=get_correlation_id())
-        if not run.ok:
-            ctx.increment_failed(1, run.reason or "backend_unavailable")
-            ctx.log.warning("move_ledger_backend_unavailable", reason=run.reason, error=run.error)
-            raise MoveLedgerFailed(f"the backend could not be asked ({run.reason or 'backend_unavailable'})")
-        failed: list[str] = []
-        for league in run.leagues:
-            if league.ok:
-                ctx.increment_records(1)
-            else:
-                failed.append(f"{league.provider_league_id}/{league.season}")
-                ctx.increment_failed(1, f"league_failed:{league.error or 'unknown'}")
-            ctx.log.info(
-                "move_ledger_league",
-                league=league.provider_league_id,
-                season=league.season,
-                ok=league.ok,
-                days=league.days,
-                moves=league.moves,
-                by_source=league.by_source,
-                error=league.error,
-            )
-        if not run.leagues:
-            ctx.log.info("move_ledger_no_active_leagues")
-        if failed:
-            raise MoveLedgerFailed(f"{len(failed)} of {len(run.leagues)} leagues not rebuilt: {', '.join(failed)}")
-
-    def _rebuild(self, ctx: PipelineContext) -> str | None:
-        """Every active league rebuilt here, one at a time; a league that fails (a read, the
-        write) is a failed record. The first league the features service could not score stops
-        it and returns why, before anything is counted, so the backend answers the run."""
+    def _rebuild(self, ctx: PipelineContext) -> None:
+        """Every active league rebuilt here, one at a time. A league that fails (a read, the
+        write) is a failed record and the others go on; the first league the features service
+        could not score stops the run, since the rest would wait out the same failure, and the
+        next poll rebuilds every league again."""
         keys = ledger_rebuild.active_leagues(fantasy_day())
-        done: list = []
+        failed: list[str] = []
         for key in keys:
             try:
-                done.append((key, ledger_rebuild.rebuild_league(key, self.scorer, correlation_id=get_correlation_id())))
+                result = ledger_rebuild.rebuild_league(key, self.scorer, correlation_id=get_correlation_id())
             except ledger_rebuild.LedgerScoringFailed as exc:
+                ctx.increment_failed(1, f"features_failed:{exc.reason}")
                 ctx.log.warning("move_ledger_league", league=key.provider_league_id, season=key.season, ok=False,
                                 error=str(exc)[:300], scored_by="features")
-                return exc.reason
+                raise MoveLedgerFailed(
+                    f"the features service could not score {key.provider_league_id}/{key.season} ({exc.reason})"
+                ) from exc
             except Exception as exc:  # one league's failure must not stop the others
-                done.append((key, exc))
-        failed: list[str] = []
-        for key, result in done:
-            if isinstance(result, Exception):
                 failed.append(f"{key.provider_league_id}/{key.season}")
-                ctx.increment_failed(1, f"league_failed:{type(result).__name__}")
+                ctx.increment_failed(1, f"league_failed:{type(exc).__name__}")
                 ctx.log.warning("move_ledger_league", league=key.provider_league_id, season=key.season, ok=False,
-                                error=f"{type(result).__name__}: {str(result)[:300]}")
+                                error=f"{type(exc).__name__}: {str(exc)[:300]}")
                 continue
             ctx.increment_records(1)
             ctx.log.info("move_ledger_league", league=key.provider_league_id, season=key.season, ok=True,
@@ -129,4 +97,3 @@ class MoveLedgerPipeline(BasePipeline):
             ctx.log.info("move_ledger_no_active_leagues")
         if failed:
             raise MoveLedgerFailed(f"{len(failed)} of {len(keys)} leagues not rebuilt: {', '.join(failed)}")
-        return None

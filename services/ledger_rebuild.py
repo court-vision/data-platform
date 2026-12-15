@@ -4,11 +4,9 @@ every add and drop each team in a league made, who made it, and what it earned.
 
 Moved here from the backend's services/move_ledger.py. The facts are read
 here; what each move earned is scored by the features service (POST
-/v1/ledger/score, the fantasy crate's `ledger`). The backend's copy stays until
-step 7 as the move_ledger pipeline's fallback (the features service not set up,
-or failing): until then the reading half below is a temporary second copy of
-it, to change in both places or not at all, and it is deleted with the
-backend's at step 7 rather than moved to cv-core.
+/v1/ledger/score, the fantasy crate's `ledger`). The backend's copy was the
+move_ledger pipeline's fallback until the plan's step 7, which deleted it, so
+this is the only rebuild: the backend only reads the rows.
 
 Moves are read off usr.lineup_snapshots, not off Court Vision's own writes: a
 player on a team's day-N roster who was not on its previous stored day is an
@@ -144,7 +142,8 @@ class League:
 
 class LedgerScoringFailed(RuntimeError):
     """The features service did not score a league's moves (unreachable, an error status, a
-    refusal, an answer that doesn't read): the pipeline asks the backend instead."""
+    refusal, an answer that doesn't read): the pipeline's run stops there and fails, and the
+    next poll tries every league again."""
 
     def __init__(self, reason: str):
         super().__init__(reason)

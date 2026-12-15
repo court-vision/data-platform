@@ -587,7 +587,7 @@ export function describePublished(data: Pick<ProjectionsData, "published_as_of" 
 /** What the rank columns were measured in, or why there are none. */
 export function describeRanks(data: Pick<ProjectionsData, "ranks_available" | "ranks_reason" | "league">): string {
   if (!data.ranks_available || !data.league) {
-    return `ranks unavailable (${data.ranks_reason ?? "the backend did not answer"}): the lines below are still current`
+    return `ranks unavailable (${data.ranks_reason ?? "the features service did not answer"}): the lines below are still current`
   }
   const { league_size, rounds, playoff_weight, playoff_weeks } = data.league
   const playoffs =
