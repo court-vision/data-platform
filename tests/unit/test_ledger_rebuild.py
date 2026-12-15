@@ -192,6 +192,9 @@ def test_build_rows_carries_who_made_it_the_forecast_and_the_two_week_net():
     assert mine["net_points"] == 16.0
     assert mine["windows"]["held_through"] == (OPENING + timedelta(days=3)).isoformat()
     assert (rival["source"], rival["team_id"], rival["team_name"], rival["add_nba_id"]) == ("outside", None, "Rival", None)
+    # each row carries its own team's last stored day, the day "still held" is read against
+    assert mine["windows"]["through"] == (OPENING + timedelta(days=3)).isoformat()
+    assert rival["windows"]["through"] == (OPENING + timedelta(days=1)).isoformat()
     json.dumps(rows, default=str)                       # the windows go into jsonb
 
 
