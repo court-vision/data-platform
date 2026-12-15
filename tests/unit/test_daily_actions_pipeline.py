@@ -346,3 +346,29 @@ def test_the_email_for_a_first_move_espn_refused():
     assert subject == "Court Vision couldn't make today's daily actions for Test Team"
     assert "nothing was changed: ESPN no longer accepts espn_s2" in body
     assert "PROVIDER_AUTH_EXPIRED" not in body
+
+
+# ---- teams named by the pre-game route (their pre_game.due came) -------------------------
+
+
+@pytest.mark.unit
+def test_only_the_named_teams_at_act_are_asked(pipeline, monkeypatch):
+    user, _ = make_user(daily_actions_level="act")
+    first, second = make_team(user, name="A"), make_team(user, name="B")
+    monkeypatch.setattr(module.Game, "get_earliest_game_time_on_date", staticmethod(lambda d: FIRST_GAME))
+    at = pytz.timezone("US/Eastern").localize(datetime.combine(TODAY, time(17, 30)))
+    with freeze_time(at):
+        pipeline.execute(PipelineContext("daily_actions", options={"team_ids": [second.team_id]}))
+    assert [c["team_id"] for c in pipeline.backend_client.calls] == [second.team_id]
+    assert logs(first) == []
+
+
+@pytest.mark.unit
+def test_a_named_team_after_the_first_tip_is_not_asked(pipeline, monkeypatch):
+    user, _ = make_user(daily_actions_level="act")
+    team = make_team(user)
+    monkeypatch.setattr(module.Game, "get_earliest_game_time_on_date", staticmethod(lambda d: FIRST_GAME))
+    at = pytz.timezone("US/Eastern").localize(datetime.combine(TODAY, time(19, 30)))
+    with freeze_time(at):
+        pipeline.execute(PipelineContext("daily_actions", options={"team_ids": [team.team_id]}))
+    assert pipeline.backend_client.calls == []

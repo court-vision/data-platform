@@ -84,6 +84,7 @@ from schemas.pipeline import (
 from schemas.common import ApiStatus
 from schemas.job_events import JobEvents
 from services import events as bus
+from services import pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
 from services.events import date_keys
 from services.live_sheet import live_sheet
@@ -114,6 +115,10 @@ SLATE_FINAL = "slate.final"              # every game of a night final and store
 POST_GAME_DUE = "post_game.due"          # a night's next look (this module's post-game looks)
 GAME_LOGS_STORED = "game_logs.stored"    # a night's game log and season lines stored, once a night
 DAILY_RANKINGS_DUE = "daily_rankings.due"
+PRE_GAME_DUE = pre_game_schedule.PRE_GAME_DUE  # a team's next pre-game look (pre_game.due {teams})
+SCHEDULE_CHANGED = "schedule.changed"    # nba.games moved (backend migration 0066): every team's times again
+# A team due while a by-hand run of its pipeline is still going looks again this much later.
+PRE_GAME_BUSY_WAIT = timedelta(minutes=2)
 # What the engine and the morning's boards read of a night: its game log and its season lines.
 GAME_LOG_PIPELINES = ("player_game_stats", "player_season_stats")
 # cron-runner builds the morning's boards on a clock at this Eastern time, after the backend's day
@@ -660,20 +665,31 @@ async def trigger_pre_game(
     _: str = Security(verify_pipeline_token),
     force: bool = Query(False, description="Bypass window and dedup gates. Use for manual triggers or backfills."),
     date: Optional[date] = Query(None, description="Override game date (YYYY-MM-DD). Implies force=true."),
+    body: Optional[JobEvents] = Body(None),
 ) -> PipelineResponse:
     """
-    Pre-game pipeline trigger with per-pipeline self-gating.
+    Pre-game: each team's daily actions and lineup alert, at the team's own times.
 
-    Called every 15 minutes by the cron-runner. For each PRE_GAME pipeline:
-    1. Window gate: skips if current time is before (first_game - window_minutes)
-    2. Dedup gate: skips if the pipeline already ran successfully today
-    3. Concurrency gate: skips if the pipeline is already running
+    cron-runner calls this on events (the trigger runner's bus), with no clock:
 
-    Each pipeline has its own window override (pre_game_window_minutes); otherwise
-    the global settings.pre_game_window_minutes default applies.
+    - `pre_game.due {teams}`: a team's next pre-game time, which this route sets
+      after each look at it (services.pre_game_schedule): its daily actions'
+      window opening (150 min before the first tip), its lineup alert's (its own
+      minutes before), a retry 15 min after a failed run, or the next game day's
+      first. The backend sets it due at once when the team's settings change or
+      the team is added (migration 0073). One with no teams looks at every team.
+    - `schedule.changed {dates}` (a game moved, added or dropped): every team's
+      times again.
 
-    Safe to call frequently — gates return immediately with no-ops.
-    Pass ?force=true to skip all gates.
+    A look runs what is due on the teams named, daily actions before the lineup
+    alert, and answers once they have run (each team is a backend call or two);
+    then it sets each team's next time, or drops it when nothing is switched on.
+    A time that cannot be written fails the call (503) so cron-runner sends the
+    events again: a run already settled is not run twice (usr.notification_log).
+
+    Called with no events (by hand), every PRE_GAME pipeline gates itself as on
+    the old 15-minute tick: the window from the first tip, the dedup, a running
+    pipeline. Pass ?force=true to skip those gates.
     Pass ?date=YYYY-MM-DD to target a specific date (implies force=true).
     """
     from core.settings import settings
@@ -681,6 +697,8 @@ async def trigger_pre_game(
     from db.models.pipeline_run import PipelineRun
 
     force = force or (date is not None)
+    if not force and body is not None and body.events:
+        return await _pre_game_looks(body)
 
     eastern = pytz.timezone("US/Eastern")
     now_et = datetime.now(eastern)
@@ -797,6 +815,137 @@ async def trigger_pre_game(
         status=ApiStatus.SUCCESS,
         message=f"Pre-game pipelines triggered for {target_date}. Job ID: {job.job_id}",
     )
+
+
+def _pre_game_teams(body: JobEvents) -> Optional[set[int]]:
+    """The teams the events name, or None for every team (a schedule change, a look at all)."""
+    teams: set[int] = set()
+    for event in body.events:
+        if event.kind == SCHEDULE_CHANGED:
+            return None
+        if event.kind != PRE_GAME_DUE:
+            continue
+        named = event.keys.get("teams")
+        if not isinstance(named, list):
+            return None
+        for value in named:
+            try:
+                teams.add(int(value))
+            except (TypeError, ValueError):
+                continue
+    return teams
+
+
+async def _pre_game_due(looks: list) -> list[int]:
+    """Set (or drop) each look's team's next pre-game time. The teams whose time could not be written."""
+    failed = []
+    for look in looks:
+        keys = {"teams": [look.team_id]}
+        if look.next_at is None:
+            await run_in_db_thread(bus.cancel_due, PRE_GAME_DUE, keys)
+        elif not await run_in_db_thread(bus.emit_due, PRE_GAME_DUE, keys, look.next_at):
+            failed.append(look.team_id)
+    return failed
+
+
+def _pre_game_held(look, now: datetime):
+    """A team one of whose automations did not start: what is still due now waits a little."""
+    if look.run or (look.next_at is not None and look.next_at <= now):
+        return pre_game_schedule.TeamLook(look.team_id, next_at=now + PRE_GAME_BUSY_WAIT, day=look.day)
+    return look
+
+
+async def _pre_game_looks(body: JobEvents) -> PipelineResponse:
+    """Look at the teams named: run what is due on each, then set when each is next due."""
+    from db.models.pipeline_run import PipelineRun
+
+    named = _pre_game_teams(body)
+    if named is not None and not named:
+        return PipelineResponse(status=ApiStatus.SUCCESS, message="No pre-game teams named")
+
+    now = datetime.now(pytz.utc)
+    looks = await run_in_db_thread(pre_game_schedule.look, named, now)
+    due = [look for look in looks if look.run]
+    idle = [look for look in looks if not look.run]
+
+    if named is None and due:
+        # A look at every team only sets times: the ones due now are sent back a few at a
+        # time (cron-runner's batch), each call then runs its own.
+        idle += [pre_game_schedule.TeamLook(look.team_id, next_at=now, day=look.day) for look in due]
+        due = []
+
+    names = [name for name in pre_game_schedule.AUTOMATIONS if any(name in look.run for look in due)]
+    if due:
+        busy = [name for name in names if await run_in_db_thread(PipelineRun.is_running, name)]
+        if busy:
+            # A by-hand run of the same pipeline is going: these teams look again shortly
+            log.info("pre_game_busy", pipelines=busy, teams=[look.team_id for look in due])
+            wait = now + PRE_GAME_BUSY_WAIT
+            idle += [pre_game_schedule.TeamLook(look.team_id, next_at=wait, day=look.day) for look in due]
+            due, names = [], []
+
+    failed = await _pre_game_due(idle)
+    for look in idle:
+        log.info(
+            "pre_game_team_next",
+            team_id=look.team_id,
+            next_look=look.next_at.isoformat() if look.next_at else None,
+            game_day=str(look.day) if look.day else None,
+        )
+
+    ran: dict[int, tuple[str, ...]] = {}
+    if due:
+        ran = {look.team_id: look.run for look in due}
+        day = due[0].day
+        decisions = {
+            name: {"decision": "run", "reason": "due",
+                   "teams": sorted(t for t, kinds in ran.items() if name in kinds)}
+            for name in names
+        }
+        job = await get_job_manager().create_job(len(names))
+        batch = await _record_batch("pre_game", day, DISPATCHED, "dispatched", decisions, job_id=job.job_id)
+        log.info("pre_game_triggered", nba_date=str(day), job_id=job.job_id, pipelines=names,
+                 teams=sorted(ran), forced=False)
+        outcomes = await _run_pipelines_background(
+            job.job_id,
+            pipeline_names=names,
+            nba_date=day,
+            batch_id=batch,
+            options={name: {"team_ids": decisions[name]["teams"]} for name in names},
+        ) or {}
+        # A pipeline answered `skipped` never started (another run held its lock), and
+        # one with no outcome never got its turn: neither counts as tried, so neither
+        # takes the 15-minute retry after a failure. Its teams look again shortly.
+        started = {name for name in names
+                   if (outcomes.get(name) or {}).get("status") not in (None, ApiStatus.SKIPPED)}
+        if started != set(names):
+            log.info("pre_game_not_started", pipelines=sorted(set(names) - started), teams=sorted(ran))
+        tried = {team: tuple(kind for kind in kinds if kind in started) for team, kinds in ran.items()}
+        held = {team for team, kinds in ran.items() if len(tried[team]) < len(kinds)}
+        later = datetime.now(pytz.utc)
+        after = await run_in_db_thread(pre_game_schedule.look, sorted(ran), later, tried)
+        after = [_pre_game_held(look, later) if look.team_id in held else look for look in after]
+        failed += await _pre_game_due(after)
+        for look in after:
+            log.info(
+                "pre_game_team_next",
+                team_id=look.team_id,
+                next_look=look.next_at.isoformat() if look.next_at else None,
+                game_day=str(look.day) if look.day else None,
+                ran=list(tried.get(look.team_id, ())),
+            )
+
+    if failed:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Next pre-game times could not be set for teams {sorted(set(failed))}; ask again",
+        )
+    ahead = sum(1 for look in idle if look.next_at is not None)
+    if ran:
+        message = f"Ran {', '.join(names)} on {len(ran)} team(s); next times set"
+    else:
+        message = f"Nothing due now; next times set for {ahead} team(s)"
+    return PipelineResponse(status=ApiStatus.SUCCESS, message=message)
 
 
 @router.post("/post-game", response_model=PipelineResponse)
@@ -1987,7 +2136,8 @@ async def _run_pipelines_background(
     batch_id=None,
     dependencies_since: Optional[datetime] = None,
     after=None,
-) -> None:
+    options: Optional[dict[str, dict]] = None,
+) -> dict[str, dict]:
     """
     Run pipelines in the background and update job status.
 
@@ -2001,6 +2151,12 @@ async def _run_pipelines_background(
         `_check_unmet_dependencies`.
     after: awaited last, with the names that succeeded in this batch: what the
         batch's end starts (the post-game night's next look).
+    options: each pipeline's run options, by name (the pre-game route's
+        `team_ids`).
+
+    Returns each pipeline's outcome by name (the pre-game route awaits it to tell a
+    run that never started, its lock held elsewhere, from one that ran). A name
+    missing never started: the job died before it.
     """
     job_manager = get_job_manager()
     outcomes: dict[str, dict] = {}
@@ -2066,9 +2222,10 @@ async def _run_pipelines_background(
             await job_manager.update_current_pipeline(job_id, name)
 
             try:
-                result = await run_pipeline(
-                    name, date_override=date_override, nba_date=nba_date
-                )
+                # Only the pre-game route passes options; the other batches call as before
+                own = (options or {}).get(name)
+                extra = {"options": own} if own is not None else {}
+                result = await run_pipeline(name, date_override=date_override, nba_date=nba_date, **extra)
 
                 job_result = JobResultInternal(
                     pipeline_name=name,
@@ -2144,6 +2301,7 @@ async def _run_pipelines_background(
                 log.error("pipeline_batch_close_failed", batch_id=str(batch_id), error=str(e)[:300])
         if after is not None:
             await after(succeeded_in_batch)
+    return outcomes
 
 
 # ── Deployment ────────────────────────────────────────────────────────────────

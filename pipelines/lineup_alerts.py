@@ -10,16 +10,18 @@ gating, opt-in, per-team overrides, daily dedup, emails and logging. A team's
 own lineup email setting wins over the account's either way, so a team that
 switched its own on runs while the account's is off.
 
-Self-gates in two stages:
-  1. Broad gate: only enters the user loop when within the configured outer window
-     (LINEUP_ALERT_WINDOW_MINUTES env var, default 150 min) before first tip-off.
-  2. Per-user gate: each team is only evaluated when within that team's configured
-     alert_minutes_before window.
+Each team's window runs from its own alert minutes before the first tip-off (at
+most LINEUP_ALERT_WINDOW_MINUTES, default 150) to 15 minutes before it
+(`services.pre_game_schedule.windows`). The pre-game route runs it on the teams
+whose time has come (`team_ids`, from each team's pre_game.due event), and those
+are taken as due: only the window's end is checked. Run without `team_ids` (by
+hand) it gates itself in two stages, as it did on the 15-minute tick: the broad
+window before the first tip, then each team's own.
 
-Safe to call frequently (every 15 min): one `usr.notification_log` row per
-(user, team, type, day) dedups the sent and skipped outcomes, while a `failed`
-row (backend unreachable, email bounced) is retried by the next poll and
-updated in place. Three or more `unavailable` answers in one run raise the
+One `usr.notification_log` row per (user, team, type, day) dedups the sent and
+skipped outcomes, while a `failed` row (backend unreachable, email bounced) is
+retried (the route sets the team due again 15 minutes on) and updated in place.
+Three or more `unavailable` answers in one run raise the
 `lineup_alerts_backend_unavailable` ops alert.
 """
 
@@ -41,6 +43,7 @@ from pipelines.context import PipelineContext
 from services.alert_service import AlertEvent, get_alert_service
 from services.backend_client import OUTCOME_UNAVAILABLE, LineupEvaluation, backend_client_from_settings
 from services.notification_service import NotificationService
+from services.pre_game_schedule import EASTERN, LINEUP_ALERTS, TeamPreGame, windows
 
 # Runs with this many `unavailable` backend answers post the ops alert.
 BACKEND_UNAVAILABLE_ALERT_THRESHOLD = 3
@@ -105,9 +108,12 @@ class LineupAlertsPipeline(BasePipeline):
             ctx.log.info("no_games_today", date=str(today))
             return
 
-        # Step 2: Check if we're in the notification window
+        # Step 2: Check if we're in the notification window. Teams named by the
+        # pre-game route are due (their own time came): no broad gate for them.
+        named = ctx.options.get("team_ids")
+        named = None if named is None else {int(t) for t in named}
         now_et_time = now_et.time()
-        if not self._in_notification_window(now_et_time, earliest_game_time):
+        if named is None and not self._in_notification_window(now_et_time, earliest_game_time):
             ctx.log.info(
                 "outside_notification_window",
                 current_time=str(now_et_time),
@@ -139,13 +145,24 @@ class LineupAlertsPipeline(BasePipeline):
         users_with_prefs = self._get_eligible_users()
         ctx.log.info("eligible_users", count=len(users_with_prefs))
 
-        # Step 6: Process each user's teams
+        # Step 6: Process each user's teams (only the named teams' owners, when teams are named)
+        owners = None
+        if named is not None:
+            owners = {int(t.user_id_id) for t in Team.select(Team.user_id).where(Team.team_id.in_(sorted(named)))}
         for user, prefs in users_with_prefs:
-            teams = list(Team.select().where(Team.user_id == user.user_id))
+            if owners is not None and int(user.user_id) not in owners:
+                continue
+            query = Team.select().where(Team.user_id == user.user_id)
+            if named is not None:
+                query = query.where(Team.team_id.in_(sorted(named)))
+            teams = list(query)
 
             for team in teams:
                 try:
-                    self._process_team(ctx, user, team, prefs, teams_playing, today, now_et_time, earliest_game_time)
+                    self._process_team(
+                        ctx, user, team, prefs, teams_playing, today, now_et_time, earliest_game_time,
+                        due=named is not None,
+                    )
                     # Pace the backend (each call may hit ESPN and the writer)
                     time_mod.sleep(1)
                 except Exception as e:
@@ -170,11 +187,14 @@ class LineupAlertsPipeline(BasePipeline):
         today,
         now_et_time: time,
         earliest_game_time,
+        *,
+        due: bool = False,
     ) -> None:
         """Evaluate one team: gate, dedup, ask the backend, email, log.
 
         Order: provider check -> effective prefs -> team alerts disabled ->
-        per-team window -> dedup -> backend evaluate -> outcome branch.
+        per-team window -> dedup -> backend evaluate -> outcome branch. A team
+        that is `due` (named by the pre-game route) checks only the window's end.
         """
         # Provider comes from the stored JSON only; the backend does the ESPN
         # read, so no credentials are decrypted here.
@@ -202,11 +222,14 @@ class LineupAlertsPipeline(BasePipeline):
             return
 
         # Check if we're within this team's configured alert window
-        game_dt = datetime.combine(today, earliest_game_time)
-        now_dt = datetime.combine(today, now_et_time)
-        user_window_start = game_dt - timedelta(minutes=effective_prefs.alert_minutes_before)
-        user_window_end = game_dt - timedelta(minutes=15)
-        if not (user_window_start <= now_dt <= user_window_end):
+        window = windows(
+            TeamPreGame(int(team.team_id), int(user.user_id), daily_actions=False, lineup_alerts=True,
+                        alert_minutes_before=effective_prefs.alert_minutes_before),
+            today, earliest_game_time,
+        ).get(LINEUP_ALERTS)
+        now_dt = EASTERN.localize(datetime.combine(today, now_et_time))
+        in_window = window is not None and now_dt <= window.closes and (due or window.opens <= now_dt)
+        if not in_window:
             ctx.log.debug(
                 "outside_user_notification_window",
                 user_id=user.user_id,
