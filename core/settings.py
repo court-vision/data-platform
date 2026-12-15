@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     notification_from_email: str = "alerts@courtvision.dev"
     lineup_alert_window_minutes: int = 150  # broad outer gate; must be >= max user-configurable value (150)
 
+    # Web push (push alerts, phone screens step 2b): the VAPID private key, the 32-byte P-256
+    # scalar in base64url (cv_core.web_push.generate_vapid_keys). Unset, alerts only email.
+    # The browser's public key is derived from it, so it is the one value to set, the same on
+    # the backend and the data platform. The subject tells push services who sends.
+    vapid_private_key: Optional[SecretStr] = None
+    vapid_subject: str = "https://www.courtvision.dev"
+
     # Backend internal API. The lineup-alerts pipeline asks the backend for each
     # opted-in team's fill plan (POST /v1/internal/jobs/lineup/evaluate; the
     # backend owns the ESPN roster read, eligibility, locks and the planner, and
