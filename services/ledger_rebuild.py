@@ -27,7 +27,8 @@ over three windows that start on the day it counted: the day itself, the rest
 of that matchup, and two weeks. The request carries each move's day, its
 matchup's last day, the add's days in an active slot on this team, and every
 game line of the players the moves touched; the answer is each move's three
-windows, stored as the row's `windows` with `held_through` beside them.
+windows, stored as the row's `windows` with `held_through` (the add's last day on the
+team) and `through` (the team's last stored day this rebuild read) beside them.
 
 The ledger is derived data: `rebuild_league` replaces a league's rows whole in
 one transaction, so a rerun is always safe and the first run back-fills the
@@ -307,7 +308,12 @@ def build_rows(league: League, moves: list[Move], windows: list[dict[str, Any]],
     for move, scored in zip(moves, windows, strict=True):
         day = move.day
         stored = dict(scored)
-        stored["held_through"] = held_through(move, team_days[day.provider_team_id])
+        days = team_days[day.provider_team_id]
+        stored["held_through"] = held_through(move, days)
+        # The team's last stored day this rebuild read: "still held" means held_through reached
+        # it. Readers compare against this, not the newest snapshot, which can be a day ahead
+        # of the ledger until the next rebuild succeeds.
+        stored["through"] = days[-1].nba_date.isoformat()
         write = move.write
         rows.append({
             "provider": league.key.provider,
