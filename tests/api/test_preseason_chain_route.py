@@ -143,15 +143,29 @@ def test_its_due_event_in_the_window_runs_the_two_without_profiles_and_looks_aga
 
 def test_its_due_event_outside_the_window_runs_nothing_and_looks_at_the_next_opening(chain):
     chain.now = datetime(2026, 11, 1, 11, 0, 1, tzinfo=timezone.utc)
-    res = _client().post(PATH, headers=_auth(), json=EVENTS)
+    due_now = {"trigger": "event", "events": [{"id": 8, "kind": "preseason_market.due", "keys": {},
+                                               "due_at": "2026-11-01T11:00:00Z"}]}
+    res = _client().post(PATH, headers=_auth(), json=due_now)
     assert res.status_code == 200 and res.json()["status"] == "skipped"
     assert chain.calls == []
     assert chain.looks == [("preseason_market.due", {}, datetime(2027, 8, 15, 11, 0, tzinfo=timezone.utc))]
 
 
-def test_a_next_look_that_cannot_be_written_asks_to_be_sent_again(chain):
+def test_a_next_look_that_cannot_be_written_asks_to_be_sent_again_before_running(chain):
+    # Written first: the event sent again runs the snapshot once
     chain.bus_up = False
     assert _client().post(PATH, headers=_auth(), json=EVENTS).status_code == 503
+    assert chain.calls == []
+
+
+def test_a_late_look_reads_the_day_it_was_due(chain):
+    # Due on the window's last morning, delivered the next day
+    chain.now = datetime(2026, 11, 1, 11, 0, 1, tzinfo=timezone.utc)
+    late = {"trigger": "event", "events": [{"id": 7, "kind": "preseason_market.due", "keys": {},
+                                            "due_at": "2026-10-31T11:00:00Z"}]}
+    res = _client().post(PATH, headers=_auth(), json=late)
+    assert res.status_code == 200 and res.json()["status"] == "success"
+    assert [c[0] for c in chain.calls] == ["preseason_market", "cv_projection"]
 
 
 def test_by_hand_a_next_look_that_cannot_be_written_leaves_the_runs_answer(chain):
@@ -160,4 +174,4 @@ def test_by_hand_a_next_look_that_cannot_be_written_leaves_the_runs_answer(chain
     res = _client().post(PATH, headers=_auth())
     assert res.status_code == 200 and res.json()["status"] == "success"
     assert [c[0] for c in chain.calls] == ["player_profiles", "preseason_market", "cv_projection"]
-    assert [event for event, _ in chain.logged][-1] == "preseason_next_look_not_set"
+    assert "preseason_next_look_not_set" in [event for event, _ in chain.logged]

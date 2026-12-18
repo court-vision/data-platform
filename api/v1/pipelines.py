@@ -2512,26 +2512,32 @@ async def trigger_playoffs(
     cron-runner calls it on `playoffs.due` (services/calendar_looks.py; backend
     migration 0075): the two run only on a postseason morning (the night just
     played is in the postseason after this season's last regular-season night),
-    and either way the route writes its next look: each postseason morning at
-    06:00 UTC, before the postseason its first morning, otherwise again in 30
-    days. A next look that can't be written answers 503, so the event is sent
-    again. With no body (by hand, or a cron-runner still on its old daily
-    clock) the two run as they always did (game_history idles outside the
-    postseason), and the next look is written too; there a look that can't be
-    written is logged, and the run's result still answers.
+    and either way the route writes its next look first: each postseason
+    morning at 06:00 UTC, before the postseason its first morning, otherwise
+    again in 30 days. A next look that can't be written answers 503 before
+    anything runs, so the event sent again runs the two once. Whether the
+    morning is a postseason one is read at the look's due time, so a late
+    delivery reads the morning it was for. With no body (by hand, or a
+    cron-runner still on its old daily clock) the two run as they always did
+    (game_history idles outside the postseason), and the next look is written
+    too; there a look that can't be written is logged, and the two still run.
     """
     now = _calendar_now()
     last_regular = await run_in_db_thread(_last_regular_night)
-    result = None
-    if body is None or calendar_looks.in_postseason(last_regular, now):
-        result = await run_pipeline("playoff_bracket")
-        _start_in_background(run_pipeline("game_history"))
+    # The next look first: one that can't be written answers 503 before anything runs, so the event
+    # sent again never runs the two twice
     at = calendar_looks.next_playoffs_look(last_regular, now)
     if not await run_in_db_thread(bus.emit_due, calendar_looks.PLAYOFFS_DUE, {}, at):
         if body is not None:
             raise HTTPException(status_code=503, detail=f"The next playoffs look ({_et(at)}) could not be set; ask again")
-        # By hand: the run's result stands; the pending look (0075's, or the last one set) still holds
+        # By hand: the run goes ahead; the pending look (0075's, or the last one set) still holds
         log.warning("playoffs_next_look_not_set", at=at.isoformat())
+    result = None
+    # Decided from when the look was due, so one delivered late (cron-runner down, catching up) reads
+    # the morning it was for
+    if body is None or calendar_looks.in_postseason(last_regular, _due_time(body, calendar_looks.PLAYOFFS_DUE, now)):
+        result = await run_pipeline("playoff_bracket")
+        _start_in_background(run_pipeline("game_history"))
     if result is None:
         return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Not a postseason morning; next look {_et(at)}")
     return PipelineResponse(
@@ -2544,6 +2550,14 @@ async def trigger_playoffs(
 def _calendar_now() -> datetime:
     """Now, for the calendar jobs' looks (tests move it)."""
     return datetime.now(timezone.utc)
+
+
+def _due_time(body: Optional[JobEvents], kind: str, now: datetime) -> datetime:
+    """When the look a call answers was due: the earliest due time among its events of `kind`;
+    `now` for a call without one."""
+    times = [e.due_at if e.due_at.tzinfo else e.due_at.replace(tzinfo=timezone.utc)
+             for e in (body.events if body is not None else []) if e.kind == kind and e.due_at is not None]
+    return min(times) if times else now
 
 
 def _last_regular_night() -> Optional[date]:
@@ -2609,10 +2623,12 @@ async def trigger_preseason_market(
     the league has not rolled to the target season.
 
     cron-runner calls it on `preseason_market.due` (services/calendar_looks.py;
-    backend migration 0075): inside the window the two run, outside it nothing
-    does, and either way the route writes its next look (11:00 UTC each day of
-    the window, else the window's next opening). A next look that can't be
-    written answers 503, so the event is sent again. The day's rosters come
+    backend migration 0075): inside the window (at the look's due time, so a
+    late delivery reads the day it was for) the two run, outside it nothing
+    does, and either way the route first writes its next look (11:00 UTC each
+    day of the window, else the window's next opening). A next look that can't
+    be written answers 503 before anything runs, so the event sent again runs
+    the snapshot once. The day's rosters come
     from player-profiles' own clock five minutes before (every player's
     current team, a new signing's nba.players row), so the snapshot can attach
     ESPN's rank and line to him.
@@ -2620,12 +2636,22 @@ async def trigger_preseason_market(
     With no body (by hand, the dashboard's Run, or a cron-runner still on its
     old daily clock) it runs as it always did: player-profiles first, then the
     two, each whatever the one before it did; and it writes the next look too
-    (a look that can't be written is logged there, and the run's result still
-    answers). The response is the market run's.
+    (a look that can't be written is logged there, and the chain still runs).
+    The response is the market run's.
     """
     now = _calendar_now()
     options = {"league_id": league_id} if league_id is not None else None
-    if body is not None and date is None and not preseason_market_window(nba_date_et(now)).run:
+    # The next look first: one that can't be written answers 503 before anything runs, so the event
+    # sent again never runs the snapshot twice
+    at = calendar_looks.next_preseason_look(now)
+    if not await run_in_db_thread(bus.emit_due, calendar_looks.PRESEASON_MARKET_DUE, {}, at):
+        if body is not None:
+            raise HTTPException(status_code=503, detail=f"The next preseason look ({_et(at)}) could not be set; ask again")
+        # By hand: the run goes ahead; the pending look (0075's, or the last one set) still holds
+        log.warning("preseason_next_look_not_set", at=at.isoformat())
+    # Decided from when the look was due, so one delivered late reads the day it was for
+    due = _due_time(body, calendar_looks.PRESEASON_MARKET_DUE, now)
+    if body is not None and date is None and not preseason_market_window(nba_date_et(due)).run:
         result = None
     else:
         profiles = await run_pipeline("player_profiles") if body is None else None
@@ -2636,12 +2662,6 @@ async def trigger_preseason_market(
             player_profiles=profiles.status if profiles is not None else "own_clock",
             preseason_market=result.status, cv_projection=projection.status,
         )
-    at = calendar_looks.next_preseason_look(now)
-    if not await run_in_db_thread(bus.emit_due, calendar_looks.PRESEASON_MARKET_DUE, {}, at):
-        if body is not None:
-            raise HTTPException(status_code=503, detail=f"The next preseason look ({_et(at)}) could not be set; ask again")
-        # By hand: the run's result stands; the pending look (0075's, or the last one set) still holds
-        log.warning("preseason_next_look_not_set", at=at.isoformat())
     if result is None:
         return PipelineResponse(status=ApiStatus.SKIPPED,
                                 message=f"Outside the draft-prep window; next look {_et(at)}")

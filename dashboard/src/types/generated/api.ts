@@ -1423,13 +1423,15 @@ export interface paths {
          *     cron-runner calls it on `playoffs.due` (services/calendar_looks.py; backend
          *     migration 0075): the two run only on a postseason morning (the night just
          *     played is in the postseason after this season's last regular-season night),
-         *     and either way the route writes its next look: each postseason morning at
-         *     06:00 UTC, before the postseason its first morning, otherwise again in 30
-         *     days. A next look that can't be written answers 503, so the event is sent
-         *     again. With no body (by hand, or a cron-runner still on its old daily
-         *     clock) the two run as they always did (game_history idles outside the
-         *     postseason), and the next look is written too; there a look that can't be
-         *     written is logged, and the run's result still answers.
+         *     and either way the route writes its next look first: each postseason
+         *     morning at 06:00 UTC, before the postseason its first morning, otherwise
+         *     again in 30 days. A next look that can't be written answers 503 before
+         *     anything runs, so the event sent again runs the two once. Whether the
+         *     morning is a postseason one is read at the look's due time, so a late
+         *     delivery reads the morning it was for. With no body (by hand, or a
+         *     cron-runner still on its old daily clock) the two run as they always did
+         *     (game_history idles outside the postseason), and the next look is written
+         *     too; there a look that can't be written is logged, and the two still run.
          */
         post: operations["trigger_playoffs_v1_internal_pipelines_playoffs_post"];
         delete?: never;
@@ -1554,10 +1556,12 @@ export interface paths {
          *     the league has not rolled to the target season.
          *
          *     cron-runner calls it on `preseason_market.due` (services/calendar_looks.py;
-         *     backend migration 0075): inside the window the two run, outside it nothing
-         *     does, and either way the route writes its next look (11:00 UTC each day of
-         *     the window, else the window's next opening). A next look that can't be
-         *     written answers 503, so the event is sent again. The day's rosters come
+         *     backend migration 0075): inside the window (at the look's due time, so a
+         *     late delivery reads the day it was for) the two run, outside it nothing
+         *     does, and either way the route first writes its next look (11:00 UTC each
+         *     day of the window, else the window's next opening). A next look that can't
+         *     be written answers 503 before anything runs, so the event sent again runs
+         *     the snapshot once. The day's rosters come
          *     from player-profiles' own clock five minutes before (every player's
          *     current team, a new signing's nba.players row), so the snapshot can attach
          *     ESPN's rank and line to him.
@@ -1565,8 +1569,8 @@ export interface paths {
          *     With no body (by hand, the dashboard's Run, or a cron-runner still on its
          *     old daily clock) it runs as it always did: player-profiles first, then the
          *     two, each whatever the one before it did; and it writes the next look too
-         *     (a look that can't be written is logged there, and the run's result still
-         *     answers). The response is the market run's.
+         *     (a look that can't be written is logged there, and the chain still runs).
+         *     The response is the market run's.
          */
         post: operations["trigger_preseason_market_v1_internal_pipelines_preseason_market_post"];
         delete?: never;
