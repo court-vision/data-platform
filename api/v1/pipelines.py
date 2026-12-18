@@ -65,11 +65,13 @@ from pipelines.gates import (
     post_game_close_floor,
     post_game_window,
     pre_game_window,
+    preseason_market_window,
     tonight_since,
 )
-from pipelines.news_claims import idle_reason as news_claims_idle_reason
+from pipelines.news_claims import NEWS_TO_READ, idle_reason as news_claims_idle_reason
 from schemas.pipeline import (
     PipelineResponse,
+    PipelineResult,
     AllPipelinesResponse,
     JobCreatedResponse,
     JobStatusResponse,
@@ -83,6 +85,7 @@ from schemas.pipeline import (
 )
 from schemas.common import ApiStatus
 from schemas.job_events import JobEvents
+from services import calendar_looks
 from services import events as bus
 from services import pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
@@ -1597,15 +1600,16 @@ async def trigger_news(
     """
     Trigger the news feed pipeline: ESPN's injury notes and per-player news,
     Rotowire and RealGM into nba.news_items, linked to the players and teams
-    each item is about; new items about players go to Dime's event check-ins.
+    each item is about.
 
-    Called every 5 minutes by the 'news' cron job. No gate: each tick reads its
-    share of the sources (pipelines/news_feed.py).
+    Called every 5 minutes by the 'news' cron job (an outside-source poll).
+    No gate: each tick reads its share of the sources (pipelines/news_feed.py).
 
-    What follows a stored item is not started here: the insert into
-    nba.news_items records a `news.stored` event (migration 0067), and
-    cron-runner's event jobs answer it (the news-claims reader here, Dime's
-    event check-ins on the backend).
+    What follows a stored item is not started here. The store records
+    `news.to_read` with the items the news-claims reader reads, and the
+    backend's trigger on the item's player links records `dime.news` for an
+    item about a player on a roster Dime listens on (backend migration 0075);
+    cron-runner's event jobs answer each.
     """
     result = await run_pipeline("news_feed")
     return PipelineResponse(status=result.status, message=result.message, data=result)
@@ -1614,6 +1618,29 @@ async def trigger_news(
 async def _news_claims_idle() -> Optional[str]:
     """Why the news-claims reader has nothing to ask, or None when it should run."""
     return await run_in_db_thread(news_claims_idle_reason)
+
+
+# A reader run can leave work: its cap (news_claims_max_per_run), its time budget, a failed request,
+# a claim it could not write. Only the feed's `news.to_read` starts it otherwise, and the next item
+# it reads can be hours away, so such a run sets its own next look: soon when it got something done,
+# later when it got nothing done (a provider down, an item it can't ask about), so it never spins.
+NEWS_CLAIMS_FOLLOW_UP = timedelta(minutes=5)
+NEWS_CLAIMS_FOLLOW_UP_STUCK = timedelta(minutes=30)
+
+
+async def _news_claims_next_look(result: Optional[PipelineResult]) -> None:
+    """After a run: one that left work (nothing holds the reader, and a pair is still unread or a
+    claim unwritten) sets `news.to_read` due again; one that left none drops any look it had set.
+    Never raises: the next item the feed stores starts the reader anyway."""
+    try:
+        if await _news_claims_idle() is not None:
+            await run_in_db_thread(bus.cancel_due, NEWS_TO_READ, {})
+            return
+        progressed = result is not None and (result.records_processed or 0) > 0
+        at = datetime.now(timezone.utc) + (NEWS_CLAIMS_FOLLOW_UP if progressed else NEWS_CLAIMS_FOLLOW_UP_STUCK)
+        await run_in_db_thread(bus.emit_due, NEWS_TO_READ, {}, at)
+    except Exception as exc:
+        log.warning("news_claims_next_look_failed", error=f"{type(exc).__name__}: {exc}")
 
 
 @router.post("/news-claims", response_model=PipelineResponse)
@@ -1629,8 +1656,12 @@ async def trigger_news_claims(
     moves the player's verdict until the NBA's report speaks
     (pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).
 
-    Called by cron-runner's 'news-claims' event job on each `news.stored`
-    event (an insert into nba.news_items), and answers when the run is done.
+    Called by cron-runner's 'news-claims' event job on each `news.to_read`
+    event (the news feed stored an item this reads; backend migration 0075),
+    and answers when the run is done. A run that leaves work (its cap, its
+    time budget, a failed request, a claim not written) sets `news.to_read`
+    due again for itself, in 5 minutes, or 30 when it got nothing done; one
+    that leaves none drops that look.
     Each request costs a little, and nothing is asked without an OpenRouter
     key, with the reader switched off, or once the month's cap is spent (the
     run is then skipped, no run row); `force` runs it anyway, and the run then
@@ -1639,8 +1670,10 @@ async def trigger_news_claims(
     if not force:
         reason = await _news_claims_idle()
         if reason:
+            await run_in_db_thread(bus.cancel_due, NEWS_TO_READ, {})
             return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Nothing to ask ({reason})")
     result = await run_pipeline("news_claims")
+    await _news_claims_next_look(result)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
@@ -2464,28 +2497,75 @@ def _start_in_background(coro) -> None:
 @router.post("/playoffs", response_model=PipelineResponse)
 async def trigger_playoffs(
     _: str = Security(verify_pipeline_token),
+    body: Optional[JobEvents] = Body(None),
 ) -> PipelineResponse:
     """
     Trigger the playoff bracket pipeline, then the postseason box scores.
 
     Fetches current NBA playoff series standings from NBA Stats API (SeriesStandings)
-    and upserts to nba.playoff_series. Called once nightly at ~1 AM ET by the
-    'playoffs' cron job in cron-runner.
+    and upserts to nba.playoff_series. Then starts game_history with no options:
+    this season's play-in and playoff games and box scores, reloaded whole. It
+    runs in the background because two whole-postseason calls can outlast
+    cron-runner's 30 s request; its run has its own row in nba.pipeline_runs
+    and alerts on failure like any run. The response is the bracket's.
 
-    Then starts game_history with no options: this season's play-in and
-    playoff games and box scores, reloaded whole, or nothing outside the
-    postseason. It runs in the background because two whole-postseason calls
-    can outlast cron-runner's 30 s request; its run has its own row in
-    nba.pipeline_runs and alerts on failure like any run. The response is
-    the bracket's.
+    cron-runner calls it on `playoffs.due` (services/calendar_looks.py; backend
+    migration 0075): the two run only on a postseason morning (the night just
+    played is in the postseason after this season's last regular-season night),
+    and either way the route writes its next look first: each postseason
+    morning at 06:00 UTC, before the postseason its first morning, otherwise
+    again in 30 days. A next look that can't be written answers 503 before
+    anything runs, so the event sent again runs the two once. Whether the
+    morning is a postseason one is read at the look's due time, so a late
+    delivery reads the morning it was for. With no body (by hand, or a
+    cron-runner still on its old daily clock) the two run as they always did
+    (game_history idles outside the postseason), and the next look is written
+    too; there a look that can't be written is logged, and the two still run.
     """
-    result = await run_pipeline("playoff_bracket")
-    _start_in_background(run_pipeline("game_history"))
+    now = _calendar_now()
+    last_regular = await run_in_db_thread(_last_regular_night)
+    # The next look first: one that can't be written answers 503 before anything runs, so the event
+    # sent again never runs the two twice
+    at = calendar_looks.next_playoffs_look(last_regular, now)
+    if not await run_in_db_thread(bus.emit_due, calendar_looks.PLAYOFFS_DUE, {}, at):
+        if body is not None:
+            raise HTTPException(status_code=503, detail=f"The next playoffs look ({_et(at)}) could not be set; ask again")
+        # By hand: the run goes ahead; the pending look (0075's, or the last one set) still holds
+        log.warning("playoffs_next_look_not_set", at=at.isoformat())
+    result = None
+    # Decided from when the look was due, so one delivered late (cron-runner down, catching up) reads
+    # the morning it was for
+    if body is None or calendar_looks.in_postseason(last_regular, _due_time(body, calendar_looks.PLAYOFFS_DUE, now)):
+        result = await run_pipeline("playoff_bracket")
+        _start_in_background(run_pipeline("game_history"))
+    if result is None:
+        return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Not a postseason morning; next look {_et(at)}")
     return PipelineResponse(
         status=result.status,
         message=result.message,
         data=result,
     )
+
+
+def _calendar_now() -> datetime:
+    """Now, for the calendar jobs' looks (tests move it)."""
+    return datetime.now(timezone.utc)
+
+
+def _due_time(body: Optional[JobEvents], kind: str, now: datetime) -> datetime:
+    """When the look a call answers was due: the earliest due time among its events of `kind`;
+    `now` for a call without one."""
+    times = [e.due_at if e.due_at.tzinfo else e.due_at.replace(tzinfo=timezone.utc)
+             for e in (body.events if body is not None else []) if e.kind == kind and e.due_at is not None]
+    return min(times) if times else now
+
+
+def _last_regular_night() -> Optional[date]:
+    """This season's last regular-season night (nba.games), or None before its schedule is stored. Blocking DB."""
+    from core.settings import settings
+    from pipelines.game_history import GameHistoryPipeline
+
+    return GameHistoryPipeline._last_regular_night(settings.nba_season)
 
 
 @router.post("/game-history", response_model=PipelineResponse)
@@ -2530,34 +2610,61 @@ async def trigger_preseason_market(
     _: str = Security(verify_pipeline_token),
     date: Optional[date] = Query(None, description="Override snapshot date (YYYY-MM-DD). Omit for automatic date."),
     league_id: Optional[int] = Query(None, description="Override the ESPN league to pull from (must be rolled to the target season)."),
+    body: Optional[JobEvents] = Body(None),
 ) -> PipelineResponse:
     """
     Trigger the preseason-market pipeline.
 
     Snapshots ESPN draft ranks, auction values, and real-draft crowd averages
     (ADP, average auction price) into nba.draft_market — plus projected stat
-    lines into nba.player_projections once ESPN publishes them. Self-gating:
-    no-ops outside the Aug 15 – Oct 31 window and when the league has not
-    rolled to the target season. Called daily by the 'preseason-market' cron
-    job in cron-runner during draft season.
+    lines into nba.player_projections once ESPN publishes them — then
+    cv-projection, which is built on the day's ESPN line and gates itself on
+    the same window. Both no-op outside the Aug 15 – Oct 31 window and while
+    the league has not rolled to the target season.
 
-    The trigger runs three pipelines in order, each whatever the one before
-    it did: player-profiles first, so every player's current team is today's
-    and a new player (a rookie, a new signing) has his nba.players row before
-    the snapshot — the snapshot can only attach ESPN's rank and line to a
-    player that row exists for; then preseason-market; then cv-projection,
-    which is built on the day's ESPN line and those rosters and gates itself
-    on the same window. When player-profiles fails, the other two still run on
-    the roster of its last good run. The response is the market run's.
+    cron-runner calls it on `preseason_market.due` (services/calendar_looks.py;
+    backend migration 0075): inside the window (at the look's due time, so a
+    late delivery reads the day it was for) the two run, outside it nothing
+    does, and either way the route first writes its next look (11:00 UTC each
+    day of the window, else the window's next opening). A next look that can't
+    be written answers 503 before anything runs, so the event sent again runs
+    the snapshot once. The day's rosters come
+    from player-profiles' own clock five minutes before (every player's
+    current team, a new signing's nba.players row), so the snapshot can attach
+    ESPN's rank and line to him.
+
+    With no body (by hand, the dashboard's Run, or a cron-runner still on its
+    old daily clock) it runs as it always did: player-profiles first, then the
+    two, each whatever the one before it did; and it writes the next look too
+    (a look that can't be written is logged there, and the chain still runs).
+    The response is the market run's.
     """
+    now = _calendar_now()
     options = {"league_id": league_id} if league_id is not None else None
-    profiles = await run_pipeline("player_profiles")
-    result = await run_pipeline("preseason_market", date_override=date, options=options)
-    projection = await run_pipeline("cv_projection", date_override=date)
-    log.info(
-        "preseason_chain_complete",
-        player_profiles=profiles.status, preseason_market=result.status, cv_projection=projection.status,
-    )
+    # The next look first: one that can't be written answers 503 before anything runs, so the event
+    # sent again never runs the snapshot twice
+    at = calendar_looks.next_preseason_look(now)
+    if not await run_in_db_thread(bus.emit_due, calendar_looks.PRESEASON_MARKET_DUE, {}, at):
+        if body is not None:
+            raise HTTPException(status_code=503, detail=f"The next preseason look ({_et(at)}) could not be set; ask again")
+        # By hand: the run goes ahead; the pending look (0075's, or the last one set) still holds
+        log.warning("preseason_next_look_not_set", at=at.isoformat())
+    # Decided from when the look was due, so one delivered late reads the day it was for
+    due = _due_time(body, calendar_looks.PRESEASON_MARKET_DUE, now)
+    if body is not None and date is None and not preseason_market_window(nba_date_et(due)).run:
+        result = None
+    else:
+        profiles = await run_pipeline("player_profiles") if body is None else None
+        result = await run_pipeline("preseason_market", date_override=date, options=options)
+        projection = await run_pipeline("cv_projection", date_override=date)
+        log.info(
+            "preseason_chain_complete",
+            player_profiles=profiles.status if profiles is not None else "own_clock",
+            preseason_market=result.status, cv_projection=projection.status,
+        )
+    if result is None:
+        return PipelineResponse(status=ApiStatus.SKIPPED,
+                                message=f"Outside the draft-prep window; next look {_et(at)}")
     return PipelineResponse(
         status=result.status,
         message=result.message,

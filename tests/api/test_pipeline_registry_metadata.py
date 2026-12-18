@@ -32,6 +32,8 @@ CRON_RUNNER_JOBS = {
     # trigger runner step 2 (cron-runner#12): the event jobs that start these two pipelines
     "news-claims",
     "analyst",
+    # the last no-op triggers retired (backend migration 0075): player-profiles' own daily clock
+    "player-profiles",
     # scheduled-pickups, dime-checkins, dime-asks and question-retention call the backend since step 3
     # (cron-runner#15), like dime-events and late-scratch: no pipeline here is theirs.
 }
@@ -125,10 +127,17 @@ class TestCronJobs:
         assert not jobs & {"scheduled-pickups", "dime-checkins", "dime-asks", "question-retention"}
 
     def test_the_event_started_pipelines_pick_up_their_own_jobs_runs(self):
-        """cron-runner starts these on events now (news.stored, boards.stored), not the feed jobs:
+        """cron-runner starts these on events now (news.to_read, boards.stored), not the feed jobs:
         their health is their own jobs' runs, never a feed tick's."""
         assert PIPELINE_REGISTRY["news_claims"].config.cron_job_name == "news-claims"
         assert PIPELINE_REGISTRY["analyst"].config.cron_job_name == "analyst"
+
+    def test_player_profiles_picks_up_its_own_clock_s_runs(self):
+        """Its own daily clock since the preseason chain runs only in its window: the only daily
+        refresh of every player's team and of a new player's row."""
+        config = PIPELINE_REGISTRY["player_profiles"].config
+        assert config.cron_job_name == "player-profiles"
+        assert trigger_endpoint(config) == "/v1/internal/pipelines/player-profiles"
 
     def test_availability_picks_up_its_cron_runs(self):
         config = PIPELINE_REGISTRY["availability"].config
