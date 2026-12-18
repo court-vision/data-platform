@@ -1,5 +1,5 @@
-"""POST /pipelines/news runs the feed and starts nothing after it (a stored item is a news.stored
-event, which cron-runner's news-claims job answers); POST /pipelines/news-claims, that job's route,
+"""POST /pipelines/news runs the feed and starts nothing after it (the store records news.to_read for
+the items the reader reads, which cron-runner's news-claims job answers); POST /pipelines/news-claims, that job's route,
 runs the reader only when it has something to ask, and answers when it is done."""
 
 import os

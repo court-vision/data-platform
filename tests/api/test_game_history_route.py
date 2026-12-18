@@ -3,6 +3,7 @@ pipeline; POST /pipelines/playoffs runs the bracket, then the postseason box sco
 
 import asyncio
 import os
+from datetime import date, datetime, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -74,10 +75,38 @@ def test_bad_input_is_refused_before_any_run(run_calls, query):
 
 @pytest.fixture
 def started(monkeypatch):
-    """What /playoffs starts in the background, run here once the response is back."""
-    coros = []
+    """What /playoffs starts in the background, run here once the response is back; its next look
+    (`started.looks`), at `started.now`, after a regular season ending `started.last_regular`."""
+    coros = _Started()
+    coros.looks, coros.bus_up = [], True
+    coros.now = datetime(2027, 4, 20, 6, 0, 1, tzinfo=timezone.utc)
+    coros.last_regular = date(2027, 4, 11)
+
+    def emit_due(kind, keys, at):
+        coros.looks.append((kind, keys, at))
+        return coros.bus_up
+
     monkeypatch.setattr(pipelines_api, "_start_in_background", coros.append)
+    monkeypatch.setattr(pipelines_api.bus, "emit_due", emit_due)
+
+    async def inline(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(pipelines_api, "run_in_db_thread", inline)
+    monkeypatch.setattr(pipelines_api, "_calendar_now", lambda: coros.now)
+    monkeypatch.setattr(pipelines_api, "_last_regular_night", lambda: coros.last_regular)
     return coros
+
+
+class _Started(list):
+    looks: list
+    bus_up: bool
+    now: datetime
+    last_regular: date
+
+
+PLAYOFFS_DUE = {"trigger": "event", "events": [{"id": 9, "kind": "playoffs.due", "keys": {},
+                                                "due_at": "2027-04-20T06:00:00Z"}]}
 
 
 @pytest.mark.api
@@ -96,4 +125,30 @@ def test_a_failed_postseason_load_does_not_change_the_bracket_answer(run_calls, 
     run_calls.outcomes["game_history"] = (ApiStatus.ERROR, "NBA API timeout")
     body = _client().post("/v1/internal/pipelines/playoffs", headers=_auth()).json()
     assert body["status"] == "success"   # its own run row and alert carry the failure
+    started[0].close()
+
+
+@pytest.mark.api
+def test_playoffs_on_its_due_event_runs_on_a_postseason_morning_and_looks_again_the_next(run_calls, started):
+    res = _client().post("/v1/internal/pipelines/playoffs", headers=_auth(), json=PLAYOFFS_DUE)
+    assert res.status_code == 200 and res.json()["message"] == "playoff_bracket ok"
+    assert run_calls == [("playoff_bracket", None)] and len(started) == 1
+    started[0].close()
+    assert started.looks == [("playoffs.due", {}, datetime(2027, 4, 21, 6, 0, tzinfo=timezone.utc))]
+
+
+@pytest.mark.api
+def test_playoffs_on_its_due_event_in_season_runs_nothing_and_looks_at_the_first_postseason_morning(
+        run_calls, started):
+    started.now = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    res = _client().post("/v1/internal/pipelines/playoffs", headers=_auth(), json=PLAYOFFS_DUE)
+    assert res.status_code == 200 and res.json()["status"] == "skipped"
+    assert run_calls == [] and started == []
+    assert started.looks == [("playoffs.due", {}, datetime(2027, 4, 13, 6, 0, tzinfo=timezone.utc))]
+
+
+@pytest.mark.api
+def test_playoffs_next_look_that_cannot_be_written_asks_to_be_sent_again(run_calls, started):
+    started.bus_up = False
+    assert _client().post("/v1/internal/pipelines/playoffs", headers=_auth(), json=PLAYOFFS_DUE).status_code == 503
     started[0].close()

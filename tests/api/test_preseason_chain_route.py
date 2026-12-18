@@ -1,6 +1,8 @@
 """
 POST /pipelines/preseason-market runs a chain: player-profiles, then the
-market snapshot, then cv-projection.
+market snapshot, then cv-projection. On cron-runner's preseason_market.due
+(a body of events) it runs only inside the draft-prep window, without
+player-profiles (its own clock), and either way writes its next look.
 
 The order is the point. The snapshot can only attach ESPN's rank and line to a
 player with an nba.players row, and a new player gets that row from
@@ -10,7 +12,7 @@ before it did.
 """
 
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -62,9 +64,26 @@ def chain(monkeypatch):
         def info(self, event, **fields):
             state.logged.append((event, fields))
 
+    def emit_due(kind, keys, at):
+        state.looks.append((kind, keys, at))
+        return state.bus_up
+
+    state.looks, state.bus_up = [], True
+    state.now = datetime(2026, 10, 2, 11, 0, 1, tzinfo=timezone.utc)
     monkeypatch.setattr(pipelines_api, "run_pipeline", fake_run_pipeline)
     monkeypatch.setattr(pipelines_api, "log", RecordingLog())
+    monkeypatch.setattr(pipelines_api.bus, "emit_due", emit_due)
+
+    async def inline(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(pipelines_api, "run_in_db_thread", inline)
+    monkeypatch.setattr(pipelines_api, "_calendar_now", lambda: state.now)
     return state
+
+
+EVENTS = {"trigger": "event", "events": [{"id": 7, "kind": "preseason_market.due", "keys": {},
+                                          "due_at": "2026-10-02T11:00:00Z"}]}
 
 
 def _statuses(chain):
@@ -105,3 +124,29 @@ def test_every_link_runs_whatever_the_others_did(chain, failing):
     }
     # The cron-runner reads the market run's status, not the chain's.
     assert res.json()["status"] == ("error" if failing == "preseason_market" else "success")
+
+
+def test_a_hand_call_writes_the_next_look_too(chain):
+    assert _client().post(PATH, headers=_auth()).status_code == 200
+    assert chain.looks == [("preseason_market.due", {}, datetime(2026, 10, 3, 11, 0, tzinfo=timezone.utc))]
+
+
+def test_its_due_event_in_the_window_runs_the_two_without_profiles_and_looks_again_tomorrow(chain):
+    res = _client().post(PATH, headers=_auth(), json=EVENTS)
+    assert res.status_code == 200 and res.json()["message"] == "preseason_market ok"
+    assert [name for name, _, _ in chain.calls] == ["preseason_market", "cv_projection"]
+    assert _statuses(chain)["player_profiles"] == "own_clock"
+    assert chain.looks == [("preseason_market.due", {}, datetime(2026, 10, 3, 11, 0, tzinfo=timezone.utc))]
+
+
+def test_its_due_event_outside_the_window_runs_nothing_and_looks_at_the_next_opening(chain):
+    chain.now = datetime(2026, 11, 1, 11, 0, 1, tzinfo=timezone.utc)
+    res = _client().post(PATH, headers=_auth(), json=EVENTS)
+    assert res.status_code == 200 and res.json()["status"] == "skipped"
+    assert chain.calls == []
+    assert chain.looks == [("preseason_market.due", {}, datetime(2027, 8, 15, 11, 0, tzinfo=timezone.utc))]
+
+
+def test_a_next_look_that_cannot_be_written_asks_to_be_sent_again(chain):
+    chain.bus_up = False
+    assert _client().post(PATH, headers=_auth(), json=EVENTS).status_code == 503
