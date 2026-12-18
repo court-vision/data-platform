@@ -152,3 +152,11 @@ def test_playoffs_next_look_that_cannot_be_written_asks_to_be_sent_again(run_cal
     started.bus_up = False
     assert _client().post("/v1/internal/pipelines/playoffs", headers=_auth(), json=PLAYOFFS_DUE).status_code == 503
     started[0].close()
+
+
+@pytest.mark.api
+def test_playoffs_by_hand_a_next_look_that_cannot_be_written_leaves_the_runs_answer(run_calls, started):
+    started.bus_up = False
+    res = _client().post("/v1/internal/pipelines/playoffs", headers=_auth())
+    assert res.status_code == 200 and res.json()["message"] == "playoff_bracket ok"
+    started[0].close()

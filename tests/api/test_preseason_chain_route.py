@@ -64,6 +64,8 @@ def chain(monkeypatch):
         def info(self, event, **fields):
             state.logged.append((event, fields))
 
+        warning = info
+
     def emit_due(kind, keys, at):
         state.looks.append((kind, keys, at))
         return state.bus_up
@@ -150,3 +152,12 @@ def test_its_due_event_outside_the_window_runs_nothing_and_looks_at_the_next_ope
 def test_a_next_look_that_cannot_be_written_asks_to_be_sent_again(chain):
     chain.bus_up = False
     assert _client().post(PATH, headers=_auth(), json=EVENTS).status_code == 503
+
+
+def test_by_hand_a_next_look_that_cannot_be_written_leaves_the_runs_answer(chain):
+    # The dashboard's Run: the work is done, and the pending look still holds
+    chain.bus_up = False
+    res = _client().post(PATH, headers=_auth())
+    assert res.status_code == 200 and res.json()["status"] == "success"
+    assert [c[0] for c in chain.calls] == ["player_profiles", "preseason_market", "cv_projection"]
+    assert [event for event, _ in chain.logged][-1] == "preseason_next_look_not_set"

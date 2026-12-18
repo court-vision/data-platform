@@ -1285,7 +1285,10 @@ export interface paths {
          *
          *     Called by cron-runner's 'news-claims' event job on each `news.to_read`
          *     event (the news feed stored an item this reads; backend migration 0075),
-         *     and answers when the run is done.
+         *     and answers when the run is done. A run that leaves work (its cap, its
+         *     time budget, a failed request, a claim not written) sets `news.to_read`
+         *     due again for itself, in 5 minutes, or 30 when it got nothing done; one
+         *     that leaves none drops that look.
          *     Each request costs a little, and nothing is asked without an OpenRouter
          *     key, with the reader switched off, or once the month's cap is spent (the
          *     run is then skipped, no run row); `force` runs it anyway, and the run then
@@ -1425,7 +1428,8 @@ export interface paths {
          *     days. A next look that can't be written answers 503, so the event is sent
          *     again. With no body (by hand, or a cron-runner still on its old daily
          *     clock) the two run as they always did (game_history idles outside the
-         *     postseason), and the next look is written too.
+         *     postseason), and the next look is written too; there a look that can't be
+         *     written is logged, and the run's result still answers.
          */
         post: operations["trigger_playoffs_v1_internal_pipelines_playoffs_post"];
         delete?: never;
@@ -1560,8 +1564,9 @@ export interface paths {
          *
          *     With no body (by hand, the dashboard's Run, or a cron-runner still on its
          *     old daily clock) it runs as it always did: player-profiles first, then the
-         *     two, each whatever the one before it did; and it writes the next look too.
-         *     The response is the market run's.
+         *     two, each whatever the one before it did; and it writes the next look too
+         *     (a look that can't be written is logged there, and the run's result still
+         *     answers). The response is the market run's.
          */
         post: operations["trigger_preseason_market_v1_internal_pipelines_preseason_market_post"];
         delete?: never;

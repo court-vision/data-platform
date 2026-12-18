@@ -68,9 +68,10 @@ from pipelines.gates import (
     preseason_market_window,
     tonight_since,
 )
-from pipelines.news_claims import idle_reason as news_claims_idle_reason
+from pipelines.news_claims import NEWS_TO_READ, idle_reason as news_claims_idle_reason
 from schemas.pipeline import (
     PipelineResponse,
+    PipelineResult,
     AllPipelinesResponse,
     JobCreatedResponse,
     JobStatusResponse,
@@ -1619,6 +1620,29 @@ async def _news_claims_idle() -> Optional[str]:
     return await run_in_db_thread(news_claims_idle_reason)
 
 
+# A reader run can leave work: its cap (news_claims_max_per_run), its time budget, a failed request,
+# a claim it could not write. Only the feed's `news.to_read` starts it otherwise, and the next item
+# it reads can be hours away, so such a run sets its own next look: soon when it got something done,
+# later when it got nothing done (a provider down, an item it can't ask about), so it never spins.
+NEWS_CLAIMS_FOLLOW_UP = timedelta(minutes=5)
+NEWS_CLAIMS_FOLLOW_UP_STUCK = timedelta(minutes=30)
+
+
+async def _news_claims_next_look(result: Optional[PipelineResult]) -> None:
+    """After a run: one that left work (nothing holds the reader, and a pair is still unread or a
+    claim unwritten) sets `news.to_read` due again; one that left none drops any look it had set.
+    Never raises: the next item the feed stores starts the reader anyway."""
+    try:
+        if await _news_claims_idle() is not None:
+            await run_in_db_thread(bus.cancel_due, NEWS_TO_READ, {})
+            return
+        progressed = result is not None and (result.records_processed or 0) > 0
+        at = datetime.now(timezone.utc) + (NEWS_CLAIMS_FOLLOW_UP if progressed else NEWS_CLAIMS_FOLLOW_UP_STUCK)
+        await run_in_db_thread(bus.emit_due, NEWS_TO_READ, {}, at)
+    except Exception as exc:
+        log.warning("news_claims_next_look_failed", error=f"{type(exc).__name__}: {exc}")
+
+
 @router.post("/news-claims", response_model=PipelineResponse)
 async def trigger_news_claims(
     _: str = Security(verify_pipeline_token),
@@ -1634,7 +1658,10 @@ async def trigger_news_claims(
 
     Called by cron-runner's 'news-claims' event job on each `news.to_read`
     event (the news feed stored an item this reads; backend migration 0075),
-    and answers when the run is done.
+    and answers when the run is done. A run that leaves work (its cap, its
+    time budget, a failed request, a claim not written) sets `news.to_read`
+    due again for itself, in 5 minutes, or 30 when it got nothing done; one
+    that leaves none drops that look.
     Each request costs a little, and nothing is asked without an OpenRouter
     key, with the reader switched off, or once the month's cap is spent (the
     run is then skipped, no run row); `force` runs it anyway, and the run then
@@ -1643,8 +1670,10 @@ async def trigger_news_claims(
     if not force:
         reason = await _news_claims_idle()
         if reason:
+            await run_in_db_thread(bus.cancel_due, NEWS_TO_READ, {})
             return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Nothing to ask ({reason})")
     result = await run_pipeline("news_claims")
+    await _news_claims_next_look(result)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
@@ -2488,7 +2517,8 @@ async def trigger_playoffs(
     days. A next look that can't be written answers 503, so the event is sent
     again. With no body (by hand, or a cron-runner still on its old daily
     clock) the two run as they always did (game_history idles outside the
-    postseason), and the next look is written too.
+    postseason), and the next look is written too; there a look that can't be
+    written is logged, and the run's result still answers.
     """
     now = _calendar_now()
     last_regular = await run_in_db_thread(_last_regular_night)
@@ -2498,7 +2528,10 @@ async def trigger_playoffs(
         _start_in_background(run_pipeline("game_history"))
     at = calendar_looks.next_playoffs_look(last_regular, now)
     if not await run_in_db_thread(bus.emit_due, calendar_looks.PLAYOFFS_DUE, {}, at):
-        raise HTTPException(status_code=503, detail=f"The next playoffs look ({_et(at)}) could not be set; ask again")
+        if body is not None:
+            raise HTTPException(status_code=503, detail=f"The next playoffs look ({_et(at)}) could not be set; ask again")
+        # By hand: the run's result stands; the pending look (0075's, or the last one set) still holds
+        log.warning("playoffs_next_look_not_set", at=at.isoformat())
     if result is None:
         return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Not a postseason morning; next look {_et(at)}")
     return PipelineResponse(
@@ -2586,8 +2619,9 @@ async def trigger_preseason_market(
 
     With no body (by hand, the dashboard's Run, or a cron-runner still on its
     old daily clock) it runs as it always did: player-profiles first, then the
-    two, each whatever the one before it did; and it writes the next look too.
-    The response is the market run's.
+    two, each whatever the one before it did; and it writes the next look too
+    (a look that can't be written is logged there, and the run's result still
+    answers). The response is the market run's.
     """
     now = _calendar_now()
     options = {"league_id": league_id} if league_id is not None else None
@@ -2604,7 +2638,10 @@ async def trigger_preseason_market(
         )
     at = calendar_looks.next_preseason_look(now)
     if not await run_in_db_thread(bus.emit_due, calendar_looks.PRESEASON_MARKET_DUE, {}, at):
-        raise HTTPException(status_code=503, detail=f"The next preseason look ({_et(at)}) could not be set; ask again")
+        if body is not None:
+            raise HTTPException(status_code=503, detail=f"The next preseason look ({_et(at)}) could not be set; ask again")
+        # By hand: the run's result stands; the pending look (0075's, or the last one set) still holds
+        log.warning("preseason_next_look_not_set", at=at.isoformat())
     if result is None:
         return PipelineResponse(status=ApiStatus.SKIPPED,
                                 message=f"Outside the draft-prep window; next look {_et(at)}")
