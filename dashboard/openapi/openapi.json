@@ -11219,7 +11219,7 @@
     },
     "/v1/internal/pipelines/news": {
       "post": {
-        "description": "Trigger the news feed pipeline: ESPN's injury notes and per-player news,\nRotowire and RealGM into nba.news_items, linked to the players and teams\neach item is about; new items about players go to Dime's event check-ins.\n\nCalled every 5 minutes by the 'news' cron job. No gate: each tick reads its\nshare of the sources (pipelines/news_feed.py).\n\nWhat follows a stored item is not started here: the insert into\nnba.news_items records a `news.stored` event (migration 0067), and\ncron-runner's event jobs answer it (the news-claims reader here, Dime's\nevent check-ins on the backend).",
+        "description": "Trigger the news feed pipeline: ESPN's injury notes and per-player news,\nRotowire and RealGM into nba.news_items, linked to the players and teams\neach item is about.\n\nCalled every 5 minutes by the 'news' cron job (an outside-source poll).\nNo gate: each tick reads its share of the sources (pipelines/news_feed.py).\n\nWhat follows a stored item is not started here. The store records\n`news.to_read` with the items the news-claims reader reads, and the\nbackend's trigger on the item's player links records `dime.news` for an\nitem about a player on a roster Dime listens on (backend migration 0075);\ncron-runner's event jobs answer each.",
         "operationId": "trigger_news_v1_internal_pipelines_news_post",
         "responses": {
           "200": {
@@ -11246,7 +11246,7 @@
     },
     "/v1/internal/pipelines/news-claims": {
       "post": {
-        "description": "Trigger the news-claims reader: a decision model (Jev, through OpenRouter)\nis asked what each new injury, availability or lineup item says about each\nof its players' next game, and the answers are stored in nba.news_claims.\nOne it is sure of is written to the report log as a news claim, where it\nmoves the player's verdict until the NBA's report speaks\n(pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).\n\nCalled by cron-runner's 'news-claims' event job on each `news.stored`\nevent (an insert into nba.news_items), and answers when the run is done.\nEach request costs a little, and nothing is asked without an OpenRouter\nkey, with the reader switched off, or once the month's cap is spent (the\nrun is then skipped, no run row); `force` runs it anyway, and the run then\nsays why it asked nothing.",
+        "description": "Trigger the news-claims reader: a decision model (Jev, through OpenRouter)\nis asked what each new injury, availability or lineup item says about each\nof its players' next game, and the answers are stored in nba.news_claims.\nOne it is sure of is written to the report log as a news claim, where it\nmoves the player's verdict until the NBA's report speaks\n(pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).\n\nCalled by cron-runner's 'news-claims' event job on each `news.to_read`\nevent (the news feed stored an item this reads; backend migration 0075),\nand answers when the run is done.\nEach request costs a little, and nothing is asked without an OpenRouter\nkey, with the reader switched off, or once the month's cap is spent (the\nrun is then skipped, no run row); `force` runs it anyway, and the run then\nsays why it asked nothing.",
         "operationId": "trigger_news_claims_v1_internal_pipelines_news_claims_post",
         "parameters": [
           {
@@ -11529,8 +11529,25 @@
     },
     "/v1/internal/pipelines/playoffs": {
       "post": {
-        "description": "Trigger the playoff bracket pipeline, then the postseason box scores.\n\nFetches current NBA playoff series standings from NBA Stats API (SeriesStandings)\nand upserts to nba.playoff_series. Called once nightly at ~1 AM ET by the\n'playoffs' cron job in cron-runner.\n\nThen starts game_history with no options: this season's play-in and\nplayoff games and box scores, reloaded whole, or nothing outside the\npostseason. It runs in the background because two whole-postseason calls\ncan outlast cron-runner's 30 s request; its run has its own row in\nnba.pipeline_runs and alerts on failure like any run. The response is\nthe bracket's.",
+        "description": "Trigger the playoff bracket pipeline, then the postseason box scores.\n\nFetches current NBA playoff series standings from NBA Stats API (SeriesStandings)\nand upserts to nba.playoff_series. Then starts game_history with no options:\nthis season's play-in and playoff games and box scores, reloaded whole. It\nruns in the background because two whole-postseason calls can outlast\ncron-runner's 30 s request; its run has its own row in nba.pipeline_runs\nand alerts on failure like any run. The response is the bracket's.\n\ncron-runner calls it on `playoffs.due` (services/calendar_looks.py; backend\nmigration 0075): the two run only on a postseason morning (the night just\nplayed is in the postseason after this season's last regular-season night),\nand either way the route writes its next look: each postseason morning at\n06:00 UTC, before the postseason its first morning, otherwise again in 30\ndays. A next look that can't be written answers 503, so the event is sent\nagain. With no body (by hand, or a cron-runner still on its old daily\nclock) the two run as they always did (game_history idles outside the\npostseason), and the next look is written too.",
         "operationId": "trigger_playoffs_v1_internal_pipelines_playoffs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/JobEvents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -11541,6 +11558,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -11730,7 +11757,7 @@
     },
     "/v1/internal/pipelines/preseason-market": {
       "post": {
-        "description": "Trigger the preseason-market pipeline.\n\nSnapshots ESPN draft ranks, auction values, and real-draft crowd averages\n(ADP, average auction price) into nba.draft_market \u2014 plus projected stat\nlines into nba.player_projections once ESPN publishes them. Self-gating:\nno-ops outside the Aug 15 \u2013 Oct 31 window and when the league has not\nrolled to the target season. Called daily by the 'preseason-market' cron\njob in cron-runner during draft season.\n\nThe trigger runs three pipelines in order, each whatever the one before\nit did: player-profiles first, so every player's current team is today's\nand a new player (a rookie, a new signing) has his nba.players row before\nthe snapshot \u2014 the snapshot can only attach ESPN's rank and line to a\nplayer that row exists for; then preseason-market; then cv-projection,\nwhich is built on the day's ESPN line and those rosters and gates itself\non the same window. When player-profiles fails, the other two still run on\nthe roster of its last good run. The response is the market run's.",
+        "description": "Trigger the preseason-market pipeline.\n\nSnapshots ESPN draft ranks, auction values, and real-draft crowd averages\n(ADP, average auction price) into nba.draft_market \u2014 plus projected stat\nlines into nba.player_projections once ESPN publishes them \u2014 then\ncv-projection, which is built on the day's ESPN line and gates itself on\nthe same window. Both no-op outside the Aug 15 \u2013 Oct 31 window and while\nthe league has not rolled to the target season.\n\ncron-runner calls it on `preseason_market.due` (services/calendar_looks.py;\nbackend migration 0075): inside the window the two run, outside it nothing\ndoes, and either way the route writes its next look (11:00 UTC each day of\nthe window, else the window's next opening). A next look that can't be\nwritten answers 503, so the event is sent again. The day's rosters come\nfrom player-profiles' own clock five minutes before (every player's\ncurrent team, a new signing's nba.players row), so the snapshot can attach\nESPN's rank and line to him.\n\nWith no body (by hand, the dashboard's Run, or a cron-runner still on its\nold daily clock) it runs as it always did: player-profiles first, then the\ntwo, each whatever the one before it did; and it writes the next look too.\nThe response is the market run's.",
         "operationId": "trigger_preseason_market_v1_internal_pipelines_preseason_market_post",
         "parameters": [
           {
@@ -11771,6 +11798,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/JobEvents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
