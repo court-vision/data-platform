@@ -182,6 +182,20 @@ def test_planned_emails_the_plan_and_logs_lineup_alert_sent(pipeline):
 
 
 @pytest.mark.unit
+def test_planned_while_asked_to_apply_goes_as_auto_lineups_alert(pipeline):
+    # Roster writes off: the backend plans instead of applying, and the owner hears about it the
+    # way they picked for auto-lineup, not the suggestions they may have turned off
+    user, pref = make_user(auto_lineup_enabled=True)
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(evaluation("planned"))
+
+    process(pipeline, user, team, pref)
+
+    assert pipeline.backend_client.calls[0]["apply"] is True
+    assert pipeline.notification_service.alerts[0]["kind"] == "auto_lineup"
+
+
+@pytest.mark.unit
 def test_planned_with_bounced_email_logs_failed_and_counts_it(pipeline):
     user, pref = make_user()
     team = make_team(user)

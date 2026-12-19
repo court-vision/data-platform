@@ -289,6 +289,9 @@ class LineupAlertsPipeline(BasePipeline):
         moves, unfilled = evaluation.moves, evaluation.unfilled
         log_fields = dict(user_id=user.user_id, team_id=team.team_id, outcome=outcome, reason=evaluation.reason)
 
+        # Asked to apply, the backend answers `planned` only when it may not write (roster
+        # writes off): auto-lineup's alert then, so it goes the way the owner picked for that
+        auto = bool(getattr(effective_prefs, "auto_lineup_enabled", False))
         if outcome == "planned":
             result = self.notification_service.send_lineup_alert(
                 user=user,
@@ -297,6 +300,7 @@ class LineupAlertsPipeline(BasePipeline):
                 unfilled=unfilled,
                 first_game_time=earliest_game_time,
                 prefs=effective_prefs,
+                kind=AUTO_LINEUP if auto else LINEUP_ALERT,
             )
             self._record_email(ctx, user, team, today, "lineup_alert", result, evaluation)
             ctx.log.info("alert_sent", move_count=len(moves), success=result.success, **log_fields)
@@ -365,7 +369,7 @@ class LineupAlertsPipeline(BasePipeline):
                 first_game_time=earliest_game_time,
                 prefs=effective_prefs,
                 extra_lines=extra_lines,
-                kind=AUTO_LINEUP if getattr(effective_prefs, "auto_lineup_enabled", False) else LINEUP_ALERT,
+                kind=AUTO_LINEUP if auto else LINEUP_ALERT,
             )
             self._record_email(ctx, user, team, today, "lineup_alert", result, evaluation)
             ctx.log.warning("auto_lineup_not_applied", move_count=len(moves), email_success=result.success, **log_fields)
