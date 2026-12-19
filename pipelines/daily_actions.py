@@ -122,8 +122,9 @@ class DailyActionsPipeline(BasePipeline):
             result = self.notification_service.send_daily_actions_result(user=user, team=team, result=run.as_dict(),
                                                                          prefs=recipient)
             # The moves stand whether or not the email went out, so today settles either way: a
-            # `skipped` row keeps the email's error and leaves sent_at null
-            self._upsert_log(user, team, today, status="sent" if result.success else "skipped",
+            # `skipped` row keeps the email's error and leaves sent_at null (or, picked Off for daily
+            # actions, says nothing went)
+            self._upsert_log(user, team, today, status="sent" if result.success and not result.muted else "skipped",
                              alert_data=self._alert_data(run), resend_message_id=result.message_id,
                              error_message=result.error)
             ctx.increment_records()

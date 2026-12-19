@@ -90,7 +90,6 @@ MIRRORED = [
     "pipelines/transformers/__init__.py",  # shim over cv_core
     "schemas/__init__.py",
     "services/__init__.py",
-    "services/lineup_check_service.py",
     "services/notification_service.py",  # lineup alert + auto-lineup summary emails
     "services/schedule_service.py",      # over cv_core.season_calendar
     "utils/__init__.py",

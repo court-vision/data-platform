@@ -76,19 +76,23 @@ class FakeBackendClient:
 
 
 class FakeNotificationService:
-    def __init__(self, succeed=True):
+    def __init__(self, succeed=True, muted=False):
         self.succeed = succeed
+        self.muted = muted          # the owner picked Off for the alert's kind
         self.alerts = []
         self.summaries = []
 
     def _result(self):
+        if self.muted:
+            return NotificationResult(success=True, muted=True)
         if self.succeed:
             return NotificationResult(success=True, message_id="msg-1")
         return NotificationResult(success=False, error="resend down")
 
-    def send_lineup_alert(self, user, team, moves, unfilled, first_game_time, prefs=None, extra_lines=None):
+    def send_lineup_alert(self, user, team, moves, unfilled, first_game_time, prefs=None, extra_lines=None,
+                          kind="lineup_alert"):
         self.alerts.append(dict(user=user, team=team, moves=moves, unfilled=unfilled,
-                                first_game_time=first_game_time, prefs=prefs, extra_lines=extra_lines))
+                                first_game_time=first_game_time, prefs=prefs, extra_lines=extra_lines, kind=kind))
         return self._result()
 
     def send_auto_lineup_summary(self, user, team, moves, unfilled, first_game_time, prefs=None, verified=None):
@@ -284,6 +288,8 @@ def test_rejected_emails_the_plan_with_the_reason_line(pipeline):
     alert = pipeline.notification_service.alerts[0]
     assert alert["moves"] == MOVES
     assert alert["extra_lines"] == ["Auto-lineup could not apply these moves: Player is locked"]
+    # Auto-lineup tried: the alert goes the way the owner picked for auto-lineup's
+    assert alert["kind"] == "auto_lineup"
     (row,) = logs(team)
     assert (row.notification_type, row.status) == ("lineup_alert", "sent")
     assert json.loads(row.alert_data)["outcome"] == "rejected"
@@ -647,3 +653,73 @@ def test_a_named_team_already_settled_today_is_not_asked_again(pipeline, monkeyp
     execute_named(pipeline, monkeypatch, "2026-03-04T23:15:00Z", [team.team_id])
     assert len(pipeline.backend_client.calls) == 1
     assert [r.status for r in logs(team)] == ["skipped"]
+
+
+# ---- channels (cv_core.alert_channels): an alert its owner picked Off ----------------
+
+
+@pytest.mark.unit
+def test_suggestions_picked_off_are_not_evaluated_and_settle_the_day(pipeline):
+    user, pref = make_user()
+    pref.channels = {"lineup_alert": "off"}   # as the account's row would hold it
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(evaluation("planned"))
+
+    ctx = process(pipeline, user, team, pref)
+
+    assert pipeline.backend_client.calls == [] and pipeline.notification_service.alerts == []
+    (row,) = logs(team)
+    assert (row.notification_type, row.status, row.sent_at) == ("lineup_alert", "skipped", None)
+    assert json.loads(row.alert_data) == {"reason": "muted"}
+    assert ctx.records_skipped == 1 and ctx.records_failed == 0
+
+
+@pytest.mark.unit
+def test_suggestions_off_still_lets_auto_lineup_set_the_lineup(pipeline):
+    user, pref = make_user(auto_lineup_enabled=True)
+    pref.channels = {"lineup_alert": "off"}
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(evaluation("applied", verified=True))
+
+    process(pipeline, user, team, pref)
+
+    assert pipeline.backend_client.calls[0]["apply"] is True
+    assert len(pipeline.notification_service.summaries) == 1
+
+
+@pytest.mark.unit
+def test_a_muted_suggestion_is_logged_skipped(pipeline):
+    user, pref = make_user()
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(evaluation("planned"))
+    pipeline.notification_service = FakeNotificationService(muted=True)
+
+    ctx = process(pipeline, user, team, pref)
+
+    (row,) = logs(team)
+    assert (row.status, row.sent_at, row.error_message) == ("skipped", None, None)
+    assert (ctx.records_processed, ctx.records_failed, ctx.records_skipped) == (0, 0, 1)
+
+
+@pytest.mark.unit
+def test_a_muted_summary_still_settles_the_day_as_skipped(pipeline):
+    user, pref = make_user(auto_lineup_enabled=True)
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(evaluation("applied", verified=True))
+    pipeline.notification_service = FakeNotificationService(muted=True)
+
+    process(pipeline, user, team, pref)
+    process(pipeline, user, team, pref)       # settled: not asked (or applied) again
+
+    (row,) = logs(team)
+    assert (row.notification_type, row.status, row.sent_at) == ("auto_lineup", "skipped", None)
+    assert len(pipeline.backend_client.calls) == 1
+
+
+@pytest.mark.unit
+def test_rejected_without_auto_lineup_goes_as_suggestions(pipeline):
+    user, pref = make_user()
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(evaluation("rejected", reason="Player is locked"))
+    process(pipeline, user, team, pref)
+    assert pipeline.notification_service.alerts[0]["kind"] == "lineup_alert"

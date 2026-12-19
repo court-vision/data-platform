@@ -59,12 +59,15 @@ class FakeBackendClient:
 
 
 class FakeNotificationService:
-    def __init__(self, succeed=True):
+    def __init__(self, succeed=True, muted=False):
         self.succeed = succeed
+        self.muted = muted          # the owner picked Off for daily actions
         self.sent = []
 
     def send_daily_actions_result(self, user, team, result, prefs=None):
         self.sent.append(dict(user=user, team=team, result=result, prefs=prefs))
+        if self.muted:
+            return NotificationResult(success=True, muted=True)
         return (NotificationResult(success=True, message_id="msg-1") if self.succeed
                 else NotificationResult(success=False, error="resend down"))
 
@@ -220,6 +223,19 @@ def test_a_bounced_email_still_settles_the_day(pipeline):
     process(pipeline, user, team)
     (row,) = logs(team)
     assert (row.status, row.error_message, row.sent_at) == ("skipped", "resend down", None)
+
+
+@pytest.mark.unit
+def test_daily_actions_picked_off_still_settle_the_day_unsent(pipeline):
+    user, _ = make_user(daily_actions_level="act")
+    team = make_team(user)
+    pipeline.backend_client = FakeBackendClient(run("applied"))
+    pipeline.notification_service = FakeNotificationService(muted=True)
+    process(pipeline, user, team)
+    process(pipeline, user, team)                    # settled: the moves aren't asked for again
+    (row,) = logs(team)
+    assert (row.status, row.sent_at, row.error_message) == ("skipped", None, None)
+    assert len(pipeline.backend_client.calls) == 1
 
 
 @pytest.mark.unit
