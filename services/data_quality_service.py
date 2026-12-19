@@ -207,12 +207,18 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 
 # Scheduled, but with no run to expect on a given day.
 #   game_start_times   weekly (cron-runner's schedule-sync job, Mondays)
-#   news_claims        only when the news feed leaves an item unread, and never
-#                      without an OpenRouter key
+#   news_claims        only when the news feed stores an item it reads (news.to_read),
+#                      and never without an OpenRouter key
+#   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (their
+#   cv_projection      route's own look, preseason_market.due; backend migration 0075)
+#   playoff_bracket,   only on postseason mornings (the playoffs route's own look,
+#   game_history       playoffs.due), and game_history by hand for history loads
 # (The scheduled pickups and Dime's asks and check-ins were here until the
 # trigger runner's step 3; cron-runner calls the backend for them now, so they
 # have no pipeline runs.)
-NO_DAILY_RUN: frozenset[str] = frozenset({"game_start_times", "news_claims"})
+NO_DAILY_RUN: frozenset[str] = frozenset({
+    "game_start_times", "news_claims", "preseason_market", "cv_projection", "playoff_bracket", "game_history",
+})
 
 GAME_NIGHT = "game_night"
 DAILY = "daily"

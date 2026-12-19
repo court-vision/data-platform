@@ -8,9 +8,10 @@ services.projection_inputs (history, ESPN's line, the live adjustments, the
 current roster); this pipeline only runs the one over the other and writes
 the result.
 
-Runs daily as the last link of the preseason-market trigger's chain, after
-player-profiles and preseason-market (it wants the day's rosters and ESPN
-line), and on demand when an adjustment is saved. Same Aug 15 - Oct 31 window as
+Runs daily in its window as the last link of the preseason-market trigger's
+chain, after preseason-market (it wants the day's ESPN line; the day's rosters
+come from player-profiles' own clock, five minutes before), and on demand when
+an adjustment is saved. Same Aug 15 - Oct 31 window as
 preseason-market: in-season projections are a different problem. Publishes
 the day's rows atomically, like preseason-market, so a reader resolving "the
 latest snapshot" never sees half of one.
@@ -42,7 +43,7 @@ class CVProjectionPipeline(BasePipeline):
         target_table="nba.player_projections",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="cv-projection",
-        cron_job="preseason-market",    # last link of the chain: player-profiles, preseason-market, then this
+        cron_job="preseason-market",    # last link of the chain: preseason-market, then this
         timeout_seconds=300,
     )
 

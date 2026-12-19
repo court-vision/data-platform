@@ -38,7 +38,7 @@ class PlayerProfilesPipeline(BasePipeline):
         target_table="nba.player_profiles",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="player-profiles",
-        cron_job="preseason-market",    # first link of the preseason-market trigger's chain, daily
+        cron_job="player-profiles",     # its own daily clock, 10:55 UTC (each player's current team, new players)
         timeout_seconds=120,
     )
 

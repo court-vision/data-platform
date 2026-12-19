@@ -42,9 +42,11 @@ once the calendar month's requests have cost `news_claims_monthly_cap_usd`
 comes without its cost is counted as `UNKNOWN_COST_USD`, several times a usual
 request, so a change in the API's shape cannot quietly switch the cap off.
 
-It has no cron job of its own: the news trigger starts it in the background
-after each feed run that leaves something unread (`idle_reason`), so an item is
-read within the tick that stored it.
+It has no clock: the news feed records a news.to_read event with the items it
+stores that this reads (`reads`; backend migration 0075), and cron-runner's
+news-claims job calls the route on it, which still starts no run when nothing
+is unread (`idle_reason`). An item is read within the tick that stored it, and
+a run that failed is sent its events again.
 
 One run:
 
@@ -86,7 +88,7 @@ import time as clock
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Optional
+from typing import Iterable, Mapping, Optional
 
 from core.nba_calendar import nba_date_et
 from core.settings import settings
@@ -116,6 +118,9 @@ NAME = "news_claims"
 
 # An item naming more players than this is a roundup, not a note about one of them.
 MAX_PLAYERS = 4
+# The event that starts the reader (backend migration 0075): the news feed records it for the
+# items `reads` says the reader reads, with the items, in the same transaction.
+NEWS_TO_READ = "news.to_read"
 # Seconds a run may spend asking (its timeout is 180); what is left waits for the next run.
 ASK_BUDGET_SECONDS = 120
 # Unread pairs read from the table at a time. A pair whose team has no game in the days
@@ -338,6 +343,15 @@ def _clip(text: Optional[str]) -> Optional[str]:
     return text if len(text) <= DETAIL_CHARS else text[: DETAIL_CHARS - 1].rstrip() + "…"
 
 
+def reads(kind: str, player_ids: Iterable[int], team_of: Mapping[int, str]) -> bool:
+    """Whether a stored item is one the reader reads (UNREAD_SQL's rule, at the time it is stored):
+    a kind that can say whether a player plays, about one to MAX_PLAYERS players, one of them on a
+    team (a player with no team has no game to be asked about). The news feed records news.to_read
+    for these items only, so the reader is never started for an item it would pass over."""
+    players = set(player_ids)
+    return kind in CLAIM_KINDS and 0 < len(players) <= MAX_PLAYERS and any(p in team_of for p in players)
+
+
 def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
     """Why a run now would have nothing to do, or None when there is something to ask
     or a claim to write: what the news trigger checks before it starts one. Blocking DB."""
@@ -395,7 +409,7 @@ class NewsClaimsPipeline(BasePipeline):
         target_table="nba.news_claims",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="news-claims",
-        cron_job="news-claims",         # cron-runner's news-claims job, on news.stored
+        cron_job="news-claims",         # cron-runner's news-claims job, on news.to_read
         # Its route skips while nothing is unread; the dashboard's Run runs anyway.
         force_on_run=True,
         timeout_seconds=180,

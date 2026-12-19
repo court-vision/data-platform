@@ -200,3 +200,23 @@ def test_of_a_note_on_espns_list_the_resolver_reads_the_short_note_alone():
     long = "The Mavericks list him as questionable for Friday's game against the Spurs."
     assert resolver_reading("espn_injuries", short, long, et(3, 19, 32), FRIDAY) is None
     assert resolver_reading("espn_player_news", short, long, et(3, 19, 32), FRIDAY) == "questionable"
+
+
+WEMBY, CASTLE, FOX, HARPER, VASSELL = 1641705, 1642264, 1628368, 1642263, 1630170
+
+
+def test_the_reader_s_event_is_for_the_items_it_reads():
+    """news.to_read (pipelines/news_feed.store_items) follows UNREAD_SQL's rule at the time of the
+    store: a kind that says whether a player plays, one to MAX_PLAYERS players, one of them on a team."""
+    from pipelines.news_claims import MAX_PLAYERS, reads
+
+    teams = {WEMBY: "SAS", CASTLE: "SAS", FOX: "SAS", HARPER: "SAS"}
+    assert reads("injury", [WEMBY], teams)
+    assert reads("lineup", [VASSELL, WEMBY], teams)            # one of them on a team is enough
+    assert not reads("performance", [WEMBY], teams)            # a box score recap says nothing of the next game
+    assert not reads("transaction", [WEMBY], teams)            # Dime's kind, not the reader's
+    assert not reads("availability", [VASSELL], teams)         # no team: no game to ask about
+    assert not reads("injury", [], teams)
+    five = [WEMBY, CASTLE, FOX, HARPER, VASSELL]
+    assert MAX_PLAYERS == 4 and not reads("injury", five, teams)   # a roundup
+    assert reads("injury", [WEMBY, WEMBY, CASTLE, FOX, HARPER], teams)   # a player linked twice is one
