@@ -20,7 +20,10 @@ the rest of the season in three parts that are updated separately:
   missing in his games so far, at a slope that is steep for a bench player and
   nearly flat for a 34-minute starter, and that leans on his own games once he
   has enough of them. So a fill-in's line is the big one while the starter is
-  expected to be out, and his usual one after. A missing teammate's minutes
+  expected to be out, and his usual one after. The slope is steeper for his
+  team's next game than for the rest of the season and fades game by game
+  (`game_slope`): a fill-in takes most of an absent starter's minutes at once,
+  and less of them as the absence runs on. A missing teammate's minutes
   count for more when he plays the player's position and for less the further
   from it he plays (`Positions`): a guard out frees more minutes for the other
   guards than for the center.
@@ -55,7 +58,7 @@ and backtests them, and `scripts/fit_live_projection.py` is its entry point.
 from __future__ import annotations
 
 from bisect import bisect_left
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Iterable, Mapping, Optional, Sequence
 
@@ -182,6 +185,8 @@ class Coefficients:
     prior_weights: Mapping[str, float]          # VOLUME_KEYS in minutes, SHOOTING keys in attempts
     version: str = "unversioned"
     position_lift: float = 0.0                  # extra weight of a vacated minute per unit of position overlap
+    near_slope: Optional[float] = None          # the situation slope for his team's next game (None: as the rest)
+    near_half_life: float = 0.0                 # games ahead after which the near slope's extra counts half
 
     @classmethod
     def from_json(cls, doc: Mapping) -> "Coefficients":
@@ -190,6 +195,13 @@ class Coefficients:
         lift = float(minutes.get("position_lift", 0.0))
         if not 0.0 <= lift <= MAX_POSITION_LIFT:
             raise ValueError(f"position_lift {lift} is outside 0 to {MAX_POSITION_LIFT:.3f}")
+        near = minutes.get("near_slope")
+        near = None if near is None else float(near)
+        near_half_life = float(minutes.get("near_half_life", 0.0))
+        if near is not None and not near >= 0.0:
+            raise ValueError(f"near_slope {near} is below 0")
+        if not near_half_life >= 0.0:
+            raise ValueError(f"near_half_life {near_half_life} is below 0")
         return cls(
             plays=tuple(tuple(float(v) for v in row) for row in games["plays"]),
             played_once_back=tuple(float(v) for v in games["played_once_back"]),
@@ -206,6 +218,8 @@ class Coefficients:
             prior_weights={k: float(v) for k, v in doc["prior_weights"].items()},
             version=str(doc.get("version", "unversioned")),
             position_lift=lift,
+            near_slope=near,
+            near_half_life=near_half_life,
         )
 
     def to_json(self) -> dict:
@@ -226,6 +240,8 @@ class Coefficients:
                 "situation_slope": self.situation_slope,
                 "own_slope_ridge": self.own_slope_ridge,
                 "position_lift": self.position_lift,
+                **({"near_slope": self.near_slope, "near_half_life": self.near_half_life}
+                   if self.near_slope is not None else {}),
             },
             "usage_slope": self.usage_slope,
             "development": dict(self.development),
@@ -619,6 +635,18 @@ def situation_slope(minutes: float, slope: float) -> float:
     return slope * min(max((34.0 - minutes) / 16.0, 0.15), 1.0)
 
 
+def game_slope(coeffs: "Coefficients", game: Optional[int]) -> float:
+    """The situation slope for his team's `game`-th remaining game (0: the next; None: the
+    season's). It starts at the near slope and fades to the season's, its extra counting half
+    every `near_half_life` games: a known absence moves tonight's minutes more than it moves the
+    rest of the season's, where some of it will have been made up and part of what is expected
+    will not happen."""
+    s = coeffs.situation_slope
+    if game is None or coeffs.near_slope is None or not coeffs.near_half_life:
+        return s
+    return s + (coeffs.near_slope - s) * 0.5 ** (game / coeffs.near_half_life)
+
+
 @dataclass(frozen=True)
 class Role:
     """His minutes this season, as the role part reads them."""
@@ -626,8 +654,21 @@ class Role:
     base: float                 # recent minutes a game
     weight: float               # how many games that is worth
     seen: float                 # vacated minutes in the games it came from, weighted the same
-    slope: float                # minutes gained per vacated minute
+    slope: float                # minutes gained per vacated minute, at the season's slope
     prior: float                # the projection's minutes
+    shape: float = 0.0          # his share of the pooled slope (`situation_slope` at 1)
+    own: Optional[tuple[float, float]] = None   # his own games' covariance and variance, when they count
+    ridge: float = 0.0          # how long the pooled slope outweighs them
+
+    def slope_at(self, pooled: float) -> float:
+        """His slope at a pooled slope of `pooled` (`game_slope`): the season's gives `slope`."""
+        if not pooled:
+            return 0.0
+        slope = pooled * self.shape
+        if self.own is not None:
+            cov, var = self.own
+            slope = (cov + self.ridge * slope) / (var + self.ridge)
+        return slope
 
 
 def role_of(state: PlayerState, coeffs: Coefficients) -> Optional[Role]:
@@ -641,28 +682,35 @@ def role_of(state: PlayerState, coeffs: Coefficients) -> Optional[Role]:
     base = sum(w * m for w, m in zip(weights, state.minutes)) / weight
     prior = state.prior.minutes if state.prior is not None else base
     here = [(w, v) for w, v, c in zip(weights, state.vacated, state.current) if c]
-    if not here or not coeffs.situation_slope:
+    if not here or not (coeffs.situation_slope or coeffs.near_slope):
         return Role(base=base, weight=weight, seen=0.0, slope=0.0, prior=prior)
     seen = sum(w * v for w, v in here) / sum(w for w, _v in here)
-    slope = situation_slope(
-        (base * weight + ESTABLISHED_GAMES * prior) / (weight + ESTABLISHED_GAMES), coeffs.situation_slope
-    )
+    shape = situation_slope((base * weight + ESTABLISHED_GAMES * prior) / (weight + ESTABLISHED_GAMES), 1.0)
+    own = None
     if coeffs.own_slope_ridge and len(here) >= 6:
         vs = [v for v, c in zip(state.vacated, state.current) if c]
         ms = [m for m, c in zip(state.minutes, state.current) if c]
         v_mean, m_mean = sum(vs) / len(vs), sum(ms) / len(ms)
         cov = sum((v - v_mean) * (m - m_mean) for v, m in zip(vs, ms))
         var = sum((v - v_mean) ** 2 for v in vs)
-        slope = (cov + coeffs.own_slope_ridge * slope) / (var + coeffs.own_slope_ridge)
-    return Role(base=base, weight=weight, seen=seen, slope=slope, prior=prior)
+        own = (cov, var)
+    role = Role(base=base, weight=weight, seen=seen, slope=0.0, prior=prior, shape=shape, own=own,
+                ridge=coeffs.own_slope_ridge)
+    return replace(role, slope=role.slope_at(coeffs.situation_slope))
 
 
-def minutes_for(role: Optional[Role], state: PlayerState, missing: Optional[float], coeffs: Coefficients) -> float:
+def minutes_for(
+    role: Optional[Role], state: PlayerState, missing: Optional[float], coeffs: Coefficients,
+    game: Optional[int] = None,
+) -> float:
     """His minutes in a game where `missing` minutes of the team's other regulars are
-    expected to be out (net of the league-wide drift; None for "as in his games so far")."""
+    expected to be out (net of the league-wide drift; None for "as in his games so far").
+    `game` is which of his team's remaining games it is (0: the next), for the slope that
+    fades from the near one (`game_slope`); None reads the season's."""
     if role is None:
         return state.prior.minutes if state.prior is not None else 0.0
-    moved = role.slope * (missing - role.seen) if (missing is not None and role.slope) else 0.0
+    slope = role.slope if game is None else role.slope_at(game_slope(coeffs, game))
+    moved = slope * (missing - role.seen) if (missing is not None and slope) else 0.0
     k = coeffs.minutes_prior_games
     return min(max(((role.base + moved) * role.weight + k * role.prior) / (role.weight + k), 0.0), MAX_MINUTES)
 
@@ -1003,10 +1051,11 @@ def project_player(
     ahead = [
         GameAhead(
             day=day, chance=chance,
-            minutes=minutes_for(role, state, missing, coeffs),
+            minutes=minutes_for(role, state, missing, coeffs, game=i),
             usage=usage_factor(state, missing_usage, coeffs),
         )
-        for day, chance, missing, missing_usage in zip(days, outlook.chances, outlook.missing, outlook.missing_usage)
+        for i, (day, chance, missing, missing_usage)
+        in enumerate(zip(days, outlook.chances, outlook.missing, outlook.missing_usage))
     ]
     held: list[float] = []
     if note is not None:
@@ -1059,8 +1108,9 @@ def average_line(
     generic: Optional[Mapping[str, float]] = None,
 ) -> tuple[float, dict[str, float]]:
     """His minutes and line straight from the outlook's averages: `project_player`'s
-    answer whenever no single game's minutes hit a bound. The fit reads this one,
-    thousands of times; what is published and what is scored is `project_player`."""
+    answer whenever no single game's minutes hit a bound and the slope does not fade
+    (`game_slope`). The fit reads this one, thousands of times, at the season's slope;
+    what is published and what is scored is `project_player`."""
     minutes = minutes_for(role_of(state, coeffs), state, outlook.average(outlook.missing), coeffs)
     usage = usage_factor(state, outlook.average(outlook.missing_usage), coeffs)
     rates = rates_of(state, coeffs, generic)

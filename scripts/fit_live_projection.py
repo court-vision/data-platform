@@ -6,6 +6,8 @@ static/live_projection_coefficients.json.
     python scripts/fit_live_projection.py --from-csv DIR   # from CSVs (pgs_<season>.csv + player_history.csv)
     python scripts/fit_live_projection.py --position-lift-only [--from-csv DIR]
                                                            # refit the position lift alone, the rest as committed
+    python scripts/fit_live_projection.py --near-slope-only [--from-csv DIR]
+                                                           # refit the near slope alone, the rest as committed
 
 Run once each offseason, after the season just finished is whole in
 nba.player_game_stats. The file is committed: the projection is reproducible
@@ -26,6 +28,10 @@ every minute (services/live_projection_fit.py, step 5). `--position-lift-only`
 fits it alone against the committed file and writes the file back with only
 that number, its record and the version changed.
 
+The near slope (the situation slope for each team's next game, fading to the
+season's) is fitted after the lift, on the same mornings, with the lift in
+(step 6). `--near-slope-only` does the same for it.
+
 The CSV directory holds one `pgs_<season>.csv` per season (player_id, team_id,
 game_id, game_date, min, the box score columns, oreb, dreb: regular season
 only), `player_history.csv` (player_id, season, age, from_year) and
@@ -44,6 +50,7 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 from multiprocessing import Pool
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -150,20 +157,41 @@ def _next_game_errors(job: tuple) -> list:
     return fitting.next_game_errors(sample, coeffs, positions)
 
 
-def position_lift(lines: dict[int, list[BoxLine]], seasons: list[int], bio: dict, positions: dict[int, str],
-                  coeffs: Coefficients, history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[float, dict]:
-    """The position lift (services.live_projection_fit, step 5) over `coeffs`, and its record."""
+def _ahead_game_errors(job: tuple) -> list:
+    sample, coeffs, positions, grid = job
+    return fitting.ahead_game_errors(sample, coeffs, positions, grid)
+
+
+def versioned(version: str, part: str) -> str:
+    """`version` with its `+<part>-<date>` segment set to today's, the others kept."""
+    base, *parts = version.split("+")
+    kept = [p for p in parts if not p.startswith(f"{part}-")]
+    return "+".join([base, *kept, f"{part}-{date.today().isoformat()}"])
+
+
+def covered_mornings(lines: dict[int, list[BoxLine]], seasons: list[int], positions: dict[int, str],
+                     history: dict, season_coeffs: SeasonCoefficients) -> tuple[list[int], list]:
+    """The seasons nearly every minute of which was played by a player with a known position, and
+    their mornings (`fitting.POSITION_DAYS`) with each team's next games."""
     covered = [s for s in seasons if fitting.position_coverage(lines[s], positions) >= fitting.POSITION_COVERAGE]
-    if not covered:
-        print("no season has enough positions to fit the lift on (a full fit writes 0)", file=sys.stderr)
-        return 0.0, {"seasons": [], "note": "no season with enough positions"}
-    work = []
+    samples = []
     for season in covered:
         priors = fitting.season_priors(history, season, season_coeffs)
         ages = fitting.ages_for(history, season)
         sat_out = fitting.sat_out_season(lines, season)
-        work += [(fitting.build_next_games(season, days, lines[season], priors, ages, sat_out), coeffs, positions)
-                 for days in fitting.POSITION_DAYS]
+        samples += [fitting.build_next_games(season, days, lines[season], priors, ages, sat_out)
+                    for days in fitting.POSITION_DAYS]
+    return covered, samples
+
+
+def position_lift(lines: dict[int, list[BoxLine]], seasons: list[int], bio: dict, positions: dict[int, str],
+                  coeffs: Coefficients, history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[float, dict]:
+    """The position lift (services.live_projection_fit, step 5) over `coeffs`, and its record."""
+    covered, samples = covered_mornings(lines, seasons, positions, history, season_coeffs)
+    if not covered:
+        print("no season has enough positions to fit the lift on (a full fit writes 0)", file=sys.stderr)
+        return 0.0, {"seasons": [], "note": "no season with enough positions"}
+    work = [(sample, coeffs, positions) for sample in samples]
     with Pool(max(1, jobs)) as pool:
         errors = pool.map(_next_game_errors, work)
     lift, table = fitting.fit_position_lift(errors)
@@ -175,6 +203,27 @@ def position_lift(lines: dict[int, list[BoxLine]], seasons: list[int], bio: dict
     }
 
 
+def near_slope(lines: dict[int, list[BoxLine]], seasons: list[int], positions: dict[int, str], coeffs: Coefficients,
+               history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[Optional[float], float, dict]:
+    """The near slope and its half-life (services.live_projection_fit, step 6) over `coeffs`, lift
+    included, and their record. None when no season has enough positions for the mornings."""
+    covered, samples = covered_mornings(lines, seasons, positions, history, season_coeffs)
+    if not covered:
+        print("no season has enough positions for the near slope's mornings", file=sys.stderr)
+        return None, 0.0, {"seasons": [], "note": "no season with enough positions"}
+    grid = fitting.near_grid(coeffs)
+    with Pool(max(1, jobs)) as pool:
+        errors = pool.map(_ahead_game_errors, [(sample, coeffs, positions, grid) for sample in samples])
+    near, half, table = fitting.fit_near_slope(errors, grid)
+    if not half:
+        near = None                     # the season's slope everywhere won
+    return near, half, {
+        "seasons": [season_label(s) for s in covered], "mornings": len(samples),
+        "games_ahead": fitting.NEAR_GAMES, "season_slope": coeffs.situation_slope,
+        "position_lift": coeffs.position_lift, **table,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--from-csv", help="directory of box score CSVs")
@@ -183,6 +232,8 @@ def main() -> int:
     parser.add_argument("--no-backtest", action="store_true", help="fit only (the file then carries no backtest)")
     parser.add_argument("--position-lift-only", action="store_true",
                         help="refit the position lift alone over the committed coefficients")
+    parser.add_argument("--near-slope-only", action="store_true",
+                        help="refit the near slope alone over the committed coefficients")
     args = parser.parse_args()
 
     lines, bio = lines_from_csv(args.from_csv) if args.from_csv else lines_from_db()
@@ -202,12 +253,33 @@ def main() -> int:
         if not record.get("players_scored"):
             print("nothing written: the committed lift stays", file=sys.stderr)
             return 1
-        doc["version"] = f"{committed.version.split('+')[0]}+positions-{date.today().isoformat()}"
+        doc["version"] = versioned(committed.version, "positions")
         doc["minutes"]["position_lift"] = lift
         doc["position_fit"] = {"fitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "source": "csv" if args.from_csv else "nba.player_game_stats", **record}
         Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")
         print(json.dumps({"version": doc["version"], "position_lift": lift, "position_fit": doc["position_fit"]}, indent=1))
+        return 0
+
+    if args.near_slope_only:
+        doc = json.loads(OUT.read_text())
+        committed = Coefficients.from_json(doc)
+        near, half, record = near_slope(lines, seasons, positions, replace(committed, near_slope=None, near_half_life=0.0),
+                                        history, season_coeffs, args.jobs)
+        if not record.get("player_games_scored"):
+            print("nothing written: the committed near slope stays", file=sys.stderr)
+            return 1
+        doc["version"] = versioned(committed.version, "near")
+        doc["minutes"].pop("near_slope", None)
+        doc["minutes"].pop("near_half_life", None)
+        if near is not None:
+            doc["minutes"]["near_slope"] = near
+            doc["minutes"]["near_half_life"] = half
+        doc["near_fit"] = {"fitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                           "source": "csv" if args.from_csv else "nba.player_game_stats", **record}
+        Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")
+        print(json.dumps({"version": doc["version"], "near_slope": near, "near_half_life": half,
+                          "near_fit": doc["near_fit"]}, indent=1))
         return 0
 
     mornings = 0
@@ -241,6 +313,8 @@ def main() -> int:
     coeffs = fitting.fit([s for season in seasons for s in _BY_SEASON[season]])
     lift, position_fit = position_lift(lines, seasons, bio, positions, coeffs, history, season_coeffs, args.jobs)
     coeffs = replace(coeffs, position_lift=lift)
+    near, half, near_fit = near_slope(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
+    coeffs = replace(coeffs, near_slope=near, near_half_life=half if near is not None else 0.0)
     version = f"live-{season_label(seasons[-1] + 1)}-{date.today().isoformat()}"
     doc = {
         "version": version,
@@ -253,6 +327,7 @@ def main() -> int:
         },
         **{k: v for k, v in coeffs.to_json().items() if k != "version"},
         "position_fit": position_fit,
+        "near_fit": near_fit,
         "backtest": backtest,
     }
     Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")
