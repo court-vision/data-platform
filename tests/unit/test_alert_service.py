@@ -249,7 +249,7 @@ def owners_only(monkeypatch):
 @pytest.mark.unit
 @pytest.mark.parametrize("raw, ids", [
     ("", []), (None, []), ("11", [11]), (" 11, 12 ", [11, 12]), ("11,12,", [11, 12]),
-    ("11;12", [11, 12]), ("11,eleven,11", [11]), (11, [11]),
+    ("11;12", [11, 12]), ("11,eleven,11", [11]), (11, [11]), ("11,\u00b2", [11]),
 ])
 def test_parse_user_ids(raw, ids):
     assert alert_module.parse_user_ids(raw) == ids
@@ -306,8 +306,9 @@ class FakeSender:
 
     instances = []
 
-    def __init__(self, vapid="key", push_ok=True, email_ok=True):
+    def __init__(self, vapid="key", push_ok=True, email_ok=True, resend="re_key"):
         self.vapid_private_key = vapid
+        self.resend_api_key = resend
         self.push_ok = push_ok
         self.email_ok = email_ok
         self.pushes = []
@@ -327,6 +328,8 @@ class FakeStore:
         self._devices = devices
 
     def devices(self, user_id):
+        if self._devices is None:
+            raise RuntimeError("push_subscriptions unreadable")
         return self._devices.get(user_id, [])
 
 
@@ -372,14 +375,16 @@ def test_recovered_note_replaces_the_alert_on_the_phone(owner_world):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("case", ["no device", "push refused", "no push key"])
+@pytest.mark.parametrize("case", ["no device", "push refused", "no push key", "devices unreadable"])
 def test_critical_emails_when_no_device_takes_it(owner_world, case):
     if case == "no device":
         owner_world.devices = {}
     elif case == "push refused":
         owner_world.sender.push_ok = False
-    else:
+    elif case == "no push key":
         owner_world.sender.vapid_private_key = None
+    else:
+        owner_world.devices = None
 
     _deliver(_event())
 
@@ -402,6 +407,23 @@ def test_warning_only_emails(owner_world):
 def test_every_owner_hears_and_one_unknown_does_not_stop_the_rest(owner_world):
     _deliver(_event(severity="warning"), ids=(99, 11, 12))
     assert [email[0] for email in owner_world.sender.emails] == ["owner@example.test", "other@example.test"]
+
+
+@pytest.mark.unit
+def test_an_email_that_would_only_be_logged_reaches_nobody(owner_world):
+    # without a Resend key the sender "succeeds" by logging the email: that is no delivery
+    owner_world.sender.resend_api_key = None
+    with pytest.raises(RuntimeError):
+        _deliver(_event(severity="warning"))
+    owner_world.devices = {}
+    with pytest.raises(RuntimeError):
+        _deliver(_event())
+    assert owner_world.sender.emails == []
+
+    # a push still counts
+    owner_world.devices = {11: ["phone"]}
+    _deliver(_event())
+    assert owner_world.sender.pushes[-1][0] == ["phone"] and owner_world.sender.emails == []
 
 
 @pytest.mark.unit

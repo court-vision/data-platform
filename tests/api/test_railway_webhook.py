@@ -1,19 +1,22 @@
 """
 POST /v1/webhooks/railway: a deploy that failed, crashed or ran out of memory is one critical ops
 alert, deduped per service and kind; anything else Railway sends, and a PR's preview environment,
-is answered 200 and dropped; the pipeline token is required.
+is answered 200 and dropped; the webhook's own token is required, and the pipeline token is not it.
 """
 
 import os
 
 import pytest
+from pydantic import SecretStr
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import webhooks as webhooks_api
 from api.v1.webhooks import railway_alert
+from core.settings import settings
 
 PATH = "/v1/webhooks/railway"
+TOKEN = "railway-webhook-secret"
 
 
 def _payload(kind="Deployment.crashed", service="api", environment="production", ephemeral=False, **details):
@@ -35,14 +38,15 @@ def _payload(kind="Deployment.crashed", service="api", environment="production",
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(settings, "railway_webhook_token", SecretStr(TOKEN))
     app = FastAPI()
     app.include_router(webhooks_api.router, prefix="/v1")
     return TestClient(app)
 
 
-def _headers():
-    return {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+def _headers(token=TOKEN):
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.mark.unit
@@ -75,6 +79,7 @@ def test_other_environments_say_so_and_previews_are_dropped():
     {"type": None},
     {},
     {"type": "Deployment.crashed", "resource": "not an object", "details": None},
+    {"type": "Deployment.crashed", "details": {"commitMessage": 1, "commitHash": 7}},
 ])
 def test_nothing_broken_is_no_alert_and_odd_payloads_never_raise(payload):
     event = railway_alert(payload)
@@ -109,7 +114,18 @@ def test_route_ignores_what_is_not_broken(client, alerts):
 
 
 @pytest.mark.api
-def test_route_needs_the_token(client, alerts):
-    assert client.post(PATH, json=_payload()).status_code in (401, 403)
-    assert client.post(PATH, json=_payload(), headers={"Authorization": "Bearer wrong"}).status_code == 401
+def test_route_needs_its_own_token(client, alerts):
+    pipeline_token = os.environ.get("PIPELINE_API_TOKEN", "test-token")
+
+    assert client.post(PATH, json=_payload()).status_code == 401
+    assert client.post(PATH, json=_payload(), headers=_headers("wrong")).status_code == 401
+    assert client.post(PATH, json=_payload(), headers=_headers(pipeline_token)).status_code == 401
+    assert alerts.events == []
+
+
+@pytest.mark.api
+def test_route_is_closed_until_its_token_is_set(client, alerts, monkeypatch):
+    monkeypatch.setattr(settings, "railway_webhook_token", None)
+
+    assert client.post(PATH, json=_payload(), headers=_headers()).status_code == 503
     assert alerts.events == []

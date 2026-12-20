@@ -4,23 +4,29 @@ Webhooks from outside services that report something broken.
 Routes:
     POST /v1/webhooks/railway   — Railway's project webhook (deploys that failed, crashed or ran out of memory)
 
-Railway signs nothing: the webhook carries `Authorization: Bearer <PIPELINE_API_TOKEN>` as a custom
-header (set in the webhook form on Railway), checked like every trigger route. Each event that
-says something broke becomes an ops alert (services.alert_service), deduped per service and kind,
-so a crash loop is one alert, not one a restart. Anything else Railway sends (a deploy that went
-live, a build starting) is answered 200 and dropped, so the webhook can be widened without a
-change here. Served on the public port (data.courtvision.dev), where Railway reaches us.
+Railway signs nothing: the webhook carries `Authorization: Bearer <RAILWAY_WEBHOOK_TOKEN>` as a
+custom header (set in the webhook form on Railway). That token is the route's own and the only one
+it takes: the pipeline token, which starts pipelines, never goes to Railway, and the webhook's can
+be changed without touching anything else. Each event that says something broke becomes an ops
+alert (services.alert_service), deduped per service and kind, so a crash loop is one alert, not
+one a restart. Anything else Railway sends (a deploy that went live, a build starting) is answered
+200 and dropped, so the webhook can be widened without a change here. Served on the public port
+(data.courtvision.dev), where Railway reaches us, and without the per-request database connection
+(core.db_middleware): the alert still goes to a Discord webhook while Postgres is down, and owner
+delivery opens its own connections on its worker thread.
 """
 
 from __future__ import annotations
 
+import hmac
 from datetime import timedelta
 from typing import Any, Optional
 
-from fastapi import APIRouter, Body, Security
+from fastapi import APIRouter, Body, HTTPException, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from core.logging import get_logger
-from core.pipeline_auth import verify_pipeline_token
+from core.settings import settings
 from services.alert_service import AlertEvent, get_alert_service
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -35,6 +41,20 @@ RAILWAY_ALERTS: dict[str, str] = {
 }
 # A crash loop sends one event a restart: one alert per service and kind in this window.
 RAILWAY_DEDUPE = timedelta(minutes=30)
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def verify_railway_token(credentials: Optional[HTTPAuthorizationCredentials] = Security(_bearer)) -> None:
+    """The webhook's own token (`RAILWAY_WEBHOOK_TOKEN`): 503 while it isn't set, 401 for anything
+    else, including the pipeline token."""
+    secret = settings.railway_webhook_token
+    expected = secret.get_secret_value() if secret else ""
+    if not expected:
+        raise HTTPException(status_code=503, detail="RAILWAY_WEBHOOK_TOKEN is not set")
+    given = credentials.credentials if credentials else ""
+    if not given or not hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Invalid webhook token")
 
 
 def _name(resource: dict, part: str) -> Optional[str]:
@@ -57,7 +77,8 @@ def railway_alert(payload: dict[str, Any]) -> Optional[AlertEvent]:
     service = _name(resource, "service") or "a service"
     env_name = environment.get("name")
     commit = details.get("commitHash")
-    message = (details.get("commitMessage") or "").strip().splitlines()
+    raw_message = details.get("commitMessage")
+    message = raw_message.strip().splitlines() if isinstance(raw_message, str) else []
     body = f"Railway reports {what.lower()} on {service}" + (f" ({env_name})." if env_name else ".")
     if message:
         body += f" Commit: {message[0][:120]}"
@@ -83,7 +104,7 @@ def railway_alert(payload: dict[str, Any]) -> Optional[AlertEvent]:
 @router.post("/railway")
 async def railway_webhook(
     payload: dict[str, Any] = Body(...),
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(verify_railway_token),
 ) -> dict:
     """One Railway event. 200 whatever it was (Railway retries anything else, three times)."""
     event = railway_alert(payload)

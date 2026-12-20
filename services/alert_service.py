@@ -155,7 +155,7 @@ def parse_user_ids(raw: Any) -> list[int]:
     ids: list[int] = []
     for part in str(raw).replace(";", ",").split(","):
         part = part.strip()
-        if part.isdigit() and int(part) not in ids:
+        if part.isdecimal() and int(part) not in ids:
             ids.append(int(part))
     return ids
 
@@ -329,8 +329,9 @@ def _owner_email_address(user_id: int) -> Optional[str]:
 
 def _deliver_to_owners(user_ids: list[int], event: AlertEvent, now: datetime, footer: str) -> None:
     """Each owner: a critical alert or a recovery pushes to every device they turned push on for, and
-    emails when no device took it (or they have none, or no push key is set); a warning emails.
-    Raises when it reached nobody, so the caller logs the failure."""
+    emails when no device took it (or they have none, no push key is set, or their devices couldn't
+    be read); a warning emails. An email counts only when one can really go out (a sender with no
+    Resend key only logs it). Raises when it reached nobody, so the caller logs the failure."""
     from services.notification_service import NotificationService, PeeweeAlertStore
 
     sender = NotificationService()
@@ -340,13 +341,21 @@ def _deliver_to_owners(user_ids: list[int], event: AlertEvent, now: datetime, fo
     reached = 0
     for user_id in user_ids:
         try:
-            if event.severity in PUSH_SEVERITIES:
-                devices = store.devices(user_id) if sender.vapid_private_key else []
-                pushed = sum(1 for outcome in sender.push_to(devices, owner_push(event)) if outcome.ok)
+            if event.severity in PUSH_SEVERITIES and sender.vapid_private_key:
+                try:
+                    devices = store.devices(user_id)
+                    pushed = sum(1 for outcome in sender.push_to(devices, owner_push(event)) if outcome.ok)
+                except Exception as exc:  # the email below still goes
+                    pushed = 0
+                    log.warning("ops_alert_push_failed", key=event.key, user_id=user_id,
+                                error=type(exc).__name__, detail=scrub_string(str(exc))[:200])
                 if pushed:
                     log.info("ops_alert_pushed", key=event.key, user_id=user_id, pushed=pushed)
                     reached += 1
                     continue
+            if not sender.resend_api_key:
+                log.warning("ops_alert_email_not_configured", key=event.key, user_id=user_id)
+                continue
             address = _owner_email_address(user_id)
             if not address:
                 log.warning("ops_alert_owner_unknown", key=event.key, user_id=user_id)

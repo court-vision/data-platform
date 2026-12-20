@@ -35,11 +35,14 @@ from db.base import db
 # tests/api/test_db_route_accounting.py fails a route added outside /v1.
 DB_PATH_PREFIX = "/v1/"
 
-# The /v1 routes that read nothing, for the same reason: the dashboard's service
-# cards (settings, plus the backend's /health over HTTP) and the old bookmark's
-# redirect to the app. Behind a connect they would be a 503 in the very outage
-# the cards' "degraded: database" line exists to report.
-NO_DB_V1_PATHS = frozenset({"/v1/dashboard", "/v1/dashboard/services"})
+# The /v1 routes that need no connection here, for the same reason: the
+# dashboard's service cards (settings, plus the backend's /health over HTTP) and
+# the old bookmark's redirect to the app. Behind a connect they would be a 503 in
+# the very outage the cards' "degraded: database" line exists to report. Railway's
+# webhook (public app only) reads the database only on the alert sender's worker
+# thread, which opens its own connection: a deploy that crashed while Postgres is
+# down must still reach the Discord webhook.
+NO_DB_V1_PATHS = frozenset({"/v1/dashboard", "/v1/dashboard/services", "/v1/webhooks/railway"})
 
 
 def needs_db(path: str) -> bool:

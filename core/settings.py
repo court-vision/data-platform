@@ -248,6 +248,10 @@ class Settings(BaseSettings):
     # they turned push on for (email when no device takes it), and warnings by
     # email.
     ops_alert_user_ids: str = ""
+    # RAILWAY_WEBHOOK_TOKEN: the bearer token Railway's project webhook sends to
+    # POST /v1/webhooks/railway, and the only token that route takes. Its own
+    # secret, so the webhook never holds the pipeline token. Unset -> 503.
+    railway_webhook_token: Optional[SecretStr] = None
     alert_webhook_url: Optional[SecretStr] = None
     alert_webhook_format: str = "discord"  # "discord" (embeds) or "slack" ({"text": ...})
     alerts_enabled: bool = True
