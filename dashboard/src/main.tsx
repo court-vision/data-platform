@@ -1,6 +1,8 @@
 import "@fontsource-variable/geist"
 import "@fontsource-variable/geist-mono"
-import "@fontsource-variable/outfit"
+// The logo's wordmark (700) and the Neutral pair's display face (600).
+import "@fontsource/chakra-petch/600.css"
+import "@fontsource/chakra-petch/700.css"
 // The faces a theme can set as its --desk-sans (fonts.ts in the frontend): Space
 // Grotesk for Chalk, Barlow Semi Condensed for Blacktop, Fraunces (every axis,
 // for its soft one) for Harvest and Hearth, Nunito for Peppermint and Evergreen,

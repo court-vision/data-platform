@@ -6,7 +6,8 @@
  * team-logo variant and the toast theme. The menu lays them out light beside
  * dark, a pair to a row, so keep each light theme just before its pair. A
  * theme can change more than its colors (corners, outlines, glass, its face):
- * see the character tokens in desk.module.css.
+ * see the character tokens in desk.module.css. The Neutral pair comes first:
+ * it is the default, in the logo's own black, white and gray.
  */
 export type DeskScheme = "light" | "dark";
 
@@ -28,6 +29,8 @@ export interface DeskThemeInfo {
 }
 
 export const DESK_THEMES = [
+  { id: "neutral-light", label: "Neutral light", scheme: "light", pair: "neutral-dark", note: "White, black and gray, the logo's own colors" },
+  { id: "neutral-dark", label: "Neutral dark", scheme: "dark", pair: "neutral-light", note: "Charcoal and white, the scoreboard's colors" },
   { id: "noon", label: "Noon", scheme: "light", pair: "midnight", note: "Pale sky, navy ink, a cerulean accent" },
   { id: "midnight", label: "Midnight", scheme: "dark", pair: "noon", note: "Deep navy, sky accent, a soft glow" },
   { id: "paper", label: "Paper", scheme: "light", pair: "ember", note: "Warm newsprint, ink and court orange" },
@@ -42,9 +45,12 @@ export const DESK_THEMES = [
 
 export type DeskThemeId = (typeof DESK_THEMES)[number]["id"];
 
-/** The default pair: a first visit opens in Midnight. */
-export const DEFAULT_LIGHT: DeskThemeId = "noon";
-export const DEFAULT_DARK: DeskThemeId = "midnight";
+/**
+ * The default pair, Neutral since 2026-12-20 (Midnight before): a first visit opens in Neutral dark. A browser that
+ * picked a theme keeps it; one that never picked has nothing stored, so it follows the default.
+ */
+export const DEFAULT_LIGHT: DeskThemeId = "neutral-light";
+export const DEFAULT_DARK: DeskThemeId = "neutral-dark";
 
 const BY_ID = new Map<string, DeskThemeInfo>(DESK_THEMES.map((t) => [t.id, t]));
 

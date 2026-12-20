@@ -39,10 +39,10 @@ for (const theme of DESK_THEMES) {
   }
 }
 if (!/--bg:\s*#/.test(css)) failures.push("no `--bg` token in the built CSS: is desk/desk.module.css still imported?")
-// Every face a theme draws with (var(--face-x) in the copied stylesheet), and the desk's own three.
+// Every face a theme draws with (var(--face-x) in the copied stylesheet), and the desk's own three (the third is the logo's wordmark).
 const deskCss = readFileSync(join(root, "src", "desk", "desk.module.css"), "utf8")
 const faces = [...new Set(deskCss.match(/var\(--face-[a-z0-9-]+/g)?.map((use) => use.slice(4)) ?? [])].sort()
-for (const variable of ["--desk-sans", "--desk-mono", "--font-outfit", ...faces]) {
+for (const variable of ["--desk-sans", "--desk-mono", "--font-wordmark", ...faces]) {
   if (!new RegExp(`${variable}:`).test(css)) failures.push(`\`${variable}\` is never defined: index.css must name the desk's fonts`)
 }
 

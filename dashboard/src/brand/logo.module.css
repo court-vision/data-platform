@@ -1,0 +1,54 @@
+/* Copied from frontend/src/components/brand/logo.module.css by `python scripts/check_frontend_theme.py --write`. Do not edit here: change the frontend's, then re-sync. */
+/*
+ * The logo (Logo.tsx). The mark's colors come from the theme (desk.module.css, "The logo") unless a neutral mark
+ * sets them inline; the plate and the score boxes are fixed in mark.ts.
+ */
+
+.mark {
+  --lm-bulb: var(--logo-bulb, #e8eef8);
+  --lm-accent: var(--logo-bulb-accent, #5cc8ff);
+  --lm-shadow: var(--logo-shadow, var(--accent, #5cc8ff));
+  display: block;
+  flex-shrink: 0;
+}
+
+.shadow {
+  fill: var(--lm-shadow);
+}
+
+.rim {
+  stroke: var(--lm-bulb);
+}
+
+.bulb {
+  fill: var(--lm-bulb);
+}
+
+.bulbAccent {
+  fill: var(--lm-accent);
+}
+
+/* COURTVISION: Chakra Petch at its boldest, set just tight. */
+.word {
+  font-family: var(--font-wordmark), var(--desk-sans), sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* The theme's accent, or the gray the Neutral pair sets (its accent is its ink). */
+.vision {
+  color: var(--logo-vision, var(--accent));
+}
+
+.visionNeutral {
+  color: var(--logo-gray, #a4a8ae);
+}
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.58em;
+}

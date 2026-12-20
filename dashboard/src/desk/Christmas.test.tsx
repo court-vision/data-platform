@@ -26,7 +26,7 @@ describe("Christmas trim", () => {
   })
 
   test("a theme without it has none: the bar keeps its spacer and the status line stands alone", () => {
-    // A server render reads the default theme (Midnight).
+    // A server render reads the default theme (Neutral dark).
     const bar = renderToStaticMarkup(
       <MemoryRouter>
         <DeskBar context={null} onRefresh={() => {}} />

@@ -1,7 +1,8 @@
 import { ArrowUpRight, LogOut, RotateCw } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
-import { PAGES, pageFor } from "@/components/shell/nav"
+import { LogoMark, Wordmark } from "@/brand/Logo"
+import { PAGES, type Page, pageFor } from "@/components/shell/nav"
 import { BarTrim, SnowYard, StringLights, useChristmas } from "@/desk/Christmas"
 import { CrustLeaves } from "@/desk/FallLeaves"
 import { ThemePicker } from "@/desk/ThemePicker"
@@ -15,10 +16,11 @@ import s from "./shell.module.css"
 export const APP_URL = "https://www.courtvision.dev"
 
 /**
- * The top of every page, as on the frontend's desks: the mark, the pages as
- * tabs, what this page is showing, then the bar's controls. Everything after
+ * The top of every page, as on the frontend's desks: the logo in the theme's
+ * colors, the pages as tabs, what this page is showing, then the bar's controls. Everything after
  * the tabs scrolls sideways when it does not fit, so no control is squeezed off
- * a phone. A theme's trim hangs from the bar's bottom edge (Harvest's leaves,
+ * a phone, where the tabs leave the top bar for a bar of their own along the
+ * bottom edge, as on the app's desks. A theme's trim hangs from the bar's bottom edge (Harvest's leaves,
  * the Christmas lights), and the Christmas themes stand a tree in the bar's
  * spare room.
  */
@@ -28,57 +30,64 @@ export function DeskBar({ context, onRefresh }: { context: string | null; onRefr
   const leaves = themeLeaves(useDeskTheme())
   const christmas = useChristmas()
   return (
-    <header className={dk.bar}>
-      {leaves ? <CrustLeaves /> : null}
-      {christmas ? <StringLights /> : null}
-      {/* The frontend's wordmark: the full word from md, its initials on phones. */}
-      <Link to="/" className={dk.mark} title="Data platform overview" aria-label="Court Vision data platform">
-        <span className={dk.markCompact} aria-hidden>
-          C<span className={`${dk.markAccent} ${dk.markCane}`}>V</span>
-        </span>
-        <span className={dk.markText} aria-hidden>
-          COURT<span className={`${dk.markAccent} ${dk.markCane}`}>VISION</span>
-        </span>
-      </Link>
-      <nav className={dk.tabs} aria-label="Pages">
-        {PAGES.map(({ to, label, icon: Icon, key }) => (
-          <Link
-            key={to}
-            to={to}
-            className={`${dk.tab} ${s.tab}`}
-            aria-current={current?.to === to ? "page" : undefined}
-            title={`${label} (${key})`}
+    <>
+      <header className={dk.bar}>
+        {leaves ? <CrustLeaves /> : null}
+        {christmas ? <StringLights /> : null}
+        {/* The frontend's logo: the scoreboard mark and COURTVISION, the mark alone on phones. */}
+        <Link to="/" className={dk.mark} title="Data platform overview" aria-label="Court Vision data platform">
+          <LogoMark size={26} />
+          <Wordmark className={dk.markText} />
+        </Link>
+        <nav className={dk.tabs} aria-label="Pages">
+          <PageTabs current={current} />
+        </nav>
+        <div className={dk.barScroll}>
+          <span className={dk.divider} />
+          <span className={`${dk.label} ${s.context}`}>
+            Data platform{context ? ` · ${context}` : ""}
+          </span>
+          {christmas ? <BarTrim /> : <span className={dk.spacer} />}
+          <button type="button" className={dk.iconBtn} onClick={onRefresh} aria-label="Refresh" title="Refresh (R)">
+            <RotateCw size={14} />
+          </button>
+          <ThemePicker />
+          <a href={APP_URL} className={`${dk.iconBtn} ${dk.iconLink}`} aria-label="Court Vision" title="Court Vision, the app">
+            <ArrowUpRight size={14} />
+          </a>
+          <button
+            type="button"
+            className={dk.iconBtn}
+            onClick={clearToken}
+            aria-label="Forget token"
+            title="Forget the pipeline token in this browser"
           >
-            <Icon size={14} className={s.tabIcon} aria-hidden />
-            <span className={s.tabLabel}>{label}</span>
-          </Link>
-        ))}
+            <LogOut size={14} />
+          </button>
+        </div>
+      </header>
+      {/* Phones: the desk stylesheet hides the bar's tabs and draws this bar along the bottom edge instead. */}
+      <nav className={dk.phoneTabs} aria-label="Pages">
+        <PageTabs current={current} />
       </nav>
-      <div className={dk.barScroll}>
-        <span className={dk.divider} />
-        <span className={`${dk.label} ${s.context}`}>
-          Data platform{context ? ` · ${context}` : ""}
-        </span>
-        {christmas ? <BarTrim /> : <span className={dk.spacer} />}
-        <button type="button" className={dk.iconBtn} onClick={onRefresh} aria-label="Refresh" title="Refresh (R)">
-          <RotateCw size={14} />
-        </button>
-        <ThemePicker />
-        <a href={APP_URL} className={`${dk.iconBtn} ${dk.iconLink}`} aria-label="Court Vision" title="Court Vision, the app">
-          <ArrowUpRight size={14} />
-        </a>
-        <button
-          type="button"
-          className={dk.iconBtn}
-          onClick={clearToken}
-          aria-label="Forget token"
-          title="Forget the pipeline token in this browser"
-        >
-          <LogOut size={14} />
-        </button>
-      </div>
-    </header>
+    </>
   )
+}
+
+/** One tab per page, its word beside an icon that stands in for it on a narrow phone. */
+function PageTabs({ current }: { current: Page | null }) {
+  return PAGES.map(({ to, label, icon: Icon, key }) => (
+    <Link
+      key={to}
+      to={to}
+      className={`${dk.tab} ${s.tab}`}
+      aria-current={current?.to === to ? "page" : undefined}
+      title={`${label} (${key})`}
+    >
+      <Icon size={14} className={s.tabIcon} aria-hidden />
+      <span className={s.tabLabel}>{label}</span>
+    </Link>
+  ))
 }
 
 /**

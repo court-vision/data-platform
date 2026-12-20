@@ -53,7 +53,7 @@ function subscribe(listener: () => void) {
   }
 }
 
-/** One theme for every page, remembered per browser. Midnight until storage says otherwise. */
+/** One theme for every page, remembered per browser. The default (Neutral dark) until storage says otherwise. */
 export function useDeskTheme(): DeskThemeId {
   return useSyncExternalStore(subscribe, read, () => DEFAULT_DARK)
 }

@@ -1,6 +1,7 @@
 import { KeyRound, Loader2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { Logo } from "@/brand/Logo"
 import { usePageContext } from "@/components/shell/pageContext"
 import { ThemePicker } from "@/desk/ThemePicker"
 import { ApiError, tokenIsValid } from "@/lib/api"
@@ -45,10 +46,9 @@ export function TokenGate() {
         <ThemePicker />
       </div>
       <form onSubmit={submit} className={s.gateCard} aria-labelledby="gate-title">
+        {/* Outside the app, as the frontend's sign-in: the neutral logo. */}
         <div className={s.gateMark} aria-hidden>
-          <span className={dk.mark}>
-            COURT<span className={`${dk.markAccent} ${dk.markCane}`}>VISION</span>
-          </span>
+          <Logo mark={30} word={17} neutral />
           <span className={dk.label}>Data platform</span>
         </div>
         <div className={dk.dialogBody}>

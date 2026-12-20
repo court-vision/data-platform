@@ -41,7 +41,9 @@ export function DeskFrame({ children }: { children: React.ReactNode }) {
       <Toaster
         theme={themeScheme(theme)}
         position="bottom-right"
-        offset={40}
+        // A phone's frame ends in the page tabs: the toasts stand above them (desk.module.css sets the room).
+        offset={{ top: 40, right: 40, bottom: "var(--desk-toast-bottom, 40px)", left: 40 }}
+        mobileOffset={{ top: 16, right: 16, bottom: "var(--desk-toast-bottom, 16px)", left: 16 }}
         gap={8}
         icons={{
           success: <CheckCircle2 size={14} />,
