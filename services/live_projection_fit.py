@@ -39,6 +39,13 @@ the morning and ten after it:
    (`fit_position_lift`). It is fitted only on seasons where nearly every
    minute was played by a player whose position nba.players knows, and the
    other steps and the backtest run without it.
+6. *Near slope,* after the lift and on the same mornings: the situation slope
+   for each team's next game and how fast it fades to the season's, on the
+   error in minutes in each of its next ten games (`fit_near_slope`). The
+   season's slope (step 3) is fitted on minutes over the rest of the season,
+   where a known absence is a small part of what moves a player; game by game
+   the best slope is about 0.10 for the next game and falls to the season's
+   within a few. The backtest runs without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -643,6 +650,7 @@ def combine(folds: Sequence[Mapping]) -> dict:
 # ---- position lift --------------------------------------------------------------------------------
 
 GRID_POSITION_LIFT = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
+NEAR_GAMES = 10                             # each team's games after the morning the near slope is scored on
 POSITION_DAYS = tuple(range(14, 155, 7))    # mornings, in days after opening night
 POSITION_COVERAGE = 0.85                    # share of a season's minutes by players with a known position
 
@@ -669,6 +677,7 @@ class NextGames:
     ages: Mapping[int, float]
     out: dict[int, Availability]
     played: dict[str, dict[int, float]]         # team -> player -> minutes in its next game
+    ahead_played: dict[str, list[dict[int, float]]] = field(default_factory=dict)   # its next NEAR_GAMES, the same
 
     def morning(self, positions: Positions) -> Morning:
         return build_morning(self.lines, self.priors, self.ahead, self.cutoff, teams=self.teams, ages=self.ages,
@@ -689,12 +698,20 @@ def build_next_games(
     sample = build_sample(season, days, lines, priors, ages, sat_out=sat_out)
     cutoff = sample.morning.as_of
     first: dict[str, str] = {}                  # team -> its next game's id
+    order: dict[str, list[str]] = {}            # team -> its next NEAR_GAMES games' ids, in order
     for l in sorted((l for l in lines if l.game_date >= cutoff), key=lambda l: (l.game_date, l.game_id)):
         first.setdefault(l.team, l.game_id)
+        games = order.setdefault(l.team, [])
+        if l.game_id not in games and len(games) < NEAR_GAMES:
+            games.append(l.game_id)
     played: dict[str, dict[int, float]] = {}
+    ahead_played: dict[str, list[dict[int, float]]] = {team: [{} for _ in games] for team, games in order.items()}
     for l in lines:
         if first.get(l.team) == l.game_id:
             played.setdefault(l.team, {})[l.player_id] = float(l.minutes)
+        games = order.get(l.team, ())
+        if l.game_id in games:
+            ahead_played[l.team][games.index(l.game_id)][l.player_id] = float(l.minutes)
     out: dict[int, Availability] = {}
     for team, members in sample.morning.rosters.items():
         for m in members:
@@ -703,7 +720,7 @@ def build_next_games(
     debut = {pid: state.team for pid, state in sample.morning.players.items() if state.pre and state.team}
     return NextGames(
         season=season, days=days, lines=lines, priors=priors, ahead=sample.morning.ahead, cutoff=cutoff,
-        teams=debut, ages=dict(ages or {}), out=out, played=played,
+        teams=debut, ages=dict(ages or {}), out=out, played=played, ahead_played=ahead_played,
     )
 
 
@@ -760,3 +777,78 @@ def fit_position_lift(
     }
     return float(grid[maes.index(min(maes))]), table
 
+
+# ---- near slope ------------------------------------------------------------------------------------
+
+GRID_NEAR_SLOPE = (0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16)
+GRID_NEAR_HALF_LIFE = (0.5, 1.0, 2.0, 3.0, 5.0)
+
+
+def near_grid(coeffs: Coefficients) -> list[tuple[float, float]]:
+    """(near slope, half-life) pairs to try: the season's slope everywhere first (no near slope),
+    then every pair whose near slope differs from it."""
+    out = [(coeffs.situation_slope, 0.0)]
+    for near in GRID_NEAR_SLOPE:
+        if near != coeffs.situation_slope:
+            out += [(near, h) for h in GRID_NEAR_HALF_LIFE]
+    return out
+
+
+def ahead_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping[int, str],
+                      grid: Sequence[tuple[float, float]]) -> list[tuple[float, float, int, int]]:
+    """For each (near slope, half-life) on `grid`: the summed absolute error in minutes over
+    each team's next `NEAR_GAMES` games, the same for its next game alone, and how many player
+    games each is over. Scored as `next_game_errors`: players with five games for that team
+    before the morning, in the games they played. The outlook does not read the slope, so it is
+    worked out once."""
+    morning = sample.morning(Positions(positions, coeffs.position_lift))
+    looks = outlooks(morning, coeffs, sample.out)
+    rows: list[tuple[int, object, PlayerState, float, float]] = []      # game, role, state, missing, actual
+    for team, games in sample.ahead_played.items():
+        for game, minutes in enumerate(games):
+            for pid, actual in minutes.items():
+                state = morning.players.get(pid)
+                if state is None or state.team != team or sum(state.current) < MIN_BEFORE:
+                    continue
+                look = looks.get(pid)
+                if look is None or len(look.missing) <= game:
+                    continue
+                rows.append((game, role_of(state, coeffs), state, look.missing[game], actual))
+    out = []
+    for near, half in grid:
+        c = replace(coeffs, near_slope=near, near_half_life=half)
+        every = first = 0.0
+        every_n = first_n = 0
+        for game, role, state, missing, actual in rows:
+            error = abs(minutes_for(role, state, missing, c, game=game) - actual)
+            every += error
+            every_n += 1
+            if game == 0:
+                first += error
+                first_n += 1
+        out.append((every, first, every_n, first_n))
+    return out
+
+
+def fit_near_slope(errors: Sequence[Sequence[tuple[float, float, int, int]]],
+                   grid: Sequence[tuple[float, float]]) -> tuple[float, float, dict]:
+    """The (near slope, half-life) with the smallest error over the next ten games
+    (`ahead_game_errors` of each morning), and the table it was picked from. The first pair on
+    `grid` is the season's slope everywhere, which wins ties."""
+    every = [sum(e[i][0] for e in errors) for i in range(len(grid))]
+    first = [sum(e[i][1] for e in errors) for i in range(len(grid))]
+    every_n = sum(e[0][2] for e in errors) if errors else 0
+    first_n = sum(e[0][3] for e in errors) if errors else 0
+    if not every_n:
+        return grid[0][0], grid[0][1], {}
+    maes = [v / every_n for v in every]
+    best = min(range(len(grid)), key=lambda i: (maes[i], i))
+    near, half = grid[best]
+    table = {
+        "player_games_scored": every_n,
+        "next_games_scored": first_n,
+        "minutes_mae_next_ten": {f"{n}/{h}": round(v, 4) for (n, h), v in zip(grid, maes)},
+        "minutes_mae_next_game": {f"{n}/{h}": round(v / first_n, 4) for (n, h), v in zip(grid, first)}
+        if first_n else {},
+    }
+    return float(near), float(half), table

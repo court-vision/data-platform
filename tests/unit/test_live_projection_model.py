@@ -33,6 +33,7 @@ from services.live_projection_model import (
     compress,
     development_of,
     expand,
+    game_slope,
     minutes_for,
     outlooks,
     play_chances,
@@ -406,6 +407,39 @@ class TestPositions:
             Coefficients.from_json(doc)
 
 
+class TestNearSlope:
+    def test_it_fades_from_the_near_slope_to_the_seasons(self):
+        coeffs = _coeffs(situation_slope=0.04, near_slope=0.10, near_half_life=2.0)
+        assert game_slope(coeffs, None) == 0.04
+        assert game_slope(coeffs, 0) == pytest.approx(0.10)
+        assert game_slope(coeffs, 2) == pytest.approx(0.07)
+        assert game_slope(coeffs, 40) == pytest.approx(0.04, abs=1e-6)
+        # no near slope, or no half-life: the season's for every game
+        assert game_slope(_coeffs(situation_slope=0.04), 0) == 0.04
+        assert game_slope(replace(coeffs, near_half_life=0.0), 0) == 0.04
+
+    def test_without_it_every_game_reads_the_seasons_slope_exactly(self):
+        morning, _days = _fill_in_morning()
+        coeffs = _coeffs(situation_slope=0.3, own_slope_ridge=50.0)
+        state = morning.players[BENCH]
+        role = role_of(state, coeffs)
+        assert role.slope_at(0.3) == role.slope
+        for game in (None, 0, 3):
+            assert minutes_for(role, state, 20.0, coeffs, game=game) == minutes_for(role, state, 20.0, coeffs)
+
+    def test_it_is_read_from_the_coefficients(self):
+        doc = _coeffs(situation_slope=0.04).to_json()
+        assert "near_slope" not in doc["minutes"]
+        assert Coefficients.from_json(doc).near_slope is None
+        doc["minutes"] |= {"near_slope": 0.1, "near_half_life": 1.0}
+        read = Coefficients.from_json(doc)
+        assert (read.near_slope, read.near_half_life) == (0.1, 1.0)
+        assert read.to_json()["minutes"]["near_slope"] == 0.1
+        doc["minutes"]["near_slope"] = -0.1
+        with pytest.raises(ValueError):
+            Coefficients.from_json(doc)
+
+
 class TestSkill:
     def test_with_no_game_his_line_is_the_projections_per_minute(self):
         state = PlayerState(player_id=1, team="AAA", totals={k: 0.0 for k in LINE_KEYS} | {"min": 0.0},
@@ -513,6 +547,19 @@ class TestTheProjection:
         assert sum(gaps) / len(gaps) == pytest.approx(0.0, abs=1e-9)
         out = project(morning, _coeffs(situation_slope=0.1))
         assert out[3].minutes == pytest.approx(12.0, abs=0.5) and out[0].games == pytest.approx(7.2)
+
+    def test_the_near_slope_moves_the_next_games_and_fades_to_the_seasons(self):
+        morning, days = _fill_in_morning()
+        known = {STAR: Availability(out_next=True, return_date=days[4])}
+        flat = project(morning, self.COEFFS, known)[BENCH]
+        near = project(morning, replace(self.COEFFS, near_slope=0.6, near_half_life=1.0), known)[BENCH]
+        moved = [n.minutes - f.minutes for n, f in zip(near.games_ahead, flat.games_ahead)]
+        # the star out next game and back from the fifth: the fill-in's gain is twice as steep
+        # tonight, then its extra halves each game; from his return it is the drop that is steeper
+        assert moved[0] > moved[1] > moved[2] > moved[3] > 0
+        # the slope's extra over the season's is 0.3, 0.15, 0.075 ...: with the star out alike in all four
+        assert moved[1] == pytest.approx(moved[0] / 2) and moved[2] == pytest.approx(moved[0] / 4)
+        assert all(m < 0 for m in moved[4:]) and abs(moved[-1]) < abs(moved[4])
 
     def test_a_season_written_off_is_no_games_and_still_a_line(self):
         morning, days = _fill_in_morning()

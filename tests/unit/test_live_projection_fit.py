@@ -6,6 +6,7 @@ player rebounds half again as well as he was projected to, and keeps doing it.
 """
 
 import random
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -313,3 +314,32 @@ def test_the_lift_follows_whether_a_missing_guards_minutes_go_to_the_guard():
 def test_coverage_counts_minutes_by_players_with_a_position():
     lines = [_line(1, "AAA", "g0", OPENER, 30.0), _line(2, "AAA", "g0", OPENER, 10.0)]
     assert fitting.position_coverage(lines, {1: "G"}) == 0.75
+
+
+# ---- the near slope, on the same team ---------------------------------------------------------------
+
+
+def _near_errors(guard_gain, center_gain):
+    lines, priors, where = _lift_season(guard_gain, center_gain, random.Random(5))
+    coeffs = replace(_flat_coefficients(), situation_slope=0.05)
+    grid = fitting.near_grid(coeffs)
+    errors = []
+    for days in range(20, 90, 6):
+        sample = fitting.build_next_games(2025, days, lines, priors)
+        errors.append(fitting.ahead_game_errors(sample, coeffs, where, grid))
+    return fitting.fit_near_slope(errors, grid), grid
+
+
+def test_the_next_games_are_kept_in_order():
+    lines, priors, _where = _lift_season(8.0, 0.0, random.Random(5))
+    sample = fitting.build_next_games(2025, 30, lines, priors)
+    assert len(sample.ahead_played["AAA"]) == fitting.NEAR_GAMES
+    assert sample.ahead_played["AAA"][0] == sample.played["AAA"]
+
+
+def test_the_near_slope_follows_how_much_the_bench_gains_the_night_he_sits():
+    (near, half, table), grid = _near_errors(12.0, 12.0)
+    assert grid[0] == (0.05, 0.0) and near > 0.05 and half > 0 and table["next_games_scored"] > 0
+    # when nobody gains, the season's slope everywhere (or a flatter one) wins
+    (calm, _half, _table), _grid = _near_errors(0.0, 0.0)
+    assert calm < near
