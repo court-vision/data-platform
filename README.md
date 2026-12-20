@@ -111,7 +111,6 @@ data-platform/
 │   ├── data_quality_service.py  # Runs the checks, keeps a failed check's offending rows
 │   ├── consistency_checks.py    # Cross-table checks: one table held against another
 │   ├── quality_check.py         # The shape of one check
-│   ├── lineup_check_service.py
 │   └── notification_service.py
 ├── utils/
 │   ├── patches.py           # Monkey-patches nba_api (applied before any imports)
