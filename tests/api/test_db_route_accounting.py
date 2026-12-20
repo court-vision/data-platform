@@ -37,6 +37,7 @@ NO_DB_ROUTES = {
     "/{path:path}",
     "/v1/dashboard",
     "/v1/dashboard/services",
+    "/v1/webhooks/railway",  # reads only on the alert sender's own thread and connection
 }
 
 
@@ -55,12 +56,13 @@ def test_no_route_outside_v1_is_unaccounted_for(app_module):
 
 
 @pytest.mark.api
-@pytest.mark.parametrize("app_module", [main, main_public], ids=["private", "public"])
-def test_every_exempted_v1_path_is_a_route(app_module):
-    paths = {route.path for route in iter_route_contexts(app_module.app.routes)}
+def test_every_exempted_v1_path_is_a_route():
+    # on either app: Railway's webhook is served on the public one only
+    paths = {route.path for app_module in (main, main_public)
+             for route in iter_route_contexts(app_module.app.routes)}
     assert NO_DB_V1_PATHS <= paths, (
         f"{sorted(NO_DB_V1_PATHS - paths)} is exempted in core.db_middleware but is "
-        f"no route on {app_module.__name__}: the exemption outlived it."
+        "no route on either app: the exemption outlived it."
     )
 
 
@@ -105,3 +107,30 @@ def test_the_service_cards_and_the_redirect_answer_while_the_database_is_down(ap
     bookmark = client.get("/v1/dashboard", follow_redirects=False)
     assert bookmark.status_code == 307
     assert bookmark.headers["location"] == "/"
+
+
+# Railway's webhook reports outages, Postgres going down among them: on the public
+# app it must answer (and send to a Discord webhook) without a connection.
+@pytest.mark.api
+def test_the_railway_webhook_answers_while_the_database_is_down(monkeypatch, alerts):
+    from pydantic import SecretStr
+
+    from core.settings import settings
+
+    monkeypatch.setattr(db_middleware, "db", DeadDB())
+    monkeypatch.setattr(settings, "railway_webhook_token", SecretStr("railway-secret"))
+    client = TestClient(main_public.app, raise_server_exceptions=False)
+    auth = {"Authorization": "Bearer railway-secret"}
+    crashed = {"type": "Deployment.crashed",
+               "resource": {"environment": {"name": "production"}, "service": {"name": "api"}}}
+
+    ignored = client.post("/v1/webhooks/railway", json={"type": "Deployment.deployed"}, headers=auth)
+    assert ignored.status_code == 200 and ignored.json()["data"] == {"alerted": False}
+
+    sent = client.post("/v1/webhooks/railway", json=crashed, headers=auth)
+    assert sent.status_code == 200 and sent.json()["data"] == {"alerted": True}
+    assert alerts.keys() == ["railway:Deployment.crashed:production:api"]
+    assert alerts.payloads and alerts.payloads[0][0] == "https://hooks.test/cv-alerts"
+
+    # still token-authed
+    assert client.post("/v1/webhooks/railway", json=crashed).status_code == 401

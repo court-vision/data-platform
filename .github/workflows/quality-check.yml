@@ -1,9 +1,10 @@
 name: Production Quality Check
 
-# Runs data quality checks against production every morning at 6 AM ET (11 AM UTC),
-# after all post-game pipelines have had time to complete.
-#
-# Also available on-demand via workflow_dispatch for manual investigation.
+# Runs data quality checks against production on demand (workflow_dispatch), for
+# manual investigation. The morning run is cron-runner's data-quality job (7 AM ET)
+# since 2026-12: GitHub's schedule fired this anywhere from 02:00 to 20:00 UTC, and
+# cron-runner is the one service with clocks. Its failures alert James through the
+# data platform's ops alerts; this run sends no morning list (triggered_by=ci).
 #
 # Required GitHub secrets (court-vision / production environment):
 #   PRODUCTION_PIPELINE_TOKEN — value of PIPELINE_API_TOKEN on production service
@@ -13,8 +14,6 @@ name: Production Quality Check
 #   PRODUCTION_URL — public Railway URL for the production data-platform
 
 on:
-  schedule:
-    - cron: '0 11 * * *'  # 6 AM ET daily
   workflow_dispatch:
 
 jobs:
@@ -31,7 +30,7 @@ jobs:
           response=$(curl -s -w "\n%{http_code}" \
             -X POST \
             -H "Authorization: Bearer $PRODUCTION_TOKEN" \
-            "$PRODUCTION_URL/v1/internal/quality/run?triggered_by=schedule")
+            "$PRODUCTION_URL/v1/internal/quality/run?triggered_by=ci")
           body=$(echo "$response" | head -n -1)
           http_status=$(echo "$response" | tail -n 1)
 

@@ -13,9 +13,12 @@ A failed check that knows how (`sample_sql`) keeps its first few offending rows
 in `details`, beside the count.
 
 Alerting (`quality_critical`): once a run is recorded, every critical check that
-failed (or could not execute) posts one critical alert to the ops webhook,
-deduped per check for 24 h. Warning-severity checks never alert here (the
-nightly quality-check workflow reports them).
+failed (or could not execute) posts one critical alert (services.alert_service:
+a push to the owners), deduped per check for 24 h. The morning run cron-runner
+starts (`triggered_by=cron-runner`, the data-quality job) also sends one
+`quality_warnings` alert, a warning (an email to the owners), listing every
+warning-severity check that failed; a run started by hand or from the
+dashboard doesn't.
 """
 
 from __future__ import annotations
@@ -34,6 +37,11 @@ from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.quality_check import SQLQualityCheck
 
 QUALITY_ALERT_DEDUPE = timedelta(hours=24)
+# Who starts the morning run (cron-runner's data-quality job): only its runs send
+# the morning's list of failed warning checks. The GitHub workflow said "schedule".
+SCHEDULED_TRIGGERS = frozenset({"cron-runner", "schedule"})
+# The morning list: once a day, whatever reruns the morning brings.
+QUALITY_WARNINGS_DEDUPE = timedelta(hours=20)
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +365,7 @@ class DataQualityService:
         passed = 0
         failed = 0
         critical_failures: list[dict[str, Any]] = []
+        warning_failures: list[dict[str, Any]] = []
 
         try:
             for check in selected_checks:
@@ -397,13 +406,16 @@ class DataQualityService:
                     passed += 1
                 else:
                     failed += 1
+                    failure = {
+                        "name": check.name,
+                        "status": check_status,
+                        "failures": failures,
+                        "message": message,
+                    }
                     if check.severity == "critical":
-                        critical_failures.append({
-                            "name": check.name,
-                            "status": check_status,
-                            "failures": failures,
-                            "message": message,
-                        })
+                        critical_failures.append(failure)
+                    else:
+                        warning_failures.append(failure)
 
             run.mark_completed(
                 total_checks=len(selected_checks),
@@ -419,6 +431,8 @@ class DataQualityService:
             )
 
         self._alert_critical(run, critical_failures)
+        if triggered_by in SCHEDULED_TRIGGERS:
+            self._alert_warnings(run, warning_failures)
         return run
 
     @staticmethod
@@ -460,6 +474,27 @@ class DataQualityService:
                 },
                 dedupe=QUALITY_ALERT_DEDUPE,
             ))
+
+    @staticmethod
+    def _alert_warnings(run: DataQualityRun, warning_failures: list[dict[str, Any]]) -> None:
+        """The morning's one `quality_warnings` alert (a warning: an email), listing each warning check
+        that failed with what it says; nothing when none did (never raises)."""
+        if not warning_failures:
+            return
+        count = len(warning_failures)
+        lines = [f"{count} data check{'s' if count != 1 else ''} failed this morning:", ""]
+        for failure in warning_failures:
+            note = failure["message"] or failure["status"]
+            lines.append(f"- {failure['name']} ({failure['failures']}): {note}")
+        lines += ["", "Each one's offending rows are on the dashboard's Quality page."]
+        get_alert_service().notify(AlertEvent(
+            key="quality_warnings",
+            severity="warning",
+            title=f"{count} data check{'s' if count != 1 else ''} to look at",
+            body="\n".join(lines),
+            fields={"run_id": str(run.id), "triggered_by": run.triggered_by},
+            dedupe=QUALITY_WARNINGS_DEDUPE,
+        ))
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = (

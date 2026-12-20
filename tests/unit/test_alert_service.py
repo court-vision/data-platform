@@ -5,6 +5,7 @@ the dedupe stamp.
 """
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -222,3 +223,213 @@ def test_the_streak_lookback_sees_past_every_threshold():
 
     thresholds = [*settings.alert_cron_streak_thresholds.values(), settings.alert_cron_streak_default_threshold]
     assert max(thresholds) < STREAK_LOOKBACK
+
+
+# ---- the owners: push for something broken, email for something to look at ------
+
+
+class Deliveries:
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    def __call__(self, user_ids, event, now, footer):
+        self.calls.append((user_ids, event.key, footer))
+        if self.fail:
+            raise RuntimeError("no owner reached")
+
+
+@pytest.fixture
+def owners_only(monkeypatch):
+    monkeypatch.setattr(settings, "alert_webhook_url", None)
+    monkeypatch.setattr(settings, "ops_alert_user_ids", "11")
+    monkeypatch.setattr(settings, "alerts_enabled", True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("raw, ids", [
+    ("", []), (None, []), ("11", [11]), (" 11, 12 ", [11, 12]), ("11,12,", [11, 12]),
+    ("11;12", [11, 12]), ("11,eleven,11", [11]), (11, [11]), ("11,\u00b2", [11]),
+])
+def test_parse_user_ids(raw, ids):
+    assert alert_module.parse_user_ids(raw) == ids
+
+
+@pytest.mark.unit
+def test_owners_alone_turn_alerts_on(owners_only):
+    deliveries = Deliveries()
+    recorder = Recorder()
+    service = AlertService(post=recorder, deliver=deliveries)
+
+    assert service.enabled is True
+    assert service.notify(_event()) is True
+    assert deliveries.calls == [([11], "pipeline_failed:demo", "development · dev")]
+    assert recorder.calls == []  # no webhook set
+
+
+@pytest.mark.unit
+def test_owners_follow_the_off_switch_and_dedupe(owners_only, monkeypatch):
+    deliveries = Deliveries()
+    service = AlertService(deliver=deliveries)
+    assert service.notify(_event()) is True
+    assert service.notify(_event()) is False  # deduped
+    monkeypatch.setattr(settings, "alerts_enabled", False)
+    assert service.notify(_event(key="pipeline_failed:other")) is False
+    assert len(deliveries.calls) == 1
+
+
+@pytest.mark.unit
+def test_one_destination_failing_leaves_the_other(webhook, monkeypatch):
+    monkeypatch.setattr(settings, "ops_alert_user_ids", "11")
+
+    def boom(url, payload):
+        raise httpx.ConnectError("discord down")
+
+    deliveries = Deliveries()
+    assert AlertService(post=boom, deliver=deliveries).notify(_event()) is True
+    assert len(deliveries.calls) == 1
+
+    recorder = Recorder()
+    assert AlertService(post=recorder, deliver=Deliveries(fail=True)).notify(_event()) is True
+    assert len(recorder.calls) == 1
+
+    assert AlertService(post=boom, deliver=Deliveries(fail=True)).notify(_event()) is False
+
+
+class FakeOutcome:
+    def __init__(self, ok):
+        self.ok = ok
+
+
+class FakeSender:
+    """The app's sender as `_deliver_to_owners` uses it: push to devices, an email by address."""
+
+    instances = []
+
+    def __init__(self, vapid="key", push_ok=True, email_ok=True, resend="re_key"):
+        self.vapid_private_key = vapid
+        self.resend_api_key = resend
+        self.push_ok = push_ok
+        self.email_ok = email_ok
+        self.pushes = []
+        self.emails = []
+
+    def push_to(self, devices, payload):
+        self.pushes.append((list(devices), payload))
+        return [FakeOutcome(self.push_ok) for _ in devices]
+
+    def send_message(self, to, subject, body, **kwargs):
+        self.emails.append((to, subject, body, kwargs))
+        return SimpleNamespace(success=self.email_ok, error=None if self.email_ok else "resend down")
+
+
+class FakeStore:
+    def __init__(self, devices):
+        self._devices = devices
+
+    def devices(self, user_id):
+        if self._devices is None:
+            raise RuntimeError("push_subscriptions unreadable")
+        return self._devices.get(user_id, [])
+
+
+@pytest.fixture
+def owner_world(monkeypatch):
+    """`_deliver_to_owners` with the sender, the device table and the users table faked."""
+    from services import notification_service
+
+    world = SimpleNamespace(sender=FakeSender(), devices={11: ["phone", "laptop"]},
+                            emails={11: "owner@example.test", 12: "other@example.test"})
+    monkeypatch.setattr(notification_service, "NotificationService", lambda: world.sender)
+    monkeypatch.setattr(notification_service, "PeeweeAlertStore", lambda: FakeStore(world.devices))
+    monkeypatch.setattr(alert_module, "_owner_email_address", lambda user_id: world.emails.get(user_id))
+    return world
+
+
+def _deliver(event, ids=(11,)):
+    from datetime import datetime, timezone
+
+    alert_module._deliver_to_owners(list(ids), event, datetime(2026, 12, 20, 7, 0, tzinfo=timezone.utc),
+                                    "production · abc1234")
+
+
+@pytest.mark.unit
+def test_critical_pushes_to_every_device_and_sends_no_email(owner_world):
+    _deliver(_event())
+
+    [(devices, payload)] = owner_world.sender.pushes
+    assert devices == ["phone", "laptop"]
+    assert payload["title"] == "Pipeline failed: Demo"
+    assert payload["body"] == "ValueError: bad row"
+    assert payload["tag"] == "ops:pipeline_failed:demo"
+    assert payload["kind"] == "ops"
+    assert payload["url"] == "/"
+    assert owner_world.sender.emails == []
+
+
+@pytest.mark.unit
+def test_recovered_note_replaces_the_alert_on_the_phone(owner_world):
+    _deliver(AlertEvent(key="cron_failure_streak:post-game:recovered", severity="info",
+                        title="Cron job recovered: post-game", body="ok", dedupe=timedelta(0)))
+    assert owner_world.sender.pushes[0][1]["tag"] == "ops:cron_failure_streak:post-game"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", ["no device", "push refused", "no push key", "devices unreadable"])
+def test_critical_emails_when_no_device_takes_it(owner_world, case):
+    if case == "no device":
+        owner_world.devices = {}
+    elif case == "push refused":
+        owner_world.sender.push_ok = False
+    elif case == "no push key":
+        owner_world.sender.vapid_private_key = None
+    else:
+        owner_world.devices = None
+
+    _deliver(_event())
+
+    [(to, subject, body, kwargs)] = owner_world.sender.emails
+    assert to == "owner@example.test"
+    assert subject == "Court Vision ops: [CRITICAL] Pipeline failed: Demo"
+    assert "ValueError: bad row" in body and "run_id: r-1" in body
+    assert "https://data.courtvision.dev" in body and "production · abc1234" in body
+    assert kwargs == {}  # no user id: the owner's alert picks don't route ops alerts
+
+
+@pytest.mark.unit
+def test_warning_only_emails(owner_world):
+    _deliver(_event(severity="warning"))
+    assert owner_world.sender.pushes == []
+    assert owner_world.sender.emails[0][1].startswith("Court Vision ops: [WARNING]")
+
+
+@pytest.mark.unit
+def test_every_owner_hears_and_one_unknown_does_not_stop_the_rest(owner_world):
+    _deliver(_event(severity="warning"), ids=(99, 11, 12))
+    assert [email[0] for email in owner_world.sender.emails] == ["owner@example.test", "other@example.test"]
+
+
+@pytest.mark.unit
+def test_an_email_that_would_only_be_logged_reaches_nobody(owner_world):
+    # without a Resend key the sender "succeeds" by logging the email: that is no delivery
+    owner_world.sender.resend_api_key = None
+    with pytest.raises(RuntimeError):
+        _deliver(_event(severity="warning"))
+    owner_world.devices = {}
+    with pytest.raises(RuntimeError):
+        _deliver(_event())
+    assert owner_world.sender.emails == []
+
+    # a push still counts
+    owner_world.devices = {11: ["phone"]}
+    _deliver(_event())
+    assert owner_world.sender.pushes[-1][0] == ["phone"] and owner_world.sender.emails == []
+
+
+@pytest.mark.unit
+def test_reaching_nobody_raises_so_the_service_logs_it(owner_world):
+    owner_world.sender.email_ok = False
+    with pytest.raises(RuntimeError):
+        _deliver(_event(severity="warning"))
+    with pytest.raises(RuntimeError):
+        _deliver(_event(), ids=(99,))

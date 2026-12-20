@@ -188,9 +188,11 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `ANALYST_MAX_READS` | No | `20` | The most players the analyst reads in a run (the `analyst` pipeline, once a morning), the strongest reasons first; the rest wait for the next run. Only players the points board ranks in its top 200, or who already carry a note of the analyst's, are screened at all. The model, the prompt and the month's budget for reads are the backend's (`ANALYST_*` there) |
 | `ANALYST_LIVE` | No | `true` | Whether the analyst's notes reach the projection and boards everybody sees (the Live rankings plan, step 5). `false` puts it back in shadow from the next run: its notes then move only a second projection and second boards, and the morning's projection is built without them |
 | `BACKEND_TIMEOUT_SECONDS` | No | `45` | Read timeout per evaluate call (connect timeout is fixed at 5 s; no retry) |
-| `ALERT_WEBHOOK_URL` | No | — | Discord (or Slack) incoming webhook for ops alerts (`#cv-alerts`). Unset → alerts are a no-op; set on **production only**. See [Alerting](#alerting) |
+| `OPS_ALERT_USER_IDS` | No | — | usr.users ids (comma-separated) who get ops alerts through the app: critical ones and their recoveries by push (email when no device takes it), warnings by email. Set on **production only**. See [Alerting](#alerting) |
+| `RAILWAY_WEBHOOK_TOKEN` | No | — | Bearer token Railway's project webhook sends to `POST /v1/webhooks/railway`, and the only token that route takes (never the pipeline token). Unset → the route answers 503. Set on **production only**. See [Alerting](#alerting) |
+| `ALERT_WEBHOOK_URL` | No | — | Discord (or Slack) incoming webhook for ops alerts (`#cv-alerts`). With neither this nor `OPS_ALERT_USER_IDS`, alerts are a no-op; set on **production only**. See [Alerting](#alerting) |
 | `ALERT_WEBHOOK_FORMAT` | No | `discord` | `discord` (embeds) or `slack` (`{"text": ...}`) |
-| `ALERTS_ENABLED` | No | `true` | `false` silences a configured webhook |
+| `ALERTS_ENABLED` | No | `true` | `false` silences ops alerts (the owners and the webhook) |
 | `ALERT_CRON_STREAK_THRESHOLDS` | No | `{"live-stats":3,"pre-game":2,"post-game":2,"playoffs":2,"schedule-sync":1,"deploy":1}` | JSON map: consecutive cron-runner failures before `cron_failure_streak` fires |
 | `ALERT_CRON_STREAK_DEFAULT_THRESHOLD` | No | `2` | Threshold for jobs not in the map |
 | `SENTRY_DSN` | No | — | Sentry DSN; unset → the SDK is not initialised |
@@ -390,6 +392,12 @@ A failed consistency check keeps its first 5 offending rows in `details.sample`,
 
 A game night's rows in `nba.games` that are not final are reported by two checks: `games_final_after_game_night` for the regular season and `games_outside_regular_season_final_after_game_night` for the play-in, the playoffs and the Cup final. The nightly `game_schedule` pipeline fetches regular-season results only, so the second is expected to be red through the postseason (those rows wait for Monday's `schedule-sync`) until that pipeline fetches the rest; kept apart, it does not bury a regular-season miss.
 
+### Webhooks (public port)
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/v1/webhooks/railway` | `RAILWAY_WEBHOOK_TOKEN` (a custom header on Railway's webhook) | Railway's project webhook: a deploy that failed, crashed or ran out of memory is a critical ops alert. Answers without a database connection. See [Alerting](#alerting) |
+
 ### Health
 
 | Method | Path | Description |
@@ -518,7 +526,13 @@ The `/v1/internal/pipelines/all` endpoint returns immediately with a `job_id`. P
 
 ## Alerting
 
-`services/alert_service.py` posts ops alerts to one Discord (or Slack) incoming webhook, `ALERT_WEBHOOK_URL` — set on production only; unset (local, tests, staging) every event is a logged no-op. The GitHub Actions failure steps, Railway's project webhook and Sentry's Discord integration post to the same channel.
+`services/alert_service.py` sends ops alerts to the app's owners and/or one Discord (or Slack) incoming webhook. Both are set on production only; with neither (local, tests, staging) every event is a logged no-op.
+
+- **The owners** (`OPS_ALERT_USER_IDS`, usr.users ids, comma-separated) hear through the app's own sender (cv_core.notifications, the same Resend email and web push the user alerts use). A **critical** alert and its **recovered** note push to every device the owner turned push on for, and email when no device takes it (none enrolled, every push refused, the devices couldn't be read, or no `VAPID_PRIVATE_KEY`); a **warning** emails. An email counts as delivered only with `RESEND_API_KEY` set (without it the sender only logs it). A push's tag is `ops:<key>`, so the recovered note replaces the alert on the phone, and a tap opens the app. The owner's own alert channel picks don't apply: ops alerts aren't one of the kinds in the Notifications table.
+- **The webhook** (`ALERT_WEBHOOK_URL`) gets every alert, as before. The GitHub Actions failure steps post there too, when their `ALERT_WEBHOOK_URL` secret is set.
+- One destination failing never stops the other; `notify` answers True when at least one took it.
+- **Railway's project webhook** posts deploys that failed, crashed or ran out of memory to `POST /v1/webhooks/railway` on the public port, with `Authorization: Bearer <RAILWAY_WEBHOOK_TOKEN>` as a custom header (its own secret, so Railway never holds the token that starts pipelines, and it can be changed alone): each is a critical `railway:<event>:<environment>:<service>` alert (30 min dedupe, so a crash loop is one alert). Anything else Railway sends, and preview environments, are answered 200 and dropped. Set up in Railway: project Settings, Webhooks: URL `https://data.courtvision.dev/v1/webhooks/railway`, events Deployment failed, crashed and OOM killed, and the header. The route needs no database connection, so with Postgres down the alert still reaches `ALERT_WEBHOOK_URL` (owners need the database for their devices and address). The data platform's own outage is the outside uptime check's to report: a service that is down can't take its own crash event.
+- **The morning check** is cron-runner's `data-quality` job (7:00 AM ET), `POST /v1/internal/quality/run?triggered_by=cron-runner`: critical checks alert one by one (`quality_critical`), and the warning checks that failed go in one `quality_warnings` email. Runs started by hand, from the dashboard or from the `quality-check` workflow (now manual only) send no list.
 
 - **Dedupe is in memory, per `key`, per process.** An event whose key was sent less than its window ago is dropped (`alert_deduped` log line). The private and public uvicorn processes keep separate maps and a restart clears them, so a crash-looping service can re-send once per restart — Railway's "crashed" webhook is the primary signal there. The stamp is recorded before the POST, so a dead webhook cannot turn every event into a 5 s stall.
 - **Never raises.** A failed POST is one `alert_send_failed` warning; pipeline threads, request handlers and `/health` are never affected. The call is synchronous (`httpx.Client`, 5 s timeout); async callers use `notify_async`.
@@ -536,7 +550,9 @@ The `/v1/internal/pipelines/all` endpoint returns immediately with a `job_id`. P
 | `cron_failure_streak:<job>:recovered` | info | A success report follows a streak ≥ threshold; also clears the streak key's dedupe | — | same |
 | `post_game_incomplete:<nba_date>` | critical | The post-game window closed with one or more pipelines having no successful run for that NBA date. Fires once per night — latched on a `window_closed` row in `nba.pipeline_batches`, so it survives the 03:00 CST deploy landing mid-window | 12 h | `api/v1/pipelines.py` `_sweep_closed_post_game_window` |
 | `deploy_dispatch_failed` | critical | Any GitHub `repository_dispatch` in `POST /v1/internal/pipelines/deploy` raised or answered non-2xx; the endpoint answers 502 so cron-runner records a failure (which in turn feeds the `deploy` streak, threshold 1) | 12 h | `api/v1/pipelines.py` |
-| `quality_critical:<check>` | critical | A `critical`-severity data-quality check failed or errored in a run (warnings never alert here; the nightly `quality-check` workflow reports those) | 24 h | `DataQualityService.run_checks` |
+| `quality_critical:<check>` | critical | A `critical`-severity data-quality check failed or errored in a run | 24 h | `DataQualityService.run_checks` |
+| `quality_warnings` | warning | The morning run (cron-runner's `data-quality` job) had warning checks fail: one alert listing each with its message | 20 h | `DataQualityService.run_checks` |
+| `railway:<event>:<environment>:<service>` | critical | Railway's project webhook reports a deploy that failed, a crash or an out-of-memory kill (not preview environments) | 30 min | `POST /v1/webhooks/railway` |
 | `espn_id_taken:<espn_id>` | warning | `player_game_stats` matched a box-score player to an ESPN id by name, but another `nba.players` row already holds it (`espn_id` is unique). His line is stored without the id and the holder keeps it; the fields name both rows. Clear the wrong row's `espn_id` and the next run gives it to him | 24 h | `pipelines/player_game_stats.py` `claim_espn_id` |
 | `lineup_alerts_backend_unavailable` | warning | Three or more team evaluations in one `lineup_alerts` run got no usable answer from the backend (`services/backend_client.py`: connection error, timeout, non-200, malformed body). Those teams are logged `failed` and retried next poll | 6 h | `LineupAlertsPipeline.execute` |
 | `health_degraded` | critical | `GET /health` answered 503 — per process, so a database outage can produce one embed from the private process and one from the public one | 30 min | `core/health.py` |

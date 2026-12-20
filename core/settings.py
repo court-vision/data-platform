@@ -240,8 +240,18 @@ class Settings(BaseSettings):
     sentry_environment: Optional[str] = None  # defaults to the Railway environment name, else "development"
     sentry_traces_sample_rate: float = 0.0
 
-    # Ops alerts: one Discord (or Slack) incoming webhook for #cv-alerts. No URL
-    # -> services.alert_service is a no-op (set on production only).
+    # Ops alerts go to the app's owners and/or a Discord (or Slack) incoming
+    # webhook. Neither set -> services.alert_service is a no-op (set on
+    # production only).
+    # OPS_ALERT_USER_IDS: usr.users ids, comma-separated ("11" or "11,12"). Each
+    # gets critical alerts and their "recovered" notes as a push on every device
+    # they turned push on for (email when no device takes it), and warnings by
+    # email.
+    ops_alert_user_ids: str = ""
+    # RAILWAY_WEBHOOK_TOKEN: the bearer token Railway's project webhook sends to
+    # POST /v1/webhooks/railway, and the only token that route takes. Its own
+    # secret, so the webhook never holds the pipeline token. Unset -> 503.
+    railway_webhook_token: Optional[SecretStr] = None
     alert_webhook_url: Optional[SecretStr] = None
     alert_webhook_format: str = "discord"  # "discord" (embeds) or "slack" ({"text": ...})
     alerts_enabled: bool = True
