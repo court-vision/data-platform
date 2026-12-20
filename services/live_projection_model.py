@@ -26,7 +26,11 @@ the rest of the season in three parts that are updated separately:
   and less of them as the absence runs on. A missing teammate's minutes
   count for more when he plays the player's position and for less the further
   from it he plays (`Positions`): a guard out frees more minutes for the other
-  guards than for the center.
+  guards than for the center. The preseason projection's minutes are blended
+  in at a weight in games, small for his team's next game and growing back to
+  the season's over the games after it (`game_prior_games`): what he has been
+  playing says more about tonight than the projection does, and the projection
+  says more about March than this month's rotation does.
 - **Games**: the chance he plays each remaining game. It is read off what
   regulars in his position did over eight seasons: of those who had just missed
   this many team games (none, one, two, ... or the whole season so far), the
@@ -187,6 +191,8 @@ class Coefficients:
     position_lift: float = 0.0                  # extra weight of a vacated minute per unit of position overlap
     near_slope: Optional[float] = None          # the situation slope for his team's next game (None: as the rest)
     near_half_life: float = 0.0                 # games ahead after which the near slope's extra counts half
+    near_prior_games: Optional[float] = None    # the projection's weight on minutes for his team's next game (None: as the rest)
+    near_prior_half_life: float = 0.0           # games ahead after which half of the gap to the season's weight is closed
 
     @classmethod
     def from_json(cls, doc: Mapping) -> "Coefficients":
@@ -202,6 +208,13 @@ class Coefficients:
             raise ValueError(f"near_slope {near} is below 0")
         if not near_half_life >= 0.0:
             raise ValueError(f"near_half_life {near_half_life} is below 0")
+        near_prior = minutes.get("near_prior_games")
+        near_prior = None if near_prior is None else float(near_prior)
+        near_prior_half_life = float(minutes.get("near_prior_half_life", 0.0))
+        if near_prior is not None and not near_prior >= 0.0:
+            raise ValueError(f"near_prior_games {near_prior} is below 0")
+        if not near_prior_half_life >= 0.0:
+            raise ValueError(f"near_prior_half_life {near_prior_half_life} is below 0")
         return cls(
             plays=tuple(tuple(float(v) for v in row) for row in games["plays"]),
             played_once_back=tuple(float(v) for v in games["played_once_back"]),
@@ -220,6 +233,8 @@ class Coefficients:
             position_lift=lift,
             near_slope=near,
             near_half_life=near_half_life,
+            near_prior_games=near_prior,
+            near_prior_half_life=near_prior_half_life,
         )
 
     def to_json(self) -> dict:
@@ -242,6 +257,8 @@ class Coefficients:
                 "position_lift": self.position_lift,
                 **({"near_slope": self.near_slope, "near_half_life": self.near_half_life}
                    if self.near_slope is not None else {}),
+                **({"near_prior_games": self.near_prior_games, "near_prior_half_life": self.near_prior_half_life}
+                   if self.near_prior_games is not None else {}),
             },
             "usage_slope": self.usage_slope,
             "development": dict(self.development),
@@ -647,6 +664,18 @@ def game_slope(coeffs: "Coefficients", game: Optional[int]) -> float:
     return s + (coeffs.near_slope - s) * 0.5 ** (game / coeffs.near_half_life)
 
 
+def game_prior_games(coeffs: "Coefficients", game: Optional[int]) -> float:
+    """The projection's weight on minutes, in games, for his team's `game`-th remaining game (0:
+    the next; None: the season's). It starts at the near weight and grows back to the season's,
+    half of the gap closing every `near_prior_half_life` games: the minutes he has been playing
+    say more about tonight than the preseason projection does, and over the rest of the season
+    roles drift back toward it."""
+    k = coeffs.minutes_prior_games
+    if game is None or coeffs.near_prior_games is None or not coeffs.near_prior_half_life:
+        return k
+    return k + (coeffs.near_prior_games - k) * 0.5 ** (game / coeffs.near_prior_half_life)
+
+
 @dataclass(frozen=True)
 class Role:
     """His minutes this season, as the role part reads them."""
@@ -706,12 +735,13 @@ def minutes_for(
     """His minutes in a game where `missing` minutes of the team's other regulars are
     expected to be out (net of the league-wide drift; None for "as in his games so far").
     `game` is which of his team's remaining games it is (0: the next), for the slope that
-    fades from the near one (`game_slope`); None reads the season's."""
+    fades from the near one (`game_slope`) and the projection's weight that grows back from
+    the near one (`game_prior_games`); None reads the season's of both."""
     if role is None:
         return state.prior.minutes if state.prior is not None else 0.0
     slope = role.slope if game is None else role.slope_at(game_slope(coeffs, game))
     moved = slope * (missing - role.seen) if (missing is not None and slope) else 0.0
-    k = coeffs.minutes_prior_games
+    k = game_prior_games(coeffs, game)
     return min(max(((role.base + moved) * role.weight + k * role.prior) / (role.weight + k), 0.0), MAX_MINUTES)
 
 
@@ -1108,9 +1138,10 @@ def average_line(
     generic: Optional[Mapping[str, float]] = None,
 ) -> tuple[float, dict[str, float]]:
     """His minutes and line straight from the outlook's averages: `project_player`'s
-    answer whenever no single game's minutes hit a bound and the slope does not fade
-    (`game_slope`). The fit reads this one, thousands of times, at the season's slope;
-    what is published and what is scored is `project_player`."""
+    answer whenever no single game's minutes hit a bound and neither the slope nor the
+    projection's weight changes with the game (`game_slope`, `game_prior_games`). The fit
+    reads this one, thousands of times, at the season's slope and weight; what is published
+    and what is scored is `project_player`."""
     minutes = minutes_for(role_of(state, coeffs), state, outlook.average(outlook.missing), coeffs)
     usage = usage_factor(state, outlook.average(outlook.missing_usage), coeffs)
     rates = rates_of(state, coeffs, generic)
