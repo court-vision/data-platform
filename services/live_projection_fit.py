@@ -46,6 +46,22 @@ the morning and ten after it:
    where a known absence is a small part of what moves a player; game by game
    the best slope is about 0.10 for the next game and falls to the season's
    within a few. The backtest runs without it.
+7. *Near weight of the projection,* last: the projection's weight on minutes
+   for each team's next game and how fast it grows back to the season's
+   (`fit_near_prior`). The season's weight (step 3) is the best single one for
+   the rest of the season; game by game the best is a fraction of a game for
+   the next one and reaches the season's some thirty games out, because the
+   minutes a player has been getting say more about tonight than the
+   projection does. The mornings are steps 5 and 6's days in every season, and
+   the players every projected one with a game this season, since the weight
+   moves the ones with few games most. The near weight is the one with the
+   smallest error in minutes in the next game, where it is the whole weight.
+   The half-life is the one with the smallest error over the next ten games.
+   Both are picked among the pairs the rest of the season cannot tell from the
+   season's weight: the published line's minutes, on the mornings and players
+   of steps 2 to 4 with the lift and the near slope in as they are published,
+   within `TOLERANCE`. A slower fade reads the next games a little better
+   still and costs the season's price. The backtest runs without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -250,6 +266,7 @@ def build_sample(
     ages: Optional[Mapping[int, float]] = None,
     ranked: Optional[Mapping[int, int]] = None,
     sat_out: Optional[Mapping[int, str]] = None,
+    positions: Optional[Positions] = None,
 ) -> Sample:
     """`season` as it stood `days` after opening night, and what came after.
 
@@ -257,6 +274,9 @@ def build_sample(
     belonged to (see `sat_out_season`): without them every player who has not
     played yet would be one who is about to, and the return curve of that bucket
     would promise a return to players who are out for the year.
+
+    `positions` weighs each missing regular's minutes as production does. The fit's
+    own steps (2 to 4) and the backtest leave it out, and with it the lift.
     """
     cutoff = min(l.game_date for l in lines) + timedelta(days=days)
     later = sorted((l for l in lines if l.game_date >= cutoff), key=lambda l: (l.game_date, l.game_id))
@@ -284,6 +304,7 @@ def build_sample(
             debut[pid] = team
     morning = build_morning(
         lines, priors, {team: sorted(d) for team, d in ahead.items()}, cutoff, teams=debut, ages=ages,
+        positions=positions,
     )
     return Sample(
         season=season, days=days, morning=morning,
@@ -803,6 +824,9 @@ def ahead_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mappin
     worked out once."""
     morning = sample.morning(Positions(positions, coeffs.position_lift))
     looks = outlooks(morning, coeffs, sample.out)
+    # with no slope at all `role_of` leaves out what a slope is worked from, and every pair would
+    # tie the season's: the roles are read with one in, which leaves the season's slope (0) as it is
+    shaped = coeffs if (coeffs.situation_slope or coeffs.near_slope) else replace(coeffs, near_slope=1.0)
     rows: list[tuple[int, object, PlayerState, float, float]] = []      # game, role, state, missing, actual
     for team, games in sample.ahead_played.items():
         for game, minutes in enumerate(games):
@@ -813,7 +837,7 @@ def ahead_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mappin
                 look = looks.get(pid)
                 if look is None or len(look.missing) <= game:
                     continue
-                rows.append((game, role_of(state, coeffs), state, look.missing[game], actual))
+                rows.append((game, role_of(state, shaped), state, look.missing[game], actual))
     out = []
     for near, half in grid:
         c = replace(coeffs, near_slope=near, near_half_life=half)
@@ -852,3 +876,136 @@ def fit_near_slope(errors: Sequence[Sequence[tuple[float, float, int, int]]],
         if first_n else {},
     }
     return float(near), float(half), table
+
+
+# ---- near weight of the projection -----------------------------------------------------------------
+
+GRID_NEAR_PRIOR_GAMES = (0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0)
+GRID_NEAR_PRIOR_HALF_LIFE = (1.0, 2.0, 3.0, 5.0, 8.0, 12.0)
+
+
+def near_prior_grid(coeffs: Coefficients) -> list[tuple[float, float]]:
+    """(near weight, half-life) pairs to try: the season's weight everywhere first (no near
+    weight), then every pair whose near weight differs from it."""
+    out = [(coeffs.minutes_prior_games, 0.0)]
+    for near in GRID_NEAR_PRIOR_GAMES:
+        if near != coeffs.minutes_prior_games:
+            out += [(near, h) for h in GRID_NEAR_PRIOR_HALF_LIFE]
+    return out
+
+
+def ahead_prior_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping[int, str],
+                       grid: Sequence[tuple[float, float]]) -> list[tuple[float, float, int, int]]:
+    """For each (near weight, half-life) on `grid`: the summed absolute error in minutes over
+    each team's next `NEAR_GAMES` games, the same for its next game alone, and how many player
+    games each is over. Scored: every projected player with a game this season, in the games he
+    played for the team he was on that morning. No floor of five games here: a player a few games
+    into his season is the one the projection's weight moves most. The outlook does not read the
+    weight, so it is worked out once."""
+    morning = sample.morning(Positions(positions, coeffs.position_lift))
+    looks = outlooks(morning, coeffs, sample.out)
+    rows: list[tuple[int, object, PlayerState, float, float]] = []      # game, role, state, missing, actual
+    for team, games in sample.ahead_played.items():
+        for game, minutes in enumerate(games):
+            for pid, actual in minutes.items():
+                state = morning.players.get(pid)
+                if state is None or state.team != team or state.prior is None or not state.n:
+                    continue
+                look = looks.get(pid)
+                if look is None or len(look.missing) <= game:
+                    continue
+                rows.append((game, role_of(state, coeffs), state, look.missing[game], actual))
+    out = []
+    for near, half in grid:
+        c = replace(coeffs, near_prior_games=near, near_prior_half_life=half)
+        every = first = 0.0
+        every_n = first_n = 0
+        for game, role, state, missing, actual in rows:
+            error = abs(minutes_for(role, state, missing, c, game=game) - actual)
+            every += error
+            every_n += 1
+            if game == 0:
+                first += error
+                first_n += 1
+        out.append((every, first, every_n, first_n))
+    return out
+
+
+def published_minutes(state: PlayerState, look: Outlook, days: Sequence[date], coeffs: Coefficients) -> float:
+    """The minutes a game of the line `project_player` publishes for the rest of the season:
+    each remaining game's minutes, weighted by the chance he plays it."""
+    role = role_of(state, coeffs)
+    games = [minutes_for(role, state, missing, coeffs, game=i)
+             for i, (_day, _chance, missing, _usage)
+             in enumerate(zip(days, look.chances, look.missing, look.missing_usage))]
+    weights = look.chances if look.games > 0 else [1.0] * len(games)
+    total = sum(weights)
+    if games and total > 0:
+        return sum(w * m for w, m in zip(weights, games)) / total
+    return minutes_for(role, state, None, coeffs)
+
+
+def season_prior_errors(sample: Sample, coeffs: Coefficients,
+                        grid: Sequence[tuple[float, float]]) -> list[tuple[float, int]]:
+    """For each (near weight, half-life) on `grid`: the summed absolute error of the published
+    minutes a game (`published_minutes`) against what each player averaged over the rest of the
+    season, and how many players it is over. The players are the fit's own (`records`), on a
+    morning of the fit's days with its outlooks attached. For the error to be the published
+    line's, the sample is built with the positions and the lift production prices with
+    (`build_sample`'s `positions`), as `ahead_prior_errors` builds its mornings."""
+    pool = records([sample])
+    out = []
+    for near, half in grid:
+        c = replace(coeffs, near_prior_games=near, near_prior_half_life=half)
+        total = 0.0
+        for r in pool:
+            days = sample.morning.ahead.get(r.state.team, [])
+            total += abs(published_minutes(r.state, r.look, days, c) - r.after.minutes / r.after.games)
+        out.append((total, len(pool)))
+    return out
+
+
+def fit_near_prior(errors: Sequence[Sequence[tuple[float, float, int, int]]],
+                   season_errors: Sequence[Sequence[tuple[float, int]]],
+                   grid: Sequence[tuple[float, float]]) -> tuple[float, float, dict]:
+    """The (near weight, half-life) for the projection's weight on minutes, and the table it was
+    picked from (`ahead_prior_errors` of each morning, `season_prior_errors` of each of the
+    fit's). The first pair on `grid` is the season's weight everywhere, which wins ties.
+
+    Only pairs whose rest-of-season error is within `TOLERANCE` of the first pair's are in the
+    running. The rest of the season is the bound and not the score because it is what the
+    season's weight was fitted on: by the fit's own measure of a tie a pair inside it prices the
+    season as well, and a pair outside it trades the season's price for the next games'.
+
+    Of those, the near weight is the one with the smallest error in the next game, the one game
+    whose weight it is whatever the half-life. The half-life is then the one with the smallest
+    error over the next ten games. One score for both would let a near weight stand in for a
+    half-life the bound keeps out: over ten games no weight at all, growing back fast, scores
+    like a small weight growing back slowly, and reads the next game worse.
+
+    The season's weight everywhere stays in the running for that second pick. A near weight
+    that reads the next game better and the next ten worse at every half-life left to it is
+    not taken: a fade has to earn its place on both."""
+    every = [sum(e[i][0] for e in errors) for i in range(len(grid))]
+    first = [sum(e[i][1] for e in errors) for i in range(len(grid))]
+    every_n = sum(e[0][2] for e in errors) if errors else 0
+    first_n = sum(e[0][3] for e in errors) if errors else 0
+    season = [sum(e[i][0] for e in season_errors) for i in range(len(grid))]
+    season_n = sum(e[0][1] for e in season_errors) if season_errors else 0
+    if not first_n or not season_n:
+        return grid[0][0], grid[0][1], {}
+    kept = [i for i in range(len(grid)) if season[i] <= season[0] * (1.0 + TOLERANCE)]
+    near = grid[min(kept, key=lambda i: (first[i], i))][0]
+    best = min((i for i in kept if i == 0 or grid[i][0] == near), key=lambda i: (every[i], i))
+    names = [f"{n}/{h}" for n, h in grid]
+    table = {
+        "player_games_scored": every_n,
+        "next_games_scored": first_n,
+        "season_players_scored": season_n,
+        "rest_of_season_tolerance": TOLERANCE,
+        "minutes_mae_next_ten": {name: round(v / every_n, 4) for name, v in zip(names, every)},
+        "minutes_mae_next_game": {name: round(v / first_n, 4) for name, v in zip(names, first)},
+        "minutes_mae_rest_of_season": {name: round(v / season_n, 4) for name, v in zip(names, season)},
+        "within_tolerance": [names[i] for i in kept],
+    }
+    return float(grid[best][0]), float(grid[best][1]), table

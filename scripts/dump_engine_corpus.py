@@ -459,6 +459,8 @@ def flat_coefficients(doc: dict) -> dict:
     out["minutes"].update(half_life=0.0, situation_slope=0.0, own_slope_ridge=0.0, position_lift=0.0)
     out["minutes"].pop("near_slope", None)
     out["minutes"].pop("near_half_life", None)
+    out["minutes"].pop("near_prior_games", None)
+    out["minutes"].pop("near_prior_half_life", None)
     out["usage_slope"] = 0.0
     out["development"] = {}
     return out

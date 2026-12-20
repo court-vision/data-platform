@@ -8,6 +8,8 @@ static/live_projection_coefficients.json.
                                                            # refit the position lift alone, the rest as committed
     python scripts/fit_live_projection.py --near-slope-only [--from-csv DIR]
                                                            # refit the near slope alone, the rest as committed
+    python scripts/fit_live_projection.py --near-prior-only [--from-csv DIR]
+                                                           # refit the projection's near weight alone, the same
 
 Run once each offseason, after the season just finished is whole in
 nba.player_game_stats. The file is committed: the projection is reproducible
@@ -31,6 +33,12 @@ that number, its record and the version changed.
 The near slope (the situation slope for each team's next game, fading to the
 season's) is fitted after the lift, on the same mornings, with the lift in
 (step 6). `--near-slope-only` does the same for it.
+
+The projection's near weight on minutes (its weight for each team's next
+game, growing back to the season's) is fitted last, with the lift and the near
+slope in, on every usable season's mornings and bounded by the rest-of-season
+minutes of the published line on the fit's own days (step 7).
+`--near-prior-only` does the same for it.
 
 The CSV directory holds one `pgs_<season>.csv` per season (player_id, team_id,
 game_id, game_date, min, the box score columns, oreb, dreb: regular season
@@ -56,7 +64,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from services import live_projection_fit as fitting  # noqa: E402
-from services.live_projection_model import LINE_KEYS, BoxLine, Coefficients  # noqa: E402
+from services.live_projection_model import LINE_KEYS, BoxLine, Coefficients, Positions  # noqa: E402
 from services.projection_model import Coefficients as SeasonCoefficients  # noqa: E402
 from services.projection_model import season_label, season_start  # noqa: E402
 
@@ -66,6 +74,7 @@ SKIPPED_SEASONS = (2020,)
 STAT_COLUMNS = LINE_KEYS + ("oreb", "dreb")
 
 _BY_SEASON: dict = {}        # the samples, shared with the backtest's worker processes
+_INPUTS: dict = {}           # season -> (lines, priors, ages, sat out), shared with the near weight's
 
 
 def lines_from_csv(directory: str) -> tuple[dict[int, list[BoxLine]], dict]:
@@ -162,6 +171,27 @@ def _ahead_game_errors(job: tuple) -> list:
     return fitting.ahead_game_errors(sample, coeffs, positions, grid)
 
 
+def _share_inputs(inputs: dict) -> None:
+    """A worker's start for the near weight: each season's inputs, as `_share` hands over the samples."""
+    global _INPUTS
+    _INPUTS = inputs
+
+
+def _ahead_prior_errors(job: tuple) -> list:
+    season, days, coeffs, positions, grid = job
+    sample = fitting.build_next_games(season, days, *_INPUTS[season])
+    return fitting.ahead_prior_errors(sample, coeffs, positions, grid)
+
+
+def _season_prior_errors(job: tuple) -> list:
+    season, days, coeffs, positions, grid = job
+    lines, priors, ages, sat_out = _INPUTS[season]
+    # the line as it is published: missing minutes weighed by position, at the fitted lift
+    sample = fitting.build_sample(season, days, lines, priors, ages, sat_out=sat_out,
+                                  positions=Positions(positions, coeffs.position_lift)).attach(coeffs)
+    return fitting.season_prior_errors(sample, coeffs, grid)
+
+
 def versioned(version: str, part: str) -> str:
     """`version` with its `+<part>-<date>` segment set to today's, the others kept."""
     base, *parts = version.split("+")
@@ -224,6 +254,34 @@ def near_slope(lines: dict[int, list[BoxLine]], seasons: list[int], positions: d
     }
 
 
+def near_prior(lines: dict[int, list[BoxLine]], seasons: list[int], positions: dict[int, str], coeffs: Coefficients,
+               history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[Optional[float], float, dict]:
+    """The projection's near weight on minutes and its half-life (services.live_projection_fit,
+    step 7) over `coeffs`, lift and near slope included, and their record. The mornings are built
+    in the workers: a season's box scores go to each once, not with every morning."""
+    inputs = {
+        season: (lines[season], fitting.season_priors(history, season, season_coeffs),
+                 fitting.ages_for(history, season), fitting.sat_out_season(lines, season))
+        for season in seasons
+    }
+    grid = fitting.near_prior_grid(coeffs)
+    ahead = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.POSITION_DAYS]
+    whole = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.CUTOFFS]
+    with Pool(max(1, jobs), initializer=_share_inputs, initargs=(inputs,)) as pool:
+        errors = pool.map(_ahead_prior_errors, ahead, chunksize=1)
+        season_errors = pool.map(_season_prior_errors, whole, chunksize=1)
+    near, half, table = fitting.fit_near_prior(errors, season_errors, grid)
+    if not half:
+        near = None                     # the season's weight everywhere won
+    return near, half, {
+        "seasons": [season_label(s) for s in seasons], "mornings": len(ahead),
+        "days_after_opening_night": [fitting.POSITION_DAYS[0], fitting.POSITION_DAYS[-1], 7],
+        "games_ahead": fitting.NEAR_GAMES, "season_prior_games": coeffs.minutes_prior_games,
+        "rest_of_season_mornings": len(whole), "rest_of_season_days_after_opening_night": list(fitting.CUTOFFS),
+        **table,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--from-csv", help="directory of box score CSVs")
@@ -234,6 +292,8 @@ def main() -> int:
                         help="refit the position lift alone over the committed coefficients")
     parser.add_argument("--near-slope-only", action="store_true",
                         help="refit the near slope alone over the committed coefficients")
+    parser.add_argument("--near-prior-only", action="store_true",
+                        help="refit the projection's near weight on minutes alone over the committed coefficients")
     args = parser.parse_args()
 
     lines, bio = lines_from_csv(args.from_csv) if args.from_csv else lines_from_db()
@@ -282,6 +342,28 @@ def main() -> int:
                           "near_fit": doc["near_fit"]}, indent=1))
         return 0
 
+    if args.near_prior_only:
+        doc = json.loads(OUT.read_text())
+        committed = Coefficients.from_json(doc)
+        near, half, record = near_prior(lines, seasons, positions,
+                                        replace(committed, near_prior_games=None, near_prior_half_life=0.0),
+                                        history, season_coeffs, args.jobs)
+        if not record.get("player_games_scored"):
+            print("nothing written: the committed near weight stays", file=sys.stderr)
+            return 1
+        doc["version"] = versioned(committed.version, "prior")
+        doc["minutes"].pop("near_prior_games", None)
+        doc["minutes"].pop("near_prior_half_life", None)
+        if near is not None:
+            doc["minutes"]["near_prior_games"] = near
+            doc["minutes"]["near_prior_half_life"] = half
+        doc["near_prior_fit"] = {"fitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                 "source": "csv" if args.from_csv else "nba.player_game_stats", **record}
+        Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")
+        print(json.dumps({"version": doc["version"], "near_prior_games": near, "near_prior_half_life": half,
+                          "near_prior_fit": doc["near_prior_fit"]}, indent=1))
+        return 0
+
     mornings = 0
     for season in seasons:
         priors = fitting.season_priors(history, season, season_coeffs)
@@ -315,6 +397,10 @@ def main() -> int:
     coeffs = replace(coeffs, position_lift=lift)
     near, half, near_fit = near_slope(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
     coeffs = replace(coeffs, near_slope=near, near_half_life=half if near is not None else 0.0)
+    near_weight, weight_half, near_prior_fit = near_prior(lines, seasons, positions, coeffs, history, season_coeffs,
+                                                          args.jobs)
+    coeffs = replace(coeffs, near_prior_games=near_weight,
+                     near_prior_half_life=weight_half if near_weight is not None else 0.0)
     version = f"live-{season_label(seasons[-1] + 1)}-{date.today().isoformat()}"
     doc = {
         "version": version,
@@ -328,6 +414,7 @@ def main() -> int:
         **{k: v for k, v in coeffs.to_json().items() if k != "version"},
         "position_fit": position_fit,
         "near_fit": near_fit,
+        "near_prior_fit": near_prior_fit,
         "backtest": backtest,
     }
     Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")

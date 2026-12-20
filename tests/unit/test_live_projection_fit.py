@@ -343,3 +343,167 @@ def test_the_near_slope_follows_how_much_the_bench_gains_the_night_he_sits():
     # when nobody gains, the season's slope everywhere (or a flatter one) wins
     (calm, _half, _table), _grid = _near_errors(0.0, 0.0)
     assert calm < near
+
+
+def test_with_no_slope_at_all_a_near_slope_can_still_be_fitted():
+    lines, priors, where = _lift_season(12.0, 12.0, random.Random(5))
+    coeffs = replace(_flat_coefficients(), situation_slope=0.0)
+    grid = fitting.near_grid(coeffs)
+    errors = []
+    for days in range(20, 90, 6):
+        sample = fitting.build_next_games(2025, days, lines, priors)
+        errors.append(fitting.ahead_game_errors(sample, coeffs, where, grid))
+    near, half, _table = fitting.fit_near_slope(errors, grid)
+    # the season's slope is none, and the bench still gains twelve minutes the night he sits
+    assert grid[0] == (0.0, 0.0) and near > 0 and half > 0
+
+
+# ---- the projection's near weight, on players the projection has wrong for a while ------------------
+
+
+def _drift_season(rng: random.Random, back_after: int = 400):
+    """Two teams, sixty games. Each player is projected for `m` minutes and plays `m + gap`,
+    a gap that is his own for the season, until game `back_after` of his team, from which he
+    plays his projection."""
+    lines, priors = [], {}
+    gaps = {}
+    for t, team in enumerate(("AAA", "BBB")):
+        for i, minutes in enumerate(MINUTES):
+            pid = 100 * t + i
+            priors[pid] = _prior(minutes)
+            gaps[pid] = rng.uniform(-6.0, 6.0)
+        for g in range(60):
+            day = OPENER + timedelta(days=2 * g + t)
+            for i, minutes in enumerate(MINUTES):
+                pid = 100 * t + i
+                gap = gaps[pid] if g < back_after else 0.0
+                lines.append(_line(pid, team, f"{team}{g}", day, minutes + gap + rng.uniform(-1.5, 1.5)))
+    return lines, priors
+
+
+def _weight_coefficients():
+    return replace(_flat_coefficients(), situation_slope=0.0, minutes_prior_games=3.0, minutes_half_life=6.0)
+
+
+def _near_prior(lines, priors, mornings=range(20, 70, 6), cutoffs=(26, 45)):
+    coeffs = _weight_coefficients()
+    grid = fitting.near_prior_grid(coeffs)
+    errors = [fitting.ahead_prior_errors(fitting.build_next_games(2025, days, lines, priors), coeffs, {}, grid)
+              for days in mornings]
+    season_errors = [fitting.season_prior_errors(build_sample(2025, days, lines, priors).attach(coeffs), coeffs, grid)
+                     for days in cutoffs]
+    return fitting.fit_near_prior(errors, season_errors, grid), grid
+
+
+def test_the_grid_starts_at_the_seasons_weight_everywhere():
+    grid = fitting.near_prior_grid(_weight_coefficients())
+    assert grid[0] == (3.0, 0.0) and (0.25, 5.0) in grid and len(grid) == len(set(grid))
+    # a near weight that is the season's is not a pair of its own
+    same = fitting.near_prior_grid(replace(_weight_coefficients(), minutes_prior_games=2.0))
+    assert same[0] == (2.0, 0.0) and all(near != 2.0 for near, _half in same[1:])
+
+
+def test_the_published_minutes_are_the_projections():
+    from services.live_projection_model import project_player
+
+    lines, priors = _drift_season(random.Random(11))
+    coeffs = replace(_weight_coefficients(), near_prior_games=0.25, near_prior_half_life=5.0)
+    sample = build_sample(2025, 30, lines, priors).attach(coeffs)
+    pool = records([sample])
+    assert len(pool) == 18
+    for r in pool:
+        days = sample.morning.ahead[r.state.team]
+        want = project_player(r.state, r.look, days, coeffs, r.generic).minutes
+        assert fitting.published_minutes(r.state, r.look, days, coeffs) == want
+
+
+def test_where_the_projection_stays_wrong_the_near_weight_is_small():
+    (near, half, table), grid = _near_prior(*_drift_season(random.Random(11)))
+    # every player keeps playing his own minutes: tonight his games say it, with the projection
+    # at a fraction of a game, and the rest of the season keeps the pair in the running
+    assert near < 1.0 and half > 0
+    assert f"{near}/{half}" in table["within_tolerance"] and table["within_tolerance"][0] == "3.0/0.0"
+    assert table["minutes_mae_next_game"][f"{near}/{half}"] < table["minutes_mae_next_game"]["3.0/0.0"]
+    assert table["next_games_scored"] > 0 and table["season_players_scored"] == 36
+    assert set(table["minutes_mae_rest_of_season"]) == {f"{n}/{h}" for n, h in grid}
+
+
+def test_a_fade_that_costs_the_rest_of_the_season_is_not_in_the_running():
+    grid = [(3.0, 0.0), (0.0, 2.0), (0.0, 8.0), (0.5, 2.0), (0.5, 8.0)]
+    # per morning: (next ten, next game, player games, next games), then (rest of season, players)
+    errors = [[(520.0, 48.0, 100, 10), (500.0, 46.5, 100, 10), (480.0, 46.5, 100, 10),
+               (505.0, 46.0, 100, 10), (490.0, 46.0, 100, 10)]]
+    whole = [[(290.0, 100), (290.2, 100), (292.0, 100), (290.1, 100), (290.5, 100)]]
+    near, half, table = fitting.fit_near_prior(errors, whole, grid)
+    # no weight growing back slowly reads the next ten best and costs the season: out. Of the
+    # rest, half a game reads the next game best, and its slower fade the next ten
+    assert (near, half) == (0.5, 8.0)
+    assert table["within_tolerance"] == ["3.0/0.0", "0.0/2.0", "0.5/2.0", "0.5/8.0"]
+
+    # when every fade costs the season, the season's weight stays for every game
+    costly = [[(290.0, 100), (292.0, 100), (292.0, 100), (292.0, 100), (292.0, 100)]]
+    assert fitting.fit_near_prior(errors, costly, grid)[:2] == (3.0, 0.0)
+    # and with nothing scored there is nothing to pick from
+    assert fitting.fit_near_prior([], [], grid) == (3.0, 0.0, {})
+
+
+def test_the_near_weight_counts_players_a_few_games_into_their_season():
+    lines, priors = _drift_season(random.Random(11))
+    late = 999                                    # joins AAA for its eleventh game, projected for 20
+    priors[late] = _prior(20.0)
+    lines += [_line(late, "AAA", f"AAA{g}", OPENER + timedelta(days=2 * g), 28.0) for g in range(10, 60)]
+    coeffs = _weight_coefficients()
+    grid = fitting.near_prior_grid(coeffs)
+    with_him = fitting.ahead_prior_errors(fitting.build_next_games(2025, 23, lines, priors), coeffs, {}, grid)
+    without = fitting.ahead_prior_errors(
+        fitting.build_next_games(2025, 23, [l for l in lines if l.player_id != late], priors), coeffs, {}, grid)
+    # two games in on the morning: scored, as the five-game floor of the other steps would not
+    assert with_him[0][2] == without[0][2] + fitting.NEAR_GAMES and with_him[0][3] == without[0][3] + 1
+
+
+def test_the_near_weights_workers_build_their_own_mornings(monkeypatch):
+    """The fitting script hands each worker the seasons' inputs once, and a job names its morning."""
+    from scripts import fit_live_projection as script
+
+    lines, priors = _drift_season(random.Random(11))
+    coeffs = _weight_coefficients()
+    grid = fitting.near_prior_grid(coeffs)[:3]
+    monkeypatch.setattr(script, "_INPUTS", {})
+    script._share_inputs({2025: (lines, priors, {}, {})})
+
+    ahead = script._ahead_prior_errors((2025, 26, coeffs, {}, grid))
+    assert ahead == fitting.ahead_prior_errors(fitting.build_next_games(2025, 26, lines, priors, {}, {}), coeffs, {}, grid)
+    whole = script._season_prior_errors((2025, 26, coeffs, {}, grid))
+    assert whole == fitting.season_prior_errors(build_sample(2025, 26, lines, priors).attach(coeffs), coeffs, grid)
+    assert len(whole) == 3 and whole[0][1] == 18
+
+
+def test_the_rest_of_the_season_is_scored_on_the_line_as_published(monkeypatch):
+    """With a lift fitted, the rest-of-season bound reads missing minutes by position, as
+    production and the next ten games' half do: a guard out is not a center out."""
+    from scripts import fit_live_projection as script
+    from services.live_projection_model import Positions
+
+    lines, priors, where = _lift_season(8.0, 0.0, random.Random(5))
+    coeffs = replace(_flat_coefficients(), minutes_prior_games=3.0, minutes_half_life=6.0, position_lift=1.0)
+    grid = fitting.near_prior_grid(coeffs)[:3]
+    monkeypatch.setattr(script, "_INPUTS", {})
+    script._share_inputs({2025: (lines, priors, {}, {})})
+
+    whole = script._season_prior_errors((2025, 40, coeffs, where, grid))
+    lifted = build_sample(2025, 40, lines, priors, positions=Positions(where, 1.0)).attach(coeffs)
+    assert lifted.morning.positions.lift == 1.0
+    assert whole == fitting.season_prior_errors(lifted, coeffs, grid) and whole[0][1] > 0
+    # without the positions it is another model's error
+    bare = build_sample(2025, 40, lines, priors).attach(coeffs)
+    assert whole != fitting.season_prior_errors(bare, coeffs, grid)
+
+
+def test_a_fade_has_to_read_the_next_ten_games_as_well_as_none():
+    grid = [(3.0, 0.0), (0.25, 1.0)]
+    whole = [[(290.0, 100), (290.0, 100)]]
+    # the near weight reads the next game better and the next ten worse: the season's stays
+    worse = [[(1000.0, 300.0, 100, 10), (1100.0, 200.0, 100, 10)]]
+    assert fitting.fit_near_prior(worse, whole, grid)[:2] == (3.0, 0.0)
+    better = [[(1000.0, 300.0, 100, 10), (990.0, 200.0, 100, 10)]]
+    assert fitting.fit_near_prior(better, whole, grid)[:2] == (0.25, 1.0)

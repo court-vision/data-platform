@@ -33,6 +33,7 @@ from services.live_projection_model import (
     compress,
     development_of,
     expand,
+    game_prior_games,
     game_slope,
     minutes_for,
     outlooks,
@@ -438,6 +439,76 @@ class TestNearSlope:
         doc["minutes"]["near_slope"] = -0.1
         with pytest.raises(ValueError):
             Coefficients.from_json(doc)
+
+
+class TestNearPriorGames:
+    COEFFS = _coeffs(minutes_prior_games=3.0, near_prior_games=0.25, near_prior_half_life=5.0)
+
+    def _hot(self) -> PlayerState:
+        """Projected for 12 minutes, playing 20: four games in."""
+        return PlayerState(player_id=BENCH, team="AAA", minutes=[20.0] * 4, vacated=[0.0] * 4,
+                           vacated_usage=[0.0] * 4, current=[True] * 4, prior=_prior(12.0))
+
+    def test_it_grows_back_from_the_near_weight_to_the_seasons(self):
+        coeffs = self.COEFFS
+        assert game_prior_games(coeffs, None) == 3.0
+        assert game_prior_games(coeffs, 0) == 0.25
+        # half of the gap to the season's is closed every five games
+        assert game_prior_games(coeffs, 5) == pytest.approx(1.625)
+        assert game_prior_games(coeffs, 10) == pytest.approx(2.3125)
+        assert game_prior_games(coeffs, 60) == pytest.approx(3.0, abs=1e-3)
+        # no near weight, or no half-life: the season's for every game
+        assert game_prior_games(_coeffs(minutes_prior_games=3.0), 0) == 3.0
+        assert game_prior_games(replace(coeffs, near_prior_half_life=0.0), 0) == 3.0
+
+    def test_the_next_game_leans_on_his_games_and_a_far_one_on_the_projection(self):
+        coeffs, state = self.COEFFS, self._hot()
+        role = role_of(state, coeffs)
+        # four games at 20 against a projection of 12: at a quarter of a game's weight tonight
+        assert minutes_for(role, state, None, coeffs, game=0) == pytest.approx((20 * 4 + 0.25 * 12) / 4.25)
+        # the season's line is the season's weight, as before
+        assert minutes_for(role, state, None, coeffs) == pytest.approx((20 * 4 + 3 * 12) / 7)
+        games = [minutes_for(role, state, None, coeffs, game=g) for g in range(60)]
+        assert all(a > b for a, b in zip(games, games[1:]))
+        assert games[-1] == pytest.approx(minutes_for(role, state, None, coeffs), abs=1e-3)
+        # no weight at all: tonight is what he has been playing
+        bare = replace(coeffs, near_prior_games=0.0)
+        assert minutes_for(role, state, None, bare, game=0) == 20.0
+
+    def test_without_it_every_game_reads_the_seasons_weight_exactly(self):
+        coeffs, state = _coeffs(minutes_prior_games=3.0), self._hot()
+        role = role_of(state, coeffs)
+        for game in (0, 3, 40):
+            assert minutes_for(role, state, None, coeffs, game=game) == minutes_for(role, state, None, coeffs)
+
+    def test_the_published_line_moves_toward_his_games_by_the_next_ones_only(self):
+        morning, _days = _fill_in_morning()
+        season = _coeffs(minutes_prior_games=3.0)
+        flat = project(morning, season)[BENCH]
+        near = project(morning, replace(season, near_prior_games=0.25, near_prior_half_life=2.0))[BENCH]
+        # the bench player is at 18 a game against a projection of 12: every game ahead reads
+        # higher, the next one by the most, and the tenth by almost nothing
+        moved = [n.minutes - f.minutes for n, f in zip(near.games_ahead, flat.games_ahead)]
+        assert all(a > b > 0 for a, b in zip(moved, moved[1:]))
+        assert moved[0] > 1.0 and moved[-1] < 0.1
+        assert flat.minutes < near.minutes < flat.minutes + moved[0]
+
+    def test_it_is_read_from_the_coefficients(self):
+        doc = _coeffs(minutes_prior_games=3.0).to_json()
+        assert "near_prior_games" not in doc["minutes"]
+        assert Coefficients.from_json(doc).near_prior_games is None
+        doc["minutes"] |= {"near_prior_games": 0.25, "near_prior_half_life": 5.0}
+        read = Coefficients.from_json(doc)
+        assert (read.near_prior_games, read.near_prior_half_life) == (0.25, 5.0)
+        assert read.to_json()["minutes"]["near_prior_half_life"] == 5.0
+        # no weight at all for the next game is a weight
+        doc["minutes"]["near_prior_games"] = 0.0
+        assert Coefficients.from_json(doc).to_json()["minutes"]["near_prior_games"] == 0.0
+        for key in ("near_prior_games", "near_prior_half_life"):
+            bad = json.loads(json.dumps(doc))
+            bad["minutes"][key] = -1.0
+            with pytest.raises(ValueError):
+                Coefficients.from_json(bad)
 
 
 class TestSkill:
