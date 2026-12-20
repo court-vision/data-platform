@@ -26,7 +26,15 @@ describe("DeskBar", () => {
       expect(html).toContain(`title="${label} (${key})"`)
       expect(html).toContain(`<span class="tabLabel">${label}</span>`)
     }
-    expect(html.match(/class="[^"]*tabIcon/g)).toHaveLength(PAGES.length)
+    expect(html.match(/class="[^"]*tabIcon/g)).toHaveLength(PAGES.length * 2)
+  })
+
+  test("a phone gets the same tabs in a bar along the bottom edge, the current page marked there too", () => {
+    const html = render("/latency")
+    expect(html).toContain('<nav class="phoneTabs" aria-label="Pages">')
+    const bottom = html.slice(html.indexOf('<nav class="phoneTabs"'))
+    for (const { to } of PAGES) expect(bottom).toContain(`href="${to}"`)
+    expect(current(bottom)).toBe("Latency")
   })
 
   test("a pipeline stays under the Overview and a quality run under Quality", () => {

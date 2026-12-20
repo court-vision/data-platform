@@ -10,7 +10,7 @@
   gap: 7px;
 }
 
-/* Phones: the page's icon stands in for its word, so four tabs fit beside the mark. */
+/* Narrow phones: the page's icon stands in for its word, so all seven tabs fit the bottom bar. */
 .tabIcon {
   display: none;
   flex-shrink: 0;
