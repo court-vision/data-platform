@@ -11,6 +11,9 @@ a generated header:
   line, toasts) -> `dashboard/src/desk/desk.module.css`
 - `frontend/src/components/desk/themes.ts` (the theme list, its pairs and the
   default) -> `dashboard/src/desk/themes.ts`
+- `frontend/src/components/brand/mark.ts` and `logo.module.css` (the
+  scoreboard logo's drawing and its colors, read from each theme's --logo-*
+  tokens) -> `dashboard/src/brand/`
 
     python scripts/check_frontend_theme.py [--frontend ../frontend]
     python scripts/check_frontend_theme.py --write     # re-sync from the frontend
@@ -19,8 +22,9 @@ Exit codes: 0 clean, 1 drift found, 2 frontend checkout not found (skip, not
 fail, as with check_backend_mirror.py).
 
 The rest of `dashboard/src/desk/` (the frame, the bar, the theme store and
-picker) is the dashboard's own port: those files use Next.js, Clerk or zustand
-in the frontend, so they are rewritten rather than copied, and not watched.
+picker) and `dashboard/src/brand/Logo.tsx` are the dashboard's own port: those
+files use Next.js, Clerk, zustand or the frontend's paths, so they are
+rewritten rather than copied, and not watched.
 
 Never edit the two copied files by hand. Change the frontend's desk shell, then
 run this with --write.
@@ -36,11 +40,14 @@ from pathlib import Path
 
 DP_ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD_DESK = DP_ROOT / "dashboard" / "src" / "desk"
+DASHBOARD_BRAND = DP_ROOT / "dashboard" / "src" / "brand"
 
 # Source (relative to the frontend checkout) -> copy, and the comment syntax of each.
 COPIES = {
     "src/components/desk/desk.module.css": (DASHBOARD_DESK / "desk.module.css", "/* {} */"),
     "src/components/desk/themes.ts": (DASHBOARD_DESK / "themes.ts", "// {}"),
+    "src/components/brand/mark.ts": (DASHBOARD_BRAND / "mark.ts", "// {}"),
+    "src/components/brand/logo.module.css": (DASHBOARD_BRAND / "logo.module.css", "/* {} */"),
 }
 
 HEADER = "Copied from frontend/{source} by `python scripts/check_frontend_theme.py --write`. Do not edit here: change the frontend's, then re-sync."

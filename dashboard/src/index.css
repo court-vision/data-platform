@@ -8,19 +8,21 @@
 @tailwind base;
 
 @layer base {
-  /* The frontend sets these with next/font (fonts.ts); desk.module.css reads
-     them by name, the --face-* ones as a theme's --desk-sans or, for
-     --face-swash, its --display-face. Families come from @fontsource
-     (imported in main.tsx). */
+  /* The frontend sets these with next/font (fonts.ts, layout.tsx); desk.module.css
+     and brand/logo.module.css read them by name, the --face-* ones as a theme's
+     --desk-sans or, for --face-swash and --face-chakra, its --display-face, and
+     --font-wordmark as COURTVISION's. Families come from @fontsource (imported in
+     main.tsx). */
   :root {
     --desk-sans: "Geist Variable";
     --desk-mono: "Geist Mono Variable";
-    --font-outfit: "Outfit Variable";
+    --font-wordmark: "Chakra Petch";
     --face-grotesk: "Space Grotesk Variable";
     --face-condensed: "Barlow Semi Condensed";
     --face-serif: "Fraunces Variable";
     --face-rounded: "Nunito Variable";
     --face-swash: "Berkshire Swash";
+    --face-chakra: "Chakra Petch";
   }
 
   *,
@@ -30,8 +32,8 @@
   }
 
   body {
-    /* Midnight, the default theme, under the frame (iOS overscroll, first paint). */
-    background: #0f1729;
+    /* Neutral dark, the default theme, under the frame (iOS overscroll, first paint). */
+    background: #1a1b1e;
     overscroll-behavior-y: none;
   }
 

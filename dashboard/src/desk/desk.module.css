@@ -46,7 +46,10 @@
  * The bar's bottom edge is --bar-rule (a border-image) at --bar-rule-w, and
  * --bar-edge an inset shadow on it; --status-bg paints the status line,
  * --mark-h sets the accent marks under tabs, --label-track and --label-weight
- * the mono labels. The Week desk reads a few more: --tape-bg and
+ * the mono labels. --raise-1 (a main call to action) and --raise-2 (a
+ * picture or a panel set on the page) lift what stands off a page outside the
+ * desks with a hard offset, as the logo's plate stands off its ground; a theme
+ * without them keeps the soft look. The Week desk reads a few more: --tape-bg and
  * --figure-weight for the tape, --slot-* for the slot chips, --strip-w and
  * --strip-blur for the health strips, --today-head-image over the today
  * column's head and --today-edge-l and --today-edge-r down the focused day's
@@ -144,7 +147,139 @@
   --strip-blur: 0px;
   --today-edge-l: none;
   --today-edge-r: none;
+  --logo-bulb: #f3ede5;
+  --logo-bulb-accent: #f5a524;
+  --logo-gray: #6e7177;
   color-scheme: light;
+}
+
+/*
+ * Neutral light and Neutral dark, the default pair (2026-12-20): the logo's own
+ * black, white and gray. Dark is the scoreboard: the icon's charcoal ground
+ * (#1a1b1e), the bulbs' white as the ink and the accent, the plate's black
+ * (#0b0c0e) under what is lit. Light is the same in reverse: white ground,
+ * the plate's black as the ink and the accent. The accent is the ink itself, so
+ * the main button and the chosen chip print in reverse, and the rest of the
+ * color is the tones that mean something (up, down, live, a warning).
+ * Character, from the logo: Chakra Petch (the wordmark's face) on the names and
+ * titles and the desk names in the bar, the mark's hard gray offset shadow
+ * under the main buttons, menus and dialogs, slot chips as small black plates in
+ * both, corners a touch tighter than the base. The in-app logo under it is the
+ * neutral two-tone exactly (--logo-shadow and --logo-vision, "The logo" below).
+ */
+.tokens[data-theme="neutral-light"] {
+  --bg: #fbfbfa;
+  --surface: #f2f2f0;
+  --surface-2: #e9e9e7;
+  --raised: #ffffff;
+  --pill: #ffffff;
+  --hover: #efefed;
+  --hover-col: #f6f6f5;
+  --line: #d9d9d6;
+  --line-2: #a3a4a5;
+  --text: #141517;
+  --text-2: #45474c;
+  --text-3: #64676c;
+  --accent: #0b0c0e;
+  --accent-soft: rgba(11, 12, 14, 0.07);
+  --accent-ink: #ffffff;
+  --up: #17784a;
+  --down: #c0322b;
+  --live: #17784a;
+  --warn: #8f5f00;
+  --preview: #6a45c2;
+  --preview-soft: rgba(106, 69, 194, 0.08);
+  --today: #f3f3f1;
+  --today-head: #e8e8e5;
+  --shadow: 0 0 0 1px #0b0c0e, 5px 5px 0 #a4a8ae;
+  --overlay: rgba(20, 21, 23, 0.3);
+  --series-1: #55585e;
+  --series-2: #2a78d6;
+  --series-3: #eb6834;
+  --series-4: #6250d6;
+  --round: 0.75;
+  --bar-bg: #ffffff;
+  --btn-bg: #ffffff;
+  --btn-shadow: 2px 2px 0 #d4d5d3;
+  --btn-press: translate(1px, 1px);
+  --primary-bg: #0b0c0e;
+  --primary-hover: #2a2b2f;
+  --primary-ink: #ffffff;
+  --primary-line: #0b0c0e;
+  --primary-shadow: 2px 2px 0 #6e7177;
+  --pill-shadow: 0 0 0 1px #0b0c0e, 2px 2px 0 #d4d5d3;
+  --raise-1: 3px 3px 0 #6e7177;
+  --raise-2: 12px 12px 0 #e2e2df;
+  --mark-h: 3px;
+  --label-weight: 500;
+  --label-track: 0.1em;
+  --tape-bg: #ffffff;
+  --figure-weight: 500;
+  --slot-bg: #0b0c0e;
+  --slot-ink: #f4f4f1;
+  --slot-line: #0b0c0e;
+  --display-face: var(--face-chakra), var(--desk-sans), ui-sans-serif, system-ui, sans-serif;
+  --display-scale: 1.04;
+  --display-weight: 600;
+  --display-track: 0em;
+}
+
+.tokens[data-theme="neutral-dark"] {
+  --bg: #1a1b1e;
+  --surface: #212226;
+  --surface-2: #2a2b30;
+  --raised: #26272b;
+  --pill: #3a3c41;
+  --hover: #25262a;
+  --hover-col: #1e1f22;
+  --line: #34363b;
+  --line-2: #55585e;
+  --text: #eeeeec;
+  --text-2: #b6b9be;
+  --text-3: #8d9096;
+  --accent: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.12);
+  --accent-ink: #0b0c0e;
+  --up: #4cc38a;
+  --down: #f2685a;
+  --live: #4cc38a;
+  --warn: #e8c25f;
+  --preview: #c4a8ff;
+  --preview-soft: rgba(196, 168, 255, 0.11);
+  --today: #202125;
+  --today-head: #2a2b30;
+  --shadow: 0 0 0 1px var(--line-2), 5px 5px 0 #0b0c0e, 0 20px 48px rgba(0, 0, 0, 0.45);
+  --overlay: rgba(8, 8, 10, 0.62);
+  --series-1: #b8bcc2;
+  --series-2: #3987e5;
+  --series-3: #d95926;
+  --series-4: #c98500;
+  --round: 0.75;
+  --bar-bg: var(--surface);
+  --btn-bg: var(--surface-2);
+  --btn-shadow: 2px 2px 0 #0b0c0e;
+  --btn-press: translate(1px, 1px);
+  --primary-bg: #f4f4f1;
+  --primary-hover: #ffffff;
+  --primary-ink: #0b0c0e;
+  --primary-line: #f4f4f1;
+  --primary-shadow: 2px 2px 0 #6e7177;
+  --pill-ink: #ffffff;
+  --pill-shadow: 0 0 0 1px #6e7177, 2px 2px 0 #0b0c0e;
+  --raise-1: 3px 3px 0 #6e7177;
+  --raise-2: 12px 12px 0 #0b0c0e;
+  --mark-h: 3px;
+  --label-weight: 500;
+  --label-track: 0.1em;
+  --figure-weight: 500;
+  --slot-bg: #0b0c0e;
+  --slot-ink: #f4f4f1;
+  --slot-line: #55585e;
+  --display-face: var(--face-chakra), var(--desk-sans), ui-sans-serif, system-ui, sans-serif;
+  --display-scale: 1.04;
+  --display-weight: 600;
+  --display-track: 0em;
+  color-scheme: dark;
 }
 
 .tokens[data-theme="noon"] {
@@ -686,6 +821,7 @@
 }
 
 /* The spectrum on a dark desk: the same six hues, bright. Chalk's edges are hard, so nothing glows there. */
+.tokens[data-theme="neutral-dark"],
 .tokens[data-theme="ember"],
 .tokens[data-theme="midnight"],
 .tokens[data-theme="blacktop"],
@@ -705,6 +841,69 @@
   --spectrum-halo: 0;
 }
 
+/*
+ * The logo (brand/Logo.tsx). Its plate is black in every theme, so its bulbs
+ * and rim are the ink and accent of the dark side of the theme's pair, and its
+ * shadow is the theme's own --accent. --logo-gray is VISION beside the neutral
+ * mark on the pages outside the app (landing, sign-in): a mid gray on a light
+ * page, a light one on a dark page. Paper's (Ember's bulbs) are in the base.
+ * The Neutral pair's accent is its ink, so it sets the mark's shadow and VISION
+ * itself (--logo-shadow, --logo-vision; other themes leave them to --accent):
+ * the logo in the app is then the neutral two-tone of the pages outside it.
+ */
+.tokens[data-theme="neutral-light"],
+.tokens[data-theme="neutral-dark"] {
+  --logo-bulb: #f4f4f1;
+  --logo-bulb-accent: #a4a8ae;
+  --logo-shadow: #6e7177;
+}
+
+.tokens[data-theme="neutral-light"] {
+  --logo-vision: #6e7177;
+}
+
+.tokens[data-theme="neutral-dark"] {
+  --logo-vision: #a4a8ae;
+}
+
+.tokens[data-theme="ember"] {
+  --logo-bulb: #f3ede5;
+  --logo-bulb-accent: #f5a524;
+}
+
+.tokens[data-theme="noon"],
+.tokens[data-theme="midnight"] {
+  --logo-bulb: #e8eef8;
+  --logo-bulb-accent: #5cc8ff;
+}
+
+.tokens[data-theme="chalk"],
+.tokens[data-theme="blacktop"] {
+  --logo-bulb: #f3f4f0;
+  --logo-bulb-accent: #d4f53c;
+}
+
+.tokens[data-theme="harvest"],
+.tokens[data-theme="hearth"] {
+  --logo-bulb: #fbeee4;
+  --logo-bulb-accent: #ff9a52;
+}
+
+.tokens[data-theme="peppermint"],
+.tokens[data-theme="evergreen"] {
+  --logo-bulb: #f1f7f2;
+  --logo-bulb-accent: #f3c552;
+}
+
+.tokens[data-theme="neutral-dark"],
+.tokens[data-theme="ember"],
+.tokens[data-theme="midnight"],
+.tokens[data-theme="blacktop"],
+.tokens[data-theme="hearth"],
+.tokens[data-theme="evergreen"] {
+  --logo-gray: #a4a8ae;
+}
+
 /* Chalk prints its status line in reverse, light ink on black. */
 .tokens[data-theme="chalk"] .status {
   --text: #f7f7f5;
@@ -713,6 +912,18 @@
   --line-2: #5e5e58;
   border-top-color: #121211;
   background: #121211;
+}
+
+/*
+ * Neutral: the desks' names in the bar in the wordmark's face, capitals spaced
+ * like a scoreboard's labels, beside COURTVISION in the same face.
+ */
+.tokens[data-theme="neutral-light"] .tab,
+.tokens[data-theme="neutral-dark"] .tab {
+  font-family: var(--display-face);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
 }
 
 /* Harvest and Hearth: Fraunces at its softest, and the turkey's tail as the tab mark. */
@@ -728,7 +939,7 @@
 
 /*
  * Peppermint and Evergreen: the candy stripe on the wordmark's second word
- * (.markCane: the bar's, the landing page's and the sign-in page's), on the tab
+ * (.markCane: the desk bar's; pages outside the app wear the neutral logo), on the tab
  * you are on and around the main buttons. The stripe is never under text: a
  * button keeps its plain fill and wears the stripe as its rim. The wordmark is
  * the stripe itself, so it carries an outline (--mark-edge) that keeps its
@@ -768,7 +979,7 @@
   text-transform: none;
 }
 
-/* Phones: the six still fit beside the initials, as the small capitals did. */
+/* Phones: the six share the bottom bar evenly, the stick lying under the bar's top edge. */
 @media (max-width: 767.98px) {
   .tokens[data-theme="peppermint"] .tab,
   .tokens[data-theme="evergreen"] .tab {
@@ -778,8 +989,10 @@
 
   .tokens[data-theme="peppermint"] .tab[aria-current="page"]::after,
   .tokens[data-theme="evergreen"] .tab[aria-current="page"]::after {
-    left: 6px;
-    right: 6px;
+    top: 3px;
+    bottom: auto;
+    left: 14%;
+    right: 14%;
   }
 }
 
@@ -898,22 +1111,13 @@
   flex-shrink: 0;
 }
 
-/* The old UI's wordmark (CommandStrip): Outfit at its heaviest, tracked tight, VISION in the accent. */
+/* The logo (brand/Logo.tsx): the scoreboard mark in the theme's colors, then COURTVISION. */
 .mark {
   display: flex;
   align-items: center;
-  padding-top: 1px;
-  font-family: var(--font-outfit), var(--desk-sans), sans-serif;
+  gap: 9px;
   font-size: 16px;
-  font-weight: 800;
-  letter-spacing: -0.05em;
-  line-height: 1;
-  color: var(--text);
   text-decoration: none;
-}
-
-.markAccent {
-  color: var(--accent);
 }
 
 /*
@@ -941,13 +1145,7 @@
   flex-shrink: 0;
 }
 
-/* Phones show the initials instead. */
-.markCompact {
-  display: none;
-  font-size: 20px;
-}
-
-/* Phones: the initials alone; the link's label keeps the name for screen readers. */
+/* Phones: the mark alone; the link's label keeps the name for screen readers. */
 @media (max-width: 767.98px) {
   .markText {
     position: absolute;
@@ -956,10 +1154,6 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-
-  .markCompact {
-    display: inline-flex;
   }
 }
 
@@ -1101,6 +1295,167 @@
 .iconLink[aria-current="page"] .avatarInitials {
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/*
+ * The frame on a phone. The desk tabs leave the top bar for a bar of their own
+ * along the bottom edge (.phoneTabs; phones have no status line), so the top bar's
+ * room goes to the desk's context and controls; the account door, pinned after
+ * the scrolling row, is always on screen. Both bars keep clear of the notch and
+ * the home indicator (the viewport extends under them: viewportFit cover).
+ */
+.phoneOnly,
+.phoneTabs {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  /*
+   * The desk tabs' room under their row: the home indicator's inset less 14px, since the row's
+   * own height already keeps its labels clear of the indicator (an iPhone's 34px leaves 20px, a
+   * native tab bar's spacing). Toasts (DeskFrame) clear the tabs.
+   */
+  .root {
+    --desk-tabs-inset: max(calc(env(safe-area-inset-bottom, 0px) - 14px), 0px);
+    --desk-tabs-h: calc(48px + var(--desk-tabs-inset));
+    --desk-toast-bottom: calc(var(--desk-tabs-h) + 12px);
+  }
+
+  .bar {
+    height: calc(46px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+    gap: 12px;
+  }
+
+  .bar > .tabs {
+    display: none;
+  }
+
+  /* Wider screens only (a key hint, the Developer door): it wins over the element's own display. */
+  .wideOnly {
+    display: none !important;
+  }
+
+  .phoneOnly {
+    display: inline-flex;
+  }
+
+  /* The palette's field takes the row's place, between the mark and the account door. */
+  .bar[data-palette] > .barScroll {
+    display: none;
+  }
+
+  .bar[data-palette] > .palette {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* Last in the frame's column whatever the desk renders after the bar. */
+  .phoneTabs {
+    order: 100;
+    display: flex;
+    flex-shrink: 0;
+    height: var(--desk-tabs-h);
+    padding: 0 max(4px, env(safe-area-inset-right, 0px)) var(--desk-tabs-inset) max(4px, env(safe-area-inset-left, 0px));
+    border-top: 1px solid var(--line);
+    background: var(--bar-bg, var(--surface));
+  }
+
+  .phoneTabs .tab {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 0 2px;
+  }
+
+  /* The tab you are on: the top bar's mark, turned to sit on this bar's top edge. */
+  .phoneTabs .tab[aria-current="page"]::after {
+    top: -1px;
+    bottom: auto;
+    left: 18%;
+    right: 18%;
+    border-radius: 0 0 calc(2px * var(--round, 1)) calc(2px * var(--round, 1));
+  }
+}
+
+/*
+ * Opened from an iPhone's or iPad's Home Screen, the page runs under the status bar, whose clock and battery
+ * draw in white (layout.tsx: black-translucent; iOS has no dark-ink style that keeps the page under the bar).
+ * The desk bar grows by the inset on every width (phones already do, above), and a page without it (sign-in,
+ * the landing, privacy, a 404) starts below the inset. The light themes lay a band of their own ink under the
+ * clock; the dark themes' bars and grounds already carry white words. The inset is 0 everywhere else (a
+ * browser tab, Android, a computer), so nothing there moves.
+ */
+@media (display-mode: standalone) {
+  .bar {
+    height: calc(46px + env(safe-area-inset-top, 0px));
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .root:not(:has(.bar)) {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .root:is(
+      [data-theme="noon"],
+      [data-theme="paper"],
+      [data-theme="chalk"],
+      [data-theme="harvest"],
+      [data-theme="peppermint"]
+    )
+    .bar {
+    background:
+      linear-gradient(var(--text), var(--text)) top / 100% env(safe-area-inset-top, 0px) no-repeat,
+      var(--bar-bg, var(--surface));
+  }
+
+  .root:is(
+      [data-theme="noon"],
+      [data-theme="paper"],
+      [data-theme="chalk"],
+      [data-theme="harvest"],
+      [data-theme="peppermint"]
+    ):not(:has(.bar)) {
+    background:
+      linear-gradient(var(--text), var(--text)) top / 100% env(safe-area-inset-top, 0px) no-repeat,
+      var(--bg);
+  }
+}
+
+/*
+ * A phone's top row, when it runs past the screen: its cut edge fades, so it
+ * reads as more to swipe to rather than a word cut short. The fades follow the
+ * row's own scroll; a row that fits has no scroll to follow, so nothing fades.
+ * Only where scroll timelines exist: elsewhere the animation would run once on
+ * the page's clock and hold its last frame, the first control faded for good.
+ */
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 767.98px) {
+    .barScroll {
+      mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+      animation: barScrollFade linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+}
+
+@property --fade-l {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes barScrollFade {
+  0% { --fade-l: 0px; --fade-r: 28px; }
+  8% { --fade-l: 28px; --fade-r: 28px; }
+  92% { --fade-l: 28px; --fade-r: 28px; }
+  100% { --fade-l: 28px; --fade-r: 0px; }
 }
 
 /* Something needs doing where this sits: an account the provider rejected. */
@@ -1747,6 +2102,41 @@
   gap: 6px;
 }
 
+/* A segment that acts when pressed (Week's Autoslot DAY | WEEK): a button in a rail, holding
+   no choice, so it never carries the pill. Full ink, a tint under the pointer, a press. */
+.segAct {
+  color: var(--text);
+  transition: background-color 120ms ease;
+}
+
+/* Pointers only: a touch leaves hover on the last button tapped, which would read as chosen. */
+@media (hover: hover) {
+  .segAct:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+  }
+}
+
+.segAct:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  transform: var(--btn-press);
+}
+
+/* Two buttons side by side read as two: a hairline between them. */
+.segAct + .segAct::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: -2px;
+  width: 1px;
+  background: var(--line-2);
+}
+
+/* A segment's second word, quieter (DAY THU). */
+.segNote {
+  color: var(--text-3);
+}
+
 /* ---------------------------------------------------------------- buttons */
 
 .btn {
@@ -1913,6 +2303,14 @@
 
 .keyList > span {
   height: 100%;
+}
+
+/* Phones: no status line. With no keys to press it held only the desk's report ("Updated just
+   now", a pool size), not worth a line of a phone's height. */
+@media (max-width: 767.98px) {
+  .status {
+    display: none;
+  }
 }
 
 /* ---------------------------------------------------------------- menus */

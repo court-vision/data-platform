@@ -1,6 +1,7 @@
 import { ArrowUpRight, LogOut, RotateCw } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
+import { LogoMark, Wordmark } from "@/brand/Logo"
 import { PAGES, pageFor } from "@/components/shell/nav"
 import { BarTrim, SnowYard, StringLights, useChristmas } from "@/desk/Christmas"
 import { CrustLeaves } from "@/desk/FallLeaves"
@@ -15,8 +16,8 @@ import s from "./shell.module.css"
 export const APP_URL = "https://www.courtvision.dev"
 
 /**
- * The top of every page, as on the frontend's desks: the mark, the pages as
- * tabs, what this page is showing, then the bar's controls. Everything after
+ * The top of every page, as on the frontend's desks: the logo in the theme's
+ * colors, the pages as tabs, what this page is showing, then the bar's controls. Everything after
  * the tabs scrolls sideways when it does not fit, so no control is squeezed off
  * a phone. A theme's trim hangs from the bar's bottom edge (Harvest's leaves,
  * the Christmas lights), and the Christmas themes stand a tree in the bar's
@@ -31,14 +32,10 @@ export function DeskBar({ context, onRefresh }: { context: string | null; onRefr
     <header className={dk.bar}>
       {leaves ? <CrustLeaves /> : null}
       {christmas ? <StringLights /> : null}
-      {/* The frontend's wordmark: the full word from md, its initials on phones. */}
+      {/* The frontend's logo: the scoreboard mark and COURTVISION, the mark alone on phones. */}
       <Link to="/" className={dk.mark} title="Data platform overview" aria-label="Court Vision data platform">
-        <span className={dk.markCompact} aria-hidden>
-          C<span className={`${dk.markAccent} ${dk.markCane}`}>V</span>
-        </span>
-        <span className={dk.markText} aria-hidden>
-          COURT<span className={`${dk.markAccent} ${dk.markCane}`}>VISION</span>
-        </span>
+        <LogoMark size={26} />
+        <Wordmark className={dk.markText} />
       </Link>
       <nav className={dk.tabs} aria-label="Pages">
         {PAGES.map(({ to, label, icon: Icon, key }) => (
