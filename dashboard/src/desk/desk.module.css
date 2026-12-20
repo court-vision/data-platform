@@ -166,6 +166,11 @@
  * under the main buttons, menus and dialogs, slot chips as small black plates in
  * both, corners a touch tighter than the base. The in-app logo under it is the
  * neutral two-tone exactly (--logo-shadow and --logo-vision, "The logo" below).
+ * Dark keeps the charcoal for the frame, the top bar and the status line, and
+ * lifts the middle a shade or two (strips, then the grids and panels, today's
+ * column brightest), with the lines between sections as dark grooves, so each
+ * section reads as its own plate (James's pick, 2026-12-20). The landing and
+ * sign-in pages keep the charcoal ground: their pool of light does that there.
  */
 .tokens[data-theme="neutral-light"] {
   --bg: #fbfbfa;
@@ -225,14 +230,14 @@
 }
 
 .tokens[data-theme="neutral-dark"] {
-  --bg: #1a1b1e;
-  --surface: #212226;
-  --surface-2: #2a2b30;
-  --raised: #26272b;
-  --pill: #3a3c41;
-  --hover: #25262a;
-  --hover-col: #1e1f22;
-  --line: #34363b;
+  --bg: #26272b;
+  --surface: #222327;
+  --surface-2: #2f3035;
+  --raised: #2b2c30;
+  --pill: #3d3f44;
+  --hover: #2e2f33;
+  --hover-col: #292a2e;
+  --line: #141517;
   --line-2: #55585e;
   --text: #eeeeec;
   --text-2: #b6b9be;
@@ -246,8 +251,8 @@
   --warn: #e8c25f;
   --preview: #c4a8ff;
   --preview-soft: rgba(196, 168, 255, 0.11);
-  --today: #202125;
-  --today-head: #2a2b30;
+  --today: #2c2d31;
+  --today-head: #303136;
   --shadow: 0 0 0 1px var(--line-2), 5px 5px 0 #0b0c0e, 0 20px 48px rgba(0, 0, 0, 0.45);
   --overlay: rgba(8, 8, 10, 0.62);
   --series-1: #b8bcc2;
@@ -255,7 +260,8 @@
   --series-3: #d95926;
   --series-4: #c98500;
   --round: 0.75;
-  --bar-bg: var(--surface);
+  --bar-bg: #1a1b1e;
+  --status-bg: #1a1b1e;
   --btn-bg: var(--surface-2);
   --btn-shadow: 2px 2px 0 #0b0c0e;
   --btn-press: translate(1px, 1px);
@@ -1397,6 +1403,7 @@
   }
 
   .root:is(
+      [data-theme="neutral-light"],
       [data-theme="noon"],
       [data-theme="paper"],
       [data-theme="chalk"],
@@ -1410,6 +1417,7 @@
   }
 
   .root:is(
+      [data-theme="neutral-light"],
       [data-theme="noon"],
       [data-theme="paper"],
       [data-theme="chalk"],
