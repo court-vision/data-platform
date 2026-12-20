@@ -1,5 +1,6 @@
 """
-Ops alert notifier — one Discord (or Slack) incoming webhook for #cv-alerts.
+Ops alert notifier — the app's owners (push and email) and/or one Discord (or
+Slack) incoming webhook for #cv-alerts.
 
     from services.alert_service import AlertEvent, get_alert_service
 
@@ -14,11 +15,18 @@ Ops alert notifier — one Discord (or Slack) incoming webhook for #cv-alerts.
 
 Behaviour:
 
-- **No-op without a webhook.** `ALERT_WEBHOOK_URL` is set on production only;
-  locally, in tests and on staging nothing is sent. `ALERTS_ENABLED=false`
-  silences a configured webhook.
-- **Never raises.** A failed POST is one `alert_send_failed` warning; callers
-  (pipeline threads, request handlers, the health endpoint) are never affected.
+- **Two destinations, either or both.** `OPS_ALERT_USER_IDS` (usr.users ids)
+  names who hears about it through the app's own sender
+  (cv_core.notifications): a critical alert and its "recovered" note push to
+  every device the owner turned push on for, and email when no device takes
+  it; a warning emails. A push carries the alert's key as its tag, so the
+  "recovered" note replaces the alert on the phone. `ALERT_WEBHOOK_URL` posts
+  every alert to Discord or Slack.
+- **No-op with neither.** Both are set on production only; locally, in tests
+  and on staging nothing is sent. `ALERTS_ENABLED=false` silences both.
+- **Never raises.** A failed POST or send is one `alert_send_failed` warning;
+  callers (pipeline threads, request handlers, the health endpoint) are never
+  affected, and one destination failing doesn't stop the other.
 - **Dedupe is in-memory and per process.** `{key: last_attempt_at}`; an event
   whose `key` was sent less than `event.dedupe` ago is dropped. The private
   and public uvicorn processes keep separate maps, and the map is empty after
@@ -68,6 +76,17 @@ _FOOTER_MAX = 2048
 _FIELDS_MAX = 25
 
 PostFn = Callable[[str, dict], None]
+
+# Delivers one alert to the owners named (user ids); the default is `_deliver_to_owners`.
+DeliverFn = Callable[[list[int], "AlertEvent", datetime, str], None]
+
+# How an alert reaches an owner, by severity: a push (email when no device takes
+# it) for something broken and its recovery, an email for something to look at.
+PUSH_SEVERITIES = frozenset({"critical", "info"})
+# The `kind` on an ops push (not one of the user alert kinds: no setting picks it).
+OPS_PUSH_KIND = "ops"
+# Where an ops email points for the details.
+DASHBOARD_URL = "https://data.courtvision.dev"
 
 
 @dataclass(frozen=True)
@@ -126,12 +145,33 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class AlertService:
-    """Sends `AlertEvent`s to the configured webhook with per-key dedupe."""
+def parse_user_ids(raw: Any) -> list[int]:
+    """`OPS_ALERT_USER_IDS` as ids, in order and once each. Anything that isn't a whole number is
+    left out (a typo must not take the service down), so `"11, 12"`, `"11,12,"` and `11` all work."""
+    if raw is None:
+        return []
+    if isinstance(raw, int):
+        return [raw]
+    ids: list[int] = []
+    for part in str(raw).replace(";", ",").split(","):
+        part = part.strip()
+        if part.isdigit() and int(part) not in ids:
+            ids.append(int(part))
+    return ids
 
-    def __init__(self, settings: Any = default_settings, post: Optional[PostFn] = None):
+
+class AlertService:
+    """Sends `AlertEvent`s to the owners and/or the webhook, with per-key dedupe."""
+
+    def __init__(
+        self,
+        settings: Any = default_settings,
+        post: Optional[PostFn] = None,
+        deliver: Optional[DeliverFn] = None,
+    ):
         self._settings = settings
         self._post: PostFn = post or self._post_webhook
+        self._deliver: DeliverFn = deliver or _deliver_to_owners
         self._last_sent: dict[str, datetime] = {}
         self._lock = threading.Lock()
         self._log = get_logger("alerts")
@@ -140,11 +180,15 @@ class AlertService:
 
     @property
     def enabled(self) -> bool:
-        return bool(self._settings.alerts_enabled and self._webhook_url())
+        return bool(self._settings.alerts_enabled and (self._webhook_url() or self.owners()))
 
     def _webhook_url(self) -> str:
-        url = self._settings.alert_webhook_url
+        url = getattr(self._settings, "alert_webhook_url", None)
         return url.get_secret_value() if url else ""
+
+    def owners(self) -> list[int]:
+        """Who hears about alerts through the app (`OPS_ALERT_USER_IDS`)."""
+        return parse_user_ids(getattr(self._settings, "ops_alert_user_ids", ""))
 
     def _footer(self) -> str:
         return f"{self._settings.environment} · {self._settings.version}"
@@ -160,7 +204,7 @@ class AlertService:
     def notify(self, event: AlertEvent) -> bool:
         """Send `event` unless alerts are off or `event.key` is inside its dedupe window.
 
-        Returns True when a webhook call was attempted. Never raises.
+        Returns True when it reached at least one destination. Never raises.
         """
         try:
             if not self.enabled:
@@ -176,12 +220,31 @@ class AlertService:
                     return False
                 self._last_sent[event.key] = now
 
-            self._post(self._webhook_url(), self.build_payload(event, now))
-            self._log.info("alert_sent", key=event.key, severity=event.severity, title=event.title)
+            sent_to = []
+            url = self._webhook_url()
+            if url and self._send("webhook", event, lambda: self._post(url, self.build_payload(event, now))):
+                sent_to.append("webhook")
+            owners = self.owners()
+            if owners and self._send("owners", event, lambda: self._deliver(owners, event, now, self._footer())):
+                sent_to.append("owners")
+            if not sent_to:
+                return False
+            self._log.info("alert_sent", key=event.key, severity=event.severity, title=event.title,
+                           sent_to=sent_to)
             return True
         except Exception as exc:  # alerting must never break the caller
             self._log.warning("alert_send_failed", key=event.key, error=type(exc).__name__,
                               detail=scrub_string(str(exc))[:200])
+            return False
+
+    def _send(self, destination: str, event: AlertEvent, send: Callable[[], None]) -> bool:
+        """One destination's send; a failure is logged and leaves the other destination alone."""
+        try:
+            send()
+            return True
+        except Exception as exc:
+            self._log.warning("alert_send_failed", key=event.key, destination=destination,
+                              error=type(exc).__name__, detail=scrub_string(str(exc))[:200])
             return False
 
     async def notify_async(self, event: AlertEvent) -> bool:
@@ -214,6 +277,92 @@ class AlertService:
         with httpx.Client(timeout=WEBHOOK_TIMEOUT_S) as client:
             response = client.post(url, json=payload)
             response.raise_for_status()
+
+
+# ---- the owners: push and email through the app's sender ------------------------
+
+
+def push_tag(key: str) -> str:
+    """One notification per condition on a device: the alert and its "recovered" note share it."""
+    return "ops:" + key.removesuffix(":recovered")
+
+
+def owner_push(event: AlertEvent) -> dict:
+    """What an ops push shows: what happened as its title, the first line of the body as its text."""
+    from cv_core.web_push import notification_payload
+
+    first = next((line.strip() for line in (event.body or "").splitlines() if line.strip()), "")
+    return notification_payload(
+        event.title,
+        scrub_string(first) or "Details are in the email and on the dashboard.",
+        url="/",
+        tag=push_tag(event.key),
+        kind=OPS_PUSH_KIND,
+    )
+
+
+def owner_email(event: AlertEvent, now: datetime, footer: str) -> tuple[str, str]:
+    """(subject, body) of an ops email: the alert, its fields and where to look."""
+    subject = f"Court Vision ops: {LABELS[event.severity]} {event.title}"
+    lines = [f"{LABELS[event.severity]} {event.title}", ""]
+    if event.body:
+        lines += [scrub_string(event.body), ""]
+    for name, value in event.fields.items():
+        lines.append(f"{name}: {scrub_string(_format_value(value))}")
+    if event.fields:
+        lines.append("")
+    lines += [
+        f"Dashboard: {DASHBOARD_URL}",
+        f"{footer} · {now:%Y-%m-%d %H:%M} UTC · alert {event.key}",
+    ]
+    return subject, "\n".join(lines)
+
+
+def _owner_email_address(user_id: int) -> Optional[str]:
+    from db.models.users import User
+    from services.notification_service import _db
+
+    with _db():
+        user = User.get_or_none(User.user_id == user_id)
+    return getattr(user, "email", None) or None
+
+
+def _deliver_to_owners(user_ids: list[int], event: AlertEvent, now: datetime, footer: str) -> None:
+    """Each owner: a critical alert or a recovery pushes to every device they turned push on for, and
+    emails when no device took it (or they have none, or no push key is set); a warning emails.
+    Raises when it reached nobody, so the caller logs the failure."""
+    from services.notification_service import NotificationService, PeeweeAlertStore
+
+    sender = NotificationService()
+    store = PeeweeAlertStore()
+    log = get_logger("alerts")
+    subject, body = owner_email(event, now, footer)
+    reached = 0
+    for user_id in user_ids:
+        try:
+            if event.severity in PUSH_SEVERITIES:
+                devices = store.devices(user_id) if sender.vapid_private_key else []
+                pushed = sum(1 for outcome in sender.push_to(devices, owner_push(event)) if outcome.ok)
+                if pushed:
+                    log.info("ops_alert_pushed", key=event.key, user_id=user_id, pushed=pushed)
+                    reached += 1
+                    continue
+            address = _owner_email_address(user_id)
+            if not address:
+                log.warning("ops_alert_owner_unknown", key=event.key, user_id=user_id)
+                continue
+            # No user id: the sender's own routing (the user's picks) doesn't apply to ops alerts.
+            result = sender.send_message(address, subject, body)
+            if result.success:
+                log.info("ops_alert_emailed", key=event.key, user_id=user_id)
+                reached += 1
+            else:
+                log.warning("ops_alert_email_failed", key=event.key, user_id=user_id, error=result.error)
+        except Exception as exc:
+            log.warning("ops_alert_owner_failed", key=event.key, user_id=user_id, error=type(exc).__name__,
+                        detail=scrub_string(str(exc))[:200])
+    if not reached:
+        raise RuntimeError(f"no owner reached ({len(user_ids)} named)")
 
 
 # ---- cron streak thresholds ----------------------------------------------------

@@ -12124,6 +12124,57 @@
           "quality"
         ]
       }
+    },
+    "/v1/webhooks/railway": {
+      "post": {
+        "description": "One Railway event. 200 whatever it was (Railway retries anything else, three times).",
+        "operationId": "railway_webhook_v1_webhooks_railway_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Railway Webhook V1 Webhooks Railway Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Railway Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
     }
   }
 }
