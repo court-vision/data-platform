@@ -473,6 +473,37 @@ def test_the_near_weights_workers_build_their_own_mornings(monkeypatch):
 
     ahead = script._ahead_prior_errors((2025, 26, coeffs, {}, grid))
     assert ahead == fitting.ahead_prior_errors(fitting.build_next_games(2025, 26, lines, priors, {}, {}), coeffs, {}, grid)
-    whole = script._season_prior_errors((2025, 26, coeffs, grid))
+    whole = script._season_prior_errors((2025, 26, coeffs, {}, grid))
     assert whole == fitting.season_prior_errors(build_sample(2025, 26, lines, priors).attach(coeffs), coeffs, grid)
     assert len(whole) == 3 and whole[0][1] == 18
+
+
+def test_the_rest_of_the_season_is_scored_on_the_line_as_published(monkeypatch):
+    """With a lift fitted, the rest-of-season bound reads missing minutes by position, as
+    production and the next ten games' half do: a guard out is not a center out."""
+    from scripts import fit_live_projection as script
+    from services.live_projection_model import Positions
+
+    lines, priors, where = _lift_season(8.0, 0.0, random.Random(5))
+    coeffs = replace(_flat_coefficients(), minutes_prior_games=3.0, minutes_half_life=6.0, position_lift=1.0)
+    grid = fitting.near_prior_grid(coeffs)[:3]
+    monkeypatch.setattr(script, "_INPUTS", {})
+    script._share_inputs({2025: (lines, priors, {}, {})})
+
+    whole = script._season_prior_errors((2025, 40, coeffs, where, grid))
+    lifted = build_sample(2025, 40, lines, priors, positions=Positions(where, 1.0)).attach(coeffs)
+    assert lifted.morning.positions.lift == 1.0
+    assert whole == fitting.season_prior_errors(lifted, coeffs, grid) and whole[0][1] > 0
+    # without the positions it is another model's error
+    bare = build_sample(2025, 40, lines, priors).attach(coeffs)
+    assert whole != fitting.season_prior_errors(bare, coeffs, grid)
+
+
+def test_a_fade_has_to_read_the_next_ten_games_as_well_as_none():
+    grid = [(3.0, 0.0), (0.25, 1.0)]
+    whole = [[(290.0, 100), (290.0, 100)]]
+    # the near weight reads the next game better and the next ten worse: the season's stays
+    worse = [[(1000.0, 300.0, 100, 10), (1100.0, 200.0, 100, 10)]]
+    assert fitting.fit_near_prior(worse, whole, grid)[:2] == (3.0, 0.0)
+    better = [[(1000.0, 300.0, 100, 10), (990.0, 200.0, 100, 10)]]
+    assert fitting.fit_near_prior(better, whole, grid)[:2] == (0.25, 1.0)

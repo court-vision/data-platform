@@ -59,9 +59,9 @@ the morning and ten after it:
    The half-life is the one with the smallest error over the next ten games.
    Both are picked among the pairs the rest of the season cannot tell from the
    season's weight: the published line's minutes, on the mornings and players
-   of steps 2 to 4, within `TOLERANCE`. A slower fade reads the next games a
-   little better still and costs the season's price. The backtest runs
-   without it.
+   of steps 2 to 4 with the lift and the near slope in as they are published,
+   within `TOLERANCE`. A slower fade reads the next games a little better
+   still and costs the season's price. The backtest runs without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -266,6 +266,7 @@ def build_sample(
     ages: Optional[Mapping[int, float]] = None,
     ranked: Optional[Mapping[int, int]] = None,
     sat_out: Optional[Mapping[int, str]] = None,
+    positions: Optional[Positions] = None,
 ) -> Sample:
     """`season` as it stood `days` after opening night, and what came after.
 
@@ -273,6 +274,9 @@ def build_sample(
     belonged to (see `sat_out_season`): without them every player who has not
     played yet would be one who is about to, and the return curve of that bucket
     would promise a return to players who are out for the year.
+
+    `positions` weighs each missing regular's minutes as production does. The fit's
+    own steps (2 to 4) and the backtest leave it out, and with it the lift.
     """
     cutoff = min(l.game_date for l in lines) + timedelta(days=days)
     later = sorted((l for l in lines if l.game_date >= cutoff), key=lambda l: (l.game_date, l.game_id))
@@ -300,6 +304,7 @@ def build_sample(
             debut[pid] = team
     morning = build_morning(
         lines, priors, {team: sorted(d) for team, d in ahead.items()}, cutoff, teams=debut, ages=ages,
+        positions=positions,
     )
     return Sample(
         season=season, days=days, morning=morning,
@@ -945,7 +950,9 @@ def season_prior_errors(sample: Sample, coeffs: Coefficients,
     """For each (near weight, half-life) on `grid`: the summed absolute error of the published
     minutes a game (`published_minutes`) against what each player averaged over the rest of the
     season, and how many players it is over. The players are the fit's own (`records`), on a
-    morning of the fit's (outlooks attached)."""
+    morning of the fit's days with its outlooks attached. For the error to be the published
+    line's, the sample is built with the positions and the lift production prices with
+    (`build_sample`'s `positions`), as `ahead_prior_errors` builds its mornings."""
     pool = records([sample])
     out = []
     for near, half in grid:
@@ -974,7 +981,11 @@ def fit_near_prior(errors: Sequence[Sequence[tuple[float, float, int, int]]],
     whose weight it is whatever the half-life. The half-life is then the one with the smallest
     error over the next ten games. One score for both would let a near weight stand in for a
     half-life the bound keeps out: over ten games no weight at all, growing back fast, scores
-    like a small weight growing back slowly, and reads the next game worse."""
+    like a small weight growing back slowly, and reads the next game worse.
+
+    The season's weight everywhere stays in the running for that second pick. A near weight
+    that reads the next game better and the next ten worse at every half-life left to it is
+    not taken: a fade has to earn its place on both."""
     every = [sum(e[i][0] for e in errors) for i in range(len(grid))]
     first = [sum(e[i][1] for e in errors) for i in range(len(grid))]
     every_n = sum(e[0][2] for e in errors) if errors else 0

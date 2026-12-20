@@ -37,7 +37,8 @@ season's) is fitted after the lift, on the same mornings, with the lift in
 The projection's near weight on minutes (its weight for each team's next
 game, growing back to the season's) is fitted last, with the lift and the near
 slope in, on every usable season's mornings and bounded by the rest-of-season
-minutes on the fit's own (step 7). `--near-prior-only` does the same for it.
+minutes of the published line on the fit's own days (step 7).
+`--near-prior-only` does the same for it.
 
 The CSV directory holds one `pgs_<season>.csv` per season (player_id, team_id,
 game_id, game_date, min, the box score columns, oreb, dreb: regular season
@@ -63,7 +64,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from services import live_projection_fit as fitting  # noqa: E402
-from services.live_projection_model import LINE_KEYS, BoxLine, Coefficients  # noqa: E402
+from services.live_projection_model import LINE_KEYS, BoxLine, Coefficients, Positions  # noqa: E402
 from services.projection_model import Coefficients as SeasonCoefficients  # noqa: E402
 from services.projection_model import season_label, season_start  # noqa: E402
 
@@ -183,9 +184,11 @@ def _ahead_prior_errors(job: tuple) -> list:
 
 
 def _season_prior_errors(job: tuple) -> list:
-    season, days, coeffs, grid = job
+    season, days, coeffs, positions, grid = job
     lines, priors, ages, sat_out = _INPUTS[season]
-    sample = fitting.build_sample(season, days, lines, priors, ages, sat_out=sat_out).attach(coeffs)
+    # the line as it is published: missing minutes weighed by position, at the fitted lift
+    sample = fitting.build_sample(season, days, lines, priors, ages, sat_out=sat_out,
+                                  positions=Positions(positions, coeffs.position_lift)).attach(coeffs)
     return fitting.season_prior_errors(sample, coeffs, grid)
 
 
@@ -263,7 +266,7 @@ def near_prior(lines: dict[int, list[BoxLine]], seasons: list[int], positions: d
     }
     grid = fitting.near_prior_grid(coeffs)
     ahead = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.POSITION_DAYS]
-    whole = [(season, days, coeffs, grid) for season in seasons for days in fitting.CUTOFFS]
+    whole = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.CUTOFFS]
     with Pool(max(1, jobs), initializer=_share_inputs, initargs=(inputs,)) as pool:
         errors = pool.map(_ahead_prior_errors, ahead, chunksize=1)
         season_errors = pool.map(_season_prior_errors, whole, chunksize=1)
