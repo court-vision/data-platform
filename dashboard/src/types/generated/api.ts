@@ -298,9 +298,10 @@ export interface paths {
          *     ESPN, blend, final — his live adjustment, and where the final line ranks in
          *     the standard league next to ESPN's own ranks.
          *
-         *     The lines are computed here from the same inputs cv-projection reads, so
-         *     the page reflects an adjustment the moment it is saved; `unpublished` says
-         *     how many of them the published snapshot has not caught up with.
+         *     The pricing engine works the lines out from the same inputs cv-projection
+         *     reads, so the page reflects an adjustment the moment it is saved;
+         *     `unpublished` says how many of them the published snapshot has not caught
+         *     up with. When the engine can't be asked the answer is 503.
          */
         get: operations["get_projections_v1_dashboard_projections_get"];
         put?: never;
@@ -386,6 +387,9 @@ export interface paths {
          *     would be under the adjustment in the body (or with none at all). Nothing is
          *     written. The whole pool is re-valued, because a rank is a place among
          *     everybody.
+         *
+         *     The pricing engine works both lines out. When it can't be asked the
+         *     answer is 503: there is no other model to try an adjustment on.
          */
         post: operations["preview_adjustment_v1_dashboard_projections_preview_post"];
         delete?: never;

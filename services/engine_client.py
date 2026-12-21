@@ -1,10 +1,11 @@
 """
-Engine client: the two questions this platform asks the pricing engine, which
-lives in the features service (step 6a of "Facts in Python, processing in
-Rust"):
+Engine client: the questions this platform asks the pricing engine, which
+lives in the features service (steps 6a and 6b of "Facts in Python, processing
+in Rust"):
 
     POST {FEATURES_SERVER_ENDPOINT}/v1/morning        {season, as_of, notes}
     POST {FEATURES_SERVER_ENDPOINT}/v1/morning/try    {season, as_of, analyst_notes, player_id, note}
+    POST {FEATURES_SERVER_ENDPOINT}/v1/preseason      {target, coefficients, history, espn, adjustments, roster}
     Authorization: Bearer <FEATURES_TOKEN>            (the token the valuation client sends it)
 
 Until step 6a this platform built each morning's live projection with its own
@@ -20,19 +21,29 @@ the tables itself, as it does for its own state, and works every number out.
   build under `cv_live`; the analyst stores the pair.
 - `tried` asks for one player as he stands and as a note would leave him: the
   projections editor's preview.
+- `preseason` asks for the projection of the season ahead (step 6b). Unlike a
+  morning the engine reads nothing for it: this platform sends what it read
+  (services.projection_inputs: three seasons of history, ESPN's line, the
+  live adjustments resolved to numbers, who is in the league now) with the
+  coefficients it fitted, and gets every rostered player's line at each
+  stage. The cv-projection pipeline stores the final lines; the projections
+  editor shows the stages, and tries an adjustment by asking again with it in
+  place.
 
-Never raises. There is no Python answer behind either question: anything the
+Never raises. There is no Python answer behind any of them: anything the
 service can't answer (not set up, an error, a refusal, a timeout, an answer
-that is not the morning asked for) comes back unavailable with the reason. The
-pipeline fails its run, so the next tick asks again; the editor says the
-preview can't be worked out right now.
+that is not the one asked for) comes back unavailable with the reason. The
+pipeline fails its run, so the next one asks again; the editor says the
+preview, or the page, can't be worked out right now.
 
 An answer is read strictly, because what it carries is stored as the day's
 projection in place of the one before: a figure that is missing, null, text or
 not finite, a timeline run that is not its six fields, a row of another
 morning, or a build with no rows at all makes the whole answer unavailable.
 Every caller would replace a stored day with what a build holds, so a build
-that projects nobody is never handed to one.
+that projects nobody is never handed to one. A preseason answer names every
+rostered player once, projected or not, so one that is only part of the
+league is told apart and never stored.
 
 The token is never logged: a failure this client did not expect is logged by
 its type alone, and `post_features` cuts the token out of what it quotes.
@@ -44,15 +55,26 @@ import math
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from core.logging import get_logger
 from core.settings import settings as default_settings
 from db.models.nba import PlayerProjection
+from services.projection_model import (
+    LINE_KEYS,
+    RATE_KEYS,
+    Adjustment,
+    Breakdown,
+    Coefficients,
+    EspnLine,
+    HistoryRow,
+    Projection,
+)
 from services.valuation_client import post_features
 
 MORNING_PATH = "/v1/morning"
 TRY_PATH = "/v1/morning/try"
+PRESEASON_PATH = "/v1/preseason"
 # Whose notes a build reads
 HAND = "hand"
 ANALYST = "analyst"
@@ -63,6 +85,8 @@ SOURCE = "cv_live"
 MORNING_READ_TIMEOUT_SECONDS = 60.0
 # A person is waiting on the preview
 TRY_READ_TIMEOUT_SECONDS = 20.0
+# The engine works a league out in a few milliseconds; a person is waiting on the editor's page
+PRESEASON_READ_TIMEOUT_SECONDS = 20.0
 # What reading an answer that is not the shape promised raises. Arithmetic too: JSON can carry a
 # number no float holds, and Python's reader takes Infinity
 _MALFORMED = (KeyError, TypeError, ValueError, AttributeError, ArithmeticError)
@@ -276,6 +300,134 @@ class TriedNote:
             return cls.unavailable("features_malformed_response")
 
 
+def preseason_request(
+    target: int,
+    coeffs: Coefficients,
+    history: Mapping[int, Sequence[HistoryRow]],
+    espn: Mapping[int, EspnLine],
+    adjustments: Mapping[int, Adjustment],
+    roster: Iterable[int],
+) -> dict:
+    """The preseason question as `preseason` sends it: every fact the model reads. History goes
+    in the order it was read (players as they come, each one's seasons as they come): a role
+    cell's seasons are added up in it, and the same order gives the same sum."""
+    return {
+        "target": int(target),
+        "coefficients": {
+            "version": coeffs.version,
+            "curve": {bucket: dict(step) for bucket, step in coeffs.curve.items()},
+            "gp_beta": list(coeffs.gp_beta),
+            "weights": list(coeffs.weights),
+            "reg_minutes": coeffs.reg_minutes,
+            "reg_games": coeffs.reg_games,
+            "gp_mean": coeffs.gp_mean,
+            "gp_shrink": coeffs.gp_shrink,
+            "espn_weight": coeffs.espn_weight,
+            "rookie_gp_mean": coeffs.rookie_gp_mean,
+        },
+        "history": [
+            {
+                "player_id": player_id, "season": row.season, "gp": row.gp, "minutes": row.minutes,
+                "totals": dict(row.totals), "age": row.age, "from_year": row.from_year,
+            }
+            for player_id, rows in history.items() for row in rows
+        ],
+        "espn": [
+            {"player_id": player_id, "per_game": dict(line.per_game), "minutes": line.minutes, "games": line.games}
+            for player_id, line in espn.items()
+        ],
+        "adjustments": [
+            {
+                "player_id": player_id, "id": adjustment.id, "minutes": adjustment.minutes,
+                "games": adjustment.games, "games_available": adjustment.games_available,
+                "usage": adjustment.usage, "rates": dict(adjustment.rates or {}),
+            }
+            for player_id, adjustment in adjustments.items()
+        ],
+        "roster": sorted(set(roster)),
+    }
+
+
+def _stage(data: Any, player_id: int, components: dict) -> Projection:
+    """One stage of a player's answer: the line of a veteran holds every rate, the line of a
+    player ESPN alone projects holds the twelve stats ESPN gives. Anything else raises."""
+    per_game = data["per_game"]
+    if not isinstance(per_game, dict):
+        raise TypeError("a line is its stats by name")
+    keys = {len(RATE_KEYS): RATE_KEYS, len(LINE_KEYS): LINE_KEYS}.get(len(per_game))
+    if keys is None or set(per_game) != set(keys):
+        raise ValueError("not the stats of a line")
+    return Projection(
+        player_id=player_id,
+        minutes=_number(data["minutes"]),
+        games=_number(data["games"]),
+        per_game={key: _number(per_game[key]) for key in keys},
+        dd_rate=_number(data["dd_rate"]),
+        td_rate=_number(data["td_rate"]),
+        components=components,
+    )
+
+
+def _breakdown(data: Any, espn: Mapping[int, EspnLine], version: str) -> Breakdown:
+    """One player of the answer as the model's own breakdown: his three stages, and on the
+    final one what it was built from (`components`, which the stored row and the page read)."""
+    player_id = _whole(data["player_id"])
+    age, seasons, weight, adjustment = data["age"], data["seasons"], data["espn_weight"], data["adjustment_id"]
+    built_from = {
+        "age": _number(age) if age is not None else None,
+        "seasons": [_whole(season) for season in seasons] if seasons is not None else None,
+    }
+    blended = built_from | {"espn_weight": _number(weight) if weight is not None else None}
+    final = blended | {"adjustment_id": _whole(adjustment) if adjustment is not None else None, "version": version}
+    statistical = data["statistical"]
+    return Breakdown(
+        player_id=player_id,
+        statistical=_stage(statistical, player_id, dict(built_from)) if statistical is not None else None,
+        espn=espn.get(player_id),
+        blended=_stage(data["blended"], player_id, blended),
+        final=_stage(data["final"], player_id, final),
+    )
+
+
+@dataclass(frozen=True)
+class BuiltPreseason:
+    """The engine's answer for the season ahead, or why there is none: every projected player's
+    stages, by player id."""
+
+    available: bool
+    reason: Optional[str] = None
+    version: str = ""
+    breakdowns: tuple[Breakdown, ...] = ()
+    skipped: tuple[int, ...] = ()               # rostered, with nothing to project them from
+
+    @property
+    def projections(self) -> list[Projection]:
+        """The published line of every projected player: what cv-projection stores."""
+        return [breakdown.final for breakdown in self.breakdowns]
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "BuiltPreseason":
+        return cls(available=False, reason=reason)
+
+    @classmethod
+    def from_answer(cls, data: Any, request: dict, espn: Mapping[int, EspnLine]) -> "BuiltPreseason":
+        """Build from the service's answer to `request`. Anything malformed is unavailable; so
+        is an answer for another season or other coefficients, and one that does not name every
+        rostered player exactly once, projected or skipped: part of a league is not a league."""
+        try:
+            version = request["coefficients"]["version"]
+            if _whole(data["target"]) != request["target"] or data["version"] != version:
+                return cls.unavailable("features_wrong_season")
+            breakdowns = tuple(_breakdown(player, espn, version) for player in data["players"])
+            skipped = tuple(_whole(player_id) for player_id in data["skipped"])
+            projected = [breakdown.player_id for breakdown in breakdowns]
+            if projected != sorted(set(projected)) or sorted([*projected, *skipped]) != request["roster"]:
+                return cls.unavailable("features_partial_answer")
+            return cls(available=True, version=version, breakdowns=breakdowns, skipped=skipped)
+        except _MALFORMED:
+            return cls.unavailable("features_malformed_response")
+
+
 class EngineClient:
     """Asks the features service's engine to build a morning. Disabled when it isn't configured."""
 
@@ -367,6 +519,54 @@ class EngineClient:
             error=error,
         )
         return tried
+
+    def preseason(
+        self,
+        target: int,
+        coeffs: Coefficients,
+        history: Mapping[int, Sequence[HistoryRow]],
+        espn: Mapping[int, EspnLine],
+        adjustments: Mapping[int, Adjustment],
+        roster: Iterable[int],
+        correlation_id: Optional[str] = None,
+    ) -> BuiltPreseason:
+        """Every rostered player's projection for the season starting `target`, at each stage,
+        from the facts given: what `services.projection_model.project_breakdown` worked out
+        here until step 6b. With nobody rostered there is nothing to ask."""
+        roster = sorted(set(roster))
+        if not roster:
+            return BuiltPreseason(available=True, version=coeffs.version)
+        if not self.enabled:
+            return BuiltPreseason.unavailable("features_not_configured")
+        started = time.monotonic()
+        request, answer, reason, status_code, error = None, None, None, None, None
+        try:
+            request = preseason_request(target, coeffs, history, espn, adjustments, roster)
+            answer, reason, status_code, error = self._post(PRESEASON_PATH, request, PRESEASON_READ_TIMEOUT_SECONDS,
+                                                            correlation_id)
+        except Exception as exc:  # a client bug fails the run with a reason, not a traceback
+            reason, error = f"features_{type(exc).__name__}", None
+        built = (BuiltPreseason.from_answer(answer, request, espn) if answer is not None
+                 else BuiltPreseason.unavailable(reason or "features_unavailable"))
+        log = self._log.info if built.available else self._log.warning
+        log(
+            "engine_preseason",
+            target=target,
+            coefficients=coeffs.version,
+            roster=len(roster),
+            history=sum(len(rows) for rows in history.values()),
+            espn=len(espn),
+            adjustments=len(adjustments),
+            available=built.available,
+            reason=built.reason,
+            players=len(built.breakdowns),
+            skipped=len(built.skipped),
+            status_code=status_code,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            build_ms=answer.get("ms") if isinstance(answer, dict) else None,
+            error=error,
+        )
+        return built
 
 
 def note_request(

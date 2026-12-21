@@ -19,6 +19,11 @@ Routes:
 
     GET    /v1/dashboard/projections/analyst                  — the analyst's morning digest
 
+The lines of the page and of an adjustment's preview are worked out by the
+pricing engine (step 6b of "Facts in Python, processing in Rust") from the
+inputs read here. When it can't be asked both answer 503: there is no other
+model to work them out with.
+
 A save writes one row to nba.projection_adjustments (append-only: it
 supersedes the live row of its scope). A preseason adjustment then runs
 cv-projection, so the snapshot the draft board reads is the one the page
@@ -92,6 +97,23 @@ def _valuation(players: list[dict]) -> Valuation:
     return valuation_client_from_settings(settings).standard(players)
 
 
+def _lines(inputs, override=None, correlation_id: Optional[str] = None):
+    """Ask the pricing engine for every projected player's lines, with one player's adjustment
+    tried in place of his live one when `override` names it. Blocking: call it off the event
+    loop. Raises `editor.ProjectionUnavailable` when the engine can't answer."""
+    return editor.breakdowns(
+        inputs, override, engine=engine_client_from_settings(settings), correlation_id=correlation_id,
+    )
+
+
+def _projection_away(away: editor.ProjectionUnavailable) -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=f"The projection can't be worked out right now: the pricing engine did not answer ({away.reason}). "
+               "Try again in a minute",
+    )
+
+
 @router.get("", response_model=ProjectionsResponse)
 async def get_projections() -> ProjectionsResponse:
     """
@@ -99,18 +121,23 @@ async def get_projections() -> ProjectionsResponse:
     ESPN, blend, final — his live adjustment, and where the final line ranks in
     the standard league next to ESPN's own ranks.
 
-    The lines are computed here from the same inputs cv-projection reads, so
-    the page reflects an adjustment the moment it is saved; `unpublished` says
-    how many of them the published snapshot has not caught up with.
+    The pricing engine works the lines out from the same inputs cv-projection
+    reads, so the page reflects an adjustment the moment it is saved;
+    `unpublished` says how many of them the published snapshot has not caught
+    up with. When the engine can't be asked the answer is 503.
     """
     state = await run_in_db_thread(editor.load_state, settings.nba_season)
+    correlation_id = get_correlation_id()
 
     def build():
-        lines = editor.breakdowns(state.inputs)
+        lines = _lines(state.inputs, correlation_id=correlation_id)
         valuation = _valuation(editor.valuation_players(lines, state.inputs.current))
         return editor.build_view(state, lines, valuation)
 
-    data = await asyncio.to_thread(build)
+    try:
+        data = await asyncio.to_thread(build)
+    except editor.ProjectionUnavailable as away:
+        raise _projection_away(away) from None
     adjusted = sum(1 for row in data.players if row.adjustment is not None)
     return ProjectionsResponse(
         status="success",
@@ -126,19 +153,26 @@ async def preview_adjustment(req: PreviewRequest) -> PreviewResponse:
     would be under the adjustment in the body (or with none at all). Nothing is
     written. The whole pool is re-valued, because a rank is a place among
     everybody.
+
+    The pricing engine works both lines out. When it can't be asked the
+    answer is 503: there is no other model to try an adjustment on.
     """
     state = await run_in_db_thread(editor.load_state, settings.nba_season)
+    correlation_id = get_correlation_id()
 
     def build():
         inputs = state.inputs
-        before = editor.breakdowns(inputs)
+        before = _lines(inputs, correlation_id=correlation_id)
         change = editor.resolve_change(inputs, req.player_id, req.adjustment)
-        after = editor.breakdowns(inputs, override=(req.player_id, change))
+        after = _lines(inputs, override=(req.player_id, change), correlation_id=correlation_id)
         before_valuation = _valuation(editor.valuation_players(before, inputs.current))
         after_valuation = _valuation(editor.valuation_players(after, inputs.current))
         return editor.build_preview(req.player_id, before, before_valuation, after, after_valuation)
 
-    preview = await asyncio.to_thread(build)
+    try:
+        preview = await asyncio.to_thread(build)
+    except editor.ProjectionUnavailable as away:
+        raise _projection_away(away) from None
     if preview is None:
         raise HTTPException(status_code=404, detail=f"Player {req.player_id} is not a projected player")
     return PreviewResponse(status="success", message="Preview computed; nothing was saved", data=preview)
