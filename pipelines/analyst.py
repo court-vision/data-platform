@@ -411,7 +411,9 @@ class AnalystPipeline(BasePipeline):
 
     def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[str]) -> BuiltMorning:
         """The day's projection as the engine builds it now, once for each of `kinds`. A
-        morning it can't build fails the run."""
+        morning it can't build fails the run, and so does one with a build that projects
+        nobody (the client hands none on): read against, it would screen no player, and
+        stored, it would replace the day's snapshot with nothing."""
         built = self.engine.morning(season, day, kinds, correlation_id=get_correlation_id())
         if not built.available:
             ctx.increment_failed(1, f"engine:{built.reason}")
@@ -438,11 +440,6 @@ class AnalystPipeline(BasePipeline):
                 with pipeline_lock(PROJECTION_LOCK):
                     built = self._morning(ctx, season, day, [ANALYST, HAND])
                     noted = built.builds[ANALYST]
-                    if not noted.rows:
-                        # A morning with a stored projection always projects someone: an
-                        # empty build would replace the day's snapshot with nothing
-                        ctx.increment_failed(1, "empty_projection")
-                        raise AnalystFailed("the day's projection came out empty when it was built again")
                     store(noted.stored_as(SOURCE, ctx.run_id), season, day)
                     ctx.increment_records(len(noted.rows))
                     return built.builds[HAND], noted.analyst_notes

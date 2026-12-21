@@ -5,8 +5,9 @@ prices a note tried on a player; this platform decides when to ask and stores th
 
 There is no Python build behind either question, so what matters here is that an answer is
 either the morning asked for, whole, or nothing: a row for another day, a build that was not
-sent, a figure that is not a number each make the whole answer unavailable with a reason, and
-nothing of it is stored. Never an exception, and the token never in a log line.
+sent, a build with no rows, a figure or a timeline run that is not what it should be each make
+the whole answer unavailable with a reason, and nothing of it is stored. Never an exception, and
+the token never in a log line, whatever the token is.
 """
 
 import json
@@ -136,22 +137,38 @@ def test_a_build_nobody_knows_is_a_mistake_here_not_a_question(kinds):
 
 
 @responses.activate
-def test_whole_numbers_may_arrive_as_floats_and_an_empty_morning_is_an_answer():
-    """JSON has one kind of number. Who stores an empty morning is the caller's business."""
+def test_whole_numbers_may_arrive_as_floats_and_a_read_may_have_found_little():
+    """JSON has one kind of number, and a season can have no table adopted and no prior."""
     answer = _morning()
-    answer["builds"][HAND] = _build([_row(player=float(WEMBY), projected_gp=47.0)])
+    answer["builds"][HAND] = _build([_row(player=float(WEMBY), projected_gp=47.0)], notes=30.0)
+    answer["read"]["lines"] = 7933.0
     responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
-    responses.add(responses.POST, FEATURES + MORNING_PATH, json=_morning(builds={HAND: _build([])}), status=200)
     table = _morning()
     table["read"] |= {"newest_line": None, "status_table": None, "prior": None}
     responses.add(responses.POST, FEATURES + MORNING_PATH, json=table, status=200)
 
-    (row,) = _client().morning(SEASON, TODAY).builds[HAND].rows
+    built = _client().morning(SEASON, TODAY)
+    (row,) = built.builds[HAND].rows
     assert (row["player"], row["projected_gp"]) == (WEMBY, 47) and isinstance(row["player"], int)
-    empty = _client().morning(SEASON, TODAY)
-    assert empty.available and empty.builds[HAND].rows == ()
+    assert (built.lines, built.builds[HAND].notes) == (7933, 30) and isinstance(built.lines, int)
     bare = _client().morning(SEASON, TODAY)
     assert bare.available and (bare.newest_line, bare.status_table, bare.prior) == (None, None, None)
+
+
+@responses.activate
+@pytest.mark.parametrize("empty", [[HAND], [ANALYST], [ANALYST, HAND]], ids=["hand", "analyst", "both"])
+def test_a_build_that_projects_nobody_is_no_morning(empty):
+    """Every caller stores a build as the day's projection, replacing what the day held, or reads
+    the day off it. One with no rows would empty the day, so no caller is handed one: not the
+    build it asked for first, and not the other one of a pair either."""
+    answer = _morning([ANALYST, HAND])
+    for kind in empty:
+        answer["builds"][kind]["rows"] = []
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
+
+    built = _client().morning(SEASON, TODAY, [ANALYST, HAND])
+
+    assert built == BuiltMorning.unavailable("features_empty_build") and built.builds == {}
 
 
 def _other_season(a):
@@ -218,6 +235,52 @@ def _no_games(a):
     del a["builds"][HAND]["rows"][0]["raw"]["games"]
 
 
+def _timeline_not_a_list(a):
+    a["builds"][HAND]["rows"][0]["raw"]["timeline"] = {"2026-12-21": 3}
+
+
+def _run(a, run):
+    # its own list: the rows of these answers share one timeline
+    a["builds"][HAND]["rows"][1]["raw"] = a["builds"][HAND]["rows"][1]["raw"] | {"timeline": [TIMELINE[0], run]}
+
+
+def _run_without_its_minutes(a):
+    # how the engine's serializer writes a figure it could not work out
+    _run(a, ["2026-12-29", "2027-04-11", 51, 0.93, None, 1.0])
+
+
+def _run_a_field_short(a):
+    _run(a, ["2026-12-29", "2027-04-11", 51, 0.93, 32.4])
+
+
+def _run_a_field_long(a):
+    _run(a, ["2026-12-29", "2027-04-11", 51, 0.93, 32.4, 1.0, 0.5])
+
+
+def _run_that_is_not_a_list(a):
+    _run(a, {"first": "2026-12-29", "last": "2027-04-11", "games": 51})
+
+
+def _run_on_a_day_that_is_not_one(a):
+    _run(a, ["2026-12-29", "the end", 51, 0.93, 32.4, 1.0])
+
+
+def _run_of_half_a_game(a):
+    _run(a, ["2026-12-29", "2027-04-11", 50.5, 0.93, 32.4, 1.0])
+
+
+def _run_with_a_chance_as_text(a):
+    _run(a, ["2026-12-29", "2027-04-11", 51, "0.93", 32.4, 1.0])
+
+
+def _a_count_as_text(a):
+    a["builds"][HAND]["notes"] = "30"
+
+
+def _half_a_line_read(a):
+    a["read"]["lines"] = 7933.5
+
+
 def _rows_not_a_list(a):
     a["builds"][HAND]["rows"] = {"1641705": _row()}
 
@@ -251,9 +314,19 @@ def _a_date_that_is_not_one(a):
     (_stat_true, "features_malformed_response"),
     (_no_raw, "features_malformed_response"),
     (_no_timeline, "features_malformed_response"),
+    (_timeline_not_a_list, "features_malformed_response"),
+    (_run_without_its_minutes, "features_malformed_response"),
+    (_run_a_field_short, "features_malformed_response"),
+    (_run_a_field_long, "features_malformed_response"),
+    (_run_that_is_not_a_list, "features_malformed_response"),
+    (_run_on_a_day_that_is_not_one, "features_malformed_response"),
+    (_run_of_half_a_game, "features_malformed_response"),
+    (_run_with_a_chance_as_text, "features_malformed_response"),
     (_no_games, "features_malformed_response"),
     (_rows_not_a_list, "features_malformed_response"),
     (_no_counts, "features_malformed_response"),
+    (_a_count_as_text, "features_malformed_response"),
+    (_half_a_line_read, "features_malformed_response"),
     (_no_read, "features_malformed_response"),
     (_a_date_that_is_not_one, "features_malformed_response"),
 ])
@@ -274,6 +347,35 @@ def test_a_figure_that_is_not_finite_is_not_stored():
     body = json.dumps(_morning()).replace("24.31", "NaN", 1)
     responses.add(responses.POST, FEATURES + MORNING_PATH, body=body, status=200, content_type="application/json")
     assert _client().morning(SEASON, TODAY) == BuiltMorning.unavailable("features_malformed_response")
+
+
+@responses.activate
+@pytest.mark.parametrize("was, sent", [
+    ("24.31", "1" + "0" * 400),         # a stat: a whole number no float holds
+    ("24.31", "Infinity"),              # Python's reader takes these three out of JSON
+    ("24.31", "-Infinity"),
+    ("24.31", "1e999"),                 # and reads this one as infinity
+    ("7933", "1e999"),                  # a count the same
+    ("7933", "Infinity"),
+    ("47.43", "1" + "0" * 400),         # his games in the row's extras
+    ("0.93", "Infinity"),               # a run of his timeline
+], ids=["a stat too large", "a stat Infinity", "a stat -Infinity", "a stat 1e999", "a count 1e999",
+        "a count Infinity", "his games too large", "a run's chance Infinity"])
+def test_a_number_no_float_holds_is_a_malformed_answer_not_an_error(was, sent):
+    """Checking such a number raises an arithmetic error of its own, which used to get past the
+    reader: a run would have died of it, and the editor's preview answered 500."""
+    morning = json.dumps(_morning())
+    assert was in morning
+    responses.add(responses.POST, FEATURES + MORNING_PATH, body=morning.replace(was, sent, 1), status=200,
+                  content_type="application/json")
+    assert _client().morning(SEASON, TODAY) == BuiltMorning.unavailable("features_malformed_response")
+
+    tried = json.dumps(_tried())
+    if was in tried:
+        responses.add(responses.POST, FEATURES + TRY_PATH, body=tried.replace(was, sent, 1), status=200,
+                      content_type="application/json")
+        assert _client().tried(SEASON, TODAY, WEMBY, None, analyst_notes=True) == TriedNote.unavailable(
+            "features_malformed_response")
 
 
 @responses.activate
@@ -471,6 +573,61 @@ def test_each_question_is_one_log_line_and_the_token_is_in_none():
     assert (tried["available"], tried["projected"], tried["note"], tried["analyst_notes"]) == (True, True, False, True)
     assert (refused["reason"], refused["note"], refused["status_code"]) == ("features_http_400", True, 400)
     assert "player_id is not a player" in refused["error"]
+    assert TOKEN not in repr(lines)
+
+
+@responses.activate
+@pytest.mark.parametrize("token", [
+    "features-secret-token\n", "features-secret\r\n-token", "\nfeatures-secret-token", "features-secret-tok\u2026",
+], ids=["a line break after it", "one inside it", "one before it", "a character no header holds"])
+def test_a_token_no_header_can_carry_is_not_sent_and_not_quoted(token):
+    """The libraries refuse such a header by quoting it whole, and one of them with a plain
+    ValueError that is nobody's transport error: the token would be in the warning."""
+    lines = []
+    client = EngineClient(features_url=FEATURES, features_token=token)
+    client._log = SimpleNamespace(info=lambda e, **kw: lines.append(kw), warning=lambda e, **kw: lines.append(kw))
+
+    assert client.morning(SEASON, TODAY) == BuiltMorning.unavailable("features_token_malformed")
+    assert client.tried(SEASON, TODAY, WEMBY, None, analyst_notes=True) == TriedNote.unavailable(
+        "features_token_malformed")
+
+    assert len(responses.calls) == 0
+    assert [line["error"] for line in lines] == [None, None]
+    assert "secret" not in repr(lines)
+
+
+def test_a_failure_nobody_expected_is_logged_by_its_type_alone():
+    """What it says could quote anything it was handed, the header included."""
+    class Broken(EngineClient):
+        def _post(self, *args, **kwargs):
+            raise ValueError(f"Invalid header value b'Bearer {TOKEN}'")
+
+    lines = []
+    client = Broken(FEATURES, TOKEN)
+    client._log = SimpleNamespace(info=lambda e, **kw: lines.append(kw), warning=lambda e, **kw: lines.append(kw))
+
+    assert client.morning(SEASON, TODAY) == BuiltMorning.unavailable("features_ValueError")
+    assert client.tried(SEASON, TODAY, WEMBY, None, analyst_notes=False) == TriedNote.unavailable(
+        "features_ValueError")
+    assert [(line["reason"], line["error"]) for line in lines] == [("features_ValueError", None)] * 2
+    assert TOKEN not in repr(lines)
+
+
+@responses.activate
+def test_a_service_that_quotes_the_token_back_is_not_quoted_in_the_log():
+    lines = []
+    client = _client()
+    client._log = SimpleNamespace(info=lambda e, **kw: lines.append(kw), warning=lambda e, **kw: lines.append(kw))
+    responses.add(responses.POST, FEATURES + MORNING_PATH, body=f"no such token: Bearer {TOKEN}", status=401)
+    responses.add(responses.POST, FEATURES + TRY_PATH,
+                  body=requests.ConnectionError(f"reset while sending Authorization: Bearer {TOKEN}"))
+
+    assert client.morning(SEASON, TODAY) == BuiltMorning.unavailable("features_http_401")
+    assert client.tried(SEASON, TODAY, WEMBY, None, analyst_notes=True) == TriedNote.unavailable(
+        "features_ConnectionError")
+
+    assert [line["error"] for line in lines] == [
+        "no such token: Bearer [token]", "reset while sending Authorization: Bearer [token]"]
     assert TOKEN not in repr(lines)
 
 

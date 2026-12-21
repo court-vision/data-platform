@@ -180,17 +180,35 @@ class DailyBoards:
             return cls.unavailable("malformed_response")
 
 
-def _excerpt(text: Optional[str]) -> str:
+def _excerpt(text: Optional[str], token: str = "") -> str:
+    """The start of what a failure said, for the log, with the token cut out wherever it is quoted."""
     text = (text or "").strip()
+    if token.strip():
+        text = text.replace(token.strip(), "[token]")
     return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
+
+
+def _unsendable(token: str) -> bool:
+    """A token no header can carry: one with a line break in it, or a character outside Latin-1.
+    The libraries refuse such a header by quoting it, token and all, and not always with an
+    error of their own, so it is refused here and never handed to them."""
+    try:
+        token.encode("latin-1")
+    except UnicodeEncodeError:
+        return True
+    return "\r" in token or "\n" in token
 
 
 def post_features(
     features_url: str, features_token: str, path: str, body: dict, timeout: float, correlation_id: Optional[str],
 ) -> tuple[Optional[dict], Optional[str], Optional[int], Optional[str]]:
     """POST one question to the features service: (answer, why there is none, status, an error
-    excerpt). Never raises on a transport or protocol problem, and never logs the token. The
-    engine's client (`services.engine_client`) asks through it too."""
+    excerpt). Never raises on a transport or protocol problem. The token is in no excerpt it
+    answers with: one that can't go in a header is not sent (`features_token_malformed`), and it
+    is cut out of whatever a failure quotes. The engine's client (`services.engine_client`) asks
+    through it too."""
+    if _unsendable(features_token):
+        return None, "features_token_malformed", None, None
     headers = {"Authorization": f"Bearer {features_token}", "Accept": "application/json"}
     if correlation_id:
         headers["X-Correlation-ID"] = correlation_id
@@ -198,15 +216,16 @@ def post_features(
         response = requests.post(f"{features_url}{path}", json=body, headers=headers,
                                  timeout=(CONNECT_TIMEOUT_SECONDS, timeout))
     except requests.Timeout as exc:
-        return None, "features_timeout", None, _excerpt(str(exc))
+        return None, "features_timeout", None, _excerpt(str(exc), features_token)
     except requests.RequestException as exc:
-        return None, f"features_{type(exc).__name__}", None, _excerpt(str(exc))
+        return None, f"features_{type(exc).__name__}", None, _excerpt(str(exc), features_token)
     if response.status_code != 200:
-        return None, f"features_http_{response.status_code}", response.status_code, _excerpt(response.text)
+        return (None, f"features_http_{response.status_code}", response.status_code,
+                _excerpt(response.text, features_token))
     try:
         answer = response.json()
     except ValueError as exc:
-        return None, "features_malformed_response", 200, _excerpt(str(exc))
+        return None, "features_malformed_response", 200, _excerpt(str(exc), features_token)
     if not isinstance(answer, dict):
         return None, "features_malformed_response", 200, None
     return answer, None, 200, None
@@ -239,7 +258,7 @@ class ValuationClient:
             answer, reason, status_code, error = self._features_post(
                 FEATURES_STANDARD_PATH, body, READ_TIMEOUT_SECONDS, correlation_id)
         except Exception as exc:  # a client bug costs the page its ranks, not the page
-            reason, error = f"features_{type(exc).__name__}", _excerpt(str(exc))
+            reason, error = f"features_{type(exc).__name__}", _excerpt(str(exc), self._features_token)
         valuation = Valuation.from_payload(answer) if answer is not None else Valuation.unavailable(reason or "")
         log = self._log.info if valuation.available else self._log.warning
         log(
@@ -274,7 +293,7 @@ class ValuationClient:
                 answer, reason, status_code, error = self._features_post(
                     FEATURES_DAILY_PATH, facts.request, DAILY_READ_TIMEOUT_SECONDS, correlation_id)
         except Exception as exc:  # a read or client bug fails the run with a reason, not a traceback
-            reason, error = f"features_{type(exc).__name__}", _excerpt(str(exc))
+            reason, error = f"features_{type(exc).__name__}", _excerpt(str(exc), self._features_token)
         if answer is not None and facts is not None:
             boards = DailyBoards.from_features(answer, facts)
         else:

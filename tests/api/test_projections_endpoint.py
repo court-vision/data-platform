@@ -580,6 +580,35 @@ def test_retiring_a_note_withdraws_the_season_row_only_and_rebuilds(season, monk
     assert len(season.runs) == 1
 
 
+@pytest.mark.parametrize("status, says", [
+    ("server_error", "Note retired, but the live projection could not be rebuilt just now: the note stays retired, "
+                     "and today's projection drops it when it is next rebuilt "
+                     "(a run of Live Projection from its pipeline page, or tomorrow morning's)"),
+    ("skipped", "Note retired, but another projection run was going the whole time: the note stays retired, "
+                "and if today's projection still reads it, it drops it when it is next rebuilt "
+                "(a run of Live Projection from its pipeline page, or tomorrow morning's)"),
+    ("success", "Note retired; the live projection drops it on its next run"),
+], ids=["the rebuild failed", "another run the whole time", "nothing stored"])
+def test_a_retired_note_whose_rebuild_did_not_happen_is_never_told_to_be_saved_again(
+        season, monkeypatch, status, says):
+    """A retire is done once the row is marked: retiring it again answers 404, and saving the
+    note again would bring it back. What is left is the day's projection, which is rebuilt
+    without touching the note."""
+    monkeypatch.setattr(ProjectionAdjustment, "retire", classmethod(lambda cls, pid, season, scope: 1))
+    monkeypatch.setattr(projections, "REBUILD_RETRY_SECONDS", 0)
+
+    async def not_rebuilt(name, **kwargs):
+        return PipelineResult(status=status, message=status, started_at="2026-11-16T12:00:00", records_processed=0,
+                              error="boom" if status == "server_error" else None)
+
+    monkeypatch.setattr(projections, "run_pipeline", not_rebuilt)
+
+    res = season.http.delete(f"{BASE}/2/note", headers=_AUTH)
+
+    assert res.status_code == 200 and res.json()["data"]["rebuilt"] is False
+    assert res.json()["message"] == says and "save it again" not in says
+
+
 def test_the_news_route_lists_what_a_note_can_cite(season, monkeypatch):
     asked = []
 

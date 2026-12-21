@@ -241,12 +241,9 @@ class LiveProjectionPipeline(BasePipeline):
         if not built.available:
             ctx.increment_failed(1, f"engine:{built.reason}")
             raise LiveProjectionFailed(f"the engine could not build the morning ({built.reason})")
+        # Never empty: a morning with box scores and games left always projects someone, and the
+        # client hands on no build without rows (it would replace the day's snapshot with nothing)
         build = built.builds[kind]
-        if not build.rows:
-            # A morning with box scores and games left always projects someone: an empty
-            # build would replace the day's snapshot with nothing
-            ctx.increment_failed(1, "engine:empty_projection")
-            raise LiveProjectionFailed("the engine's morning projects nobody")
         # The engine read after this run did: the batch must not have written under its read either
         moved = waiting_on([], last_night, now_et, batch_unsettled(BOX_SCORES_PIPELINE, "box-score", box_scores))
         if moved and waits:

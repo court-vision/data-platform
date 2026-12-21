@@ -351,7 +351,7 @@ def _nobody(answer: dict) -> dict:
     (_wrong_day, "features_wrong_morning"),
     (_a_row_of_another_season, "features_malformed_response"),
     (_a_build_not_asked_for, "features_malformed_response"),
-    (_nobody, "projects nobody"),
+    (_nobody, "features_empty_build"),
 ], ids=["another day", "a row of another season", "another build", "no rows"])
 def test_an_answer_that_is_not_the_morning_asked_for_replaces_nothing(engine, edit, why):
     assert _run().status == ApiStatus.SUCCESS

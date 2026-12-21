@@ -311,24 +311,42 @@ async def _rebuild_live(player_id: int) -> NoteSaved:
 _FAILED = (ApiStatus.ERROR, ApiStatus.ERROR.value, ApiStatus.SERVER_ERROR, ApiStatus.SERVER_ERROR.value)
 
 
-def _rebuild_message(done: str, saved: NoteSaved, later: str) -> str:
+# What a save and a retire say about the day's projection: on its next run (`later`), after a
+# rebuild that never got past another run (`busy`), and after one that failed (`failed`). A saved
+# note can be saved again. A retired one can't be retired again (it is retired, and the route
+# would answer 404), and saving it would bring it back: the projection is rebuilt without
+# touching the note, by hand from the Live Projection pipeline's page or by the next morning
+_REBUILT_LATER = "a run of Live Projection from its pipeline page, or tomorrow morning's"
+_SAVED = {
+    "later": "reads it",
+    "busy": "today's projection may not have it yet, so save it again in a minute",
+    "failed": "today's projection does not have the change yet, so save it again in a minute",
+}
+_RETIRED = {
+    "later": "drops it",
+    "busy": ("the note stays retired, and if today's projection still reads it, "
+             f"it drops it when it is next rebuilt ({_REBUILT_LATER})"),
+    "failed": f"the note stays retired, and today's projection drops it when it is next rebuilt ({_REBUILT_LATER})",
+}
+
+
+def _rebuild_message(done: str, saved: NoteSaved, says: dict[str, str]) -> str:
     """What a save or a retire says about the day's projection. A rebuild that
     never got past another run is said plainly: that run may have stored a
     morning without this change, and the day's ticks keep a stored morning.
     So is one that failed (the pricing engine builds the projection, and there
     is no other model behind it): the stored morning is still the one without
-    this change."""
+    this change. What to do about either is not the same after a save and
+    after a retire (`_SAVED`, `_RETIRED`)."""
     if saved.rebuilt:
         return f"Note {done} and the live projection rebuilt"
     if saved.pipeline is not None and saved.pipeline.status in (ApiStatus.SKIPPED, ApiStatus.SKIPPED.value):
-        return (f"Note {done}, but another projection run was going the whole time: "
-                "today's projection may not have it yet, so save it again in a minute")
+        return f"Note {done}, but another projection run was going the whole time: {says['busy']}"
     if saved.pipeline is not None and saved.pipeline.status in _FAILED:
         # The run failed: most often the pricing engine, which builds the projection, did not
         # answer. A morning already stored stays as it was until something rebuilds it
-        return (f"Note {done}, but the live projection could not be rebuilt just now: "
-                "today's projection does not have the change yet, so save it again in a minute")
-    return f"Note {done}; the live projection {later} on its next run"
+        return f"Note {done}, but the live projection could not be rebuilt just now: {says['failed']}"
+    return f"Note {done}; the live projection {says['later']} on its next run"
 
 
 @router.put("/{player_id}/note", response_model=NoteSavedResponse)
@@ -375,7 +393,7 @@ async def save_note(body: NoteSave, player_id: int = _PLAYER_ID) -> NoteSavedRes
     saved.note = next((entry for entry in history if entry.id == record.id), None)
     return NoteSavedResponse(
         status="success",
-        message=_rebuild_message("saved", saved, "reads it"),
+        message=_rebuild_message("saved", saved, _SAVED),
         data=saved,
     )
 
@@ -395,7 +413,7 @@ async def retire_note(player_id: int = _PLAYER_ID) -> NoteSavedResponse:
     saved = await _rebuild_live(player_id)
     return NoteSavedResponse(
         status="success",
-        message=_rebuild_message("retired", saved, "drops it"),
+        message=_rebuild_message("retired", saved, _RETIRED),
         data=saved,
     )
 

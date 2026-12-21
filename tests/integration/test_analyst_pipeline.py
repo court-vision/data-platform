@@ -895,23 +895,76 @@ def test_live_an_engine_that_goes_away_leaves_the_days_projection_and_boards_as_
     assert "note" not in _rows(SHADOW_SOURCE)[STAR].raw["parts"]["known"]
 
 
-def test_live_an_answer_without_a_player_replaces_nothing(refs, monkeypatch, engine):
-    """The engine's answer is the day's projection for everybody: one that projects nobody
-    with the notes on would empty it."""
-    _go_live(monkeypatch)
-    live_before = {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()}
+def _projecting_nobody(engine, kind: str, *, from_answer: int = 1) -> None:
+    """From its `from_answer`th answer on, the engine's `kind` build projects nobody."""
+    answers = []
 
-    def nobody_noted(answer: dict) -> dict:
-        if "analyst" in answer["builds"]:
-            answer["builds"]["analyst"]["rows"] = []
+    def emptied(answer: dict) -> dict:
+        answers.append(answer)
+        if len(answers) >= from_answer and kind in answer["builds"]:
+            answer["builds"][kind]["rows"] = []
         return answer
 
-    engine.edit = nobody_noted
-    result, _, valuation = _run({STAR: _later(refs)}, boards=_boards(LIVE_ORDER), live_boards=_boards(SHADOW_ORDER))
+    engine.edit = emptied
 
-    assert result.status == ApiStatus.ERROR and "came out empty when it was built again" in result.error
+
+def _a_second_projection_stored() -> dict:
+    """The day's second projection as an earlier run would have left it, and what it holds."""
+    rows = [
+        {"player": r.player_id, "season": SEASON, "as_of_date": TODAY, "source": SHADOW_SOURCE,
+         **{key: getattr(r, key) for key in PlayerProjection.STAT_KEYS}, "projected_gp": r.projected_gp,
+         "raw": r.raw, "pipeline_run_id": r.pipeline_run_id}
+        for r in _rows(SOURCE).values()
+    ]
+    live_projection.store(rows, SEASON, TODAY, SHADOW_SOURCE)
+    return {pid: (r.id, r.raw) for pid, r in _rows(SHADOW_SOURCE).items()}
+
+
+def test_a_morning_that_projects_nobody_is_not_read_against(refs, engine):
+    """The screen reads the morning's rows to pick who the analyst reads. With none it would pick
+    nobody, the run would end well without a read, and the day would count as read."""
+    second_before = _a_second_projection_stored()
+    _projecting_nobody(engine, "hand")
+
+    result, backend, valuation = _run({STAR: _later(refs), BENCH: _starts(refs)})
+
+    assert result.status == ApiStatus.ERROR
+    assert "the engine could not build the day's projection (features_empty_build)" in result.error
+    assert backend.bodies == [] and valuation.calls == [] and AnalystRead.select().count() == 0
+    assert {pid: (r.id, r.raw) for pid, r in _rows(SHADOW_SOURCE).items()} == second_before
+    # and the day is still due: the next tick asks again
+    assert due_reason(SEASON, TODAY) is None
+
+    _back(engine)
+    result, backend, _ = _run({STAR: _later(refs), BENCH: _starts(refs)})
+    assert result.status == ApiStatus.SUCCESS and backend.asked == [STAR, BENCH, CELTIC]
+
+
+@pytest.mark.parametrize("live, kind, from_answer", [
+    (False, "analyst", 1),      # in shadow the one build asked for after the reads is the second projection
+    (True, "analyst", 1),       # live, the build everybody is shown
+    (True, "hand", 2),          # live, the other one of the pair: the second projection
+], ids=["shadow", "live, the build with the notes", "live, the build without them"])
+def test_a_build_that_projects_nobody_replaces_neither_projection(refs, monkeypatch, engine, live, kind, from_answer):
+    """The engine's answer is the day's projection for everybody, and storing a build replaces
+    what the day held: one that projects nobody would empty it. Neither build of the pair is
+    stored when either is empty, so the two stored projections stay the same morning."""
+    if live:
+        _go_live(monkeypatch)
+    live_before = {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()}
+    second_before = _a_second_projection_stored()
+    _projecting_nobody(engine, kind, from_answer=from_answer)
+
+    result, backend, valuation = _run({STAR: _later(refs)}, boards=_boards(LIVE_ORDER),
+                                      live_boards=_boards(SHADOW_ORDER))
+
+    assert result.status == ApiStatus.ERROR
+    assert "the engine could not build the day's projection (features_empty_build)" in result.error
     assert {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()} == live_before
-    assert _rows(SHADOW_SOURCE) == {} and valuation.calls == []
+    assert {pid: (r.id, r.raw) for pid, r in _rows(SHADOW_SOURCE).items()} == second_before
+    assert valuation.calls == []
+    # The reads were made before the build and are kept, and the next tick builds on them
+    assert STAR in _reads() and due_reason(SEASON, TODAY) is None
 
 
 # ---- live: its notes on the projection and boards everybody sees (step 5) -------------------

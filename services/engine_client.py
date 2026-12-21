@@ -25,7 +25,17 @@ Never raises. There is no Python answer behind either question: anything the
 service can't answer (not set up, an error, a refusal, a timeout, an answer
 that is not the morning asked for) comes back unavailable with the reason. The
 pipeline fails its run, so the next tick asks again; the editor says the
-preview can't be worked out right now. The token is never logged.
+preview can't be worked out right now.
+
+An answer is read strictly, because what it carries is stored as the day's
+projection in place of the one before: a figure that is missing, null, text or
+not finite, a timeline run that is not its six fields, a row of another
+morning, or a build with no rows at all makes the whole answer unavailable.
+Every caller would replace a stored day with what a build holds, so a build
+that projects nobody is never handed to one.
+
+The token is never logged: a failure this client did not expect is logged by
+its type alone, and `post_features` cuts the token out of what it quotes.
 """
 
 from __future__ import annotations
@@ -53,6 +63,9 @@ SOURCE = "cv_live"
 MORNING_READ_TIMEOUT_SECONDS = 60.0
 # A person is waiting on the preview
 TRY_READ_TIMEOUT_SECONDS = 20.0
+# What reading an answer that is not the shape promised raises. Arithmetic too: JSON can carry a
+# number no float holds, and Python's reader takes Infinity
+_MALFORMED = (KeyError, TypeError, ValueError, AttributeError, ArithmeticError)
 
 
 @dataclass(frozen=True)
@@ -73,10 +86,10 @@ class Build:
     def from_answer(cls, data: Any, season: str, as_of: date) -> "Build":
         return cls(
             rows=tuple(_row(row, season, as_of) for row in data["rows"]),
-            notes=int(data["notes"]),
-            notes_in_force=int(data["notes_in_force"]),
-            analyst_notes=int(data["analyst_notes"]),
-            known_absences=int(data["known_absences"]),
+            notes=_whole(data["notes"]),
+            notes_in_force=_whole(data["notes_in_force"]),
+            analyst_notes=_whole(data["analyst_notes"]),
+            known_absences=_whole(data["known_absences"]),
         )
 
 
@@ -86,10 +99,12 @@ def _row(data: Any, season: str, as_of: date) -> dict:
     if data["season"] != season or date.fromisoformat(data["as_of_date"]) != as_of or data["source"] != SOURCE:
         raise ValueError("a row of another morning")
     raw = data["raw"]
-    if not isinstance(raw, dict) or not isinstance(raw["timeline"], list):
+    if not isinstance(raw, dict):
         raise TypeError("raw is not the row's extras")
-    # His expected games, unrounded: what the analyst's screen and the editor read off the row
+    # His expected games, unrounded, and the runs they are averaged over: what the analyst's
+    # screen, the editor and the daily boards read off the stored row
     _number(raw["games"])
+    _runs(raw["timeline"])
     return {
         "player": _whole(data["player"]),
         "season": season,
@@ -102,8 +117,14 @@ def _row(data: Any, season: str, as_of: date) -> dict:
 
 def _number(value: Any) -> float:
     """A number sent as one: a figure that is missing, null, text or not finite is a mistake,
-    not a zero."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    not a zero. So is a whole number too large for a float, which JSON can carry."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("not a number")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
         raise TypeError("not a number")
     return float(value)
 
@@ -113,6 +134,22 @@ def _whole(value: Any) -> int:
     if _number(value) != int(value):
         raise TypeError("not a whole number")
     return int(value)
+
+
+def _runs(timeline: Any) -> tuple[tuple, ...]:
+    """A timeline's runs of alike games, each read strictly: first day, last day, games, chance,
+    minutes, usage. A run with a field missing, one too many, or a figure that is not a number
+    (the engine sends a figure it could not work out as null) raises."""
+    if not isinstance(timeline, list):
+        raise TypeError("a timeline is a list of runs")
+    runs = []
+    for run in timeline:
+        if not isinstance(run, list) or len(run) != 6:
+            raise TypeError("a run is six fields")
+        first, last, games, chance, minutes, usage = run
+        runs.append((date.fromisoformat(first), date.fromisoformat(last), _whole(games),
+                     _number(chance), _number(minutes), _number(usage)))
+    return tuple(runs)
 
 
 @dataclass(frozen=True)
@@ -141,28 +178,32 @@ class BuiltMorning:
     @classmethod
     def from_answer(cls, data: Any, season: str, as_of: date, kinds: Sequence[str]) -> "BuiltMorning":
         """Build from the service's answer; anything malformed, or not the morning and the
-        builds asked for, is unavailable."""
+        builds asked for, is unavailable. So is a build with no rows: a morning that is asked
+        for always projects someone, and whoever stores an empty one empties the day."""
         try:
             if data["season"] != season or date.fromisoformat(data["as_of"]) != as_of:
                 return cls.unavailable("features_wrong_morning")
             read = data["read"]
             newest = read.get("newest_line")
             table = read.get("status_table")
+            builds = {kind: Build.from_answer(data["builds"][kind], season, as_of) for kind in kinds}
+            if any(not build.rows for build in builds.values()):
+                return cls.unavailable("features_empty_build")
             return cls(
                 available=True,
                 season=season,
                 as_of=as_of,
                 version=str(data["version"]),
                 coefficients=str(data["coefficients"]),
-                lines=int(read["lines"]),
+                lines=_whole(read["lines"]),
                 newest_line=date.fromisoformat(newest) if newest else None,
-                projected=int(read["projected"]),
+                projected=_whole(read["projected"]),
                 prior=read.get("prior"),
-                statuses=int(read["statuses"]),
-                status_table=int(table) if table is not None else None,
-                builds={kind: Build.from_answer(data["builds"][kind], season, as_of) for kind in kinds},
+                statuses=_whole(read["statuses"]),
+                status_table=_whole(table) if table is not None else None,
+                builds=builds,
             )
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except _MALFORMED:
             return cls.unavailable("features_malformed_response")
 
 
@@ -178,14 +219,10 @@ class Side:
 
     @classmethod
     def from_answer(cls, data: Any) -> "Side":
-        runs = []
-        for first, last, games, chance, minutes, usage in data["timeline"]:
-            runs.append((date.fromisoformat(first), date.fromisoformat(last), _whole(games),
-                         _number(chance), _number(minutes), _number(usage)))
         return cls(
             line={key: _number(data["line"][key]) for key in PlayerProjection.STAT_KEYS},
             games=_number(data["games"]),
-            timeline=tuple(runs),
+            timeline=_runs(data["timeline"]),
         )
 
 
@@ -235,7 +272,7 @@ class TriedNote:
                     reasons=tuple(str(reason) for reason in found["reasons"]),
                 ) if found is not None else None,
             )
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except _MALFORMED:
             return cls.unavailable("features_malformed_response")
 
 
@@ -273,7 +310,8 @@ class EngineClient:
             answer, reason, status_code, error = self._post(MORNING_PATH, body, MORNING_READ_TIMEOUT_SECONDS,
                                                             correlation_id)
         except Exception as exc:  # a client bug fails the run with a reason, not a traceback
-            reason, error = f"features_{type(exc).__name__}", str(exc)[:300]
+            # by its type alone: what a library says of a request it refused can quote the header
+            reason, error = f"features_{type(exc).__name__}", None
         built = (BuiltMorning.from_answer(answer, season, as_of, kinds) if answer is not None
                  else BuiltMorning.unavailable(reason or "features_unavailable"))
         log = self._log.info if built.available else self._log.warning
@@ -309,7 +347,7 @@ class EngineClient:
                     "player_id": int(player_id), "note": note}
             answer, reason, status_code, error = self._post(TRY_PATH, body, TRY_READ_TIMEOUT_SECONDS, correlation_id)
         except Exception as exc:  # a client bug costs the page its preview, not the page
-            reason, error = f"features_{type(exc).__name__}", str(exc)[:300]
+            reason, error = f"features_{type(exc).__name__}", None
         tried = (TriedNote.from_answer(answer, int(player_id), as_of) if answer is not None
                  else TriedNote.unavailable(reason or "features_unavailable"))
         log = self._log.info if tried.available else self._log.warning
