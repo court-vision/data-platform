@@ -3,12 +3,22 @@ Live Projection Pipeline: every player's line for each game left, repriced
 every morning (the Live rankings plan, step 2).
 
 The preseason projection stops on Oct 31. Each morning of the regular season
-this builds the live one (services.live_projection_model: skill per minute,
-role by situation, games from the return curves and the availability feed) and
-writes it to nba.player_projections under its own source, `cv_live`: one row
-per player a day, his rest-of-season line when he plays, the games he is
-expected to play from here (`projected_gp`, and unrounded in `raw.games`), and
-in `raw` the timeline that prices any window of days and what each part read.
+this stores the live one (skill per minute, role by situation, games from the
+return curves and the availability feed) in nba.player_projections under its
+own source, `cv_live`: one row per player a day, his rest-of-season line when
+he plays, the games he is expected to play from here (`projected_gp`, and
+unrounded in `raw.games`), and in `raw` the timeline that prices any window of
+days and what each part read.
+
+The numbers are the pricing engine's (the features service; step 6a of "Facts
+in Python, processing in Rust"). This pipeline decides when the morning may be
+built and writes it; it asks the engine for the rows (services.engine_client),
+and the engine reads the tables itself, as it does for the state the desks are
+priced from. There is no Python build behind it: when the engine can't
+answer, the run fails and the next tick asks again. The Python model the rows
+came from until then (services.live_projection_model) is still in the
+repository for the offline fits and the checks of the engine against it
+(services.live_projection_rows) until the plan's step 6c.
 
 The season's notes are read with it (services.live_notes: a return date, or
 minutes and a share of the offense with an end), and a note saved in the
@@ -41,10 +51,15 @@ night's box scores still coming, nothing is stored: the morning's own run
 would keep a snapshot short of last night's games all day, and it reads the
 note anyway when it builds.
 
-Before it builds, the morning refits the chance behind each injury status
-once a day (services/status_refit.py, pricing engine step 8b) and stores the
-table, adopted or not; the build reads the newest adopted one. A refit that
-fails is logged and the table in use stays.
+Before it asks for the build, the morning refits the chance behind each injury
+status once a day (services/status_refit.py, pricing engine step 8b) and stores
+the table, adopted or not; the engine reads the newest adopted one. A refit
+that fails is logged and the table in use stays.
+
+The engine reads the box scores a moment after this run checked them. So the
+check that the batch which writes them is whole is made again once the engine
+has answered: a batch that started or ended in between may have left the
+engine rows of both nights, and the morning waits as it would have.
 
 Everything is written in one transaction: a reader resolving "the latest
 snapshot" never finds half of one.
@@ -55,6 +70,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
+from core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
 from db.models.nba import Game, PlayerProjection
@@ -70,23 +86,14 @@ from pipelines.daily_rankings import (
     today_et,
 )
 from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.live_projection_inputs import (
-    LiveInputs,
-    load_coefficients,
-    load_inputs,
-    morning_of,
-    projection_version,
-    with_analyst_notes,
-    with_statuses,
-)
-from services.live_projection_model import Coefficients, LiveProjection, Morning, project
+from services.engine_client import ANALYST, HAND, engine_client_from_settings
+from services.live_projection_inputs import LiveInputs, load_inputs
 
 if TYPE_CHECKING:
     from services.status_refit import Refit
 
 SOURCE = "cv_live"
 BATCH_SIZE = 500
-RATE_DECIMALS = 5
 
 # The batch that writes the box scores this reads
 BOX_SCORES_PIPELINE = "player_game_stats"
@@ -138,36 +145,8 @@ def waiting_on(
     return unsettled
 
 
-def row_of(p: LiveProjection, inputs: LiveInputs, coeffs: Coefficients, run_id, source: str = SOURCE) -> dict:
-    """One player's projection as his nba.player_projections row."""
-    return {
-        "player": p.player_id,
-        "season": inputs.season,
-        "source": source,
-        "as_of_date": inputs.as_of,
-        **p.line(),
-        "projected_gp": int(round(p.games)),
-        "raw": {
-            "version": projection_version(coeffs, inputs.status_table),
-            "games": round(p.games, 2),
-            "team": p.team,
-            "rates": {k: round(v, RATE_DECIMALS) for k, v in p.rates.items()},
-            "timeline": p.timeline(),
-            "parts": p.parts,
-            "prior": inputs.prior_source,
-        },
-        "pipeline_run_id": run_id,
-    }
-
-
-def build_rows(inputs: LiveInputs, morning: Morning, coeffs: Coefficients, run_id, source: str = SOURCE) -> list[dict]:
-    """The morning's projection of every player as rows, read with the notes `inputs` carries."""
-    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
-    for pid, note in inputs.notes.items():
-        # Which note an absence was read from, for the reasons shown later
-        if inputs.standings[pid].games and pid in projections:
-            projections[pid].parts.setdefault("known", {})["note"] = note.id
-    return [row_of(p, inputs, coeffs, run_id, source) for p in projections.values()]
+class LiveProjectionFailed(RuntimeError):
+    """The run could not finish: it is recorded as failed, so the next tick takes it up again."""
 
 
 def store(rows: list[dict], season: str, day: date, source: str = SOURCE) -> None:
@@ -215,6 +194,10 @@ class LiveProjectionPipeline(BasePipeline):
         force_on_run=True,
     )
 
+    def __init__(self):
+        super().__init__()
+        self.engine = engine_client_from_settings()
+
     def execute(self, ctx: PipelineContext) -> None:
         force = bool((ctx.options or {}).get("force"))
         rebuild = bool((ctx.options or {}).get("rebuild"))   # a note was saved: replace, but keep the wait
@@ -233,6 +216,7 @@ class LiveProjectionPipeline(BasePipeline):
 
         # Before the read, so a box-score batch that writes under it shows afterwards
         box_scores = batch_mark(BOX_SCORES_PIPELINE)
+        # This run's own read of the morning: what it waits on. The engine reads for the build
         inputs = load_inputs(season, day)
         if not inputs.lines or not any(inputs.ahead.values()):
             ctx.log.info("live_projection_out_of_season", as_of=str(day), lines=len(inputs.lines))
@@ -241,40 +225,52 @@ class LiveProjectionPipeline(BasePipeline):
             ctx.log.warning("live_projection_no_prior", season=season)
 
         last_night = last_game_day(day, season)
+        waits = not force and not held      # a forced run, or one replacing a stored day, builds on what there is
         reason = waiting_on(
             games_missing(inputs, last_night), last_night, now_et,
             batch_unsettled(BOX_SCORES_PIPELINE, "box-score", box_scores),
         )
-        if reason and not force and not held:
-            if rebuild:
-                # The morning's run builds it, note and all, once last night is in
-                ctx.increment_skipped(1, "not_ready")
-                ctx.log.info("live_projection_rebuild_waiting", as_of=str(day), reason=reason)
-                return
-            raise DataNotReady(reason)
+        if reason and waits:
+            return self._not_ready(ctx, day, reason, rebuild)
 
-        # the day's refit of the chance behind each status, before the build reads the table
-        if (refitted := self._refit(ctx, day)) is not None and refitted.adopted:
-            inputs = with_statuses(inputs)
+        # the day's refit of the chance behind each status, before the engine reads the table
+        self._refit(ctx, day)
 
-        analyst_notes = 0
-        if settings.analyst_live:
-            inputs, analyst_notes = with_analyst_notes(inputs)
+        kind = ANALYST if settings.analyst_live else HAND
+        built = self.engine.morning(season, day, [kind], correlation_id=get_correlation_id())
+        if not built.available:
+            ctx.increment_failed(1, f"engine:{built.reason}")
+            raise LiveProjectionFailed(f"the engine could not build the morning ({built.reason})")
+        # Never empty: a morning with box scores and games left always projects someone, and the
+        # client hands on no build without rows (it would replace the day's snapshot with nothing)
+        build = built.builds[kind]
+        # The engine read after this run did: the batch must not have written under its read either
+        moved = waiting_on([], last_night, now_et, batch_unsettled(BOX_SCORES_PIPELINE, "box-score", box_scores))
+        if moved and waits:
+            return self._not_ready(ctx, day, moved, rebuild)
 
-        coeffs = load_coefficients()
-        morning = morning_of(inputs, coeffs, day)
-        rows = build_rows(inputs, morning, coeffs, ctx.run_id)
+        rows = build.stored_as(SOURCE, ctx.run_id)
         ctx.log.info(
             "live_projection_built",
-            as_of=str(day), players=len(rows), lines=len(inputs.lines), projected=len(inputs.priors),
-            prior=inputs.prior_source, prior_as_of=str(inputs.prior_as_of) if inputs.prior_as_of else None,
-            known_absences=len(inputs.known), newest_line=str(inputs.newest_line), coefficients=coeffs.version,
-            notes=len(inputs.notes), notes_in_force=sum(1 for s in inputs.standings.values() if s.in_force),
-            analyst_notes=analyst_notes, status_table=inputs.status_table, statuses=len(inputs.statuses),
+            as_of=str(day), players=len(rows), lines=built.lines, projected=built.projected,
+            prior=built.prior, prior_as_of=str(inputs.prior_as_of) if inputs.prior_as_of else None,
+            known_absences=build.known_absences, newest_line=str(built.newest_line),
+            coefficients=built.coefficients, version=built.version,
+            notes=build.notes, notes_in_force=build.notes_in_force,
+            analyst_notes=build.analyst_notes, status_table=built.status_table, statuses=built.statuses,
         )
 
         store(rows, season, day)
         ctx.increment_records(len(rows))
+
+    def _not_ready(self, ctx: PipelineContext, day: date, reason: str, rebuild: bool) -> None:
+        """Stop before anything is stored: the morning's run waits (`DataNotReady`), and a
+        note's rebuild leaves the day to that run, which reads the note when it builds."""
+        if rebuild:
+            ctx.increment_skipped(1, "not_ready")
+            ctx.log.info("live_projection_rebuild_waiting", as_of=str(day), reason=reason)
+            return
+        raise DataNotReady(reason)
 
     def _refit(self, ctx: PipelineContext, day: date) -> Optional[Refit]:
         """The day's status refit (`refit_once`), or None when the day has one or it failed."""

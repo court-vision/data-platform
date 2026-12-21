@@ -41,7 +41,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Path, Query, Security
 
-from core.logging import get_logger
+from core.logging import get_correlation_id, get_logger
 from core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
 from datetime import datetime
@@ -74,6 +74,7 @@ from services import live_projection_inputs as live_inputs
 from services import projection_editor as editor
 from services import projection_notes as notes
 from services.analyst_client import analyst_client_from_settings
+from services.engine_client import TriedNote, engine_client_from_settings
 from services.valuation_client import Valuation, valuation_client_from_settings
 
 router = APIRouter(
@@ -233,12 +234,14 @@ def _eastern_now() -> datetime:
     return live_inputs.eastern(datetime.utcnow())
 
 
-def _preview_inputs(season: str, today: date) -> live_inputs.LiveInputs:
-    """What the day's live projection reads: the notes written here, and under them
-    the analyst's once it is live, so "as it stands" is what the board shows. A note
-    tried on a player replaces whichever of the two he has, as a saved one would."""
-    inputs = live_inputs.load_inputs(season, today)
-    return live_inputs.with_analyst_notes(inputs)[0] if settings.analyst_live else inputs
+def _tried(season: str, today: date, player_id: int, note: Optional[dict], correlation_id: Optional[str]) -> TriedNote:
+    """Ask the pricing engine about one player under a note. "As he stands" reads the notes
+    written here, and under them the analyst's once it is live, so it is what the board
+    shows; the note tried replaces whichever of the two he has, as a saved one would.
+    Blocking: call it off the event loop."""
+    return engine_client_from_settings(settings).tried(
+        season, today, player_id, note, analyst_notes=bool(settings.analyst_live), correlation_id=correlation_id,
+    )
 
 
 @router.post("/note/preview", response_model=NotePreviewResponse)
@@ -249,14 +252,23 @@ async def preview_note(req: NotePreviewRequest) -> NotePreviewResponse:
     game he plays, the games he is expected to play from here, and the
     stretches of the calendar the two are averaged over. Nothing is written.
 
+    The pricing engine works both out from what is stored now. When it can't
+    be asked the answer is 503: there is no other model to price a note with.
+
     It prices the line, not a rank: the board's rank is worked out by the
     backend on its next read, under its own league.
     """
     season = settings.nba_season
-    inputs = await run_in_db_thread(_preview_inputs, season, notes.today_et())
-    preview = await asyncio.to_thread(
-        notes.preview, inputs, req.player_id, req.note, written=_eastern_now(), review_date=req.review_date
-    )
+    today = notes.today_et()
+    note = notes.tried_note(req.note, _eastern_now(), req.review_date, today) if req.note is not None else None
+    tried = await asyncio.to_thread(_tried, season, today, req.player_id, note, get_correlation_id())
+    if not tried.available:
+        raise HTTPException(
+            status_code=503,
+            detail=f"The preview can't be worked out right now: the pricing engine did not answer ({tried.reason}). "
+                   "Try again in a minute",
+        )
+    preview = notes.preview(tried)
     if preview is None:
         raise HTTPException(
             status_code=404,
@@ -295,16 +307,46 @@ async def _rebuild_live(player_id: int) -> NoteSaved:
     return NoteSaved(player_id=player_id, rebuilt=rebuilt, pipeline=result)
 
 
-def _rebuild_message(done: str, saved: NoteSaved, later: str) -> str:
+# What a pipeline run that failed answers with
+_FAILED = (ApiStatus.ERROR, ApiStatus.ERROR.value, ApiStatus.SERVER_ERROR, ApiStatus.SERVER_ERROR.value)
+
+
+# What a save and a retire say about the day's projection: on its next run (`later`), after a
+# rebuild that never got past another run (`busy`), and after one that failed (`failed`). A saved
+# note can be saved again. A retired one can't be retired again (it is retired, and the route
+# would answer 404), and saving it would bring it back: the projection is rebuilt without
+# touching the note, by hand from the Live Projection pipeline's page or by the next morning
+_REBUILT_LATER = "a run of Live Projection from its pipeline page, or tomorrow morning's"
+_SAVED = {
+    "later": "reads it",
+    "busy": "today's projection may not have it yet, so save it again in a minute",
+    "failed": "today's projection does not have the change yet, so save it again in a minute",
+}
+_RETIRED = {
+    "later": "drops it",
+    "busy": ("the note stays retired, and if today's projection still reads it, "
+             f"it drops it when it is next rebuilt ({_REBUILT_LATER})"),
+    "failed": f"the note stays retired, and today's projection drops it when it is next rebuilt ({_REBUILT_LATER})",
+}
+
+
+def _rebuild_message(done: str, saved: NoteSaved, says: dict[str, str]) -> str:
     """What a save or a retire says about the day's projection. A rebuild that
     never got past another run is said plainly: that run may have stored a
-    morning without this change, and the day's ticks keep a stored morning."""
+    morning without this change, and the day's ticks keep a stored morning.
+    So is one that failed (the pricing engine builds the projection, and there
+    is no other model behind it): the stored morning is still the one without
+    this change. What to do about either is not the same after a save and
+    after a retire (`_SAVED`, `_RETIRED`)."""
     if saved.rebuilt:
         return f"Note {done} and the live projection rebuilt"
     if saved.pipeline is not None and saved.pipeline.status in (ApiStatus.SKIPPED, ApiStatus.SKIPPED.value):
-        return (f"Note {done}, but another projection run was going the whole time: "
-                "today's projection may not have it yet, so save it again in a minute")
-    return f"Note {done}; the live projection {later} on its next run"
+        return f"Note {done}, but another projection run was going the whole time: {says['busy']}"
+    if saved.pipeline is not None and saved.pipeline.status in _FAILED:
+        # The run failed: most often the pricing engine, which builds the projection, did not
+        # answer. A morning already stored stays as it was until something rebuilds it
+        return f"Note {done}, but the live projection could not be rebuilt just now: {says['failed']}"
+    return f"Note {done}; the live projection {says['later']} on its next run"
 
 
 @router.put("/{player_id}/note", response_model=NoteSavedResponse)
@@ -351,7 +393,7 @@ async def save_note(body: NoteSave, player_id: int = _PLAYER_ID) -> NoteSavedRes
     saved.note = next((entry for entry in history if entry.id == record.id), None)
     return NoteSavedResponse(
         status="success",
-        message=_rebuild_message("saved", saved, "reads it"),
+        message=_rebuild_message("saved", saved, _SAVED),
         data=saved,
     )
 
@@ -371,7 +413,7 @@ async def retire_note(player_id: int = _PLAYER_ID) -> NoteSavedResponse:
     saved = await _rebuild_live(player_id)
     return NoteSavedResponse(
         status="success",
-        message=_rebuild_message("retired", saved, "drops it"),
+        message=_rebuild_message("retired", saved, _RETIRED),
         data=saved,
     )
 

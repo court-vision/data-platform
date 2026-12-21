@@ -2,12 +2,14 @@
 Write the pricing engine's parity corpus: mornings the Rust `engine` crate in the features repo
 must price exactly as this repo's live projection does (the "Pricing engine service" plan, step 1).
 
-Each morning goes through the code the `live_projection` pipeline runs once its inputs are
-loaded: `noted_inputs` and `with_analyst_notes` (services.live_projection_inputs), then
-`build_morning`, `project` (services.live_projection_model) and `build_rows`
-(pipelines.live_projection). What it records is every input at that boundary and every row the
-pipeline would store, so the database reads themselves are not part of this check: the engine's
-own reads are compared against this repo's on real mornings in step 2's shadow.
+Each morning goes through the Python live model as the `live_projection` pipeline ran it, once
+its inputs were loaded, until the engine's own rows became the ones stored (step 6a of "Facts in
+Python, processing in Rust"): `noted_inputs` and `with_analyst_notes`
+(services.live_projection_inputs), then `build_morning`, `project`
+(services.live_projection_model) and `build_rows` (services.live_projection_rows). What it
+records is every input at that boundary and every row that build stores, so the database reads
+themselves are not part of this check: the engine's own reads are checked against this repo's on
+a seeded database (`scripts/engine_db_check.py`).
 
 The seasons are seeded and synthetic, on the NBA's real regular-season schedules
 (`static/schedule_raw*.json`), so nothing here reads a database. Each one has injuries short and
@@ -57,7 +59,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://cv:cv@localhost:5432/cv_test
 os.environ.setdefault("PIPELINE_API_TOKEN", "corpus")
 
 import services.live_projection_inputs as live_inputs  # noqa: E402
-from pipelines.live_projection import build_rows  # noqa: E402
+from services.live_projection_rows import build_rows  # noqa: E402
 from services.live_notes import Note  # noqa: E402
 from services.live_projection_inputs import LiveInputs, noted_inputs, with_analyst_notes  # noqa: E402
 from services.live_projection_model import (  # noqa: E402
@@ -418,7 +420,7 @@ def morning_inputs(season: dict, games: list, as_of: date, seed: int,
 
 
 def priced(inputs: LiveInputs, analyst: list[Note], analyst_live: bool, coeffs: Coefficients) -> tuple[list[dict], dict]:
-    """`LiveProjectionPipeline.execute` from its inputs on: the rows it stores, and its projections."""
+    """The Python build from its inputs on: the rows it stores, and its projections."""
     if analyst_live:
         real = live_inputs.ProjectionAdjustment, live_inputs.note_of
         live_inputs.ProjectionAdjustment = type("Rows", (), {"active_for": staticmethod(lambda *_a, **_k: analyst)})

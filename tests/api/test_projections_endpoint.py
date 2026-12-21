@@ -7,7 +7,9 @@ own arithmetic is not.
 The season's notes have the same four routes of their own (the Live rankings
 plan, step 3): a note tried on the live projection, a save and a retire that
 rebuild the live projection and leave the preseason one alone, and the news a
-note can cite.
+note can cite. A note tried on is priced by the pricing engine (step 6a of
+"Facts in Python, processing in Rust"); here its stand-in answers with the
+Python live model (tests/engine_standin.py), and can be taken away.
 
 The analyst's morning digest (step 4) is one read-only route: the day asked
 for, the month from the backend's ledger, and nothing run.
@@ -35,6 +37,7 @@ from services.live_projection_model import BoxLine, Prior
 from services.projection_inputs import ProjectionInputs
 from services.projection_model import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from services.valuation_client import StandardRank, Valuation
+from tests import engine_standin
 
 pytestmark = pytest.mark.api
 
@@ -304,15 +307,11 @@ def _morning() -> live_inputs.LiveInputs:
 @pytest.fixture
 def season(client, monkeypatch):
     """The note routes on the morning above, with nothing stored and every write watched."""
-    client.loaded, client.recorded, client.analyst_notes = [], [], []
-
-    def load_inputs(season, day):
-        client.loaded.append((season, day))
-        return _morning()
-
-    def with_analyst_notes(inputs):
-        client.analyst_notes.append(inputs.as_of)
-        return inputs, 0
+    client.recorded = []
+    # The pricing engine is asked about a note tried on (step 6a of "Facts in Python, processing
+    # in Rust"). Its stand-in answers with the Python live model on the morning above
+    client.engine = engine_standin.install(monkeypatch)
+    client.engine.morning_for = lambda body: _morning()
 
     def record(cls, player_id, season, **fields):
         client.recorded.append((player_id, season, fields))
@@ -320,8 +319,6 @@ def season(client, monkeypatch):
                        return_date=fields["return_date"], review_date=fields["review_date"],
                        evidence=fields["evidence"], author=fields["author"])
 
-    monkeypatch.setattr(live_inputs, "load_inputs", load_inputs)
-    monkeypatch.setattr(live_inputs, "with_analyst_notes", with_analyst_notes)
     monkeypatch.setattr(notes, "today_et", lambda now=None: TODAY)
     monkeypatch.setattr(projections, "_eastern_now", lambda: datetime(2026, 11, 16, 9, 0))
     monkeypatch.setattr(ProjectionAdjustment, "record", classmethod(record))
@@ -332,7 +329,7 @@ def season(client, monkeypatch):
     return client
 
 
-def test_a_note_tried_on_runs_the_live_model_twice_and_writes_nothing(season):
+def test_a_note_tried_on_is_priced_by_the_engine_and_writes_nothing(season):
     res = season.http.post(f"{BASE}/note/preview", headers=_AUTH,
                            json={"player_id": 1, "note": {"return_date": AHEAD[4].isoformat(), "minutes": 28,
                                                           "until_date": AHEAD[5].isoformat()}})
@@ -352,8 +349,17 @@ def test_a_note_tried_on_runs_the_live_model_twice_and_writes_nothing(season):
         (AHEAD[0].isoformat(), 8, 34.0)]
     assert data["after"]["line"]["games"] < data["before"]["line"]["games"] - 3
     assert data["standing"] == {"state": "in_force", "games": True, "role": True, "reasons": []}
-    # The morning is read once, for the season and the Eastern day; it is a price, not a rank
-    assert season.loaded == [(os.environ["NBA_SEASON"], TODAY)]
+    # The engine is asked once, for the season and the Eastern day, about the note as a save at
+    # this moment would store it: written now (Eastern), read again in two weeks. A range around
+    # the date is the page's own; the model prices the date
+    assert season.engine.asked == [("/v1/morning/try", {
+        "season": os.environ["NBA_SEASON"], "as_of": TODAY.isoformat(), "analyst_notes": True, "player_id": 1,
+        "note": {"written": "2026-11-16T09:00:00",
+                 "review_date": (TODAY + timedelta(days=notes.DEFAULT_REVIEW_DAYS)).isoformat(),
+                 "minutes": 28.0, "usage": None, "out_for_season": False, "return_date": AHEAD[4].isoformat(),
+                 "until_date": AHEAD[5].isoformat(), "depends_on": None},
+    })]
+    # It is a price, not a rank, and nothing is written or run
     assert season.recorded == [] and season.runs == [] and season.valued == []
 
 
@@ -364,11 +370,50 @@ def test_a_note_is_tried_on_the_projection_the_board_reads(season, monkeypatch):
                                      "until_date": AHEAD[5].isoformat()}}
     assert projections.settings.analyst_live is True
     assert season.http.post(f"{BASE}/note/preview", headers=_AUTH, json=body).status_code == 200
-    assert season.analyst_notes == [TODAY]
 
     monkeypatch.setattr(projections.settings, "analyst_live", False)
     assert season.http.post(f"{BASE}/note/preview", headers=_AUTH, json=body).status_code == 200
-    assert season.analyst_notes == [TODAY] and len(season.loaded) == 2
+    assert [asked["analyst_notes"] for asked in season.engine.tries()] == [True, False]
+
+
+def test_trying_no_note_asks_about_him_with_none_and_a_review_date_given_is_the_one_asked(season):
+    res = season.http.post(f"{BASE}/note/preview", headers=_AUTH, json={"player_id": 2, "note": None})
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["standing"] is None
+    assert season.engine.tries()[-1]["note"] is None
+
+    past = (TODAY - timedelta(days=1)).isoformat()
+    res = season.http.post(f"{BASE}/note/preview", headers=_AUTH,
+                           json={"player_id": 2, "note": {"minutes": 30}, "review_date": past})
+    assert res.status_code == 200, res.text
+    assert season.engine.tries()[-1]["note"]["review_date"] == past
+    # A note past its review date is no longer applied: the preview says so and moves nothing
+    data = res.json()["data"]
+    assert data["standing"]["state"] == "review_due" and data["after"] == data["before"]
+
+
+@pytest.mark.parametrize("reason", ["features_not_configured", "features_timeout", "features_http_503"])
+def test_a_note_tried_on_while_the_engine_is_away_is_a_503_that_says_so(season, reason):
+    """There is no other model to price a note with: the page is told to try again."""
+    season.engine.down = reason
+
+    res = season.http.post(f"{BASE}/note/preview", headers=_AUTH, json={"player_id": 1, "note": {"minutes": 30}})
+
+    assert res.status_code == 503
+    assert res.json()["detail"] == (
+        f"The preview can't be worked out right now: the pricing engine did not answer ({reason}). "
+        "Try again in a minute"
+    )
+    assert season.recorded == [] and season.runs == []
+
+
+def test_an_answer_about_another_player_or_morning_is_no_preview(season):
+    def another_player(answer: dict) -> dict:
+        return answer | {"player_id": 2}
+
+    season.engine.edit = another_player
+    res = season.http.post(f"{BASE}/note/preview", headers=_AUTH, json={"player_id": 1, "note": {"minutes": 30}})
+    assert res.status_code == 503 and "features_wrong_morning" in res.json()["detail"]
 
 
 def test_a_note_tried_on_someone_the_live_model_does_not_project_is_a_404(season):
@@ -450,9 +495,15 @@ def test_a_rebuild_that_stored_nothing_keeps_the_note_and_says_so(season, monkey
     async def failing(name, **kwargs):
         return PipelineResult(status="server_error", message="boom", started_at="2026-11-16T05:00:00", error="boom")
 
+    # A rebuild that failed (the pricing engine builds the projection and may not answer) keeps
+    # the note too, and says the day's projection is still the one without it
     monkeypatch.setattr(projections, "run_pipeline", failing)
     res = season.http.put(f"{BASE}/2/note", headers=_AUTH, json={"kind": "role", "minutes": 30, "note": "starting"})
     assert res.status_code == 200 and res.json()["data"]["rebuilt"] is False
+    assert res.json()["message"] == (
+        "Note saved, but the live projection could not be rebuilt just now: "
+        "today's projection does not have the change yet, so save it again in a minute"
+    )
 
 
 def test_a_rebuild_that_meets_another_projection_run_is_tried_again_once_it_is_done(season, monkeypatch):
@@ -527,6 +578,35 @@ def test_retiring_a_note_withdraws_the_season_row_only_and_rebuilds(season, monk
     monkeypatch.setattr(ProjectionAdjustment, "retire", classmethod(lambda cls, pid, season, scope: 0))
     assert season.http.delete(f"{BASE}/2/note", headers=_AUTH).status_code == 404
     assert len(season.runs) == 1
+
+
+@pytest.mark.parametrize("status, says", [
+    ("server_error", "Note retired, but the live projection could not be rebuilt just now: the note stays retired, "
+                     "and today's projection drops it when it is next rebuilt "
+                     "(a run of Live Projection from its pipeline page, or tomorrow morning's)"),
+    ("skipped", "Note retired, but another projection run was going the whole time: the note stays retired, "
+                "and if today's projection still reads it, it drops it when it is next rebuilt "
+                "(a run of Live Projection from its pipeline page, or tomorrow morning's)"),
+    ("success", "Note retired; the live projection drops it on its next run"),
+], ids=["the rebuild failed", "another run the whole time", "nothing stored"])
+def test_a_retired_note_whose_rebuild_did_not_happen_is_never_told_to_be_saved_again(
+        season, monkeypatch, status, says):
+    """A retire is done once the row is marked: retiring it again answers 404, and saving the
+    note again would bring it back. What is left is the day's projection, which is rebuilt
+    without touching the note."""
+    monkeypatch.setattr(ProjectionAdjustment, "retire", classmethod(lambda cls, pid, season, scope: 1))
+    monkeypatch.setattr(projections, "REBUILD_RETRY_SECONDS", 0)
+
+    async def not_rebuilt(name, **kwargs):
+        return PipelineResult(status=status, message=status, started_at="2026-11-16T12:00:00", records_processed=0,
+                              error="boom" if status == "server_error" else None)
+
+    monkeypatch.setattr(projections, "run_pipeline", not_rebuilt)
+
+    res = season.http.delete(f"{BASE}/2/note", headers=_AUTH)
+
+    assert res.status_code == 200 and res.json()["data"]["rebuilt"] is False
+    assert res.json()["message"] == says and "save it again" not in says
 
 
 def test_the_news_route_lists_what_a_note_can_cite(season, monkeypatch):

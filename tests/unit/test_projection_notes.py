@@ -1,16 +1,21 @@
 """The editor's side of a season note: the row a save writes, the entry the
-page shows, and a note tried on a morning without touching the one stored."""
+page shows, and a note tried on a morning without touching the one stored:
+what the pricing engine is asked, and its answer as the page shows it."""
 
+import json
 from datetime import date, datetime, timedelta
 
 import pytest
 
+from core.nba_calendar import EASTERN
 from db.models.nba import PlayerProjection, ProjectionAdjustment
 from schemas.projections import NoteChange, NoteSave
 from services import projection_notes as notes
+from services.engine_client import TriedNote
 from services.live_notes import ENDED, IN_FORCE, Note, Standing, standing
 from services.live_projection_inputs import LiveInputs, eastern, note_of, noted_inputs, with_notes
 from services.live_projection_model import LINE_KEYS, Availability, BoxLine, Prior
+from tests import engine_standin
 
 pytestmark = pytest.mark.unit
 
@@ -140,13 +145,14 @@ def test_the_notes_are_laid_over_what_the_feed_knows():
 
 
 def test_trying_a_note_replaces_one_players_and_leaves_the_morning_as_it_was():
+    """The Python model's own way of trying a note, kept until the plan's step 6c: the engine's
+    stand-in in these tests (tests/engine_standin.py) answers with it."""
     have = Note(id=3, player_id=STAR, kind="injury_current", written=WRITTEN,
                 review_date=TODAY + timedelta(days=14), return_date=AHEAD[4])
     morning = _morning(known_before_notes={}, **noted_inputs({}, {STAR: have}, TODAY, {}))
 
-    tried = notes.tried_note(VET, NoteChange(minutes=32, depends_on_player_id=STAR), WRITTEN, AHEAD[7])
-    assert tried == Note(id=0, player_id=VET, kind="other", written=WRITTEN, review_date=AHEAD[7], minutes=32.0,
-                         depends_on=STAR)
+    tried = Note(id=0, player_id=VET, kind="other", written=WRITTEN, review_date=AHEAD[7], minutes=32.0,
+                 depends_on=STAR)
     with_it = morning.with_note(VET, tried)
 
     assert set(with_it.notes) == {STAR, VET} and set(with_it.role_notes) == {VET}
@@ -157,12 +163,43 @@ def test_trying_a_note_replaces_one_players_and_leaves_the_morning_as_it_was():
     assert without.notes == {} and without.known == {} and morning.known[STAR].out_now is True
 
 
-def test_a_preview_is_the_same_morning_with_and_without_the_note():
+def test_a_note_tried_is_asked_of_the_engine_as_a_save_would_store_it():
+    asked = notes.tried_note(NoteChange(minutes=32, usage=1.1, depends_on_player_id=STAR), WRITTEN, AHEAD[7], TODAY)
+    assert asked == {
+        "written": "2026-11-16T09:00:00", "review_date": AHEAD[7].isoformat(), "minutes": 32.0, "usage": 1.1,
+        "out_for_season": False, "return_date": None, "until_date": None, "depends_on": STAR,
+    }
+    # The review date defaults as a save's does; the range around a return date is the page's
+    # own (the model prices the date)
+    back = notes.tried_note(
+        NoteChange(return_date=AHEAD[2], return_earliest=AHEAD[1], return_latest=AHEAD[4], minutes=24,
+                   until_date=AHEAD[6]), WRITTEN, None, TODAY)
+    assert back == {
+        "written": "2026-11-16T09:00:00",
+        "review_date": (TODAY + timedelta(days=notes.DEFAULT_REVIEW_DAYS)).isoformat(),
+        "minutes": 24.0, "usage": None, "out_for_season": False, "return_date": AHEAD[2].isoformat(),
+        "until_date": AHEAD[6].isoformat(), "depends_on": None,
+    }
+    # A season written off; a clock that carries its zone is sent as the wall time it shows
+    gone = notes.tried_note(NoteChange(out_for_season=True), EASTERN.localize(WRITTEN), None, TODAY)
+    assert (gone["out_for_season"], gone["written"], gone["return_date"]) == (True, "2026-11-16T09:00:00", None)
+
+
+def _answered(morning: LiveInputs, player_id: int, note: dict | None) -> TriedNote:
+    """The engine's answer about a note tried on `morning`, as its client reads it off the
+    wire. The stand-in engine prices it with the Python model."""
+    body = {"season": morning.season, "as_of": TODAY.isoformat(), "analyst_notes": False,
+            "player_id": player_id, "note": note}
+    return TriedNote.from_answer(json.loads(json.dumps(engine_standin.try_answer(body, morning))), player_id, TODAY)
+
+
+def test_a_preview_is_the_engines_answer_as_the_page_shows_it():
     have = Note(id=3, player_id=STAR, kind="injury_current", written=WRITTEN,
                 review_date=TODAY + timedelta(days=14), return_date=AHEAD[4])
     morning = _morning(known_before_notes={}, **noted_inputs({}, {STAR: have}, TODAY, {}))
 
-    out = notes.preview(morning, VET, NoteChange(minutes=32, usage=1.1, depends_on_player_id=STAR), written=WRITTEN)
+    change = NoteChange(minutes=32, usage=1.1, depends_on_player_id=STAR)
+    out = notes.preview(_answered(morning, VET, notes.tried_note(change, WRITTEN, None, TODAY)))
 
     assert (out.player_id, out.as_of) == (VET, TODAY)
     # While the star is out for certain the minutes are the note's; from his return they slide back
@@ -171,13 +208,17 @@ def test_a_preview_is_the_same_morning_with_and_without_the_note():
     assert out.after.stretches[-1].minutes < 27 and out.after.line.min > out.before.line.min + 2
     assert out.after.line.games == out.before.line.games      # a role note says nothing about his own games
     assert out.standing.model_dump() == {"state": "in_force", "games": False, "role": True, "reasons": []}
-    # The review date defaults as a save's does: past it the note tried would not apply
-    assert notes.preview(morning, VET, NoteChange(minutes=32), written=WRITTEN,
-                         review_date=TODAY - timedelta(days=1)).standing.state == "review_due"
+    # The games the page shows are to one decimal, the line as the engine sent it
+    assert out.before.line.games == round(out.before.line.games, 1)
+    # Past its review date the note tried would not apply
+    due = notes.tried_note(NoteChange(minutes=32), WRITTEN, TODAY - timedelta(days=1), TODAY)
+    assert notes.preview(_answered(morning, VET, due)).standing.state == "review_due"
 
     # With none: the star as if his note were gone
-    star = notes.preview(morning, STAR, None, written=WRITTEN)
+    star = notes.preview(_answered(morning, STAR, None))
     assert star.standing is None and star.before.line.games < star.after.line.games - 3
     assert star.before.stretches[0].chance == 0.0 and len(star.after.stretches) == 1
-    # Someone the model does not project
-    assert notes.preview(morning, 999, NoteChange(minutes=30), written=WRITTEN) is None
+    # Someone the model does not project: the engine answers with neither side
+    nobody = _answered(morning, 999, notes.tried_note(NoteChange(minutes=30), WRITTEN, None, TODAY))
+    assert nobody.available and (nobody.before, nobody.after) == (None, None)
+    assert notes.preview(nobody) is None

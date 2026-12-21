@@ -8,8 +8,11 @@ The engine (features repo, `engine/`) reads its inputs from the same tables the 
 reads and compares its rows with the stored ones. This script gives it something to read without
 production data: it wipes the tables the build reads, fills them from the corpus script's seeded
 season (`scripts/dump_engine_corpus.py`, on the real 2026-27 schedule) as of the morning of the
-season's N-th game day, then runs the real pipeline steps (`load_inputs`, `with_analyst_notes`,
-`build_rows`, `store`) to store that morning's `cv_live` snapshot. Then, in the features repo:
+season's N-th game day, then builds that morning with the Python live model (`load_inputs`,
+`with_analyst_notes`, `build_rows`) and stores it as the `cv_live` snapshot (`store`). Since step
+6a of "Facts in Python, processing in Rust" the pipeline stores the engine's own rows; this
+script still stores the Python's, so the engine's reads and build are checked against a build
+that is not its own. Then, in the features repo:
 
     ENGINE_TEST_DATABASE_URL=<the same url> cargo test --release --test postgres -- --ignored
 
@@ -49,9 +52,10 @@ import pytz  # noqa: E402
 
 import dump_engine_corpus as corpus  # noqa: E402
 from db.base import db  # noqa: E402
-from pipelines.live_projection import build_rows, store  # noqa: E402
+from pipelines.live_projection import store  # noqa: E402
 from services.live_projection_inputs import load_coefficients, load_inputs, morning_of, with_analyst_notes  # noqa: E402
 from services.live_projection_model import LINE_KEYS  # noqa: E402
+from services.live_projection_rows import build_rows  # noqa: E402
 
 SEASON = "2026-27"
 SCHEDULE = "schedule_raw2026-2027.json"
@@ -242,7 +246,7 @@ def main(day_index: int) -> int:
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'synthetic','engine_db_check')",
             [(pid, SEASON, scope, *rest) for pid, scope, *rest in rows])
 
-    # the morning build, as LiveProjectionPipeline.execute runs it
+    # the morning as the Python live model builds it
     inputs = load_inputs(SEASON, as_of)
     inputs, analyst = with_analyst_notes(inputs)
     coeffs = load_coefficients()

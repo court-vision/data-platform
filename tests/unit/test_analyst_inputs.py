@@ -188,3 +188,30 @@ class TestTheFingerprint:
     def test_a_player_with_no_report_and_no_items_still_has_one(self):
         bare = {"player_id": BACKUP, "projection": {"out_now": False}, "teammates": [], "items": []}
         assert len(fingerprint(bare, None, None)) == 64
+
+
+class TestTheMorningTheEngineBuilt:
+    """The screen and a read's packet read each player's row of the morning the pricing engine
+    built on the notes written by hand (step 6a of "Facts in Python, processing in Rust"): to
+    the rounding it is stored at, as they would read it back off the table."""
+
+    def test_a_built_morning_is_read_by_player_as_his_minutes_games_and_runs(self):
+        runs = [["2026-11-16", "2026-11-20", 3, 0.0, 31.52, 1.0], ["2026-11-22", "2027-04-11", 68, 0.94, 31.52, 1.0]]
+        rows = (
+            {"player": STAR, "min": 31.52, "pts": 24.1, "projected_gp": 64, "raw": {"games": 63.92, "timeline": runs}},
+            {"player": BACKUP, "min": 18, "pts": 7.0, "projected_gp": 0, "raw": {"games": 0, "timeline": []}},
+        )
+
+        live = inputs.projected(rows)
+
+        assert set(live) == {STAR, BACKUP}
+        assert (live[STAR].minutes, live[STAR].games, live[STAR].timeline()) == (31.52, 63.92, runs)
+        # Someone written off for the season is still a row: no games, no runs
+        assert (live[BACKUP].minutes, live[BACKUP].games, live[BACKUP].timeline()) == (18.0, 0.0, [])
+        assert isinstance(live[BACKUP].minutes, float) and isinstance(live[BACKUP].games, float)
+        # The list handed out is the caller's own: changing it leaves the morning as it was read
+        live[STAR].timeline().append("x")
+        assert live[STAR].timeline() == runs
+
+    def test_a_morning_that_projects_nobody_reads_as_nobody(self):
+        assert inputs.projected(()) == {}

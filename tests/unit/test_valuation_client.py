@@ -175,6 +175,43 @@ def test_the_token_never_reaches_a_log_line():
     assert FEATURES_TOKEN not in repr(lines)
 
 
+@responses.activate
+@pytest.mark.parametrize("token", [FEATURES_TOKEN + "\n", "features-secret\r\n-token", "features-secret-tok\u2026"],
+                         ids=["a line break after it", "one inside it", "a character no header holds"])
+def test_a_token_no_header_can_carry_is_not_sent_and_not_quoted(token):
+    """The libraries refuse such a header by quoting it whole, token and all, and one of them
+    with an error that is not a transport error: it would be in the warning."""
+    lines = []
+    client = ValuationClient(features_url=FEATURES, features_token=token, facts=Facts(_facts()))
+    client._log = SimpleNamespace(info=lambda e, **kw: lines.append((e, kw)),
+                                  warning=lambda e, **kw: lines.append((e, kw)))
+
+    assert client.standard(PLAYERS) == Valuation.unavailable("features_token_malformed")
+    assert not client.daily_boards().available and client.daily_boards().reason == "features_token_malformed"
+
+    assert len(responses.calls) == 0
+    assert "secret" not in repr(lines)
+
+
+@responses.activate
+def test_a_failure_that_quotes_the_token_is_logged_without_it():
+    lines = []
+    client = _client()
+    client._log = SimpleNamespace(info=lambda e, **kw: lines.append((e, kw)),
+                                  warning=lambda e, **kw: lines.append((e, kw)))
+    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, body=f"no such token: Bearer {FEATURES_TOKEN}",
+                  status=401)
+    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH,
+                  body=requests.ConnectionError(f"reset while sending Authorization: Bearer {FEATURES_TOKEN}"))
+
+    assert client.standard(PLAYERS).reason == "features_http_401"
+    assert client.standard(PLAYERS).reason == "features_ConnectionError"
+
+    assert [fields["error"] for _, fields in lines] == [
+        "no such token: Bearer [token]", "reset while sending Authorization: Bearer [token]"]
+    assert FEATURES_TOKEN not in repr(lines)
+
+
 def test_unavailable_carries_no_ranks():
     assert Valuation.unavailable("features_timeout") == Valuation(available=False, reason="features_timeout")
 
