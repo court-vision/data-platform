@@ -2,21 +2,25 @@
 A stand-in for the pricing engine (the features service) in this repository's tests.
 
 Since step 6a of "Facts in Python, processing in Rust" the morning pipeline, the analyst and the
-projections editor's preview ask the engine for their numbers (services.engine_client). The
-engine is Rust, lives in the features repository and is tested there, on mornings the Python
-model priced. The tests here are about this platform's side: when a morning may be built, what is
-asked, how the answer is stored, and what a run does when the engine can't answer.
+projections editor's preview ask the engine for their numbers (services.engine_client), and since
+step 6b the cv-projection pipeline and the editor's page ask it for the preseason projection. The
+engine is Rust, lives in the features repository and is tested there, on mornings and leagues
+the Python models priced. The tests here are about this platform's side: when a morning may be
+built, what is asked, how the answer is stored, and what a run does when the engine can't answer.
 
 So that those tests still read real rows off a real database, the stand-in answers the engine's
-two questions with the Python live model, which stays in this repository until the plan's step
-6c: the same reads (`load_inputs`), the same build (`services.live_projection_rows`), written
-out in the engine's own answer shape and passed through the real client's parsing. A test that
-wants the engine away sets `down`.
+questions with the Python copy of the models. Since step 6c that copy is not part of the service:
+it lives in `fits/`, for the offline coefficient fits, and this file is the one place the tests
+of the service reach into it.
 
-Since step 6b the preseason projection is the engine's too (the cv-projection pipeline, the
-projections editor's page and its preview of an adjustment). That question carries every fact
-with it, so the stand-in answers it from the request alone, with the Python preseason model
-(`services.projection_model`), which also stays until step 6c.
+- A morning and a note tried on: the same reads (`load_inputs`), the same build
+  (`fits.live_projection_rows`), written out in the engine's own answer shape and passed through
+  the real client's parsing. Asked to, a morning also carries the season as the model reads it
+  (`reading_answer`), which is what the analyst's screen is made from.
+- The preseason projection: that question carries every fact with it, so it is answered from the
+  request alone (`fits.projection_model`).
+
+A test that wants the engine away sets `down`.
 """
 
 from __future__ import annotations
@@ -25,23 +29,47 @@ import json
 from datetime import date, datetime
 from typing import Callable, Optional
 
-from services.engine_client import ANALYST, MORNING_PATH, PRESEASON_PATH, TRY_PATH, EngineClient
-from services.live_notes import Note
-from services.live_projection_inputs import (
-    LiveInputs,
+from fits.live_projection_model import LiveProjection, Morning, project
+from fits.live_projection_rows import (
+    build_rows,
     load_coefficients,
-    load_inputs,
     morning_of,
     projection_version,
     with_analyst_notes,
+    with_note,
 )
-from services.live_projection_model import LiveProjection, project
-from services.live_projection_rows import build_rows
-from services.projection_model import Adjustment, Coefficients, EspnLine, HistoryRow, Projection, project_breakdown
+from fits.projection_model import project_breakdown
+from services.engine_client import ANALYST, MORNING_PATH, PRESEASON_PATH, RECENT_GAMES, TRY_PATH, EngineClient
+from services.live_notes import Note
+from services.live_projection_inputs import LiveInputs, load_inputs
+from services.projection_shapes import Adjustment, Coefficients, EspnLine, HistoryRow, Projection
 
 
 def _day(value: Optional[str]) -> Optional[date]:
     return date.fromisoformat(value) if value else None
+
+
+def reading_answer(morning: Morning) -> dict:
+    """The season as the model reads it, as the engine's answer carries it when asked to."""
+    return {
+        "players": [
+            {
+                "player_id": pid, "team": state.team, "games_played": state.n,
+                "usual_minutes": state.established, "last_minutes": list(state.minutes[-RECENT_GAMES:]),
+                "missed_in_a_row": state.streak, "not_yet_played": state.pre,
+            }
+            for pid, state in morning.players.items()
+        ],
+        "regulars": {
+            team: [
+                {"player_id": m.player_id, "usual_minutes": m.established, "missed_in_a_row": m.streak,
+                 "not_yet_played": m.pre}
+                for m in members
+            ]
+            for team, members in morning.rosters.items()
+        },
+        "games_left": {team: len(days) for team, days in morning.ahead.items()},
+    }
 
 
 def morning_answer(body: dict) -> dict:
@@ -65,7 +93,7 @@ def morning_answer(body: dict) -> dict:
             "known_absences": len(noted.known),
         }
     newest = inputs.newest_line
-    return {
+    answer = {
         "season": season,
         "as_of": as_of.isoformat(),
         "version": projection_version(coeffs, inputs.status_table),
@@ -83,6 +111,10 @@ def morning_answer(body: dict) -> dict:
         "read_ms": 0.0,
         "build_ms": 0.0,
     }
+    # as the engine does: only when asked, so an answer nobody asked it of is the one it was
+    if body.get("reading"):
+        answer["reading"] = reading_answer(morning)
+    return answer
 
 
 def _projections(inputs: LiveInputs) -> dict[int, LiveProjection]:
@@ -114,7 +146,7 @@ def try_answer(body: dict, inputs: Optional[LiveInputs] = None) -> dict:
             return_date=_day(sent.get("return_date")), until_date=_day(sent.get("until_date")),
             depends_on=sent.get("depends_on"),
         )
-    tried = inputs.with_note(player_id, note)
+    tried = with_note(inputs, player_id, note)
     before = _projections(inputs).get(player_id)
     after = _projections(tried).get(player_id) if before is not None else None
     found = tried.standings.get(player_id) if note is not None else None
@@ -223,6 +255,10 @@ class PythonEngine(EngineClient):
     def mornings(self) -> list[list[str]]:
         """The builds each `morning` question asked for, in order."""
         return [body["notes"] for path, body in self.asked if path == MORNING_PATH]
+
+    def readings(self) -> list[bool]:
+        """Whether each `morning` question asked for the season as the model reads it, in order."""
+        return [body.get("reading", False) for path, body in self.asked if path == MORNING_PATH]
 
     def tries(self) -> list[dict]:
         """Each `try` question asked, in order."""

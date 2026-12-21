@@ -35,9 +35,9 @@ from services import live_projection_inputs as live_inputs
 from services import projection_editor as editor
 from services import projection_notes as notes
 from services.analyst_client import Month
-from services.live_projection_model import BoxLine, Prior
+from services.live_projection_shapes import BoxLine, Prior
 from services.projection_inputs import ProjectionInputs
-from services.projection_model import LINE_KEYS, Coefficients, EspnLine, HistoryRow
+from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from services.valuation_client import StandardRank, Valuation
 from tests import engine_standin
 

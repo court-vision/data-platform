@@ -49,7 +49,7 @@ from schemas.projections import (
 from services import engine_client
 from services import live_projection_inputs as live_inputs
 from services.live_notes import Standing, standing
-from services.live_projection_model import LINE_KEYS
+from services.live_projection_shapes import LINE_KEYS
 
 LIVE_SOURCE = "cv_live"
 # How long a note runs before it must be read again, when the save does not say

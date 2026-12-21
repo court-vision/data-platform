@@ -12,22 +12,17 @@ from datetime import date, timedelta
 
 import pytest
 
-from services.live_projection_inputs import COEFFICIENTS_PATH
-from services.live_projection_model import (
+from fits.live_projection_model import (
     BUCKETS,
     HORIZON,
-    LINE_KEYS,
     MAX_MINUTES,
     MAX_PLAY_CHANCE,
     PRE_DEBUT,
     VOLUME_KEYS,
-    Availability,
-    BoxLine,
     Coefficients,
     GameAhead,
     PlayerState,
     Positions,
-    Prior,
     bucket,
     build_morning,
     compress,
@@ -41,11 +36,14 @@ from services.live_projection_model import (
     play_lean,
     position_overlap,
     prior_totals,
+    prior_usage,
     project,
     rates_of,
     role_of,
     usage_of,
 )
+from fits.live_projection_rows import COEFFICIENTS_PATH
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 
 pytestmark = pytest.mark.unit
 
@@ -142,7 +140,7 @@ class TestTheMorning:
         bench = morning.players[BENCH]
         # The star (34 minutes established) missed the third game and nobody else did
         assert bench.vacated == [0.0, 0.0, 34.0, 0.0] and bench.minutes == [12.0, 12.0, 22.0, 12.0]
-        assert bench.vacated_usage[2] == pytest.approx(PRIORS[STAR].usage) and bench.current == [True] * 4
+        assert bench.vacated_usage[2] == pytest.approx(prior_usage(PRIORS[STAR])) and bench.current == [True] * 4
         assert (bench.streak, bench.team, bench.team_played, bench.n) == (0, "AAA", 4, 4)
         # The regulars: the two who play 20 or more a night, both in the latest game
         assert {(m.player_id, m.streak, m.pre) for m in morning.rosters["AAA"]} == {(STAR, 0, False), (STARTER, 0, False)}

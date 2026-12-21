@@ -12,7 +12,11 @@ One run, in order:
 1. **The screen** (`services.analyst_screen`): fixed rules pick the players
    whose news might say such a thing. A player whose facts are the ones his
    last completed read saw is not read again, and a run reads at most
-   `ANALYST_MAX_READS` players, the strongest reasons first.
+   `ANALYST_MAX_READS` players, the strongest reasons first. What the rules
+   read of the season (what each player usually plays, how many games he has
+   missed in a row, who his team's regulars are) is the pricing engine's own
+   reading, asked for with the morning it is screened against (step 6c of
+   "Facts in Python, processing in Rust": no model runs in this service).
 2. **The reads**: one call to the backend per player
    (`services.analyst_client`), a few at a time. The backend owns the model
    call and the month's budget; with the budget used up, or the analyst
@@ -93,9 +97,9 @@ from pipelines.live_projection import DAY_TURNS_HOUR_ET, SOURCE, LiveProjectionP
 from services import analyst_inputs, analyst_notes
 from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
 from services.analyst_screen import Candidate, screen
-from services.engine_client import ANALYST, HAND, Build, BuiltMorning, engine_client_from_settings
-from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, morning_of
-from services.live_projection_model import BoxLine
+from services.engine_client import ANALYST, HAND, Build, BuiltMorning, Reading, engine_client_from_settings
+from services.live_projection_inputs import LiveInputs, load_inputs
+from services.live_projection_shapes import BoxLine
 from services.valuation_client import valuation_client_from_settings
 
 NAME = "analyst"
@@ -223,13 +227,13 @@ class AnalystPipeline(BasePipeline):
             ctx.log.info("analyst_out_of_season", as_of=str(day), lines=len(inputs.lines))
             return
         # What the screen reads against: the morning on the notes written by hand, as the engine
-        # prices it, beside this platform's own reading of the season (who plays how much, who
-        # has missed how many in a row). Asked before the reads, so a morning the engine can't
-        # build costs none of them
-        live = analyst_inputs.projected(self._morning(ctx, season, day, [HAND]).builds[HAND].rows)
-        morning = morning_of(inputs, load_coefficients(), day)
+        # prices it, and the engine's own reading of the season behind it (who plays how much,
+        # who has missed how many in a row, each team's regulars). Asked before the reads, so a
+        # morning the engine can't build costs none of them
+        built = self._morning(ctx, season, day, [HAND], reading=True)
+        live = analyst_inputs.projected(built.builds[HAND].rows)
 
-        cut_short = self._reads(ctx, inputs, morning, live, room=month.room)
+        cut_short = self._reads(ctx, inputs, built.reading, live, room=month.room)
 
         is_live = bool(settings.analyst_live)
         if is_live:
@@ -255,10 +259,11 @@ class AnalystPipeline(BasePipeline):
 
     # ---- the reads ---------------------------------------------------------------------------
 
-    def _reads(self, ctx: PipelineContext, inputs: LiveInputs, morning, live, *, room: bool) -> Optional[str]:
+    def _reads(self, ctx: PipelineContext, inputs: LiveInputs, reading: Reading, live, *,
+               room: bool) -> Optional[str]:
         """Screen, read and settle. Returns why the reads were cut short, or None."""
         gathered = analyst_inputs.gather(inputs, utc_now())
-        candidates = screen(analyst_inputs.subjects(gathered, inputs, morning, live))
+        candidates = screen(analyst_inputs.subjects(gathered, inputs, reading, live))
 
         by_player: dict[int, list[BoxLine]] = {}
         wanted = {c.player_id for c in candidates}
@@ -271,7 +276,7 @@ class AnalystPipeline(BasePipeline):
         unchanged = over = 0
         for candidate in candidates:
             pid = candidate.player_id
-            body = analyst_inputs.packet(candidate, gathered, inputs, morning, live, by_player.get(pid, ()))
+            body = analyst_inputs.packet(candidate, gathered, inputs, reading, live, by_player.get(pid, ()))
             owner = gathered.owner_notes.get(pid)
             own = analyst_inputs.own_state(gathered.analyst_notes.get(pid), gathered.as_of, inputs.last_played)
             seen = analyst_inputs.fingerprint(body, own, owner.id if owner is not None else None)
@@ -409,12 +414,14 @@ class AnalystPipeline(BasePipeline):
 
     # ---- the projection everybody reads -------------------------------------------------------
 
-    def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[str]) -> BuiltMorning:
-        """The day's projection as the engine builds it now, once for each of `kinds`. A
-        morning it can't build fails the run, and so does one with a build that projects
-        nobody (the client hands none on): read against, it would screen no player, and
-        stored, it would replace the day's snapshot with nothing."""
-        built = self.engine.morning(season, day, kinds, correlation_id=get_correlation_id())
+    def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[str], *,
+                 reading: bool = False) -> BuiltMorning:
+        """The day's projection as the engine builds it now, once for each of `kinds`, and
+        with `reading` the season as its model reads it. A morning it can't build fails the
+        run, and so does one with a build that projects nobody, or a reading that leaves a
+        projected player out (the client hands none on): read against, it would screen no
+        player, and stored, it would replace the day's snapshot with nothing."""
+        built = self.engine.morning(season, day, kinds, correlation_id=get_correlation_id(), reading=reading)
         if not built.available:
             ctx.increment_failed(1, f"engine:{built.reason}")
             raise AnalystFailed(f"the engine could not build the day's projection ({built.reason})")

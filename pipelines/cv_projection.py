@@ -34,7 +34,7 @@ from pipelines.context import PipelineContext
 from pipelines.gates import preseason_market_window
 from services.engine_client import engine_client_from_settings
 from services.projection_inputs import load_inputs
-from services.projection_model import season_label
+from services.projection_shapes import season_label
 
 SOURCE = "cv"
 BATCH_SIZE = 500

@@ -38,7 +38,7 @@ from db.models.nba import (
 )
 from db.models.nba.players import Player
 from schemas.common import ApiStatus
-from services.projection_model import season_label, season_start
+from services.projection_shapes import season_label, season_start
 from services.valuation_client import StandardRank, Valuation
 
 pytestmark = pytest.mark.integration

@@ -23,7 +23,8 @@ of a live note is still in force, from the note and from who has played since;
 the table stays append-only.
 
 Pure: `services.live_projection_inputs` reads the rows, this says what they
-mean, and `services.live_projection_model` prices them.
+mean, and the pricing engine prices them (as does the Python copy of the model
+the offline fits measure, `fits/live_projection_model.py`).
 """
 
 from __future__ import annotations

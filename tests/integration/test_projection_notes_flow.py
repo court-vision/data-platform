@@ -38,12 +38,12 @@ from db.models.nba import (
 from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
+from fits.live_projection_model import expand
+from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection
 from services import projection_notes as notes
 from services.engine_client import TRY_PATH
-from services.live_projection_inputs import load_coefficients
-from services.live_projection_model import expand
-from services.projection_model import season_label, season_start
+from services.projection_shapes import season_label, season_start
 from services.valuation_client import StandardRank, Valuation
 
 pytestmark = pytest.mark.integration

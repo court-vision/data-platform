@@ -10,7 +10,7 @@ from datetime import date
 
 import pipelines.daily_rankings as daily_rankings
 from services.live_projection_inputs import EARLY_DAYS, early_since, turned_players
-from services.live_projection_model import BoxLine
+from services.live_projection_shapes import BoxLine
 
 
 def line(pid: int, team: str, day: str, game_id: str = "") -> BoxLine:

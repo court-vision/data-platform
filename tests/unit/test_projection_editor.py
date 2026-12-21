@@ -17,7 +17,7 @@ from db.models.nba import ProjectionAdjustment
 from schemas.projections import AdjustmentChange
 from services import projection_editor as editor
 from services.projection_inputs import ProjectionInputs
-from services.projection_model import LINE_KEYS, Coefficients, EspnLine, HistoryRow
+from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from services.valuation_client import StandardRank, Valuation
 from tests import engine_standin
 

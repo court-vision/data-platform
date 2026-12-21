@@ -1,5 +1,5 @@
 """
-What the live projection is built from, loaded once (services.live_projection_model).
+What the live projection is built from, loaded once.
 
 - **box scores**: this season's regular-season lines through the day
   (nba.player_game_stats). A game of the day itself has lines only once it is
@@ -16,7 +16,7 @@ What the live projection is built from, loaded once (services.live_projection_mo
 - **ages**: last season's nba.player_history row plus a year, the birthdate
   where there is none;
 - **positions**: nba.players.position, which weighs a missing teammate's minutes
-  by how close he plays (`Positions`);
+  by how close he plays;
 - **what is known about an absence**: the availability pipeline's newest verdict
   for each player (nba.player_availability: ruled out, and ESPN's expected
   return date when it gives one), and the curated return dates and seasons
@@ -30,28 +30,29 @@ What the live projection is built from, loaded once (services.live_projection_mo
   (services.live_notes). The games part of a note in force is believed over
   the feed's return date; its role part goes to the model as it is.
 
-`load_inputs` reads the notes written by hand alone. The analyst's own
-(`scope='analyst'`) are laid under them by `with_analyst_notes`, which is what
-the live projection reads once the analyst is live (`settings.analyst_live`).
+`load_inputs` reads the notes written by hand alone.
 
 Since step 6a of "Facts in Python, processing in Rust" the stored projection
 is built by the pricing engine, which makes these same reads itself
 (features, `engine/src/load.rs`: a change to a read here is a change there).
 What still loads them in this service: the morning pipeline, for what it waits
 on before it asks the engine (last night's box scores, the season's edges);
-the analyst, for its screen's reading of the season; the offline fits; and
-the checks of the engine against the Python model, which stays until the
-plan's step 6c.
+the analyst, for the facts beside the engine's reading of the season (the box
+scores a read is shown, what the projection was told about an absence, how a
+note stands); and the projections editor, for how a note stands.
+
+Since step 6c no model runs in this service. The Python copy of the live model
+lives in `fits/`, outside the image, for the offline fits and the checks of the
+engine against it; what it needs beyond these reads (the fitted coefficients,
+the analyst's notes laid under the ones written by hand, the season as the
+model reads it) is loaded there (`fits/live_projection_rows.py`).
 """
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from functools import lru_cache
-from pathlib import Path
 from typing import Collection, Iterable, Mapping, Optional, Sequence
 
 import pytz
@@ -68,23 +69,13 @@ from db.models.nba import (
     PlayerProjection,
     ProjectionAdjustment,
 )
-from db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
+from db.models.nba.projection_adjustments import SCOPE_SEASON
 from services.live_notes import Note, RoleNote, Standing, role_note, standing
-from services.live_projection_model import (
-    LINE_KEYS,
-    Availability,
-    BoxLine,
-    Coefficients,
-    Morning,
-    Positions,
-    Prior,
-    build_morning,
-)
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 from services.projection_inputs import PROFILE_RUN_SLACK
+from services.projection_shapes import season_label, season_start
 from services.status_table import StatusTable, adopted_table, is_regular
-from services.projection_model import season_label, season_start
 
-COEFFICIENTS_PATH = Path(__file__).resolve().parent.parent / "static" / "live_projection_coefficients.json"
 PRIOR_SOURCES = ("cv", "espn")              # the preseason projection, in order of preference
 # A verdict older than this says nothing about today
 VERDICT_FRESH = timedelta(days=2)
@@ -93,21 +84,9 @@ EASTERN = pytz.timezone("US/Eastern")
 DEFAULT_TIP = time(19, 0)
 
 
-@lru_cache(maxsize=1)
-def load_coefficients(path: str = str(COEFFICIENTS_PATH)) -> Coefficients:
-    return Coefficients.from_json(json.loads(Path(path).read_text()))
-
-
-def projection_version(coeffs: Coefficients, status_table: Optional[int]) -> str:
-    """What a row's `raw.version` says it was built with: the coefficients, and the status table
-    read (`+status-<its id>`, `+status-fixed` for the hand-set chances alone). The engine names
-    its rows the same way."""
-    return f"{coeffs.version}+status-{'fixed' if status_table is None else status_table}"
-
-
 @dataclass
 class LiveInputs:
-    """Everything `services.live_projection_model` needs for one morning."""
+    """The facts of one morning: everything the live projection is built from."""
 
     season: str
     as_of: date
@@ -124,8 +103,9 @@ class LiveInputs:
     notes: dict[int, Note] = field(default_factory=dict)
     standings: dict[int, Standing] = field(default_factory=dict)
     role_notes: dict[int, RoleNote] = field(default_factory=dict)
-    # `known` before the notes were laid over it, and each player's last tip: what
-    # the editor needs to try a note on (services.projection_notes)
+    # `known` before the notes were laid over it, and each player's last tip: what other notes
+    # are laid over (the analyst's under these, a note tried on: `fits/live_projection_rows.py`),
+    # and what says how a note stands
     known_before_notes: dict[int, Availability] = field(default_factory=dict)
     last_played: dict[int, datetime] = field(default_factory=dict)
     # The games of `as_of` already over (lines in), and the recent games whose lines only the
@@ -136,16 +116,6 @@ class LiveInputs:
     # adopted table they were read with (its nba.status_chances id; None: the hand-set chances alone)
     statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
     status_table: Optional[int] = None
-    # The standing verdicts they were read from (`standing_verdicts`), kept so a table adopted
-    # later prices the same verdicts the known absences were read with (`with_statuses`)
-    verdicts: tuple[tuple[int, date, str], ...] = ()
-
-    def with_note(self, player_id: int, note: Optional[Note]) -> "LiveInputs":
-        """These inputs with one player's season note replaced by `note` (None: with none)."""
-        notes = {pid: n for pid, n in self.notes.items() if pid != player_id}
-        if note is not None:
-            notes[player_id] = note
-        return replace(self, **noted_inputs(self.known_before_notes, notes, self.as_of, self.last_played))
 
     @property
     def newest_line(self) -> Optional[date]:
@@ -280,15 +250,6 @@ def player_positions() -> dict[int, str]:
             .where(Player.position.is_null(False)).tuples() if pos.strip()}
 
 
-def morning_of(inputs: LiveInputs, coeffs: Coefficients, day: Optional[date] = None) -> Morning:
-    """The season as the model reads it on `day` (the inputs' morning when not given),
-    with each missing teammate's minutes weighed by position under `coeffs`."""
-    return build_morning(
-        inputs.lines, inputs.priors, inputs.ahead, day or inputs.as_of, teams=inputs.teams, ages=inputs.ages,
-        positions=Positions(inputs.positions, coeffs.position_lift), finished=inputs.finished,
-    )
-
-
 def out_verdicts(day: date) -> dict[int, Optional[date]]:
     """The players whose newest verdict of the two days through `day` is "out", with its
     expected return date when that is not before `day`."""
@@ -391,20 +352,13 @@ def standing_statuses(
     return out
 
 
-def status_inputs(
-    as_of: date,
-    lines: Sequence[BoxLine],
-    turned: Collection[int],
-    verdicts: Optional[Sequence[tuple[int, date, str]]] = None,
-) -> dict:
-    """The fields of `LiveInputs` read off the newest adopted status table: `verdicts` (the
-    standing verdicts, read now when not given) with the chance behind each."""
+def status_inputs(as_of: date, lines: Sequence[BoxLine], turned: Collection[int]) -> dict:
+    """The fields of `LiveInputs` read off the newest adopted status table: the standing
+    verdicts with the chance behind each."""
     table = adopted_table()
-    verdicts = tuple(standing_verdicts(as_of) if verdicts is None else verdicts)
     return {
-        "statuses": standing_statuses(as_of, verdicts, lines, turned, table),
+        "statuses": standing_statuses(as_of, standing_verdicts(as_of), lines, turned, table),
         "status_table": table.id,
-        "verdicts": verdicts,
     }
 
 
@@ -516,27 +470,10 @@ def noted_inputs(
     }
 
 
-def with_analyst_notes(inputs: LiveInputs) -> tuple[LiveInputs, int]:
-    """`inputs` with the analyst's live notes laid under the notes written by hand,
-    and how many of the analyst's are read.
-
-    A player with a note written by hand that is in force is read off that
-    one alone: the owner's edits win. Where the owner's note has ended or is
-    past its review date it says nothing this morning, and the analyst's is read.
-    """
-    owners = {pid for pid, found in inputs.standings.items() if found.in_force}
-    analyst = {
-        record.player_id: note_of(record)
-        for record in ProjectionAdjustment.active_for(inputs.season, SCOPE_ANALYST)
-        if record.player_id not in owners
-    }
-    merged = {**inputs.notes, **analyst}
-    return replace(inputs, **noted_inputs(inputs.known_before_notes, merged, inputs.as_of, inputs.last_played)), len(analyst)
-
-
 def load_inputs(season: str, as_of: date) -> LiveInputs:
     """One trip to the database for everything the live projection reads, with the
-    notes written by hand. The analyst's are not among them: `with_analyst_notes`."""
+    notes written by hand. The analyst's are not among them: the engine lays those under
+    them itself when a build is asked for with them."""
     through = as_of + timedelta(days=1)
     lines = box_lines(season, through)
     source, prior_as_of, priors = preseason_priors(season)
@@ -556,12 +493,3 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
         **status_inputs(as_of, lines, turned),
         **noted_inputs(known, season_notes(season), as_of, tips),
     )
-
-
-def with_statuses(inputs: LiveInputs) -> LiveInputs:
-    """`inputs` with the statuses read again off the newest adopted table (the morning's refit
-    may have just adopted one). The verdicts are the ones read with the rest, so a verdict
-    written since (say questionable to out) cannot meet known absences read before it."""
-    done = {l.team for l in inputs.lines if l.game_date == inputs.as_of}
-    turned = turned_players(inputs.lines, inputs.teams, done)
-    return replace(inputs, **status_inputs(inputs.as_of, inputs.lines, turned, inputs.verdicts))

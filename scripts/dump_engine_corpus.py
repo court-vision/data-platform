@@ -4,9 +4,11 @@ must price exactly as this repo's live projection does (the "Pricing engine serv
 
 Each morning goes through the Python live model as the `live_projection` pipeline ran it, once
 its inputs were loaded, until the engine's own rows became the ones stored (step 6a of "Facts in
-Python, processing in Rust"): `noted_inputs` and `with_analyst_notes`
-(services.live_projection_inputs), then `build_morning`, `project`
-(services.live_projection_model) and `build_rows` (services.live_projection_rows). What it
+Python, processing in Rust"): `noted_inputs` (services.live_projection_inputs) and
+`with_analyst_notes`, then `build_morning`, `project` and `build_rows` (the Python copy of the
+model, which since step 6c lives outside the service in `fits/`). The copy is what the offline
+coefficient fits measure, so this corpus is what keeps the engine and the fits on one model:
+remake it whenever the copy or the engine changes, and it is never frozen. What it
 records is every input at that boundary and every row that build stores, so the database reads
 themselves are not part of this check: the engine's own reads are checked against this repo's on
 a seeded database (`scripts/engine_db_check.py`).
@@ -58,23 +60,15 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("DATABASE_URL", "postgresql://cv:cv@localhost:5432/cv_test")
 os.environ.setdefault("PIPELINE_API_TOKEN", "corpus")
 
-import services.live_projection_inputs as live_inputs  # noqa: E402
-from services.live_projection_rows import build_rows  # noqa: E402
+import fits.live_projection_rows as live_rows  # noqa: E402
+from fits.live_projection_model import Coefficients, project  # noqa: E402
+from fits.live_projection_rows import build_rows, morning_of, with_analyst_notes  # noqa: E402
 from services.live_notes import Note  # noqa: E402
-from services.live_projection_inputs import LiveInputs, noted_inputs, with_analyst_notes  # noqa: E402
-from services.live_projection_model import (  # noqa: E402
-    LINE_KEYS,
-    Availability,
-    BoxLine,
-    Coefficients,
-    Prior,
-    project,
-)
+from services.live_projection_inputs import DEFAULT_TIP, LiveInputs, noted_inputs  # noqa: E402
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior  # noqa: E402
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("run this under Python 3.12, the pipeline's version (its float sum is the one the engine matches)")
-
-DEFAULT_TIP = live_inputs.DEFAULT_TIP
 
 # name, schedule file, NBA season label, seed
 SEASONS = (
@@ -422,14 +416,14 @@ def morning_inputs(season: dict, games: list, as_of: date, seed: int,
 def priced(inputs: LiveInputs, analyst: list[Note], analyst_live: bool, coeffs: Coefficients) -> tuple[list[dict], dict]:
     """The Python build from its inputs on: the rows it stores, and its projections."""
     if analyst_live:
-        real = live_inputs.ProjectionAdjustment, live_inputs.note_of
-        live_inputs.ProjectionAdjustment = type("Rows", (), {"active_for": staticmethod(lambda *_a, **_k: analyst)})
-        live_inputs.note_of = lambda record: record
+        real = live_rows.ProjectionAdjustment, live_rows.note_of
+        live_rows.ProjectionAdjustment = type("Rows", (), {"active_for": staticmethod(lambda *_a, **_k: analyst)})
+        live_rows.note_of = lambda record: record
         try:
             inputs, _count = with_analyst_notes(inputs)
         finally:
-            live_inputs.ProjectionAdjustment, live_inputs.note_of = real
-    morning = live_inputs.morning_of(inputs, coeffs)
+            live_rows.ProjectionAdjustment, live_rows.note_of = real
+    morning = morning_of(inputs, coeffs)
     rows = build_rows(inputs, morning, coeffs, None)
     projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
     return rows, projections

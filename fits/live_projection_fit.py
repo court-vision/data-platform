@@ -1,5 +1,6 @@
 """
-Fitting and backtesting the live projection (services.live_projection_model).
+Fitting and backtesting the live projection (fits/live_projection_model.py, the
+Python copy of the model the pricing engine holds).
 
 Pure: box scores and preseason projections in, coefficients or metrics out.
 `scripts/fit_live_projection.py` is the entry point; it reads
@@ -14,7 +15,7 @@ projected player who had not played yet is placed on the team he later debuted
 for, which the day's rosters would have said and the box scores cannot.
 
 **The preseason projection** of a past season is the statistical half of the
-one the board uses (services.projection_model, three seasons of history). ESPN's
+one the board uses (fits/projection_model.py, three seasons of history). ESPN's
 half was never archived.
 
 **Fitted in this order,** each on the players with at least five games before
@@ -77,23 +78,19 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Iterable, Mapping, Optional, Sequence
 
-from services.live_projection_model import (
+from fits.live_projection_model import (
     BUCKETS,
     HORIZON,
-    LINE_KEYS,
     PCT_PAD,
     LEAGUE_PCT,
     PRE_DEBUT,
     SHOOTING,
     VOLUME_KEYS,
-    Availability,
-    BoxLine,
     Coefficients,
     Morning,
     Outlook,
     PlayerState,
     Positions,
-    Prior,
     _with_twos,
     average_line,
     bucket,
@@ -102,13 +99,16 @@ from services.live_projection_model import (
     generic_prior,
     minutes_for,
     outlooks,
+    prior_share,
     prior_totals,
     project_player,
     role_of,
 )
-from services.projection_fit import POINTS, _least_squares, _spearman
-from services.projection_model import Coefficients as SeasonCoefficients
-from services.projection_model import HistoryRow, cell_means, role_cells, statistical_line
+from fits.projection_fit import POINTS, _least_squares, _spearman
+from fits.projection_model import cell_means, role_cells, statistical_line
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
+from services.projection_shapes import Coefficients as SeasonCoefficients
+from services.projection_shapes import HistoryRow
 
 CUTOFFS: tuple[int, ...] = (26, 45, 70)
 TOLERANCE = 0.002
@@ -358,7 +358,7 @@ def fit_games(samples: Iterable[Sample], coeffs: Coefficients = START) -> Coeffi
                 played[b] += got
                 state = s.morning.players.get(m.player_id)
                 if state is not None and state.prior is not None and state.n >= MIN_BEFORE:
-                    X.append([1.0, state.prior.share, state.n / max(state.team_played, 1)])
+                    X.append([1.0, prior_share(state.prior), state.n / max(state.team_played, 1)])
                     y.append(got / left)
     overall = sum(played) / sum(could) if sum(could) else 0.8
     once_back = [played[b] / could[b] if could[b] else overall for b in range(BUCKETS)]
@@ -550,7 +550,7 @@ def score(samples: Sequence[Sample], coeffs: Coefficients) -> dict:
             actual = fpts(r.after.totals)
             rows.append({
                 "n": r.state.n, "left": left, "after": r.after.games, "actual": actual,
-                "blend": fpts(blend), "blend_games": r.state.prior.share * left,
+                "blend": fpts(blend), "blend_games": prior_share(r.state.prior) * left,
                 "live": fpts(live.per_game), "live_games": live.games,
             })
             if not r.in_sample:
@@ -577,7 +577,7 @@ def score(samples: Sequence[Sample], coeffs: Coefficients) -> dict:
             left = len(s.morning.ahead.get(state.team, []))
             live = project_player(state, s.looks[pid], s.morning.ahead.get(state.team, []), coeffs)
             rows.append({"n": state.n, "left": left, "after": 0, "actual": 0.0,
-                         "blend": fpts(blend_line(state)), "blend_games": state.prior.share * left,
+                         "blend": fpts(blend_line(state)), "blend_games": prior_share(state.prior) * left,
                          "live": fpts(live.per_game), "live_games": live.games})
         boards.append(_board(rows))
     count = len(errors["live"])

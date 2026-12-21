@@ -1,16 +1,17 @@
 """
 Engine client: the questions this platform asks the pricing engine, which
-lives in the features service (steps 6a and 6b of "Facts in Python, processing
+lives in the features service (steps 6a to 6c of "Facts in Python, processing
 in Rust"):
 
-    POST {FEATURES_SERVER_ENDPOINT}/v1/morning        {season, as_of, notes}
+    POST {FEATURES_SERVER_ENDPOINT}/v1/morning        {season, as_of, notes, reading}
     POST {FEATURES_SERVER_ENDPOINT}/v1/morning/try    {season, as_of, analyst_notes, player_id, note}
     POST {FEATURES_SERVER_ENDPOINT}/v1/preseason      {target, coefficients, history, espn, adjustments, roster}
     Authorization: Bearer <FEATURES_TOKEN>            (the token the valuation client sends it)
 
 Until step 6a this platform built each morning's live projection with its own
-Python model (services.live_projection_model) and the engine built the same
-morning beside it. Now the engine's build is the one stored. This platform
+Python model and the engine built the same morning beside it. Now the engine's
+build is the one stored, and the Python copy of the model is no part of the
+service (it lives in `fits/`, for the offline coefficient fits). This platform
 still decides when a morning may be built (pipelines/live_projection.py: the
 wait for last night, the day's refit) and writes the rows; the engine reads
 the tables itself, as it does for its own state, and works every number out.
@@ -18,7 +19,12 @@ the tables itself, as it does for its own state, and works every number out.
 - `morning` asks for every player's row for one day, as nba.player_projections
   stores it, on the notes written by hand (`HAND`), with the analyst's under
   them (`ANALYST`), or both from the one read. The morning pipeline stores one
-  build under `cv_live`; the analyst stores the pair.
+  build under `cv_live`; the analyst stores the pair. Asked with `reading`, the
+  answer also carries the season as the engine's model reads it (`Reading`:
+  what each player usually plays, how many of his team's games he has missed
+  in a row, each team's regulars, the games it has left): what the analyst's
+  screen and its reads' packets are made from. Until the plan's step 6c the
+  analyst worked that out with this platform's own copy of the model.
 - `tried` asks for one player as he stands and as a note would leave him: the
   projections editor's preview.
 - `preseason` asks for the projection of the season ahead (step 6b). Unlike a
@@ -39,7 +45,9 @@ preview, or the page, can't be worked out right now.
 An answer is read strictly, because what it carries is stored as the day's
 projection in place of the one before: a figure that is missing, null, text or
 not finite, a timeline run that is not its six fields, a row of another
-morning, or a build with no rows at all makes the whole answer unavailable.
+morning, or a build with no rows at all makes the whole answer unavailable. So
+does a reading that was asked for and is missing, names a player twice, or
+leaves out a player a build projects.
 Every caller would replace a stored day with what a build holds, so a build
 that projects nobody is never handed to one. A preseason answer names every
 rostered player once, projected or not, so one that is only part of the
@@ -60,7 +68,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from core.logging import get_logger
 from core.settings import settings as default_settings
 from db.models.nba import PlayerProjection
-from services.projection_model import (
+from services.projection_shapes import (
     LINE_KEYS,
     RATE_KEYS,
     Adjustment,
@@ -81,6 +89,12 @@ ANALYST = "analyst"
 KINDS = (HAND, ANALYST)
 # The source every row of a built morning carries; who stores it decides what it is stored under
 SOURCE = "cv_live"
+# The games a reading carries a player's recent minutes over (the engine's `morning::RECENT_GAMES`)
+RECENT_GAMES = 5
+# How far a regular's usual minutes may sit from the same player's own record and still be the
+# same level. The engine files a regular yet to play at his projection's minutes, and reads him
+# as a player at five games of them over five: the last bit can differ, and nothing more
+SAME_MINUTES = 1e-9
 # The engine reads the season and builds in well under a second; this is for a cold start
 MORNING_READ_TIMEOUT_SECONDS = 60.0
 # A person is waiting on the preview
@@ -176,6 +190,135 @@ def _runs(timeline: Any) -> tuple[tuple, ...]:
     return tuple(runs)
 
 
+def _count(value: Any) -> int:
+    """A whole number that counts something: never negative."""
+    count = _whole(value)
+    if count < 0:
+        raise ValueError("a count below zero")
+    return count
+
+
+def _flag(value: Any) -> bool:
+    """A yes or a no sent as one: a 1, a 0 or a missing answer is a mistake."""
+    if not isinstance(value, bool):
+        raise TypeError("not a yes or a no")
+    return value
+
+
+def _team(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise TypeError("not a team")
+    return value
+
+
+@dataclass(frozen=True)
+class PlayerRead:
+    """One player as the engine's model reads him on a morning."""
+
+    player_id: int
+    team: Optional[str]                     # the team it projects him under
+    games_played: int                       # this season
+    # His established minutes a game: this season's, with his preseason projection counted as
+    # five games more. What makes a regular, and what a teammate's absence is weighed by
+    usual_minutes: float
+    last_minutes: tuple[float, ...]         # his last games this season, `RECENT_GAMES` at most, oldest first
+    missed_in_a_row: int                    # his team's games (0: he played its last one)
+    not_yet_played: bool                    # projected, and yet to play this season
+
+    @classmethod
+    def from_answer(cls, data: Any) -> "PlayerRead":
+        team, last = data["team"], data["last_minutes"]
+        if not isinstance(last, list):
+            raise TypeError("his last minutes are a list")
+        read = cls(
+            player_id=_whole(data["player_id"]),
+            team=_team(team) if team is not None else None,
+            games_played=_count(data["games_played"]),
+            usual_minutes=_number(data["usual_minutes"]),
+            last_minutes=tuple(_number(minutes) for minutes in last),
+            missed_in_a_row=_count(data["missed_in_a_row"]),
+            not_yet_played=_flag(data["not_yet_played"]),
+        )
+        if len(read.last_minutes) != min(read.games_played, RECENT_GAMES):
+            raise ValueError("his last minutes are not those of his last games")
+        return read
+
+
+@dataclass(frozen=True)
+class Regular:
+    """One of a team's regulars: a player established at twenty minutes a game or more."""
+
+    player_id: int
+    usual_minutes: float
+    missed_in_a_row: int
+    not_yet_played: bool
+
+    @classmethod
+    def from_answer(cls, data: Any) -> "Regular":
+        return cls(
+            player_id=_whole(data["player_id"]),
+            usual_minutes=_number(data["usual_minutes"]),
+            missed_in_a_row=_count(data["missed_in_a_row"]),
+            not_yet_played=_flag(data["not_yet_played"]),
+        )
+
+    def check(self, read: Optional[PlayerRead], team: str) -> None:
+        """Raise unless this is one of the players read, on `team`, saying of him what his own
+        record says. A read's packet takes the player himself from that record and his
+        teammates from this one: with the two apart he would be playing in his own packet and
+        out in a teammate's, his minutes freed for a note that outlives the morning."""
+        if read is None:
+            raise ValueError("a regular who is not among the players read")
+        if read.team != team:
+            raise ValueError("a regular of a team he is not read on")
+        if (self.missed_in_a_row, self.not_yet_played) != (read.missed_in_a_row, read.not_yet_played):
+            raise ValueError("a regular whose absence is not his own record's")
+        if abs(self.usual_minutes - read.usual_minutes) > SAME_MINUTES:
+            raise ValueError("a regular whose usual minutes are not his own record's")
+
+
+@dataclass(frozen=True)
+class Reading:
+    """The season as the engine's model reads it on a morning, before any note: the same
+    whichever builds were asked for."""
+
+    # Every player the model holds, in its order: first appearance in the box scores, then the
+    # projected players still waiting for a first game
+    players: dict[int, PlayerRead]
+    regulars: dict[str, tuple[Regular, ...]]    # each team's, the ones who played its last game first
+    games_left: dict[str, int]                  # each team's, from the day on
+
+    @classmethod
+    def from_answer(cls, data: Any) -> "Reading":
+        """Read strictly: anything missing or mistyped raises, and so does a reading that
+        contradicts itself. A player is read once. A regular is one team's, once, and agrees
+        with the same player's own record (`Regular.check`): listed twice, his absence would
+        free his minutes twice."""
+        sent, regulars, left = data["players"], data["regulars"], data["games_left"]
+        if not isinstance(sent, list) or not isinstance(regulars, dict) or not isinstance(left, dict):
+            raise TypeError("a reading is its players, each team's regulars and its games left")
+        players: dict[int, PlayerRead] = {}
+        for one in sent:
+            read = PlayerRead.from_answer(one)
+            if read.player_id in players:
+                raise ValueError("a player read twice")
+            players[read.player_id] = read
+        teams: dict[str, tuple[Regular, ...]] = {}
+        listed: set[int] = set()
+        for team, members in regulars.items():
+            if not isinstance(members, list):
+                raise TypeError("a team's regulars are a list")
+            team = _team(team)
+            teams[team] = tuple(Regular.from_answer(member) for member in members)
+            for member in teams[team]:
+                if member.player_id in listed:
+                    raise ValueError("a regular listed twice")
+                listed.add(member.player_id)
+                member.check(players.get(member.player_id), team)
+        return cls(players=players, regulars=teams,
+                   games_left={_team(team): _count(games) for team, games in left.items()})
+
+
 @dataclass(frozen=True)
 class BuiltMorning:
     """The engine's answer for one morning, or why there is none."""
@@ -194,16 +337,23 @@ class BuiltMorning:
     statuses: int = 0
     status_table: Optional[int] = None
     builds: dict[str, Build] = field(default_factory=dict)
+    # The season as the model reads it, when it was asked for
+    reading: Optional[Reading] = None
 
     @classmethod
     def unavailable(cls, reason: str) -> "BuiltMorning":
         return cls(available=False, reason=reason)
 
     @classmethod
-    def from_answer(cls, data: Any, season: str, as_of: date, kinds: Sequence[str]) -> "BuiltMorning":
+    def from_answer(cls, data: Any, season: str, as_of: date, kinds: Sequence[str],
+                    reading: bool = False) -> "BuiltMorning":
         """Build from the service's answer; anything malformed, or not the morning and the
         builds asked for, is unavailable. So is a build with no rows: a morning that is asked
-        for always projects someone, and whoever stores an empty one empties the day."""
+        for always projects someone, and whoever stores an empty one empties the day. With
+        `reading` the answer must carry the season as the model reads it, every projected
+        player of every build in it: a screen made from part of a league would pass over the
+        rest without a word. And a player a build expects to play is on a team the reading
+        gives a game: a packet would say he plays games his team does not have."""
         try:
             if data["season"] != season or date.fromisoformat(data["as_of"]) != as_of:
                 return cls.unavailable("features_wrong_morning")
@@ -213,6 +363,15 @@ class BuiltMorning:
             builds = {kind: Build.from_answer(data["builds"][kind], season, as_of) for kind in kinds}
             if any(not build.rows for build in builds.values()):
                 return cls.unavailable("features_empty_build")
+            season_read = Reading.from_answer(data["reading"]) if reading else None
+            if season_read is not None:
+                for build in builds.values():
+                    for row in build.rows:
+                        player = season_read.players.get(row["player"])
+                        if player is None:
+                            raise ValueError("a projected player the reading leaves out")
+                        if row["raw"]["games"] > 0 and not season_read.games_left.get(player.team or "", 0):
+                            raise ValueError("a player expected to play for a team with no game left")
             return cls(
                 available=True,
                 season=season,
@@ -226,6 +385,7 @@ class BuiltMorning:
                 statuses=_whole(read["statuses"]),
                 status_table=_whole(table) if table is not None else None,
                 builds=builds,
+                reading=season_read,
             )
         except _MALFORMED:
             return cls.unavailable("features_malformed_response")
@@ -447,9 +607,10 @@ class EngineClient:
         return post_features(self._features_url, self._features_token, path, body, timeout, correlation_id)
 
     def morning(self, season: str, as_of: date, kinds: Sequence[str] = (HAND,),
-                correlation_id: Optional[str] = None) -> BuiltMorning:
+                correlation_id: Optional[str] = None, *, reading: bool = False) -> BuiltMorning:
         """Every player's row for the morning of `as_of`, built from what the tables hold now,
-        once for each of `kinds` (`HAND`, `ANALYST`)."""
+        once for each of `kinds` (`HAND`, `ANALYST`). With `reading`, also the season as the
+        model reads it (`BuiltMorning.reading`)."""
         kinds = list(kinds)
         if not kinds or len(set(kinds)) != len(kinds) or any(kind not in KINDS for kind in kinds):
             raise ValueError(f"kinds names no build, or one twice, or one that is not {KINDS}: {kinds}")
@@ -459,12 +620,15 @@ class EngineClient:
         answer, reason, status_code, error = None, None, None, None
         try:
             body = {"season": season, "as_of": as_of.isoformat(), "notes": kinds}
+            if reading:
+                # only when wanted: a morning asked without it is asked as it always was
+                body["reading"] = True
             answer, reason, status_code, error = self._post(MORNING_PATH, body, MORNING_READ_TIMEOUT_SECONDS,
                                                             correlation_id)
         except Exception as exc:  # a client bug fails the run with a reason, not a traceback
             # by its type alone: what a library says of a request it refused can quote the header
             reason, error = f"features_{type(exc).__name__}", None
-        built = (BuiltMorning.from_answer(answer, season, as_of, kinds) if answer is not None
+        built = (BuiltMorning.from_answer(answer, season, as_of, kinds, reading) if answer is not None
                  else BuiltMorning.unavailable(reason or "features_unavailable"))
         log = self._log.info if built.available else self._log.warning
         log(
@@ -475,6 +639,7 @@ class EngineClient:
             available=built.available,
             reason=built.reason,
             players={kind: len(build.rows) for kind, build in built.builds.items()},
+            reading=len(built.reading.players) if built.reading is not None else None,
             version=built.version or None,
             status_code=status_code,
             elapsed_ms=int((time.monotonic() - started) * 1000),
@@ -531,8 +696,8 @@ class EngineClient:
         correlation_id: Optional[str] = None,
     ) -> BuiltPreseason:
         """Every rostered player's projection for the season starting `target`, at each stage,
-        from the facts given: what `services.projection_model.project_breakdown` worked out
-        here until step 6b. With nobody rostered there is nothing to ask."""
+        from the facts given: what the Python model's `project_breakdown` worked out here
+        until step 6b. With nobody rostered there is nothing to ask."""
         roster = sorted(set(roster))
         if not roster:
             return BuiltPreseason(available=True, version=coeffs.version)

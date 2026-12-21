@@ -43,6 +43,8 @@ from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
 from db.models.nba.projection_adjustments import SCOPE_ANALYST
+from fits.live_projection_model import expand
+from fits.live_projection_rows import load_coefficients
 from pipelines import analyst, live_projection
 from pipelines.analyst import PLAIN_BOARDS, SHADOW_BOARDS, SHADOW_SOURCE, AnalystPipeline, due_reason
 from pipelines.live_projection import SOURCE, LiveProjectionPipeline
@@ -50,9 +52,7 @@ from schemas.common import ApiStatus
 from services import analyst_digest, analyst_inputs
 from services.analyst_client import Month, ReadResult
 from services.engine_client import MORNING_PATH
-from services.live_projection_inputs import load_coefficients
-from services.live_projection_model import expand
-from services.projection_model import season_label, season_start
+from services.projection_shapes import season_label, season_start
 from services.valuation_client import BoardPlace, DailyBoards, DailyRank
 
 pytestmark = pytest.mark.integration
@@ -812,6 +812,9 @@ def test_the_engine_builds_the_morning_the_screen_reads_and_the_pair_stored_afte
     # Before the reads, the morning on the notes written by hand, for the screen. After them: live,
     # the pair from one read of the tables; in shadow only the one with the analyst's notes is stored
     assert [body["notes"] for _, body in asked] == [["hand"], ["analyst", "hand"] if live else ["analyst"]]
+    # The season as the engine reads it is asked for with the first alone: the screen and the
+    # reads' packets are made from it (step 6c), and what is stored afterwards needs none
+    assert [body.get("reading", False) for _, body in asked] == [True, False]
     # Each stored row carries this run's id, and the source it is stored under, not the engine's
     stored = PlayerProjection.select().where(PlayerProjection.as_of_date == TODAY)
     assert {r.source for r in stored} == {SOURCE, SHADOW_SOURCE}
@@ -933,6 +936,32 @@ def test_a_morning_that_projects_nobody_is_not_read_against(refs, engine):
     assert backend.bodies == [] and valuation.calls == [] and AnalystRead.select().count() == 0
     assert {pid: (r.id, r.raw) for pid, r in _rows(SHADOW_SOURCE).items()} == second_before
     # and the day is still due: the next tick asks again
+    assert due_reason(SEASON, TODAY) is None
+
+    _back(engine)
+    result, backend, _ = _run({STAR: _later(refs), BENCH: _starts(refs)})
+    assert result.status == ApiStatus.SUCCESS and backend.asked == [STAR, BENCH, CELTIC]
+
+
+@pytest.mark.parametrize("spoil", ["missing", "a player short"])
+def test_a_morning_without_the_whole_season_as_the_engine_reads_it_is_not_read_against(refs, engine, spoil):
+    """Since step 6c the screen is made from the engine's own reading of the season: no model
+    runs here to fall back on. A morning that comes without it, or with one that leaves out a
+    player the morning projects, would screen part of the league and call the day read."""
+    def spoiled(answer: dict) -> dict:
+        if spoil == "missing":
+            del answer["reading"]
+        else:
+            answer["reading"]["players"] = [p for p in answer["reading"]["players"] if p["player_id"] != BENCH]
+        return answer
+
+    engine.edit = spoiled
+
+    result, backend, valuation = _run({STAR: _later(refs), BENCH: _starts(refs)})
+
+    assert result.status == ApiStatus.ERROR
+    assert "the engine could not build the day's projection (features_malformed_response)" in result.error
+    assert backend.bodies == [] and valuation.calls == [] and AnalystRead.select().count() == 0
     assert due_reason(SEASON, TODAY) is None
 
     _back(engine)

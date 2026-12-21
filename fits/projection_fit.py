@@ -1,5 +1,6 @@
 """
-Fitting and backtesting the Court Vision projection (services.projection_model).
+Fitting and backtesting the Court Vision projection (fits/projection_model.py,
+the Python copy of the model the pricing engine holds).
 
 Pure: history rows in, coefficients or metrics out. `scripts/fit_cv_projection.py`
 is the entry point; it reads nba.player_history (or a directory of nba_api CSVs)
@@ -26,18 +27,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Optional, Sequence
 
-from services.projection_model import (
-    RATE_KEYS,
-    SEASON_GAMES,
-    Coefficients,
-    HistoryRow,
-    bucket,
-    cell_means,
-    games_fraction,
-    role_cells,
-    season_games,
-    statistical_line,
-)
+from fits.projection_model import bucket, cell_means, games_fraction, role_cells, statistical_line
+from services.projection_shapes import RATE_KEYS, SEASON_GAMES, Coefficients, HistoryRow, season_games
 
 MIN_PAIR_MINUTES = 300.0
 SMOOTH_AGES = range(22, 38)

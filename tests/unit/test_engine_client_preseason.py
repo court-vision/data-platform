@@ -18,17 +18,10 @@ import pytest
 import requests
 import responses
 
+from fits.projection_model import project_breakdown
 from services.engine_client import PRESEASON_PATH, BuiltPreseason, EngineClient, preseason_request
 from services.projection_inputs import load_coefficients
-from services.projection_model import (
-    LINE_KEYS,
-    RATE_KEYS,
-    Adjustment,
-    Coefficients,
-    EspnLine,
-    HistoryRow,
-    project_breakdown,
-)
+from services.projection_shapes import LINE_KEYS, RATE_KEYS, Adjustment, Coefficients, EspnLine, HistoryRow
 from tests import engine_standin
 
 pytestmark = pytest.mark.unit

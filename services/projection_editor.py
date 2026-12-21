@@ -50,14 +50,7 @@ from schemas.projections import (
 from services import projection_notes as notes
 from services.engine_client import EngineClient
 from services.projection_inputs import ProjectionInputs, load_inputs
-from services.projection_model import (
-    LINE_KEYS,
-    Adjustment,
-    Breakdown,
-    EspnLine,
-    Projection,
-    team_games_after,
-)
+from services.projection_shapes import LINE_KEYS, Adjustment, Breakdown, EspnLine, Projection, team_games_after
 from services.valuation_client import Valuation
 
 # How far a stored stat may sit from the computed one and still be "the same

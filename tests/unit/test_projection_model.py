@@ -10,25 +10,19 @@ from datetime import date
 
 import pytest
 
-from services.projection_inputs import COEFFICIENTS_PATH, adjustment_of, per_day_calendar
+from fits.projection_fit import backtest, fit_curve, fit_games, league_drift
+from fits.projection_model import adjust, blend, bucket, games_fraction, project, project_breakdown, statistical_line
 from pipelines.season_history import history_record
-from services.projection_fit import backtest, fit_curve, fit_games, league_drift
-from services.projection_model import (
+from services.projection_inputs import COEFFICIENTS_PATH, adjustment_of, per_day_calendar
+from services.projection_shapes import (
     LINE_KEYS,
     RATE_KEYS,
     Adjustment,
     Coefficients,
     EspnLine,
     HistoryRow,
-    adjust,
-    blend,
-    bucket,
-    games_fraction,
-    project,
-    project_breakdown,
     season_label,
     season_start,
-    statistical_line,
     team_games_after,
 )
 

@@ -3,7 +3,8 @@ What the analyst is shown: the morning's facts about each player, gathered
 once (the Live rankings plan, step 4).
 
 Three things are built here, from the morning the live projection was built on
-and from the stored news:
+(the pricing engine's own reading of the season, `services.engine_client.Reading`,
+and its rows for the day) and from the stored news:
 
 - each player's `Subject` for the screen (`services.analyst_screen`): what
   changed for him since his last read;
@@ -56,9 +57,11 @@ from services.analyst_screen import (
     Subject,
     TeammateChange,
 )
+from services import engine_client
+from services.engine_client import Reading, Regular
 from services.live_notes import IN_FORCE, REVIEW_DUE, Standing, standing
 from services.live_projection_inputs import LiveInputs, note_of
-from services.live_projection_model import Availability, BoxLine, Member, Morning
+from services.live_projection_shapes import Availability, BoxLine
 
 EASTERN = pytz.timezone("US/Eastern")
 
@@ -73,7 +76,8 @@ NEW_DAYS = 2
 VERDICT_FRESH_DAYS = 2
 VERDICT_BEFORE_DAYS = 10
 RECENT_GAMES = 8
-RECENT_MINUTES_GAMES = 5
+# The games his recent minutes are read over: the ones the engine's reading carries
+RECENT_MINUTES_GAMES = engine_client.RECENT_GAMES
 MAX_TEAMMATES = 12
 MAX_RUNS = 8
 
@@ -359,8 +363,8 @@ def model_out(known: Optional[Availability]) -> bool:
     return bool(known and (known.out_next or known.out_now or known.out_for_season))
 
 
-def member_out(member: Member, known: Mapping[int, Availability]) -> bool:
-    return member.streak > 0 or model_out(known.get(member.player_id))
+def member_out(member: Regular, known: Mapping[int, Availability]) -> bool:
+    return member.missed_in_a_row > 0 or model_out(known.get(member.player_id))
 
 
 def recent_minutes(minutes: Sequence[float], games: int = RECENT_MINUTES_GAMES) -> tuple[Optional[float], int]:
@@ -397,10 +401,11 @@ def own_state(record: Optional[ProjectionAdjustment], as_of: date,
 def subjects(
     gathered: Gathered,
     inputs: LiveInputs,
-    morning: Morning,
+    reading: Reading,
     live: Mapping[int, Projected],
 ) -> list[Subject]:
-    """Every projected player as the screen sees him this morning."""
+    """Every projected player as the screen sees him this morning, in the order the engine's
+    reading of the season holds them."""
     recent_cut = gathered.now - timedelta(days=NEW_DAYS)
 
     def feed_change(pid: int, since: datetime) -> Optional[StatusChange]:
@@ -413,20 +418,20 @@ def subjects(
 
     # Each team's prominent players whose status moved in the last two days
     moved: dict[str, list[tuple[int, TeammateChange]]] = {}
-    for team, members in morning.rosters.items():
+    for team, members in reading.regulars.items():
         for member in members:
-            if member.established < PROMINENT_MINUTES:
+            if member.usual_minutes < PROMINENT_MINUTES:
                 continue
             change = feed_change(member.player_id, recent_cut)
             if change is None or "out" not in (status_class(change.was), status_class(change.now)):
                 continue
             moved.setdefault(team, []).append((member.player_id, TeammateChange(
                 name=gathered.names.get(member.player_id, f"player {member.player_id}"),
-                minutes=round(member.established, 1), out=status_class(change.now) == "out",
+                minutes=round(member.usual_minutes, 1), out=status_class(change.now) == "out",
             )))
 
     out: list[Subject] = []
-    for pid, state in morning.players.items():
+    for pid, state in reading.players.items():
         projection = live.get(pid)
         if projection is None:
             continue
@@ -436,12 +441,12 @@ def subjects(
         due = None
         if note is not None:
             due = note_due(note, note_standing(note, gathered.as_of, inputs.last_played), gathered.as_of)
-        minutes, games = recent_minutes(state.minutes)
+        minutes, games = recent_minutes(state.last_minutes)
         out.append(Subject(
             player_id=pid,
             name=gathered.names.get(pid, f"player {pid}"),
-            minutes_usual=round(state.established, 1),
-            out_now=model_out(inputs.known.get(pid)) or state.streak > 0,
+            minutes_usual=round(state.usual_minutes, 1),
+            out_now=model_out(inputs.known.get(pid)) or state.missed_in_a_row > 0,
             citable_items=sum(1 for i in items if i.citable),
             new_items=tuple(i.kind for i in items if i.citable and i.seen is not None and i.seen >= since),
             status_change=feed_change(pid, since),
@@ -513,34 +518,34 @@ def packet(
     candidate: Candidate,
     gathered: Gathered,
     inputs: LiveInputs,
-    morning: Morning,
+    reading: Reading,
     live: Mapping[int, Projected],
     player_lines: Optional[Sequence[BoxLine]] = None,
 ) -> dict:
     """The body of one read (the backend's `AnalystReadReq`)."""
     pid = candidate.player_id
-    state = morning.players[pid]
+    state = reading.players[pid]
     projection = live[pid]
     known = inputs.known.get(pid)
     feed = gathered.feed.get(pid)
     names = gathered.names
-    usual = round(state.established, 1)
-    last_five, _games = recent_minutes(state.minutes)
+    usual = round(state.usual_minutes, 1)
+    last_five, _games = recent_minutes(state.last_minutes)
 
-    mates = sorted((m for m in morning.rosters.get(state.team or "", ()) if m.player_id != pid),
-                   key=lambda m: (-m.established, m.player_id))
+    mates = sorted((m for m in reading.regulars.get(state.team or "", ()) if m.player_id != pid),
+                   key=lambda m: (-m.usual_minutes, m.player_id))
     teammates = []
     for member in mates[:MAX_TEAMMATES]:
         info = inputs.known.get(member.player_id)
         verdict = gathered.feed.get(member.player_id)
         entry = {"player_id": member.player_id, "name": names.get(member.player_id, f"player {member.player_id}"),
-                 "minutes": round(member.established, 1), "out": member_out(member, inputs.known)}
+                 "minutes": round(member.usual_minutes, 1), "out": member_out(member, inputs.known)}
         if verdict is not None and verdict.verdict:
             entry["status"] = verdict.verdict
         if info is not None and info.return_date is not None:
             entry["expected_return"] = info.return_date.isoformat()
         teammates.append(entry)
-    vacated = sum(m.established for m in mates if member_out(m, inputs.known))
+    vacated = sum(m.usual_minutes for m in mates if member_out(m, inputs.known))
 
     body: dict = {
         "season": gathered.season,
@@ -553,13 +558,13 @@ def packet(
             "out_now": model_out(known),
             "return_date": known.return_date.isoformat() if (known and known.return_date) else None,
             "out_for_season": bool(known and known.out_for_season),
-            "missed_in_a_row": state.streak,
-            "games_played": state.n,
+            "missed_in_a_row": state.missed_in_a_row,
+            "games_played": state.games_played,
             "minutes_usual": usual,
             "minutes_last_five": last_five,
             "minutes": round(projection.minutes, 1),
             "games_expected": round(projection.games, 1),
-            "team_games_left": len(morning.ahead.get(state.team or "", ())),
+            "team_games_left": reading.games_left.get(state.team or "", 0),
             "timeline": projection.timeline()[:MAX_RUNS],
         },
         "recent_games": recent_games(player_lines if player_lines is not None else inputs.lines, pid),

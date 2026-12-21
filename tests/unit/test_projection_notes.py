@@ -9,12 +9,13 @@ import pytest
 
 from core.nba_calendar import EASTERN
 from db.models.nba import PlayerProjection, ProjectionAdjustment
+from fits.live_projection_rows import with_note
 from schemas.projections import NoteChange, NoteSave
 from services import projection_notes as notes
 from services.engine_client import TriedNote
 from services.live_notes import ENDED, IN_FORCE, Note, Standing, standing
 from services.live_projection_inputs import LiveInputs, eastern, note_of, noted_inputs, with_notes
-from services.live_projection_model import LINE_KEYS, Availability, BoxLine, Prior
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 from tests import engine_standin
 
 pytestmark = pytest.mark.unit
@@ -145,21 +146,22 @@ def test_the_notes_are_laid_over_what_the_feed_knows():
 
 
 def test_trying_a_note_replaces_one_players_and_leaves_the_morning_as_it_was():
-    """The Python model's own way of trying a note, kept until the plan's step 6c: the engine's
-    stand-in in these tests (tests/engine_standin.py) answers with it."""
+    """The Python model's own way of trying a note (`fits.live_projection_rows.with_note`): no
+    part of the service since the plan's step 6c, and what the engine's stand-in in these tests
+    (tests/engine_standin.py) answers a preview with."""
     have = Note(id=3, player_id=STAR, kind="injury_current", written=WRITTEN,
                 review_date=TODAY + timedelta(days=14), return_date=AHEAD[4])
     morning = _morning(known_before_notes={}, **noted_inputs({}, {STAR: have}, TODAY, {}))
 
     tried = Note(id=0, player_id=VET, kind="other", written=WRITTEN, review_date=AHEAD[7], minutes=32.0,
                  depends_on=STAR)
-    with_it = morning.with_note(VET, tried)
+    with_it = with_note(morning, VET, tried)
 
     assert set(with_it.notes) == {STAR, VET} and set(with_it.role_notes) == {VET}
     assert with_it.known == morning.known and with_it.lines is morning.lines
     assert set(morning.notes) == {STAR} and morning.role_notes == {}
     # Taking the star's away un-knows his absence
-    without = morning.with_note(STAR, None)
+    without = with_note(morning, STAR, None)
     assert without.notes == {} and without.known == {} and morning.known[STAR].out_now is True
 
 
