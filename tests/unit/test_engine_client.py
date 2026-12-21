@@ -1,7 +1,9 @@
 """
 `services.engine_client`: the two questions this platform asks the pricing engine since step 6a
 of "Facts in Python, processing in Rust". The engine builds each morning's live projection and
-prices a note tried on a player; this platform decides when to ask and stores the answer.
+prices a note tried on a player; this platform decides when to ask and stores the answer. Since
+step 6c a morning can be asked for with the season as the engine's model reads it, which is what
+the analyst's screen is made from.
 
 There is no Python build behind either question, so what matters here is that an answer is
 either the morning asked for, whole, or nothing: a row for another day, a build that was not
@@ -30,6 +32,9 @@ from services.engine_client import (
     BuiltMorning,
     EngineClient,
     NoteStands,
+    PlayerRead,
+    Reading,
+    Regular,
     TriedNote,
     engine_client_from_settings,
     note_request,
@@ -429,6 +434,240 @@ def test_a_bug_on_the_way_out_is_a_reason_not_a_traceback():
     assert client.morning(SEASON, TODAY) == BuiltMorning.unavailable("features_RuntimeError")
     assert client.tried(SEASON, TODAY, WEMBY, None, analyst_notes=True) == TriedNote.unavailable(
         "features_RuntimeError")
+
+
+# ---- the season as the engine reads it ------------------------------------------------------------
+
+ROOKIE = 1650001
+
+
+def _reading(**over) -> dict:
+    """Wemby six games in on a 32-minute projection, Castle who sat the last two, and a rookie
+    projected at 22 minutes who is yet to play."""
+    reading = {
+        "players": [
+            {"player_id": WEMBY, "team": "SAS", "games_played": 6, "usual_minutes": 353 / 11,
+             "last_minutes": [34.0, 32.0, 36.0, 28.0, 33.0], "missed_in_a_row": 0, "not_yet_played": False},
+            {"player_id": CASTLE, "team": "SAS", "games_played": 2, "usual_minutes": 12.0,
+             "last_minutes": [10.0, 14.0], "missed_in_a_row": 2, "not_yet_played": False},
+            {"player_id": ROOKIE, "team": None, "games_played": 0, "usual_minutes": 22.0,
+             "last_minutes": [], "missed_in_a_row": 6, "not_yet_played": True},
+        ],
+        "regulars": {
+            "SAS": [{"player_id": WEMBY, "usual_minutes": 353 / 11, "missed_in_a_row": 0, "not_yet_played": False},
+                    {"player_id": ROOKIE, "usual_minutes": 22.0, "missed_in_a_row": 6, "not_yet_played": True}],
+            "DAL": [],
+        },
+        "games_left": {"SAS": 54, "DAL": 0},
+    }
+    return reading | over
+
+
+@responses.activate
+def test_the_season_as_the_engine_reads_it_is_asked_for_by_name_and_read_whole():
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=_morning(reading=_reading()), status=200)
+
+    built = _client().morning(SEASON, TODAY, [HAND], reading=True)
+
+    assert json.loads(responses.calls[0].request.body) == {
+        "season": SEASON, "as_of": "2026-12-21", "notes": ["hand"], "reading": True}
+    assert built.available and isinstance(built.reading, Reading)
+    read = built.reading
+    # in the order sent, which is the model's own
+    assert list(read.players) == [WEMBY, CASTLE, ROOKIE]
+    assert read.players[WEMBY] == PlayerRead(
+        player_id=WEMBY, team="SAS", games_played=6, usual_minutes=353 / 11,
+        last_minutes=(34.0, 32.0, 36.0, 28.0, 33.0), missed_in_a_row=0, not_yet_played=False)
+    assert read.players[CASTLE].missed_in_a_row == 2 and read.players[CASTLE].last_minutes == (10.0, 14.0)
+    rookie = read.players[ROOKIE]
+    assert (rookie.team, rookie.games_played, rookie.last_minutes, rookie.not_yet_played) == (None, 0, (), True)
+    assert read.regulars == {
+        "SAS": (Regular(WEMBY, 353 / 11, 0, False), Regular(ROOKIE, 22.0, 6, True)),
+        "DAL": (),                                              # a team with no regular is still a team
+    }
+    assert read.games_left == {"SAS": 54, "DAL": 0}
+    assert isinstance(read.players[WEMBY].games_played, int) and isinstance(read.games_left["SAS"], int)
+
+
+@responses.activate
+def test_a_morning_asked_without_it_is_asked_as_it_always_was_and_carries_none():
+    """The morning pipeline's question, and the answer it stores, are what they were before
+    there was a reading: the word is not sent, and one that arrives unasked is not read."""
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=_morning(), status=200)
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=_morning(reading="not asked for"), status=200)
+
+    plain = _client().morning(SEASON, TODAY)
+    unasked = _client().morning(SEASON, TODAY, [HAND], reading=False)
+
+    assert "reading" not in json.loads(responses.calls[0].request.body)
+    assert "reading" not in json.loads(responses.calls[1].request.body)
+    assert plain.available and plain.reading is None
+    assert unasked.available and unasked.reading is None
+
+
+def _no_reading(a):
+    del a["reading"]
+
+
+def _reading_null(a):
+    a["reading"] = None
+
+
+def _a_player_read_twice(a):
+    a["reading"]["players"].append(dict(a["reading"]["players"][0]))
+
+
+def _a_projected_player_left_out(a):
+    a["reading"]["players"] = [p for p in a["reading"]["players"] if p["player_id"] != CASTLE]
+
+
+def _players_by_id(a):
+    a["reading"]["players"] = {str(p["player_id"]): p for p in a["reading"]["players"]}
+
+
+def _read(a, **over):
+    a["reading"]["players"][0] = a["reading"]["players"][0] | over
+
+
+def _no_usual_minutes(a):
+    del a["reading"]["players"][0]["usual_minutes"]
+
+
+def _usual_minutes_null(a):
+    _read(a, usual_minutes=None)
+
+
+def _minutes_as_text(a):
+    _read(a, last_minutes=[34.0, 32.0, "36", 28.0, 33.0])
+
+
+def _minutes_not_a_list(a):
+    _read(a, last_minutes=32.6)
+
+
+def _more_last_games_than_games(a):
+    _read(a, games_played=4)
+
+
+def _fewer_last_games_than_he_has(a):
+    _read(a, last_minutes=[28.0, 33.0])
+
+
+def _six_last_games(a):
+    _read(a, last_minutes=[30.0, 34.0, 32.0, 36.0, 28.0, 33.0])
+
+
+def _half_a_game_played(a):
+    _read(a, games_played=5.5)
+
+
+def _games_below_zero(a):
+    a["reading"]["players"][2]["games_played"] = -1
+
+
+def _a_streak_below_zero(a):
+    _read(a, missed_in_a_row=-1)
+
+
+def _a_streak_as_text(a):
+    _read(a, missed_in_a_row="0")
+
+
+def _yet_to_play_as_a_number(a):
+    _read(a, not_yet_played=0)
+
+
+def _yet_to_play_missing(a):
+    del a["reading"]["players"][0]["not_yet_played"]
+
+
+def _an_empty_team(a):
+    _read(a, team="")
+
+
+def _a_team_as_a_number(a):
+    _read(a, team=27)
+
+
+def _regulars_not_by_team(a):
+    a["reading"]["regulars"] = a["reading"]["regulars"]["SAS"]
+
+
+def _a_teams_regulars_not_a_list(a):
+    a["reading"]["regulars"]["SAS"] = {"1641705": a["reading"]["regulars"]["SAS"][0]}
+
+
+def _a_regular_without_his_minutes(a):
+    del a["reading"]["regulars"]["SAS"][0]["usual_minutes"]
+
+
+def _a_regular_with_a_flag_as_text(a):
+    a["reading"]["regulars"]["SAS"][1]["not_yet_played"] = "true"
+
+
+def _no_games_left(a):
+    del a["reading"]["games_left"]
+
+
+def _half_a_game_left(a):
+    a["reading"]["games_left"]["SAS"] = 53.5
+
+
+def _games_left_below_zero(a):
+    a["reading"]["games_left"]["DAL"] = -1
+
+
+def _games_left_null(a):
+    a["reading"]["games_left"]["DAL"] = None
+
+
+@responses.activate
+@pytest.mark.parametrize("spoil", [
+    _no_reading, _reading_null, _a_player_read_twice, _a_projected_player_left_out, _players_by_id,
+    _no_usual_minutes, _usual_minutes_null, _minutes_as_text, _minutes_not_a_list, _more_last_games_than_games,
+    _fewer_last_games_than_he_has, _six_last_games, _half_a_game_played, _games_below_zero, _a_streak_below_zero,
+    _a_streak_as_text, _yet_to_play_as_a_number, _yet_to_play_missing, _an_empty_team, _a_team_as_a_number,
+    _regulars_not_by_team, _a_teams_regulars_not_a_list, _a_regular_without_his_minutes,
+    _a_regular_with_a_flag_as_text, _no_games_left, _half_a_game_left, _games_left_below_zero, _games_left_null,
+])
+def test_a_reading_that_is_not_the_whole_season_asked_for_is_no_answer(spoil):
+    """The analyst screens every projected player off the reading, and a read's packet quotes
+    it. Half of one would pass players over without a word, so a morning whose reading is
+    missing, contradicts itself or leaves out a projected player is no morning at all: its
+    rows are not handed on either."""
+    answer = _morning(reading=_reading())
+    spoil(answer)
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
+
+    built = _client().morning(SEASON, TODAY, [HAND], reading=True)
+
+    assert built == BuiltMorning.unavailable("features_malformed_response")
+    assert built.builds == {} and built.reading is None
+
+
+@responses.activate
+def test_a_reading_covers_the_projected_players_of_every_build_asked_for():
+    answer = _morning([ANALYST, HAND], reading=_reading())
+    answer["builds"][ANALYST]["rows"] = [_row(), _row(CASTLE), _row(player=1630170)]
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
+    assert _client().morning(SEASON, TODAY, [ANALYST, HAND], reading=True) == BuiltMorning.unavailable(
+        "features_malformed_response")
+
+
+@responses.activate
+def test_a_readings_whole_numbers_may_arrive_as_floats_and_a_figure_no_float_holds_is_malformed():
+    answer = _morning(reading=_reading())
+    answer["reading"]["players"][0] |= {"player_id": float(WEMBY), "games_played": 6.0, "missed_in_a_row": 0.0}
+    answer["reading"]["games_left"]["SAS"] = 54.0
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
+    body = json.dumps(_morning(reading=_reading())).replace("22.0", "Infinity", 1)
+    responses.add(responses.POST, FEATURES + MORNING_PATH, body=body, status=200, content_type="application/json")
+
+    built = _client().morning(SEASON, TODAY, reading=True)
+    wemby = built.reading.players[WEMBY]
+    assert (wemby.games_played, wemby.missed_in_a_row, built.reading.games_left["SAS"]) == (6, 0, 54)
+    assert isinstance(wemby.player_id, int) and isinstance(wemby.games_played, int)
+    assert _client().morning(SEASON, TODAY, reading=True) == BuiltMorning.unavailable("features_malformed_response")
 
 
 # ---- a note tried on ------------------------------------------------------------------------------

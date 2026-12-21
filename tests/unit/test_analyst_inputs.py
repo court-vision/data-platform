@@ -1,8 +1,10 @@
 """
 The pure parts of what a read is shown (services.analyst_inputs): the bounds a
-note is held to, when the analyst's own note comes due, and the fingerprint
-that decides whether a player is read again. No database: a note is an unsaved
-row. The loaders, the screen's subjects and the packet are exercised against
+note is held to, when the analyst's own note comes due, the fingerprint that
+decides whether a player is read again, and what the screen and a read's
+packet take from the pricing engine's reading of the season. No database: a
+note is an unsaved row and the reading is written out by hand. The loaders,
+and the screen's subjects and the packet on stored rows, are exercised against
 Postgres in tests/integration/test_analyst_pipeline.py.
 """
 
@@ -12,8 +14,12 @@ import pytest
 
 from db.models.nba import ProjectionAdjustment
 from services import analyst_inputs as inputs
+from services import engine_client
 from services.analyst_inputs import Item, bounds, fingerprint, note_due, note_packet, note_standing, own_state
-from services.live_projection_model import Availability, Member
+from services.analyst_screen import Candidate, Reason, TeammateChange
+from services.engine_client import PlayerRead, Reading, Regular
+from services.live_projection_inputs import LiveInputs
+from services.live_projection_model import Availability, BoxLine
 
 pytestmark = pytest.mark.unit
 
@@ -59,7 +65,7 @@ class TestWhatAReadIsShown:
         assert inputs.model_out(Availability(out_for_season=True)) is True
 
     def test_a_teammate_is_out_on_a_missed_game_or_on_what_the_projection_was_told(self):
-        healthy, missing = Member(STAR, 34.0, 20.0, 0, False), Member(STAR, 34.0, 20.0, 2, False)
+        healthy, missing = Regular(STAR, 34.0, 0, False), Regular(STAR, 34.0, 2, False)
         assert inputs.member_out(healthy, {}) is False and inputs.member_out(missing, {}) is True
         assert inputs.member_out(healthy, {STAR: Availability(out_next=True)}) is True
 
@@ -215,3 +221,144 @@ class TestTheMorningTheEngineBuilt:
 
     def test_a_morning_that_projects_nobody_reads_as_nobody(self):
         assert inputs.projected(()) == {}
+
+
+class TestTheSeasonAsTheEngineReadsIt:
+    """Since step 6c of "Facts in Python, processing in Rust" no model runs in this service:
+    what each player usually plays, how long he has been missing and who his team's regulars
+    are come with the morning the engine built (`services.engine_client.Reading`). The screen's
+    subjects and a read's packet are that reading beside the stored facts, nothing worked out
+    here but the rounding."""
+
+    WEMBY, FOX, CASTLE, ROOKIE, AWAY = 1641705, 1628368, 1642264, 1650001, 1630170
+    NOW = datetime(2026, 11, 16, 14, 0, tzinfo=timezone.utc)
+
+    def reading(self) -> Reading:
+        return Reading(
+            players={
+                # six games on a 32-minute projection: (193 + 5 x 32) / 11
+                self.WEMBY: PlayerRead(self.WEMBY, "SAS", 6, 353 / 11, (34.0, 32.0, 36.0, 28.0, 33.0), 0, False),
+                # a starter who has missed his team's last two games
+                self.FOX: PlayerRead(self.FOX, "SAS", 4, 31.04, (33.0, 30.0, 35.0, 31.0), 2, False),
+                self.CASTLE: PlayerRead(self.CASTLE, "SAS", 6, 21.46, (18.0, 19.0, 20.0, 27.0, 29.0), 0, False),
+                # projected and yet to play: the engine holds him, with no games to read
+                self.ROOKIE: PlayerRead(self.ROOKIE, "SAS", 0, 22.0, (), 6, True),
+                # a player the engine holds and the morning does not project
+                self.AWAY: PlayerRead(self.AWAY, None, 3, 9.0, (8.0, 9.0, 10.0), 0, False),
+            },
+            regulars={
+                "SAS": (Regular(self.WEMBY, 353 / 11, 0, False), Regular(self.CASTLE, 21.46, 0, False),
+                        Regular(self.FOX, 31.04, 2, False), Regular(self.ROOKIE, 22.0, 6, True)),
+                "DAL": (),
+            },
+            games_left={"SAS": 71, "DAL": 70},
+        )
+
+    def live(self) -> dict:
+        runs = [["2026-11-16", "2027-04-11", 71, 0.93, 32.4, 1.0]]
+        return inputs.projected(
+            {"player": pid, "min": minutes, "raw": {"games": games, "timeline": runs}}
+            for pid, minutes, games in ((self.WEMBY, 32.44, 66.03), (self.FOX, 31.0, 58.2),
+                                        (self.CASTLE, 27.96, 64.0), (self.ROOKIE, 21.0, 40.0))
+        )
+
+    def gathered(self, **over) -> inputs.Gathered:
+        names = {self.WEMBY: "Victor Wembanyama", self.FOX: "De'Aaron Fox", self.CASTLE: "Stephon Castle"}
+        return inputs.Gathered(season="2026-27", as_of=TODAY, now=self.NOW, names=names, **over)
+
+    def facts(self, **over) -> LiveInputs:
+        base = dict(season="2026-27", as_of=TODAY, lines=[], ahead={}, priors={}, prior_source="cv",
+                    prior_as_of=None, teams={}, ages={})
+        return LiveInputs(**{**base, **over})
+
+    def test_every_projected_player_is_a_subject_in_the_readings_order_with_its_figures(self):
+        found = inputs.subjects(self.gathered(), self.facts(), self.reading(), self.live())
+
+        # the engine's order; the one it holds and the morning does not project is passed over
+        assert [s.player_id for s in found] == [self.WEMBY, self.FOX, self.CASTLE, self.ROOKIE]
+        wemby, fox, castle, rookie = found
+        assert (wemby.name, wemby.minutes_usual, wemby.recent_minutes, wemby.recent_games) == (
+            "Victor Wembanyama", 32.1, 32.6, 5)
+        assert (wemby.projected_minutes, wemby.out_now) == (32.4, False)
+        # missing games in a row is out, whatever the feed says
+        assert (fox.minutes_usual, fox.recent_minutes, fox.recent_games, fox.out_now) == (31.0, 32.2, 4, True)
+        assert (castle.minutes_usual, castle.recent_minutes, castle.projected_minutes) == (21.5, 22.6, 28.0)
+        # yet to play: nothing recent, and every game of his team's so far counts as missed
+        assert (rookie.name, rookie.recent_minutes, rookie.recent_games, rookie.out_now) == (
+            f"player {self.ROOKIE}", None, 0, True)
+
+    def test_a_player_is_out_on_what_the_projection_was_told_as_well(self):
+        told = self.facts(known={self.WEMBY: Availability(out_next=True)})
+        wemby = inputs.subjects(self.gathered(), told, self.reading(), self.live())[0]
+        assert wemby.player_id == self.WEMBY and wemby.out_now is True
+
+    def test_a_prominent_regular_whose_status_moved_is_news_for_his_teammates_alone(self):
+        moved = inputs.Feed(verdict="out", before="available", changed_at=self.NOW - timedelta(hours=3))
+        feed = {
+            self.FOX: moved,
+            # established under 24 minutes a game: his teammates' screens do not hear of it
+            self.ROOKIE: moved,
+        }
+        found = inputs.subjects(self.gathered(feed=feed), self.facts(), self.reading(), self.live())
+        by_id = {s.player_id: s for s in found}
+
+        change = TeammateChange(name="De'Aaron Fox", minutes=31.0, out=True)
+        assert by_id[self.WEMBY].teammate_changes == (change,)
+        assert by_id[self.CASTLE].teammate_changes == (change,)
+        assert by_id[self.FOX].teammate_changes == ()                  # not his own teammate
+        assert by_id[self.FOX].status_change == inputs.StatusChange(was="available", now="out")
+
+    def test_a_packet_quotes_the_reading_and_bounds_a_note_by_who_is_out(self):
+        lines = [BoxLine(self.CASTLE, "SAS", "0022600201", date(2026, 11, 15), 29.2,
+                         {"pts": 17.0, "reb": 4.0, "ast": 6.0})]
+        told = self.facts(lines=lines, known={self.FOX: Availability(out_next=True, return_date=date(2026, 11, 24))})
+        candidate = Candidate(self.CASTLE, (Reason("minutes_jump", "Playing 22.6 minutes against a usual 21.5"),))
+
+        sent = inputs.packet(candidate, self.gathered(season_end=date(2027, 4, 11)), told, self.reading(),
+                             self.live())
+
+        assert (sent["player_id"], sent["name"], sent["team"]) == (self.CASTLE, "Stephon Castle", "SAS")
+        assert sent["reasons"] == ["Playing 22.6 minutes against a usual 21.5"]
+        assert sent["projection"] == {
+            "out_now": False, "return_date": None, "out_for_season": False,
+            "missed_in_a_row": 0, "games_played": 6, "minutes_usual": 21.5, "minutes_last_five": 22.6,
+            "minutes": 28.0, "games_expected": 64.0, "team_games_left": 71,
+            "timeline": [["2026-11-16", "2027-04-11", 71, 0.93, 32.4, 1.0]],
+        }
+        # his team's other regulars, the most established first; out on a missed game or on what
+        # the projection was told
+        assert sent["teammates"] == [
+            {"player_id": self.WEMBY, "name": "Victor Wembanyama", "minutes": 32.1, "out": False},
+            {"player_id": self.FOX, "name": "De'Aaron Fox", "minutes": 31.0, "out": True,
+             "expected_return": "2026-11-24"},
+            {"player_id": self.ROOKIE, "name": f"player {self.ROOKIE}", "minutes": 22.0, "out": True},
+        ]
+        # what he plays (the more of usual and recent), what the absent left behind, and the slack:
+        # 22.6 + 31.04 + 22.0 + 4 is past a starter's night
+        assert sent["bounds"] == {"minutes_max": 38.0, "usage_min": 0.6, "usage_max": 1.4,
+                                  "review_by": "2026-12-07", "season_end": "2027-04-11"}
+        assert sent["recent_games"] == [
+            {"date": "2026-11-15", "team": "SAS", "min": 29.2, "pts": 17, "reb": 4, "ast": 6}]
+
+    def test_a_backup_is_bounded_by_what_the_absent_left_behind(self):
+        """With Fox back and only a ten-minute regular out, Castle's ceiling is his recent
+        minutes, those ten and the slack: a note cannot hand him a starter's night on that."""
+        back = Reading(
+            players={**self.reading().players,
+                     self.FOX: PlayerRead(self.FOX, "SAS", 6, 31.04, (33.0, 30.0, 35.0, 31.0, 30.0), 0, False)},
+            regulars={"SAS": (Regular(self.WEMBY, 353 / 11, 0, False), Regular(self.FOX, 31.04, 0, False),
+                              Regular(self.ROOKIE, 10.0, 6, True))},
+            games_left={"SAS": 71},
+        )
+        sent = inputs.packet(Candidate(self.CASTLE, ()), self.gathered(), self.facts(), back, self.live())
+        assert sent["bounds"]["minutes_max"] == 36.6            # 22.6 + 10 + 4, under the cap of 38
+        assert [mate["out"] for mate in sent["teammates"]] == [False, False, True]
+
+    def test_a_player_on_no_team_has_no_teammates_and_no_games_left(self):
+        live = inputs.projected([{"player": self.AWAY, "min": 9.0, "raw": {"games": 0.0, "timeline": []}}])
+        sent = inputs.packet(Candidate(self.AWAY, ()), self.gathered(), self.facts(), self.reading(), live)
+        assert (sent["team"], sent["teammates"], sent["projection"]["team_games_left"]) == (None, [], 0)
+        assert sent["projection"]["minutes_last_five"] == 9.0 and sent["bounds"]["minutes_max"] == 13.0
+
+    def test_his_recent_minutes_are_read_over_the_games_the_reading_carries(self):
+        assert inputs.RECENT_MINUTES_GAMES == engine_client.RECENT_GAMES == 5

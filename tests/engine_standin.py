@@ -25,7 +25,7 @@ import json
 from datetime import date, datetime
 from typing import Callable, Optional
 
-from services.engine_client import ANALYST, MORNING_PATH, PRESEASON_PATH, TRY_PATH, EngineClient
+from services.engine_client import ANALYST, MORNING_PATH, PRESEASON_PATH, RECENT_GAMES, TRY_PATH, EngineClient
 from services.live_notes import Note
 from services.live_projection_inputs import (
     LiveInputs,
@@ -35,13 +35,36 @@ from services.live_projection_inputs import (
     projection_version,
     with_analyst_notes,
 )
-from services.live_projection_model import LiveProjection, project
+from services.live_projection_model import LiveProjection, Morning, project
 from services.live_projection_rows import build_rows
 from services.projection_model import Adjustment, Coefficients, EspnLine, HistoryRow, Projection, project_breakdown
 
 
 def _day(value: Optional[str]) -> Optional[date]:
     return date.fromisoformat(value) if value else None
+
+
+def reading_answer(morning: Morning) -> dict:
+    """The season as the model reads it, as the engine's answer carries it when asked to."""
+    return {
+        "players": [
+            {
+                "player_id": pid, "team": state.team, "games_played": state.n,
+                "usual_minutes": state.established, "last_minutes": list(state.minutes[-RECENT_GAMES:]),
+                "missed_in_a_row": state.streak, "not_yet_played": state.pre,
+            }
+            for pid, state in morning.players.items()
+        ],
+        "regulars": {
+            team: [
+                {"player_id": m.player_id, "usual_minutes": m.established, "missed_in_a_row": m.streak,
+                 "not_yet_played": m.pre}
+                for m in members
+            ]
+            for team, members in morning.rosters.items()
+        },
+        "games_left": {team: len(days) for team, days in morning.ahead.items()},
+    }
 
 
 def morning_answer(body: dict) -> dict:
@@ -65,7 +88,7 @@ def morning_answer(body: dict) -> dict:
             "known_absences": len(noted.known),
         }
     newest = inputs.newest_line
-    return {
+    answer = {
         "season": season,
         "as_of": as_of.isoformat(),
         "version": projection_version(coeffs, inputs.status_table),
@@ -83,6 +106,10 @@ def morning_answer(body: dict) -> dict:
         "read_ms": 0.0,
         "build_ms": 0.0,
     }
+    # as the engine does: only when asked, so an answer nobody asked it of is the one it was
+    if body.get("reading"):
+        answer["reading"] = reading_answer(morning)
+    return answer
 
 
 def _projections(inputs: LiveInputs) -> dict[int, LiveProjection]:
@@ -223,6 +250,10 @@ class PythonEngine(EngineClient):
     def mornings(self) -> list[list[str]]:
         """The builds each `morning` question asked for, in order."""
         return [body["notes"] for path, body in self.asked if path == MORNING_PATH]
+
+    def readings(self) -> list[bool]:
+        """Whether each `morning` question asked for the season as the model reads it, in order."""
+        return [body.get("reading", False) for path, body in self.asked if path == MORNING_PATH]
 
     def tries(self) -> list[dict]:
         """Each `try` question asked, in order."""
