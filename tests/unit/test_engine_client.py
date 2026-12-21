@@ -438,20 +438,22 @@ def test_a_bug_on_the_way_out_is_a_reason_not_a_traceback():
 
 # ---- the season as the engine reads it ------------------------------------------------------------
 
-ROOKIE = 1650001
+ROOKIE, UNSIGNED = 1650001, 1650002
 
 
 def _reading(**over) -> dict:
-    """Wemby six games in on a 32-minute projection, Castle who sat the last two, and a rookie
-    projected at 22 minutes who is yet to play."""
+    """Wemby six games in on a 32-minute projection, Castle who sat the last two, a rookie
+    projected at 22 minutes who is yet to play, and a player read under no team."""
     reading = {
         "players": [
             {"player_id": WEMBY, "team": "SAS", "games_played": 6, "usual_minutes": 353 / 11,
              "last_minutes": [34.0, 32.0, 36.0, 28.0, 33.0], "missed_in_a_row": 0, "not_yet_played": False},
             {"player_id": CASTLE, "team": "SAS", "games_played": 2, "usual_minutes": 12.0,
              "last_minutes": [10.0, 14.0], "missed_in_a_row": 2, "not_yet_played": False},
-            {"player_id": ROOKIE, "team": None, "games_played": 0, "usual_minutes": 22.0,
+            {"player_id": ROOKIE, "team": "SAS", "games_played": 0, "usual_minutes": 22.0,
              "last_minutes": [], "missed_in_a_row": 6, "not_yet_played": True},
+            {"player_id": UNSIGNED, "team": None, "games_played": 1, "usual_minutes": 9.5,
+             "last_minutes": [9.5], "missed_in_a_row": 0, "not_yet_played": False},
         ],
         "regulars": {
             "SAS": [{"player_id": WEMBY, "usual_minutes": 353 / 11, "missed_in_a_row": 0, "not_yet_played": False},
@@ -474,13 +476,14 @@ def test_the_season_as_the_engine_reads_it_is_asked_for_by_name_and_read_whole()
     assert built.available and isinstance(built.reading, Reading)
     read = built.reading
     # in the order sent, which is the model's own
-    assert list(read.players) == [WEMBY, CASTLE, ROOKIE]
+    assert list(read.players) == [WEMBY, CASTLE, ROOKIE, UNSIGNED]
     assert read.players[WEMBY] == PlayerRead(
         player_id=WEMBY, team="SAS", games_played=6, usual_minutes=353 / 11,
         last_minutes=(34.0, 32.0, 36.0, 28.0, 33.0), missed_in_a_row=0, not_yet_played=False)
     assert read.players[CASTLE].missed_in_a_row == 2 and read.players[CASTLE].last_minutes == (10.0, 14.0)
     rookie = read.players[ROOKIE]
-    assert (rookie.team, rookie.games_played, rookie.last_minutes, rookie.not_yet_played) == (None, 0, (), True)
+    assert (rookie.team, rookie.games_played, rookie.last_minutes, rookie.not_yet_played) == ("SAS", 0, (), True)
+    assert read.players[UNSIGNED].team is None                  # a player may be read under no team
     assert read.regulars == {
         "SAS": (Regular(WEMBY, 353 / 11, 0, False), Regular(ROOKIE, 22.0, 6, True)),
         "DAL": (),                                              # a team with no regular is still a team
@@ -621,6 +624,62 @@ def _games_left_null(a):
     a["reading"]["games_left"]["DAL"] = None
 
 
+# A regular's record against the same player's own: a read's packet takes the player from the one
+# and his teammates from the other
+
+
+def _a_regular_listed_twice(a):
+    a["reading"]["regulars"]["SAS"].append(dict(a["reading"]["regulars"]["SAS"][0]))
+
+
+def _a_regular_of_two_teams(a):
+    a["reading"]["regulars"]["DAL"].append(dict(a["reading"]["regulars"]["SAS"][0]))
+
+
+def _a_regular_nobody_read(a):
+    a["reading"]["regulars"]["SAS"].append(
+        {"player_id": 1630170, "usual_minutes": 30.0, "missed_in_a_row": 1, "not_yet_played": False})
+
+
+def _a_regular_of_another_team_than_his_own(a):
+    a["reading"]["regulars"]["DAL"].append(a["reading"]["regulars"]["SAS"].pop(0))
+
+
+def _a_regular_read_under_no_team(a):
+    a["reading"]["players"][2]["team"] = None
+
+
+def _a_regular_sitting_who_played_by_his_own_record(a):
+    a["reading"]["regulars"]["SAS"][0]["missed_in_a_row"] = 2
+
+
+def _a_regular_playing_who_sat_by_his_own_record(a):
+    a["reading"]["regulars"]["SAS"][1]["missed_in_a_row"] = 0
+
+
+def _a_regular_yet_to_play_in_one_record_only(a):
+    a["reading"]["regulars"]["SAS"][1]["not_yet_played"] = False
+
+
+def _a_regular_at_other_minutes_than_his_own(a):
+    a["reading"]["regulars"]["SAS"][0]["usual_minutes"] = 30.0
+
+
+# A build's rows against the reading: the row says how many games he is expected to play
+
+
+def _expected_to_play_for_a_team_with_no_games_read(a):
+    del a["reading"]["games_left"]["SAS"]
+
+
+def _expected_to_play_for_a_team_with_no_game_left(a):
+    a["reading"]["games_left"]["SAS"] = 0
+
+
+def _expected_to_play_under_no_team(a):
+    a["reading"]["players"][1]["team"] = None
+
+
 @responses.activate
 @pytest.mark.parametrize("spoil", [
     _no_reading, _reading_null, _a_player_read_twice, _a_projected_player_left_out, _players_by_id,
@@ -629,6 +688,12 @@ def _games_left_null(a):
     _a_streak_as_text, _yet_to_play_as_a_number, _yet_to_play_missing, _an_empty_team, _a_team_as_a_number,
     _regulars_not_by_team, _a_teams_regulars_not_a_list, _a_regular_without_his_minutes,
     _a_regular_with_a_flag_as_text, _no_games_left, _half_a_game_left, _games_left_below_zero, _games_left_null,
+    _a_regular_listed_twice, _a_regular_of_two_teams, _a_regular_nobody_read,
+    _a_regular_of_another_team_than_his_own, _a_regular_read_under_no_team,
+    _a_regular_sitting_who_played_by_his_own_record, _a_regular_playing_who_sat_by_his_own_record,
+    _a_regular_yet_to_play_in_one_record_only, _a_regular_at_other_minutes_than_his_own,
+    _expected_to_play_for_a_team_with_no_games_read, _expected_to_play_for_a_team_with_no_game_left,
+    _expected_to_play_under_no_team,
 ])
 def test_a_reading_that_is_not_the_whole_season_asked_for_is_no_answer(spoil):
     """The analyst screens every projected player off the reading, and a read's packet quotes
@@ -643,6 +708,45 @@ def test_a_reading_that_is_not_the_whole_season_asked_for_is_no_answer(spoil):
 
     assert built == BuiltMorning.unavailable("features_malformed_response")
     assert built.builds == {} and built.reading is None
+
+
+@responses.activate
+def test_a_regular_yet_to_play_may_sit_a_last_bit_from_his_own_record():
+    """The engine files a regular who is yet to play at his projection's minutes, and reads him
+    as a player at five games of them over five. Those are the same level and not always the
+    same float, so the last bit is not a contradiction."""
+    projected = 25.61
+    as_a_player = (0.0 + 5.0 * projected) / (0 + 5.0)
+    assert as_a_player != projected and abs(as_a_player - projected) < 1e-12
+    answer = _morning(reading=_reading())
+    answer["reading"]["players"][2]["usual_minutes"] = as_a_player
+    answer["reading"]["regulars"]["SAS"][1]["usual_minutes"] = projected
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
+
+    built = _client().morning(SEASON, TODAY, reading=True)
+
+    assert built.available
+    assert built.reading.players[ROOKIE].usual_minutes == as_a_player
+    assert built.reading.regulars["SAS"][1].usual_minutes == projected
+
+
+@responses.activate
+def test_a_player_expected_to_play_no_game_needs_no_team_and_no_game_left():
+    """Only a player a build expects to play has to be on a team with a game ahead: one it
+    expects nothing of may be read under no team, or on a team whose season is over."""
+    done = _row(CASTLE)
+    done["raw"] = done["raw"] | {"games": 0.0}
+    gone = _row(UNSIGNED)
+    gone["raw"] = gone["raw"] | {"games": 0.0, "team": None}
+    answer = _morning(reading=_reading())
+    answer["builds"][HAND]["rows"] = [_row(), done, gone]
+    answer["reading"]["players"][1]["team"] = "DAL"             # no game left, and no regular of it
+    responses.add(responses.POST, FEATURES + MORNING_PATH, json=answer, status=200)
+
+    built = _client().morning(SEASON, TODAY, reading=True)
+
+    assert built.available and len(built.builds[HAND].rows) == 3
+    assert built.reading.games_left["DAL"] == 0 and built.reading.players[UNSIGNED].team is None
 
 
 @responses.activate

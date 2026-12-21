@@ -91,6 +91,10 @@ KINDS = (HAND, ANALYST)
 SOURCE = "cv_live"
 # The games a reading carries a player's recent minutes over (the engine's `morning::RECENT_GAMES`)
 RECENT_GAMES = 5
+# How far a regular's usual minutes may sit from the same player's own record and still be the
+# same level. The engine files a regular yet to play at his projection's minutes, and reads him
+# as a player at five games of them over five: the last bit can differ, and nothing more
+SAME_MINUTES = 1e-9
 # The engine reads the season and builds in well under a second; this is for a cold start
 MORNING_READ_TIMEOUT_SECONDS = 60.0
 # A person is waiting on the preview
@@ -258,6 +262,20 @@ class Regular:
             not_yet_played=_flag(data["not_yet_played"]),
         )
 
+    def check(self, read: Optional[PlayerRead], team: str) -> None:
+        """Raise unless this is one of the players read, on `team`, saying of him what his own
+        record says. A read's packet takes the player himself from that record and his
+        teammates from this one: with the two apart he would be playing in his own packet and
+        out in a teammate's, his minutes freed for a note that outlives the morning."""
+        if read is None:
+            raise ValueError("a regular who is not among the players read")
+        if read.team != team:
+            raise ValueError("a regular of a team he is not read on")
+        if (self.missed_in_a_row, self.not_yet_played) != (read.missed_in_a_row, read.not_yet_played):
+            raise ValueError("a regular whose absence is not his own record's")
+        if abs(self.usual_minutes - read.usual_minutes) > SAME_MINUTES:
+            raise ValueError("a regular whose usual minutes are not his own record's")
+
 
 @dataclass(frozen=True)
 class Reading:
@@ -272,7 +290,10 @@ class Reading:
 
     @classmethod
     def from_answer(cls, data: Any) -> "Reading":
-        """Read strictly: anything missing or mistyped raises, and so does a player named twice."""
+        """Read strictly: anything missing or mistyped raises, and so does a reading that
+        contradicts itself. A player is read once. A regular is one team's, once, and agrees
+        with the same player's own record (`Regular.check`): listed twice, his absence would
+        free his minutes twice."""
         sent, regulars, left = data["players"], data["regulars"], data["games_left"]
         if not isinstance(sent, list) or not isinstance(regulars, dict) or not isinstance(left, dict):
             raise TypeError("a reading is its players, each team's regulars and its games left")
@@ -283,10 +304,17 @@ class Reading:
                 raise ValueError("a player read twice")
             players[read.player_id] = read
         teams: dict[str, tuple[Regular, ...]] = {}
+        listed: set[int] = set()
         for team, members in regulars.items():
             if not isinstance(members, list):
                 raise TypeError("a team's regulars are a list")
-            teams[_team(team)] = tuple(Regular.from_answer(member) for member in members)
+            team = _team(team)
+            teams[team] = tuple(Regular.from_answer(member) for member in members)
+            for member in teams[team]:
+                if member.player_id in listed:
+                    raise ValueError("a regular listed twice")
+                listed.add(member.player_id)
+                member.check(players.get(member.player_id), team)
         return cls(players=players, regulars=teams,
                    games_left={_team(team): _count(games) for team, games in left.items()})
 
@@ -324,7 +352,8 @@ class BuiltMorning:
         for always projects someone, and whoever stores an empty one empties the day. With
         `reading` the answer must carry the season as the model reads it, every projected
         player of every build in it: a screen made from part of a league would pass over the
-        rest without a word."""
+        rest without a word. And a player a build expects to play is on a team the reading
+        gives a game: a packet would say he plays games his team does not have."""
         try:
             if data["season"] != season or date.fromisoformat(data["as_of"]) != as_of:
                 return cls.unavailable("features_wrong_morning")
@@ -335,10 +364,14 @@ class BuiltMorning:
             if any(not build.rows for build in builds.values()):
                 return cls.unavailable("features_empty_build")
             season_read = Reading.from_answer(data["reading"]) if reading else None
-            if season_read is not None and any(
-                row["player"] not in season_read.players for build in builds.values() for row in build.rows
-            ):
-                raise ValueError("a projected player the reading leaves out")
+            if season_read is not None:
+                for build in builds.values():
+                    for row in build.rows:
+                        player = season_read.players.get(row["player"])
+                        if player is None:
+                            raise ValueError("a projected player the reading leaves out")
+                        if row["raw"]["games"] > 0 and not season_read.games_left.get(player.team or "", 0):
+                            raise ValueError("a player expected to play for a team with no game left")
             return cls(
                 available=True,
                 season=season,
