@@ -9416,7 +9416,7 @@
     },
     "/v1/dashboard/projections/note/preview": {
       "post": {
-        "description": "One player's live projection this morning as it stands, and as it would be\nunder the season note in the body (or with none at all): the line in a\ngame he plays, the games he is expected to play from here, and the\nstretches of the calendar the two are averaged over. Nothing is written.\n\nIt prices the line, not a rank: the board's rank is worked out by the\nbackend on its next read, under its own league.",
+        "description": "One player's live projection this morning as it stands, and as it would be\nunder the season note in the body (or with none at all): the line in a\ngame he plays, the games he is expected to play from here, and the\nstretches of the calendar the two are averaged over. Nothing is written.\n\nThe pricing engine works both out from what is stored now. When it can't\nbe asked the answer is 503: there is no other model to price a note with.\n\nIt prices the line, not a rank: the board's rank is worked out by the\nbackend on its next read, under its own league.",
         "operationId": "preview_note_v1_dashboard_projections_note_preview_post",
         "requestBody": {
           "content": {

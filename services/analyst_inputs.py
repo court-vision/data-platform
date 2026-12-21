@@ -58,7 +58,7 @@ from services.analyst_screen import (
 )
 from services.live_notes import IN_FORCE, REVIEW_DUE, Standing, standing
 from services.live_projection_inputs import LiveInputs, note_of
-from services.live_projection_model import Availability, BoxLine, LiveProjection, Member, Morning
+from services.live_projection_model import Availability, BoxLine, Member, Morning
 
 EASTERN = pytz.timezone("US/Eastern")
 
@@ -89,6 +89,28 @@ CITABLE_KINDS = frozenset({"injury", "availability", "lineup", "transaction"})
 REPORT_SOURCES = ("nba_report", "espn_injuries", "espn_fantasy", "news_claim")
 OUT_VERDICTS = frozenset({"out", "doubtful"})
 QUESTION_VERDICTS = frozenset({"questionable", "day_to_day"})
+
+
+@dataclass(frozen=True)
+class Projected:
+    """What the screen and a read's packet read of one player's projection: his row of the
+    morning the engine built on the notes written by hand, to the rounding it is stored at."""
+
+    minutes: float          # in a game he plays (the row's `min`)
+    games: float            # he is expected to play from the morning on (`raw.games`)
+    runs: tuple             # the row's timeline: runs of alike games, as stored
+
+    def timeline(self) -> list:
+        return list(self.runs)
+
+
+def projected(rows: Sequence[Mapping]) -> dict[int, Projected]:
+    """A built morning's rows (`services.engine_client.Build.rows`) by player."""
+    return {
+        row["player"]: Projected(minutes=float(row["min"]), games=float(row["raw"]["games"]),
+                                 runs=tuple(row["raw"]["timeline"]))
+        for row in rows
+    }
 
 
 def aware(value: Optional[datetime]) -> Optional[datetime]:
@@ -376,7 +398,7 @@ def subjects(
     gathered: Gathered,
     inputs: LiveInputs,
     morning: Morning,
-    live: Mapping[int, LiveProjection],
+    live: Mapping[int, Projected],
 ) -> list[Subject]:
     """Every projected player as the screen sees him this morning."""
     recent_cut = gathered.now - timedelta(days=NEW_DAYS)
@@ -492,7 +514,7 @@ def packet(
     gathered: Gathered,
     inputs: LiveInputs,
     morning: Morning,
-    live: Mapping[int, LiveProjection],
+    live: Mapping[int, Projected],
     player_lines: Optional[Sequence[BoxLine]] = None,
 ) -> dict:
     """The body of one read (the backend's `AnalystReadReq`)."""

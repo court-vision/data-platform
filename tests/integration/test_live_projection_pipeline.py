@@ -10,6 +10,12 @@ the last on the 7th, and meet six more times from the 9th.
 The season's notes (the Live rankings plan, step 3) are read the same morning:
 the last tests here are a note's return date against the feed's, minutes that
 hold until a teammate is back, and the notes that are no longer applied.
+
+The rows are the pricing engine's since step 6a of "Facts in Python, processing
+in Rust". Here the engine is the stand-in of tests/engine_standin.py: the Python
+live model on this database, answering in the engine's shape. So these tests
+hold what this platform reads, when it asks, what it asks for and how it stores
+the answer; the engine's own arithmetic is tested in the features repository.
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ from db.models.pipeline_run import PipelineRun
 from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
+from services.engine_client import MORNING_PATH
 from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE
 from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_coefficients, load_inputs, tips_of, tips_through
 from services.live_projection_model import LINE_KEYS, Availability, expand
@@ -74,7 +81,7 @@ def _project(pid: int, minutes: float, games: int = 70, source: str = "cv") -> N
 
 
 @pytest.fixture(autouse=True)
-def morning(projection_tables, clean_integration_tables, monkeypatch):
+def morning(projection_tables, clean_integration_tables, monkeypatch, engine):
     db.execute_sql("""
         TRUNCATE TABLE nba.projection_adjustments, nba.player_projections, nba.player_history, nba.player_profiles
         RESTART IDENTITY CASCADE
@@ -285,6 +292,99 @@ def test_box_scores_read_while_their_batch_was_writing_are_not_projected_from(mo
     # The next tick reads with nothing writing under it
     monkeypatch.setattr(live_projection, "load_inputs", read)
     assert _run().status == ApiStatus.SUCCESS and stored_on(SEASON, TODAY) == 7
+
+
+# ---- the engine builds it (step 6a) ---------------------------------------------------------------
+
+
+def test_the_engine_is_asked_for_the_morning_everybody_is_shown(monkeypatch, engine):
+    assert _run().status == ApiStatus.SUCCESS
+    # live, the analyst's notes are read under the ones written by hand
+    assert engine.asked == [(MORNING_PATH, {"season": SEASON, "as_of": TODAY.isoformat(), "notes": ["analyst"]})]
+    run_ids = {row.pipeline_run_id for row in _rows().values()}
+    assert len(run_ids) == 1 and None not in run_ids
+
+    # in shadow, the notes written by hand alone
+    monkeypatch.setattr(settings, "analyst_live", False)
+    assert _run(force=True).status == ApiStatus.SUCCESS
+    assert engine.mornings() == [["analyst"], ["hand"]]
+    assert {row.pipeline_run_id for row in _rows().values()}.isdisjoint(run_ids)
+
+    # a later tick keeps the day, and a day out of season is not asked about either
+    _run()
+    PlayerGameStats.delete().execute()
+    _run(force=True)
+    assert len(engine.asked) == 2
+
+
+def test_a_morning_the_engine_cannot_build_fails_the_run_and_the_next_tick_builds_it(engine):
+    engine.down = "features_http_503"
+
+    failed = _run()
+    assert failed.status == ApiStatus.ERROR and "features_http_503" in (failed.error or "")
+    assert stored_on(SEASON, TODAY) == 0             # no Python build stands in for it
+
+    engine.down = None
+    assert _run().status == ApiStatus.SUCCESS and stored_on(SEASON, TODAY) == 7
+
+
+def _wrong_day(answer: dict) -> dict:
+    return {**answer, "as_of": LAST_NIGHT.isoformat()}
+
+
+def _a_row_of_another_season(answer: dict) -> dict:
+    answer["builds"]["analyst"]["rows"][0]["season"] = LAST_SEASON
+    return answer
+
+
+def _a_build_not_asked_for(answer: dict) -> dict:
+    answer["builds"] = {"hand": answer["builds"]["analyst"]}
+    return answer
+
+
+def _nobody(answer: dict) -> dict:
+    answer["builds"]["analyst"]["rows"] = []
+    return answer
+
+
+@pytest.mark.parametrize("edit, why", [
+    (_wrong_day, "features_wrong_morning"),
+    (_a_row_of_another_season, "features_malformed_response"),
+    (_a_build_not_asked_for, "features_malformed_response"),
+    (_nobody, "projects nobody"),
+], ids=["another day", "a row of another season", "another build", "no rows"])
+def test_an_answer_that_is_not_the_morning_asked_for_replaces_nothing(engine, edit, why):
+    assert _run().status == ApiStatus.SUCCESS
+    stored = {pid: (row.id, row.pipeline_run_id) for pid, row in _rows().items()}
+
+    engine.edit = edit
+    failed = _run(force=True)
+
+    assert failed.status == ApiStatus.ERROR and why in (failed.error or "")
+    assert {pid: (row.id, row.pipeline_run_id) for pid, row in _rows().items()} == stored
+
+
+def test_box_scores_the_engine_read_while_their_batch_was_writing_are_not_stored(engine):
+    # The engine reads the tables a moment after this run checked them: a batch that ran in
+    # between may have left it rows of both nights
+
+    def the_batch_runs(answer: dict) -> dict:
+        now = datetime.utcnow()
+        PipelineRun.create(pipeline_name=BOX_SCORES_PIPELINE, started_at=now, completed_at=now, status="success")
+        return answer
+
+    engine.edit = the_batch_runs
+    waiting = _run()
+    assert waiting.status == ApiStatus.ERROR and "was writing while" in (waiting.error or "")
+    assert stored_on(SEASON, TODAY) == 0
+
+    # The next tick is answered with nothing writing under the engine's read
+    engine.edit = None
+    assert _run().status == ApiStatus.SUCCESS and stored_on(SEASON, TODAY) == 7
+
+    # A stored morning passed the wait: its rebuild, like a forced run, takes what the engine read
+    engine.edit = the_batch_runs
+    assert _rebuild().records_processed == 7
 
 
 @pytest.mark.parametrize("force", [False, True], ids=["tick", "forced"])

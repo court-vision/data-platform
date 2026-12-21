@@ -185,6 +185,33 @@ def _excerpt(text: Optional[str]) -> str:
     return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
 
 
+def post_features(
+    features_url: str, features_token: str, path: str, body: dict, timeout: float, correlation_id: Optional[str],
+) -> tuple[Optional[dict], Optional[str], Optional[int], Optional[str]]:
+    """POST one question to the features service: (answer, why there is none, status, an error
+    excerpt). Never raises on a transport or protocol problem, and never logs the token. The
+    engine's client (`services.engine_client`) asks through it too."""
+    headers = {"Authorization": f"Bearer {features_token}", "Accept": "application/json"}
+    if correlation_id:
+        headers["X-Correlation-ID"] = correlation_id
+    try:
+        response = requests.post(f"{features_url}{path}", json=body, headers=headers,
+                                 timeout=(CONNECT_TIMEOUT_SECONDS, timeout))
+    except requests.Timeout as exc:
+        return None, "features_timeout", None, _excerpt(str(exc))
+    except requests.RequestException as exc:
+        return None, f"features_{type(exc).__name__}", None, _excerpt(str(exc))
+    if response.status_code != 200:
+        return None, f"features_http_{response.status_code}", response.status_code, _excerpt(response.text)
+    try:
+        answer = response.json()
+    except ValueError as exc:
+        return None, "features_malformed_response", 200, _excerpt(str(exc))
+    if not isinstance(answer, dict):
+        return None, "features_malformed_response", 200, None
+    return answer, None, 200, None
+
+
 class ValuationClient:
     """Asks the features service to rank a pool. Disabled when it isn't configured."""
 
@@ -202,25 +229,7 @@ class ValuationClient:
     def _features_post(self, path: str, body: dict, timeout: float,
                        correlation_id: Optional[str]) -> tuple[Optional[dict], Optional[str], Optional[int], Optional[str]]:
         """POST to the features service: (answer, why there is none, status, an error excerpt)."""
-        headers = {"Authorization": f"Bearer {self._features_token}", "Accept": "application/json"}
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-        try:
-            response = requests.post(f"{self._features_url}{path}", json=body, headers=headers,
-                                     timeout=(CONNECT_TIMEOUT_SECONDS, timeout))
-        except requests.Timeout as exc:
-            return None, "features_timeout", None, _excerpt(str(exc))
-        except requests.RequestException as exc:
-            return None, f"features_{type(exc).__name__}", None, _excerpt(str(exc))
-        if response.status_code != 200:
-            return None, f"features_http_{response.status_code}", response.status_code, _excerpt(response.text)
-        try:
-            answer = response.json()
-        except ValueError as exc:
-            return None, "features_malformed_response", 200, _excerpt(str(exc))
-        if not isinstance(answer, dict):
-            return None, "features_malformed_response", 200, None
-        return answer, None, 200, None
+        return post_features(self._features_url, self._features_token, path, body, timeout, correlation_id)
 
     def _features_standard(self, players: Sequence[dict], correlation_id: Optional[str]) -> Valuation:
         started = time.monotonic()

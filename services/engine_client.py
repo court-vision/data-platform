@@ -1,0 +1,365 @@
+"""
+Engine client: the two questions this platform asks the pricing engine, which
+lives in the features service (step 6a of "Facts in Python, processing in
+Rust"):
+
+    POST {FEATURES_SERVER_ENDPOINT}/v1/morning        {season, as_of, notes}
+    POST {FEATURES_SERVER_ENDPOINT}/v1/morning/try    {season, as_of, analyst_notes, player_id, note}
+    Authorization: Bearer <FEATURES_TOKEN>            (the token the valuation client sends it)
+
+Until step 6a this platform built each morning's live projection with its own
+Python model (services.live_projection_model) and the engine built the same
+morning beside it. Now the engine's build is the one stored. This platform
+still decides when a morning may be built (pipelines/live_projection.py: the
+wait for last night, the day's refit) and writes the rows; the engine reads
+the tables itself, as it does for its own state, and works every number out.
+
+- `morning` asks for every player's row for one day, as nba.player_projections
+  stores it, on the notes written by hand (`HAND`), with the analyst's under
+  them (`ANALYST`), or both from the one read. The morning pipeline stores one
+  build under `cv_live`; the analyst stores the pair.
+- `tried` asks for one player as he stands and as a note would leave him: the
+  projections editor's preview.
+
+Never raises. There is no Python answer behind either question: anything the
+service can't answer (not set up, an error, a refusal, a timeout, an answer
+that is not the morning asked for) comes back unavailable with the reason. The
+pipeline fails its run, so the next tick asks again; the editor says the
+preview can't be worked out right now. The token is never logged.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any, Optional, Sequence
+
+from core.logging import get_logger
+from core.settings import settings as default_settings
+from db.models.nba import PlayerProjection
+from services.valuation_client import post_features
+
+MORNING_PATH = "/v1/morning"
+TRY_PATH = "/v1/morning/try"
+# Whose notes a build reads
+HAND = "hand"
+ANALYST = "analyst"
+KINDS = (HAND, ANALYST)
+# The source every row of a built morning carries; who stores it decides what it is stored under
+SOURCE = "cv_live"
+# The engine reads the season and builds in well under a second; this is for a cold start
+MORNING_READ_TIMEOUT_SECONDS = 60.0
+# A person is waiting on the preview
+TRY_READ_TIMEOUT_SECONDS = 20.0
+
+
+@dataclass(frozen=True)
+class Build:
+    """One build of a morning: every projected player's row, and what its notes came to."""
+
+    rows: tuple[dict, ...]
+    notes: int = 0
+    notes_in_force: int = 0
+    analyst_notes: int = 0
+    known_absences: int = 0
+
+    def stored_as(self, source: str, run_id) -> list[dict]:
+        """The rows as `pipelines.live_projection.store` writes them under `source`."""
+        return [{**row, "source": source, "pipeline_run_id": run_id} for row in self.rows]
+
+    @classmethod
+    def from_answer(cls, data: Any, season: str, as_of: date) -> "Build":
+        return cls(
+            rows=tuple(_row(row, season, as_of) for row in data["rows"]),
+            notes=int(data["notes"]),
+            notes_in_force=int(data["notes_in_force"]),
+            analyst_notes=int(data["analyst_notes"]),
+            known_absences=int(data["known_absences"]),
+        )
+
+
+def _row(data: Any, season: str, as_of: date) -> dict:
+    """One row of the answer as the columns it is stored in. A row for another season, day or
+    source is not this morning's, and anything missing or mistyped raises."""
+    if data["season"] != season or date.fromisoformat(data["as_of_date"]) != as_of or data["source"] != SOURCE:
+        raise ValueError("a row of another morning")
+    raw = data["raw"]
+    if not isinstance(raw, dict) or not isinstance(raw["timeline"], list):
+        raise TypeError("raw is not the row's extras")
+    # His expected games, unrounded: what the analyst's screen and the editor read off the row
+    _number(raw["games"])
+    return {
+        "player": _whole(data["player"]),
+        "season": season,
+        "as_of_date": as_of,
+        **{key: _number(data[key]) for key in PlayerProjection.STAT_KEYS},
+        "projected_gp": _whole(data["projected_gp"]),
+        "raw": raw,
+    }
+
+
+def _number(value: Any) -> float:
+    """A number sent as one: a figure that is missing, null, text or not finite is a mistake,
+    not a zero."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise TypeError("not a number")
+    return float(value)
+
+
+def _whole(value: Any) -> int:
+    """A whole number sent as one (JSON has no integers: 12.0 is 12, 12.5 is a mistake)."""
+    if _number(value) != int(value):
+        raise TypeError("not a whole number")
+    return int(value)
+
+
+@dataclass(frozen=True)
+class BuiltMorning:
+    """The engine's answer for one morning, or why there is none."""
+
+    available: bool
+    reason: Optional[str] = None
+    season: str = ""
+    as_of: Optional[date] = None
+    version: str = ""                       # every row's raw.version: the coefficients and the status table
+    coefficients: str = ""
+    # What the engine read, whichever notes a build was asked with
+    lines: int = 0
+    newest_line: Optional[date] = None
+    projected: int = 0                      # players with a preseason projection
+    prior: Optional[str] = None             # the source it came from
+    statuses: int = 0
+    status_table: Optional[int] = None
+    builds: dict[str, Build] = field(default_factory=dict)
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "BuiltMorning":
+        return cls(available=False, reason=reason)
+
+    @classmethod
+    def from_answer(cls, data: Any, season: str, as_of: date, kinds: Sequence[str]) -> "BuiltMorning":
+        """Build from the service's answer; anything malformed, or not the morning and the
+        builds asked for, is unavailable."""
+        try:
+            if data["season"] != season or date.fromisoformat(data["as_of"]) != as_of:
+                return cls.unavailable("features_wrong_morning")
+            read = data["read"]
+            newest = read.get("newest_line")
+            table = read.get("status_table")
+            return cls(
+                available=True,
+                season=season,
+                as_of=as_of,
+                version=str(data["version"]),
+                coefficients=str(data["coefficients"]),
+                lines=int(read["lines"]),
+                newest_line=date.fromisoformat(newest) if newest else None,
+                projected=int(read["projected"]),
+                prior=read.get("prior"),
+                statuses=int(read["statuses"]),
+                status_table=int(table) if table is not None else None,
+                builds={kind: Build.from_answer(data["builds"][kind], season, as_of) for kind in kinds},
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return cls.unavailable("features_malformed_response")
+
+
+@dataclass(frozen=True)
+class Side:
+    """One side of a preview: his line in a game he plays (the stat keys and `min`), the games he
+    is expected to play from the day on, and the runs of alike games the two are averaged over
+    (first day, last day, games, chance, minutes, usage)."""
+
+    line: dict[str, float]
+    games: float
+    timeline: tuple[tuple, ...]
+
+    @classmethod
+    def from_answer(cls, data: Any) -> "Side":
+        runs = []
+        for first, last, games, chance, minutes, usage in data["timeline"]:
+            runs.append((date.fromisoformat(first), date.fromisoformat(last), _whole(games),
+                         _number(chance), _number(minutes), _number(usage)))
+        return cls(
+            line={key: _number(data["line"][key]) for key in PlayerProjection.STAT_KEYS},
+            games=_number(data["games"]),
+            timeline=tuple(runs),
+        )
+
+
+@dataclass(frozen=True)
+class NoteStands:
+    """How a tried note stands on the morning."""
+
+    state: str                              # in_force | review_due | ended
+    games: bool
+    role: bool
+    reasons: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TriedNote:
+    """The engine's answer for one player under a note, or why there is none. `before` and
+    `after` are None when the model does not project him."""
+
+    available: bool
+    reason: Optional[str] = None
+    player_id: int = 0
+    as_of: Optional[date] = None
+    before: Optional[Side] = None
+    after: Optional[Side] = None
+    standing: Optional[NoteStands] = None
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "TriedNote":
+        return cls(available=False, reason=reason)
+
+    @classmethod
+    def from_answer(cls, data: Any, player_id: int, as_of: date) -> "TriedNote":
+        try:
+            if _whole(data["player_id"]) != player_id or date.fromisoformat(data["as_of"]) != as_of:
+                return cls.unavailable("features_wrong_morning")
+            before, after, found = data["before"], data["after"], data.get("standing")
+            if (before is None) != (after is None):
+                return cls.unavailable("features_malformed_response")
+            return cls(
+                available=True,
+                player_id=player_id,
+                as_of=as_of,
+                before=Side.from_answer(before) if before is not None else None,
+                after=Side.from_answer(after) if after is not None else None,
+                standing=NoteStands(
+                    state=str(found["state"]), games=bool(found["games"]), role=bool(found["role"]),
+                    reasons=tuple(str(reason) for reason in found["reasons"]),
+                ) if found is not None else None,
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return cls.unavailable("features_malformed_response")
+
+
+class EngineClient:
+    """Asks the features service's engine to build a morning. Disabled when it isn't configured."""
+
+    def __init__(self, features_url: Optional[str], features_token: Optional[str]):
+        self._features_url = (features_url or "").strip().rstrip("/")
+        self._features_token = features_token or ""
+        self._log = get_logger("engine_client")
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the features service can be asked: its address and the shared token are set."""
+        return bool(self._features_url and self._features_token)
+
+    def _post(self, path: str, body: dict, timeout: float,
+              correlation_id: Optional[str]) -> tuple[Optional[dict], Optional[str], Optional[int], Optional[str]]:
+        """POST to the features service: (answer, why there is none, status, an error excerpt)."""
+        return post_features(self._features_url, self._features_token, path, body, timeout, correlation_id)
+
+    def morning(self, season: str, as_of: date, kinds: Sequence[str] = (HAND,),
+                correlation_id: Optional[str] = None) -> BuiltMorning:
+        """Every player's row for the morning of `as_of`, built from what the tables hold now,
+        once for each of `kinds` (`HAND`, `ANALYST`)."""
+        kinds = list(kinds)
+        if not kinds or len(set(kinds)) != len(kinds) or any(kind not in KINDS for kind in kinds):
+            raise ValueError(f"kinds names no build, or one twice, or one that is not {KINDS}: {kinds}")
+        if not self.enabled:
+            return BuiltMorning.unavailable("features_not_configured")
+        started = time.monotonic()
+        answer, reason, status_code, error = None, None, None, None
+        try:
+            body = {"season": season, "as_of": as_of.isoformat(), "notes": kinds}
+            answer, reason, status_code, error = self._post(MORNING_PATH, body, MORNING_READ_TIMEOUT_SECONDS,
+                                                            correlation_id)
+        except Exception as exc:  # a client bug fails the run with a reason, not a traceback
+            reason, error = f"features_{type(exc).__name__}", str(exc)[:300]
+        built = (BuiltMorning.from_answer(answer, season, as_of, kinds) if answer is not None
+                 else BuiltMorning.unavailable(reason or "features_unavailable"))
+        log = self._log.info if built.available else self._log.warning
+        log(
+            "engine_morning",
+            season=season,
+            as_of=as_of.isoformat(),
+            notes=kinds,
+            available=built.available,
+            reason=built.reason,
+            players={kind: len(build.rows) for kind, build in built.builds.items()},
+            version=built.version or None,
+            status_code=status_code,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            read_ms=answer.get("read_ms") if answer else None,
+            build_ms=answer.get("build_ms") if answer else None,
+            error=error,
+        )
+        return built
+
+    def tried(self, season: str, as_of: date, player_id: int, note: Optional[dict], *,
+              analyst_notes: bool, correlation_id: Optional[str] = None) -> TriedNote:
+        """One player as he stands on the morning of `as_of` and as `note` would leave him
+        (None: with no note at all). `note` is the engine's own shape (`note_request`).
+        `analyst_notes` says whether "as he stands" reads the analyst's notes under the ones
+        written by hand, as the projection everybody is shown does once the analyst is live."""
+        if not self.enabled:
+            return TriedNote.unavailable("features_not_configured")
+        started = time.monotonic()
+        answer, reason, status_code, error = None, None, None, None
+        try:
+            body = {"season": season, "as_of": as_of.isoformat(), "analyst_notes": bool(analyst_notes),
+                    "player_id": int(player_id), "note": note}
+            answer, reason, status_code, error = self._post(TRY_PATH, body, TRY_READ_TIMEOUT_SECONDS, correlation_id)
+        except Exception as exc:  # a client bug costs the page its preview, not the page
+            reason, error = f"features_{type(exc).__name__}", str(exc)[:300]
+        tried = (TriedNote.from_answer(answer, int(player_id), as_of) if answer is not None
+                 else TriedNote.unavailable(reason or "features_unavailable"))
+        log = self._log.info if tried.available else self._log.warning
+        log(
+            "engine_note_tried",
+            as_of=as_of.isoformat(),
+            player_id=player_id,
+            note=note is not None,
+            analyst_notes=bool(analyst_notes),
+            available=tried.available,
+            reason=tried.reason,
+            projected=tried.before is not None,
+            status_code=status_code,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            read_ms=answer.get("read_ms") if answer else None,
+            build_ms=answer.get("build_ms") if answer else None,
+            error=error,
+        )
+        return tried
+
+
+def note_request(
+    *,
+    written: datetime,
+    review_date: date,
+    minutes: Optional[float] = None,
+    usage: Optional[float] = None,
+    out_for_season: bool = False,
+    return_date: Optional[date] = None,
+    until_date: Optional[date] = None,
+    depends_on: Optional[int] = None,
+) -> dict:
+    """A season note as `tried` sends it: what it states, when it would be saved (`written`,
+    Eastern wall-clock time) and when it is due to be read again."""
+    return {
+        "written": written.replace(tzinfo=None).isoformat(),
+        "review_date": review_date.isoformat(),
+        "minutes": minutes,
+        "usage": usage,
+        "out_for_season": bool(out_for_season),
+        "return_date": return_date.isoformat() if return_date else None,
+        "until_date": until_date.isoformat() if until_date else None,
+        "depends_on": depends_on,
+    }
+
+
+def engine_client_from_settings(settings: Any = default_settings) -> EngineClient:
+    """The client the pipelines and the editor use: FEATURES_SERVER_ENDPOINT + FEATURES_TOKEN."""
+    features_token = getattr(settings, "features_token", None)
+    return EngineClient(
+        features_url=getattr(settings, "features_server_endpoint", None),
+        features_token=features_token.get_secret_value() if features_token else None,
+    )

@@ -13,10 +13,13 @@ with an end. This module is the editor's side of that:
   this morning's snapshot;
 - `note_fields` turns a save into the row's columns, with the evidence kept as
   it read when the note was written;
-- `preview` runs the live model twice, with the note as it is and as the edit
-  would leave it. Nothing is written. It prices the line and the games, not a
-  rank: a rank is a place among everybody under the board's own rules, and the
-  backend works that out on the next read of the board;
+- `tried_note` and `preview` are the two ends of the page's preview: the edit
+  as the pricing engine is asked about it (services.engine_client, step 6a of
+  "Facts in Python, processing in Rust"), and its answer as the page shows it,
+  the player as he stands and as the edit would leave him. Nothing is written.
+  It prices the line and the games, not a rank: a rank is a place among
+  everybody under the board's own rules, and the backend works that out on
+  the next read of the board;
 - `recent_news` lists the stored items a note can cite.
 
 A save rebuilds the day's live snapshot (the route forces `live_projection`),
@@ -43,9 +46,10 @@ from schemas.projections import (
     NoteStanding,
     ProjectionLine,
 )
+from services import engine_client
 from services import live_projection_inputs as live_inputs
-from services.live_notes import Note, Standing, standing
-from services.live_projection_model import LINE_KEYS, LiveProjection, project
+from services.live_notes import Standing, standing
+from services.live_projection_model import LINE_KEYS
 
 LIVE_SOURCE = "cv_live"
 # How long a note runs before it must be read again, when the save does not say
@@ -226,59 +230,38 @@ def recent_news(player_id: int, now: Optional[datetime] = None) -> list[Evidence
 # ---- a note tried on -------------------------------------------------------------------------
 
 
-def tried_note(player_id: int, change: NoteChange, written: datetime, review_date: date) -> Note:
-    """A requested note as the model would read it once saved at `written` (Eastern)."""
-    return Note(
-        id=0, player_id=player_id, kind="other", written=written, review_date=review_date,
-        minutes=change.minutes, usage=change.usage, games=0 if change.out_for_season else None,
+def tried_note(change: NoteChange, written: datetime, review_date: Optional[date], today: date) -> dict:
+    """A requested note as the engine is asked about it: as the model would read it once
+    saved at `written` (Eastern), due to be read again on `review_date` (the default when a
+    save would not say)."""
+    return engine_client.note_request(
+        written=written, review_date=review_date or today + timedelta(days=DEFAULT_REVIEW_DAYS),
+        minutes=change.minutes, usage=change.usage, out_for_season=change.out_for_season,
         return_date=change.return_date, until_date=change.until_date, depends_on=change.depends_on_player_id,
     )
 
 
-def live_side(projection: LiveProjection) -> LiveSide:
-    line = projection.line()
+def live_side(side: engine_client.Side) -> LiveSide:
     return LiveSide(
-        line=ProjectionLine(games=round(projection.games, 1), **line),
+        line=ProjectionLine(games=round(side.games, 1), **side.line),
         stretches=[
-            LiveStretch(first=date.fromisoformat(first), last=date.fromisoformat(last), games=games,
-                        chance=chance, minutes=minutes, usage=usage)
-            for first, last, games, chance, minutes, usage in projection.timeline()
+            LiveStretch(first=first, last=last, games=games, chance=chance, minutes=minutes, usage=usage)
+            for first, last, games, chance, minutes, usage in side.timeline
         ],
     )
 
 
-def run_live(inputs: live_inputs.LiveInputs) -> dict[int, LiveProjection]:
-    """The morning's live projection from `inputs`, as the pipeline builds it."""
-    coeffs = live_inputs.load_coefficients()
-    return project(live_inputs.morning_of(inputs, coeffs), coeffs, inputs.known, inputs.role_notes, inputs.statuses)
-
-
-def preview(
-    inputs: live_inputs.LiveInputs,
-    player_id: int,
-    change: Optional[NoteChange],
-    *,
-    written: datetime,
-    review_date: Optional[date] = None,
-) -> Optional[NotePreview]:
-    """One player's live projection as it stands and as `change` would leave
-    it (None: with no note at all). None when the model does not project him:
-    no game this season and no preseason projection."""
-    before = run_live(inputs).get(player_id)
-    if before is None:
+def preview(tried: engine_client.TriedNote) -> Optional[NotePreview]:
+    """The engine's answer as the page shows it: one player's live projection as it stands
+    and as the note tried would leave it (or with no note at all). None when the model does
+    not project him: no game this season and no preseason projection."""
+    if tried.before is None or tried.after is None:
         return None
-    note = None
-    if change is not None:
-        note = tried_note(player_id, change, written,
-                          review_date or inputs.as_of + timedelta(days=DEFAULT_REVIEW_DAYS))
-    tried = inputs.with_note(player_id, note)
-    after = run_live(tried).get(player_id)
-    if after is None:
-        return None
-    found = tried.standings.get(player_id)
+    found = tried.standing
     return NotePreview(
-        player_id=player_id, as_of=inputs.as_of, before=live_side(before), after=live_side(after),
-        standing=_standing(found) if found is not None else None,
+        player_id=tried.player_id, as_of=tried.as_of, before=live_side(tried.before), after=live_side(tried.after),
+        standing=NoteStanding(state=found.state, games=found.games, role=found.role, reasons=list(found.reasons))
+        if found is not None else None,
     )
 
 

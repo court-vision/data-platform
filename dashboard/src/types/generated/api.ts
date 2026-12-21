@@ -358,6 +358,9 @@ export interface paths {
          *     game he plays, the games he is expected to play from here, and the
          *     stretches of the calendar the two are averaged over. Nothing is written.
          *
+         *     The pricing engine works both out from what is stored now. When it can't
+         *     be asked the answer is 503: there is no other model to price a note with.
+         *
          *     It prices the line, not a rank: the board's rank is worked out by the
          *     backend on its next read, under its own league.
          */

@@ -8,7 +8,10 @@ The morning is Nov 9. DEN and BOS have met four times, two days apart, the
 last on the 7th, and meet six more times from the 9th. Everybody has played
 all four: what is known about the star's injury is known from a note.
 
-Only the backend's valuation is stubbed, and the clock.
+Only the backend's valuation is stubbed, and the clock. The pricing engine, which builds the
+live projection and prices a note tried on (step 6a of "Facts in Python, processing in Rust"),
+is a stand-in that answers from the Python live model on the same tables
+(tests/engine_standin.py).
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
 from pipelines import live_projection
 from services import projection_notes as notes
+from services.engine_client import TRY_PATH
 from services.live_projection_inputs import load_coefficients
 from services.live_projection_model import expand
 from services.projection_model import season_label, season_start
@@ -73,7 +77,7 @@ def _game_id(n: int) -> str:
 
 
 @pytest.fixture(autouse=True)
-def morning(notes_tables, clean_integration_tables, monkeypatch):
+def morning(notes_tables, clean_integration_tables, monkeypatch, engine):
     db.execute_sql("""
         TRUNCATE TABLE nba.projection_adjustments, nba.player_projections, nba.player_history,
                        nba.player_profiles, nba.draft_market
@@ -155,11 +159,19 @@ def _page(client) -> dict:
     return res.json()["data"]
 
 
-def test_a_note_tried_on_prices_the_morning_twice_and_writes_nothing(client):
+def test_a_note_tried_on_prices_the_morning_twice_and_writes_nothing(client, engine):
     res = client.post(f"{BASE}/note/preview", headers=_AUTH,
                       json={"player_id": STAR, "note": {"return_date": AHEAD[3].isoformat()}})
 
     assert res.status_code == 200, res.text
+    # One question to the engine, about the note as a save at nine this morning would store it
+    assert engine.asked == [(TRY_PATH, {
+        "season": SEASON, "as_of": TODAY.isoformat(), "analyst_notes": bool(settings.analyst_live),
+        "player_id": STAR,
+        "note": {"written": f"{TODAY.isoformat()}T09:00:00", "review_date": (TODAY + timedelta(days=14)).isoformat(),
+                 "minutes": None, "usage": None, "out_for_season": False, "return_date": AHEAD[3].isoformat(),
+                 "until_date": None, "depends_on": None},
+    })]
     data = res.json()["data"]
     assert (data["player_id"], data["as_of"]) == (STAR, TODAY.isoformat())
     before, after = data["before"], data["after"]
@@ -186,6 +198,36 @@ def test_previewing_no_note_shows_him_without_the_one_he_has(client):
     # Nobody the model does not project
     assert client.post(f"{BASE}/note/preview", headers=_AUTH,
                        json={"player_id": 999, "note": {"minutes": 30}}).status_code == 404
+
+
+def test_while_the_engine_is_away_a_preview_says_so_and_a_save_keeps_the_note_and_the_day_as_it_was(
+        client, engine):
+    """The engine builds the projection and prices a note; nothing here does either in its
+    place. The note is still saved, the day's projection stays the one stored, and the page
+    is told to save again."""
+    assert live_projection.LiveProjectionPipeline()._run_sync().records_processed == 4
+    stored = {pid: (r.id, r.raw) for pid, r in _live().items()}
+    engine.down = "features_timeout"
+
+    res = client.post(f"{BASE}/note/preview", headers=_AUTH,
+                      json={"player_id": STAR, "note": {"return_date": AHEAD[3].isoformat()}})
+    assert res.status_code == 503 and "the pricing engine did not answer (features_timeout)" in res.json()["detail"]
+
+    res = _save(client, STAR, return_date=AHEAD[3].isoformat())
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["message"] == (
+        "Note saved, but the live projection could not be rebuilt just now: "
+        "today's projection does not have the change yet, so save it again in a minute"
+    )
+    assert body["data"]["rebuilt"] is False and body["data"]["note"]["return_date"] == AHEAD[3].isoformat()
+    assert {pid: (r.id, r.raw) for pid, r in _live().items()} == stored
+
+    # With the engine back, saving again puts it on the day's projection
+    engine.down = None
+    res = _save(client, STAR, return_date=AHEAD[3].isoformat())
+    assert res.json()["message"] == "Note saved and the live projection rebuilt"
+    assert _live()[STAR].raw["parts"]["known"]["return_date"] == AHEAD[3].isoformat()
 
 
 def test_a_save_writes_the_note_beside_the_preseason_adjustment_and_rebuilds_the_day(client):

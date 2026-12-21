@@ -9,6 +9,10 @@ Nov 9, DEN and BOS four games in and six to go, the star out since the third
 with the feed's return date two games off. On top of it sit the stored news,
 the morning's boards and ESPN's, and a backend that is scripted: no model is
 called here.
+
+The projections are the pricing engine's since step 6a of "Facts in Python, processing in
+Rust". Here a stand-in answers for it from the Python live model (tests/engine_standin.py), so
+the rows a test reads are real ones, and a test can take the engine away.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from pipelines.live_projection import SOURCE, LiveProjectionPipeline
 from schemas.common import ApiStatus
 from services import analyst_digest, analyst_inputs
 from services.analyst_client import Month, ReadResult
+from services.engine_client import MORNING_PATH
 from services.live_projection_inputs import load_coefficients
 from services.live_projection_model import expand
 from services.projection_model import season_label, season_start
@@ -139,7 +144,7 @@ def _live(force: bool = False) -> None:
 
 
 @pytest.fixture(autouse=True)
-def morning(analyst_tables, clean_integration_tables, monkeypatch):
+def morning(analyst_tables, clean_integration_tables, monkeypatch, engine):
     db.execute_sql("""
         TRUNCATE TABLE nba.analyst_reads, nba.daily_rankings, nba.projection_adjustments, nba.player_projections,
                        nba.player_history, nba.player_profiles
@@ -772,6 +777,141 @@ def test_boards_that_are_not_this_mornings_shadow_are_not_stored(refs, boards, w
     result, backend, _ = _run()
     assert result.status == ApiStatus.SUCCESS and backend.bodies == []
     assert DailyRanking.stored(TODAY, SHADOW_BOARDS) == 2 * len(EVERYONE)
+
+
+# ---- the engine builds the projections (step 6a of "Facts in Python, processing in Rust") -------
+
+
+def _away_after_one(engine, reason: str = "features_timeout") -> None:
+    """The engine answers the next question it is asked and is away from then on."""
+    def answered(answer: dict) -> dict:
+        engine.down = reason
+        return answer
+
+    engine.edit = answered
+
+
+def _back(engine) -> None:
+    engine.down, engine.edit = None, None
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_the_engine_builds_the_morning_the_screen_reads_and_the_pair_stored_after_the_reads(
+        refs, monkeypatch, engine, live):
+    if live:
+        _go_live(monkeypatch)
+    asked_before = len(engine.asked)
+
+    result, _, _ = _run({STAR: _later(refs), BENCH: _starts(refs)}, boards=_boards(LIVE_ORDER),
+                        live_boards=_boards(SHADOW_ORDER))
+
+    assert result.status == ApiStatus.SUCCESS
+    asked = engine.asked[asked_before:]
+    assert {path for path, _ in asked} == {MORNING_PATH}
+    assert {(body["season"], body["as_of"]) for _, body in asked} == {(SEASON, TODAY.isoformat())}
+    # Before the reads, the morning on the notes written by hand, for the screen. After them: live,
+    # the pair from one read of the tables; in shadow only the one with the analyst's notes is stored
+    assert [body["notes"] for _, body in asked] == [["hand"], ["analyst", "hand"] if live else ["analyst"]]
+    # Each stored row carries this run's id, and the source it is stored under, not the engine's
+    stored = PlayerProjection.select().where(PlayerProjection.as_of_date == TODAY)
+    assert {r.source for r in stored} == {SOURCE, SHADOW_SOURCE}
+    runs = {r.source: r.pipeline_run_id for r in stored}
+    assert runs[SHADOW_SOURCE] is not None and (runs[SOURCE] == runs[SHADOW_SOURCE]) is live
+
+
+def test_a_morning_the_engine_cannot_build_costs_no_read_and_the_next_tick_makes_them(refs, engine):
+    engine.down = "features_timeout"
+
+    result, backend, valuation = _run({STAR: _later(refs), BENCH: _starts(refs)})
+
+    assert result.status == ApiStatus.ERROR
+    assert "the engine could not build the day's projection (features_timeout)" in result.error
+    # Nothing was asked of the analyst, so nothing was spent, and nothing was built or stored
+    assert backend.month_asked == 1 and backend.bodies == [] and valuation.calls == []
+    assert AnalystRead.select().count() == 0 and _notes() == {} and _rows(SHADOW_SOURCE) == {}
+    assert due_reason(SEASON, TODAY) is None
+
+    _back(engine)
+    result, backend, valuation = _run({STAR: _later(refs), BENCH: _starts(refs)})
+    assert result.status == ApiStatus.SUCCESS and backend.asked == [STAR, BENCH, CELTIC]
+    assert set(_rows(SHADOW_SOURCE)) == set(EVERYONE) and valuation.calls == [True]
+
+
+def test_an_engine_that_goes_away_during_the_reads_fails_the_run_and_the_next_asks_for_no_read_again(
+        refs, engine):
+    live_before = {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()}
+    _away_after_one(engine)
+
+    result, backend, valuation = _run({STAR: _later(refs), BENCH: _starts(refs)})
+
+    assert result.status == ApiStatus.ERROR and "the engine could not build the day's projection" in result.error
+    # The reads were made and logged and their notes are kept; no second projection, no boards
+    assert backend.asked == [STAR, BENCH, CELTIC] and set(_reads()) == {STAR, BENCH, CELTIC}
+    notes = _notes()
+    assert set(notes) == {STAR, BENCH}
+    assert _rows(SHADOW_SOURCE) == {} and valuation.calls == [] and DailyRanking.stored(TODAY, SHADOW_BOARDS) == 0
+    assert {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()} == live_before
+    assert due_reason(SEASON, TODAY) is None
+
+    # The next tick builds on the notes those reads left, and pays for none of them twice
+    _back(engine)
+    _read_at()
+    result, backend, valuation = _run()
+    assert result.status == ApiStatus.SUCCESS and backend.bodies == [] and valuation.calls == [True]
+    shadow = _rows(SHADOW_SOURCE)
+    assert set(shadow) == set(EVERYONE)
+    assert shadow[STAR].raw["parts"]["known"]["note"] == notes[STAR].id
+    assert shadow[BENCH].raw["parts"]["note"]["id"] == notes[BENCH].id
+    assert due_reason(SEASON, TODAY) == "the analyst has run this morning"
+
+
+def test_live_an_engine_that_goes_away_leaves_the_days_projection_and_boards_as_the_morning_stored_them(
+        refs, monkeypatch, engine):
+    _go_live(monkeypatch)
+    live_before = {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()}
+    boards_before = DailyRanking.ranks_on(TODAY, SOURCE_CV, BOARD_POINTS)
+    _away_after_one(engine, "features_http_503")
+
+    result, backend, valuation = _run({STAR: _later(refs)}, boards=_boards(LIVE_ORDER),
+                                      live_boards=_boards(SHADOW_ORDER))
+
+    assert result.status == ApiStatus.ERROR
+    assert "the engine could not build the day's projection (features_http_503)" in result.error
+    # Everybody still reads the morning as it was stored before the reads: no row was replaced
+    assert {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()} == live_before
+    assert DailyRanking.ranks_on(TODAY, SOURCE_CV, BOARD_POINTS) == boards_before
+    assert valuation.calls == [] and _rows(SHADOW_SOURCE) == {} and DailyRanking.stored(TODAY, PLAIN_BOARDS) == 0
+    assert backend.asked == [STAR, BENCH, CELTIC] and set(_notes()) == {STAR}
+    # The projection is not left locked: a rebuild can run at once
+    with pipeline_lock(LiveProjectionPipeline.config.name):
+        pass
+
+    # The next tick puts the note on the projection everybody sees, without asking again
+    _back(engine)
+    _read_at()
+    result, backend, _ = _run(boards=_boards(LIVE_ORDER), live_boards=_boards(SHADOW_ORDER))
+    assert result.status == ApiStatus.SUCCESS and backend.bodies == []
+    assert _rows(SOURCE)[STAR].raw["parts"]["known"]["note"] == _notes()[STAR].id
+    assert "note" not in _rows(SHADOW_SOURCE)[STAR].raw["parts"]["known"]
+
+
+def test_live_an_answer_without_a_player_replaces_nothing(refs, monkeypatch, engine):
+    """The engine's answer is the day's projection for everybody: one that projects nobody
+    with the notes on would empty it."""
+    _go_live(monkeypatch)
+    live_before = {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()}
+
+    def nobody_noted(answer: dict) -> dict:
+        if "analyst" in answer["builds"]:
+            answer["builds"]["analyst"]["rows"] = []
+        return answer
+
+    engine.edit = nobody_noted
+    result, _, valuation = _run({STAR: _later(refs)}, boards=_boards(LIVE_ORDER), live_boards=_boards(SHADOW_ORDER))
+
+    assert result.status == ApiStatus.ERROR and "came out empty when it was built again" in result.error
+    assert {pid: (r.id, r.raw) for pid, r in _rows(SOURCE).items()} == live_before
+    assert _rows(SHADOW_SOURCE) == {} and valuation.calls == []
 
 
 # ---- live: its notes on the projection and boards everybody sees (step 5) -------------------

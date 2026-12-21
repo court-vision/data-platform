@@ -112,6 +112,17 @@ def adjustments_table(integration_db):
 
 
 @pytest.fixture
+def engine(monkeypatch):
+    """The pricing engine, stood in for by the Python live model on this database
+    (tests/engine_standin.py): the morning pipeline, the analyst and the editor's preview
+    ask it for their numbers. Returns the stand-in, which records what was asked and can
+    be taken down (`engine.down = "features_http_503"`)."""
+    from tests import engine_standin
+
+    return engine_standin.install(monkeypatch)
+
+
+@pytest.fixture
 def emit_event(integration_db):
     """ops.emit_event as the backend's migration 0066 leaves it, or, on a database those migrations
     never ran on, a stand-in with its signature that writes what it is given to ops.events (the real

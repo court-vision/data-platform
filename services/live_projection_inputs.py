@@ -33,6 +33,15 @@ What the live projection is built from, loaded once (services.live_projection_mo
 `load_inputs` reads the notes written by hand alone. The analyst's own
 (`scope='analyst'`) are laid under them by `with_analyst_notes`, which is what
 the live projection reads once the analyst is live (`settings.analyst_live`).
+
+Since step 6a of "Facts in Python, processing in Rust" the stored projection
+is built by the pricing engine, which makes these same reads itself
+(features, `engine/src/load.rs`: a change to a read here is a change there).
+What still loads them in this service: the morning pipeline, for what it waits
+on before it asks the engine (last night's box scores, the season's edges);
+the analyst, for its screen's reading of the season; the offline fits; and
+the checks of the engine against the Python model, which stays until the
+plan's step 6c.
 """
 
 from __future__ import annotations

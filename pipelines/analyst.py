@@ -24,10 +24,13 @@ One run, in order:
    picked, what it came to and what it cost.
 4. **The projections**: the morning's projection built again, with the
    analyst's notes as the reads left them and without them. A note written by
-   hand wins over the analyst's wherever a player has both. Live, both are
-   built from what is stored after the reads, and the one everybody sees is
-   written under the live projection's own lock (`_publish`): a note saved in
-   the editor while the reads were out is never written over.
+   hand wins over the analyst's wherever a player has both. The pricing
+   engine builds them (services.engine_client; step 6a of "Facts in Python,
+   processing in Rust"), from what is stored after the reads: live, the pair
+   comes from one read of the tables, and the one everybody sees is written
+   under the live projection's own lock (`_publish`), so a note saved in the
+   editor while the reads were out is never written over. When the engine
+   can't answer, the run fails and the next tick takes it up.
 5. **The boards**: the two standard boards built on each (the features service
    values them).
 
@@ -86,12 +89,13 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import cv_rows, now_eastern, today_et
-from pipelines.live_projection import DAY_TURNS_HOUR_ET, LiveProjectionPipeline, build_rows, store, stored_on
+from pipelines.live_projection import DAY_TURNS_HOUR_ET, SOURCE, LiveProjectionPipeline, store, stored_on
 from services import analyst_inputs, analyst_notes
 from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
 from services.analyst_screen import Candidate, screen
-from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, morning_of, with_analyst_notes
-from services.live_projection_model import BoxLine, Coefficients, Morning, project
+from services.engine_client import ANALYST, HAND, Build, BuiltMorning, engine_client_from_settings
+from services.live_projection_inputs import LiveInputs, load_coefficients, load_inputs, morning_of
+from services.live_projection_model import BoxLine
 from services.valuation_client import valuation_client_from_settings
 
 NAME = "analyst"
@@ -189,6 +193,7 @@ class AnalystPipeline(BasePipeline):
         super().__init__()
         self.client = analyst_client_from_settings()
         self.valuation_client = valuation_client_from_settings()
+        self.engine = engine_client_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
         season = settings.nba_season
@@ -217,9 +222,12 @@ class AnalystPipeline(BasePipeline):
         if not inputs.lines or not any(inputs.ahead.values()):
             ctx.log.info("analyst_out_of_season", as_of=str(day), lines=len(inputs.lines))
             return
-        coeffs = load_coefficients()
-        morning = morning_of(inputs, coeffs, day)
-        live = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
+        # What the screen reads against: the morning on the notes written by hand, as the engine
+        # prices it, beside this platform's own reading of the season (who plays how much, who
+        # has missed how many in a row). Asked before the reads, so a morning the engine can't
+        # build costs none of them
+        live = analyst_inputs.projected(self._morning(ctx, season, day, [HAND]).builds[HAND].rows)
+        morning = morning_of(inputs, load_coefficients(), day)
 
         cut_short = self._reads(ctx, inputs, morning, live, room=month.room)
 
@@ -227,15 +235,14 @@ class AnalystPipeline(BasePipeline):
         if is_live:
             # Everybody's projection again, now with the notes as the reads left them;
             # the one nobody is shown is the same morning without them
-            inputs, morning, applied = self._publish(ctx, season, day, coeffs)
-            second = build_rows(inputs, morning, coeffs, ctx.run_id, SHADOW_SOURCE)
+            second, applied = self._publish(ctx, season, day)
         else:
-            noted, applied = with_analyst_notes(inputs)
-            second = build_rows(noted, morning, coeffs, ctx.run_id, SHADOW_SOURCE)
-        store(second, season, day, SHADOW_SOURCE)
+            second = self._morning(ctx, season, day, [ANALYST]).builds[ANALYST]
+            applied = second.analyst_notes
+        store(second.stored_as(SHADOW_SOURCE, ctx.run_id), season, day, SHADOW_SOURCE)
         pruned = prune_shadow(season, day)
-        ctx.increment_records(len(second))
-        ctx.log.info("analyst_projection_stored", as_of=str(day), live=is_live, players=len(second),
+        ctx.increment_records(len(second.rows))
+        ctx.log.info("analyst_projection_stored", as_of=str(day), live=is_live, players=len(second.rows),
                      notes_applied=applied, pruned=pruned)
 
         if is_live:
@@ -402,8 +409,16 @@ class AnalystPipeline(BasePipeline):
 
     # ---- the projection everybody reads -------------------------------------------------------
 
-    def _publish(self, ctx: PipelineContext, season: str, day: date,
-                 coeffs: Coefficients) -> tuple[LiveInputs, Morning, int]:
+    def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[str]) -> BuiltMorning:
+        """The day's projection as the engine builds it now, once for each of `kinds`. A
+        morning it can't build fails the run."""
+        built = self.engine.morning(season, day, kinds, correlation_id=get_correlation_id())
+        if not built.available:
+            ctx.increment_failed(1, f"engine:{built.reason}")
+            raise AnalystFailed(f"the engine could not build the day's projection ({built.reason})")
+        return built
+
+    def _publish(self, ctx: PipelineContext, season: str, day: date) -> tuple[Build, int]:
         """Store the day's projection again (`cv_live`), with the notes as the reads left them.
 
         It is built from what is stored now, not from what the run loaded before its
@@ -414,25 +429,23 @@ class AnalystPipeline(BasePipeline):
         rebuild that finds this one going is skipped and tried again (the editor's
         does), and reads these notes when it runs; one already going is waited for.
 
-        Returns what it was built from (the projection without the notes is built
-        from the same) and how many of the analyst's notes it read."""
+        Returns the same morning without the analyst's notes, built by the engine
+        from the same read, and how many of the analyst's notes the stored one read."""
         for attempt in range(PUBLISH_ATTEMPTS):
             if attempt:
                 sleep(PUBLISH_WAIT_SECONDS)
             try:
                 with pipeline_lock(PROJECTION_LOCK):
-                    inputs = load_inputs(season, day)
-                    morning = morning_of(inputs, coeffs, day)
-                    noted, applied = with_analyst_notes(inputs)
-                    rows = build_rows(noted, morning, coeffs, ctx.run_id)
-                    if not rows:
+                    built = self._morning(ctx, season, day, [ANALYST, HAND])
+                    noted = built.builds[ANALYST]
+                    if not noted.rows:
                         # A morning with a stored projection always projects someone: an
                         # empty build would replace the day's snapshot with nothing
                         ctx.increment_failed(1, "empty_projection")
                         raise AnalystFailed("the day's projection came out empty when it was built again")
-                    store(rows, season, day)
-                    ctx.increment_records(len(rows))
-                    return inputs, morning, applied
+                    store(noted.stored_as(SOURCE, ctx.run_id), season, day)
+                    ctx.increment_records(len(noted.rows))
+                    return built.builds[HAND], noted.analyst_notes
             except LockNotAcquired:
                 continue
         ctx.increment_failed(1, "projection_busy")
