@@ -33,14 +33,16 @@ from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
 from db.models.pipeline_run import PipelineRun
+from fits.live_projection_model import expand
+from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
 from services.engine_client import MORNING_PATH
 from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE
-from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_coefficients, load_inputs, tips_of, tips_through
-from services.live_projection_model import LINE_KEYS, Availability, expand
-from services.projection_model import season_label, season_start
+from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_inputs, tips_of, tips_through
+from services.live_projection_shapes import LINE_KEYS, Availability
+from services.projection_shapes import season_label, season_start
 
 pytestmark = pytest.mark.integration
 

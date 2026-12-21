@@ -38,3 +38,7 @@ htmlcov/
 # Dashboard: the image builds its own dist/ from source
 dashboard/node_modules/
 dashboard/dist/
+
+# The Python copy of the projection models and the fits that measure it: offline only, never
+# part of the service (fits/__init__.py)
+fits/

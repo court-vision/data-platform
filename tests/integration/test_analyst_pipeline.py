@@ -43,6 +43,8 @@ from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
 from db.models.nba.projection_adjustments import SCOPE_ANALYST
+from fits.live_projection_model import expand
+from fits.live_projection_rows import load_coefficients
 from pipelines import analyst, live_projection
 from pipelines.analyst import PLAIN_BOARDS, SHADOW_BOARDS, SHADOW_SOURCE, AnalystPipeline, due_reason
 from pipelines.live_projection import SOURCE, LiveProjectionPipeline
@@ -50,9 +52,7 @@ from schemas.common import ApiStatus
 from services import analyst_digest, analyst_inputs
 from services.analyst_client import Month, ReadResult
 from services.engine_client import MORNING_PATH
-from services.live_projection_inputs import load_coefficients
-from services.live_projection_model import expand
-from services.projection_model import season_label, season_start
+from services.projection_shapes import season_label, season_start
 from services.valuation_client import BoardPlace, DailyBoards, DailyRank
 
 pytestmark = pytest.mark.integration

@@ -16,9 +16,9 @@ built and writes it; it asks the engine for the rows (services.engine_client),
 and the engine reads the tables itself, as it does for the state the desks are
 priced from. There is no Python build behind it: when the engine can't
 answer, the run fails and the next tick asks again. The Python model the rows
-came from until then (services.live_projection_model) is still in the
-repository for the offline fits and the checks of the engine against it
-(services.live_projection_rows) until the plan's step 6c.
+came from until then is no part of the service since the plan's step 6c: it is
+kept in `fits/`, outside the image, for the offline coefficient fits and the
+checks of the engine against it.
 
 The season's notes are read with it (services.live_notes: a return date, or
 minutes and a share of the offense with an end), and a note saved in the

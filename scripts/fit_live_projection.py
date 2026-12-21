@@ -15,10 +15,17 @@ Run once each offseason, after the season just finished is whole in
 nba.player_game_stats. The file is committed: the projection is reproducible
 from the repo, and a refit shows up as a reviewable diff.
 
+What is fitted and scored is the Python copy of the model (`fits/`), which no
+part of the service runs: the stored projection is the pricing engine's
+(features, `engine/`), built on its own bundled copy of this file
+(`engine/coefficients/`). So a refit is adopted there, and it measures the
+model in use only while the copy and the engine are the same model, which the
+engine's parity corpus checks (`scripts/dump_engine_corpus.py`).
+
 Two things are made. The production fit uses every past season. The backtest
 refits on all of them but one and scores that one, for each season in turn, so
 the numbers in the file measure the method on seasons it never saw
-(services/live_projection_fit.py says what is fitted and how it is scored).
+(fits/live_projection_fit.py says what is fitted and how it is scored).
 
 A season is used when the two before it are there (its preseason projection is
 built from them), it is finished, and it is not 2020-21, whose December start
@@ -26,7 +33,7 @@ puts every date in the wrong place.
 
 The position lift is fitted last, with everything else held, on the seasons
 where players with a known position (nba.players.position) played nearly
-every minute (services/live_projection_fit.py, step 5). `--position-lift-only`
+every minute (fits/live_projection_fit.py, step 5). `--position-lift-only`
 fits it alone against the committed file and writes the file back with only
 that number, its record and the version changed.
 
@@ -63,10 +70,11 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from services import live_projection_fit as fitting  # noqa: E402
-from services.live_projection_model import LINE_KEYS, BoxLine, Coefficients, Positions  # noqa: E402
-from services.projection_model import Coefficients as SeasonCoefficients  # noqa: E402
-from services.projection_model import season_label, season_start  # noqa: E402
+from fits import live_projection_fit as fitting  # noqa: E402
+from fits.live_projection_model import Coefficients, Positions  # noqa: E402
+from services.live_projection_shapes import LINE_KEYS, BoxLine  # noqa: E402
+from services.projection_shapes import Coefficients as SeasonCoefficients  # noqa: E402
+from services.projection_shapes import season_label, season_start  # noqa: E402
 
 OUT = ROOT / "static" / "live_projection_coefficients.json"
 SEASON_COEFFICIENTS = ROOT / "static" / "cv_projection_coefficients.json"
@@ -216,7 +224,7 @@ def covered_mornings(lines: dict[int, list[BoxLine]], seasons: list[int], positi
 
 def position_lift(lines: dict[int, list[BoxLine]], seasons: list[int], bio: dict, positions: dict[int, str],
                   coeffs: Coefficients, history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[float, dict]:
-    """The position lift (services.live_projection_fit, step 5) over `coeffs`, and its record."""
+    """The position lift (fits.live_projection_fit, step 5) over `coeffs`, and its record."""
     covered, samples = covered_mornings(lines, seasons, positions, history, season_coeffs)
     if not covered:
         print("no season has enough positions to fit the lift on (a full fit writes 0)", file=sys.stderr)
@@ -235,7 +243,7 @@ def position_lift(lines: dict[int, list[BoxLine]], seasons: list[int], bio: dict
 
 def near_slope(lines: dict[int, list[BoxLine]], seasons: list[int], positions: dict[int, str], coeffs: Coefficients,
                history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[Optional[float], float, dict]:
-    """The near slope and its half-life (services.live_projection_fit, step 6) over `coeffs`, lift
+    """The near slope and its half-life (fits.live_projection_fit, step 6) over `coeffs`, lift
     included, and their record. None when no season has enough positions for the mornings."""
     covered, samples = covered_mornings(lines, seasons, positions, history, season_coeffs)
     if not covered:
@@ -256,7 +264,7 @@ def near_slope(lines: dict[int, list[BoxLine]], seasons: list[int], positions: d
 
 def near_prior(lines: dict[int, list[BoxLine]], seasons: list[int], positions: dict[int, str], coeffs: Coefficients,
                history: dict, season_coeffs: SeasonCoefficients, jobs: int) -> tuple[Optional[float], float, dict]:
-    """The projection's near weight on minutes and its half-life (services.live_projection_fit,
+    """The projection's near weight on minutes and its half-life (fits.live_projection_fit,
     step 7) over `coeffs`, lift and near slope included, and their record. The mornings are built
     in the workers: a season's box scores go to each once, not with every morning."""
     inputs = {

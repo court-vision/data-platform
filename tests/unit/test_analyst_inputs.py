@@ -19,7 +19,7 @@ from services.analyst_inputs import Item, bounds, fingerprint, note_due, note_pa
 from services.analyst_screen import Candidate, Reason, TeammateChange
 from services.engine_client import PlayerRead, Reading, Regular
 from services.live_projection_inputs import LiveInputs
-from services.live_projection_model import Availability, BoxLine
+from services.live_projection_shapes import Availability, BoxLine
 
 pytestmark = pytest.mark.unit
 

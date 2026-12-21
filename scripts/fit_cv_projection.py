@@ -9,6 +9,13 @@ Run once each offseason, after the season-history pipeline has appended the
 season just finished. The file is committed: the projection is reproducible
 from the repo, and a refit shows up as a reviewable diff.
 
+What is fitted and scored is the Python copy of the model (`fits/`), which no
+part of the service runs: the published projection is the pricing engine's
+(features, `engine/src/preseason.rs`), worked out with the coefficients this
+platform sends it from the file. So a refit measures the model in use only
+while the copy and the engine are the same model, which the engine's recorded
+leagues check (features, `engine/tests/preseason/gen.py`).
+
 Two fits are made. The production one uses every season pair available. The
 backtest one stops four seasons short, projects those four, and scores them —
 so the numbers in the file measure the method on seasons it never saw.
@@ -28,8 +35,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from services.projection_fit import backtest, fit_curve, fit_games  # noqa: E402
-from services.projection_model import Coefficients, HistoryRow, season_label  # noqa: E402
+from fits.projection_fit import backtest, fit_curve, fit_games  # noqa: E402
+from services.projection_shapes import Coefficients, HistoryRow, season_label  # noqa: E402
 
 OUT = ROOT / "static" / "cv_projection_coefficients.json"
 WEIGHTS = (7.0, 2.0, 1.0)
@@ -68,7 +75,7 @@ def rows_from_csv(directory: str) -> list[HistoryRow]:
 
 def rows_from_db() -> list[HistoryRow]:
     from db.models.nba import PlayerHistory
-    from services.projection_model import season_start
+    from services.projection_shapes import season_start
 
     return [
         HistoryRow(

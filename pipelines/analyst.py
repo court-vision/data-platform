@@ -99,7 +99,7 @@ from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from
 from services.analyst_screen import Candidate, screen
 from services.engine_client import ANALYST, HAND, Build, BuiltMorning, Reading, engine_client_from_settings
 from services.live_projection_inputs import LiveInputs, load_inputs
-from services.live_projection_model import BoxLine
+from services.live_projection_shapes import BoxLine
 from services.valuation_client import valuation_client_from_settings
 
 NAME = "analyst"

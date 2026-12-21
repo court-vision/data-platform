@@ -9,19 +9,9 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
+from fits.live_projection_model import BUCKETS, HORIZON, VOLUME_KEYS, Coefficients, build_morning, play_chances, project
 from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE, Note, RoleNote, holds, role_note, standing
-from services.live_projection_model import (
-    BUCKETS,
-    HORIZON,
-    VOLUME_KEYS,
-    Availability,
-    BoxLine,
-    Coefficients,
-    Prior,
-    build_morning,
-    play_chances,
-    project,
-)
+from services.live_projection_shapes import Availability, BoxLine, Prior
 
 pytestmark = pytest.mark.unit
 

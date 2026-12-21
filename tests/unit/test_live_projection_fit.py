@@ -11,8 +11,8 @@ from datetime import date, timedelta
 
 import pytest
 
-from services import live_projection_fit as fitting
-from services.live_projection_fit import (
+from fits import live_projection_fit as fitting
+from fits.live_projection_fit import (
     After,
     build_sample,
     fit,
@@ -27,8 +27,9 @@ from services.live_projection_fit import (
     season_priors,
     seat_value,
 )
-from services.live_projection_model import BUCKETS, HORIZON, LINE_KEYS, PRE_DEBUT, BoxLine, Prior
-from services.projection_model import Coefficients as SeasonCoefficients
+from fits.live_projection_model import BUCKETS, HORIZON, PRE_DEBUT
+from services.live_projection_shapes import LINE_KEYS, BoxLine, Prior
+from services.projection_shapes import Coefficients as SeasonCoefficients
 
 pytestmark = pytest.mark.unit
 
@@ -273,7 +274,7 @@ def _lift_season(guard_gain: float, center_gain: float, rng: random.Random):
 
 
 def _flat_coefficients():
-    from services.live_projection_model import Coefficients
+    from fits.live_projection_model import Coefficients
 
     healthy = (0.0,) + (0.95,) * HORIZON
     return Coefficients(
@@ -404,7 +405,7 @@ def test_the_grid_starts_at_the_seasons_weight_everywhere():
 
 
 def test_the_published_minutes_are_the_projections():
-    from services.live_projection_model import project_player
+    from fits.live_projection_model import project_player
 
     lines, priors = _drift_season(random.Random(11))
     coeffs = replace(_weight_coefficients(), near_prior_games=0.25, near_prior_half_life=5.0)
@@ -482,7 +483,7 @@ def test_the_rest_of_the_season_is_scored_on_the_line_as_published(monkeypatch):
     """With a lift fitted, the rest-of-season bound reads missing minutes by position, as
     production and the next ten games' half do: a guard out is not a center out."""
     from scripts import fit_live_projection as script
-    from services.live_projection_model import Positions
+    from fits.live_projection_model import Positions
 
     lines, priors, where = _lift_season(8.0, 0.0, random.Random(5))
     coeffs = replace(_flat_coefficients(), minutes_prior_games=3.0, minutes_half_life=6.0, position_lift=1.0)

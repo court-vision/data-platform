@@ -1,6 +1,6 @@
 """
 Engine client: the questions this platform asks the pricing engine, which
-lives in the features service (steps 6a and 6b of "Facts in Python, processing
+lives in the features service (steps 6a to 6c of "Facts in Python, processing
 in Rust"):
 
     POST {FEATURES_SERVER_ENDPOINT}/v1/morning        {season, as_of, notes, reading}
@@ -9,8 +9,9 @@ in Rust"):
     Authorization: Bearer <FEATURES_TOKEN>            (the token the valuation client sends it)
 
 Until step 6a this platform built each morning's live projection with its own
-Python model (services.live_projection_model) and the engine built the same
-morning beside it. Now the engine's build is the one stored. This platform
+Python model and the engine built the same morning beside it. Now the engine's
+build is the one stored, and the Python copy of the model is no part of the
+service (it lives in `fits/`, for the offline coefficient fits). This platform
 still decides when a morning may be built (pipelines/live_projection.py: the
 wait for last night, the day's refit) and writes the rows; the engine reads
 the tables itself, as it does for its own state, and works every number out.
@@ -67,7 +68,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from core.logging import get_logger
 from core.settings import settings as default_settings
 from db.models.nba import PlayerProjection
-from services.projection_model import (
+from services.projection_shapes import (
     LINE_KEYS,
     RATE_KEYS,
     Adjustment,
@@ -662,8 +663,8 @@ class EngineClient:
         correlation_id: Optional[str] = None,
     ) -> BuiltPreseason:
         """Every rostered player's projection for the season starting `target`, at each stage,
-        from the facts given: what `services.projection_model.project_breakdown` worked out
-        here until step 6b. With nobody rostered there is nothing to ask."""
+        from the facts given: what the Python model's `project_breakdown` worked out here
+        until step 6b. With nobody rostered there is nothing to ask."""
         roster = sorted(set(roster))
         if not roster:
             return BuiltPreseason(available=True, version=coeffs.version)

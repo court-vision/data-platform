@@ -2,7 +2,7 @@
 The live projection: every player's line for each game his team has left, as of
 this morning (the Live rankings plan, step 2).
 
-The preseason projection (services.projection_model) stops on Oct 31. The
+The preseason projection (fits/projection_model.py) stops on Oct 31. The
 stopgap that followed (backend `services.draft_in_season`) blends it with this
 season's per-game line at one weight, counts every game the same whoever else
 was on the floor, and knows an absence as a flag with no end. This model prices
@@ -54,9 +54,24 @@ window can be priced: the rest of the season is the sum of every game left, a
 week is the sum of that week's. `timeline` is the same thing run-length
 compressed for storage, and `window` prices a stretch of dates from it.
 
-Pure: no database, no network. `pipelines/live_projection.py` loads the inputs
-and writes the output; `services/live_projection_fit.py` fits the coefficients
-and backtests them, and `scripts/fit_live_projection.py` is its entry point.
+Pure: no database, no network. `fits/live_projection_fit.py` fits the
+coefficients and backtests them, and `scripts/fit_live_projection.py` is its
+entry point.
+
+This is the Python copy of the model, and it stores nothing. Since step 6a of
+"Facts in Python, processing in Rust" the pricing engine in the features
+service holds the same model, rule for rule (`engine/src/model.rs` there), and
+builds every stored morning; since step 6c the copy lives here in `fits/`,
+outside the service (the image does not carry this folder, and nothing the
+service runs may import it). It is what the offline fits measure, what records
+the mornings the engine's parity test replays (`scripts/dump_engine_corpus.py`),
+and what the stand-in answers with for the engine in this repository's tests
+(tests/engine_standin.py). The facts it reads (`BoxLine`, `Prior`,
+`Availability`) are the service's own shapes (services.live_projection_shapes).
+
+A rule changed here alone changes no stored number, and leaves the fits
+measuring a model that is no longer the one in use: change the engine with it,
+and remake the engine's corpus.
 """
 
 from __future__ import annotations
@@ -67,11 +82,8 @@ from datetime import date
 from typing import Iterable, Mapping, Optional, Sequence
 
 from services.live_notes import RoleNote, holds
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 
-# The stats a line carries, per game (nba.player_projections' columns, minus min)
-LINE_KEYS: tuple[str, ...] = (
-    "pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta",
-)
 # Per-minute volumes, each with its own prior weight (in minutes)
 VOLUME_KEYS: tuple[str, ...] = ("reb", "ast", "stl", "blk", "tov", "fga", "fg3a", "fta")
 # The three shooting percentages, each with its own prior weight (in attempts)
@@ -269,46 +281,16 @@ class Coefficients:
 # ---- inputs ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class BoxLine:
-    """One player's regular-season game (nba.player_game_stats)."""
-
-    player_id: int
-    team: str
-    game_id: str
-    game_date: date
-    minutes: float
-    stats: Mapping[str, float]                  # LINE_KEYS
+def prior_share(prior: Prior) -> Optional[float]:
+    """The share of a full season he was projected to play; None when unknown."""
+    if prior.games is None:
+        return None
+    return min(max(prior.games, 0.0) / SEASON_GAMES, 1.0)
 
 
-@dataclass(frozen=True)
-class Prior:
-    """What was expected of him before the season: the preseason projection, per game."""
-
-    minutes: float
-    games: Optional[float]                      # of a full season; None when the projection gave none
-    per_game: Mapping[str, float]               # LINE_KEYS
-
-    @property
-    def share(self) -> Optional[float]:
-        """The share of a full season he was projected to play; None when unknown."""
-        if self.games is None:
-            return None
-        return min(max(self.games, 0.0) / SEASON_GAMES, 1.0)
-
-    @property
-    def usage(self) -> float:
-        return usage_of(self.per_game)
-
-
-@dataclass(frozen=True)
-class Availability:
-    """What is known about an absence beyond the box scores."""
-
-    out_next: bool = False                      # ruled out of his team's next game
-    return_date: Optional[date] = None          # expected back on this day
-    out_for_season: bool = False
-    out_now: bool = False                       # out as of this morning, whatever the box scores say (a note)
+def prior_usage(prior: Prior) -> float:
+    """His projected share of the offense, in possessions a game."""
+    return usage_of(prior.per_game)
 
 
 # A player's standing verdicts, oldest first: each verdict's date, and the chance behind its status
@@ -454,7 +436,7 @@ def build_morning(
     for pid, games in by_player.items():
         prior = priors.get(pid)
         pm = prior.minutes if prior else None
-        pu = prior.usage if prior else None
+        pu = prior_usage(prior) if prior else None
         n = 0
         msum = usum = 0.0
         before: list[tuple[float, float]] = []      # established minutes and usage going into each game
@@ -511,7 +493,7 @@ def build_morning(
             continue
         waiting[pid] = team
         for game in range(len(team_games[team])):
-            absent(team, game, pid, prior.minutes, prior.usage, game + 1, True)
+            absent(team, game, pid, prior.minutes, prior_usage(prior), game + 1, True)
 
     rosters: dict[str, list[Member]] = {team: [] for team in team_games}
     for pid, team in home.items():
@@ -567,7 +549,8 @@ def play_lean(state: PlayerState, coeffs: Coefficients) -> float:
         state.n / max(state.team_played, 1) if (state.n >= 5 and b == 0) else coeffs.mean_attendance
     )
     # Projected games unknown (an ESPN projection can carry none): no lean either way
-    share = state.prior.share if state.prior.share is not None else coeffs.mean_prior_share
+    projected = prior_share(state.prior)
+    share = projected if projected is not None else coeffs.mean_prior_share
     lean = (coeffs.lean_prior_share * (share - coeffs.mean_prior_share)
             + coeffs.lean_attendance * (attended - coeffs.mean_attendance))
     return min(max(q + lean, MIN_PLAY_SHARE), MAX_PLAY_SHARE) / q

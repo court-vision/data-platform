@@ -61,7 +61,7 @@ from services import engine_client
 from services.engine_client import Reading, Regular
 from services.live_notes import IN_FORCE, REVIEW_DUE, Standing, standing
 from services.live_projection_inputs import LiveInputs, note_of
-from services.live_projection_model import Availability, BoxLine
+from services.live_projection_shapes import Availability, BoxLine
 
 EASTERN = pytz.timezone("US/Eastern")
 
