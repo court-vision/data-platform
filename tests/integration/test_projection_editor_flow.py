@@ -3,10 +3,18 @@ The projections editor end to end against Postgres: the page reads the same
 inputs the pipeline does, a save writes one version and republishes, and the
 published snapshot is then exactly what the page shows.
 
-Only the backend's valuation is stubbed. The tables come from the models, as
-in the rest of this suite; the two things the SQL migration adds that an edit
-depends on (the deferred self-reference and the one-live-row index) are put on
-here, so `ProjectionAdjustment.record` runs in the order production runs it.
+The backend's valuation is stubbed. The lines are the pricing engine's since
+step 6b of "Facts in Python, processing in Rust": the page, the preview and
+the pipeline send it what they read here and store or show what comes back.
+The engine is Rust and tested in the features repository; here its stand-in
+answers from each question alone with the Python model
+(tests/engine_standin.py), so these tests are about this platform's side:
+what is read and sent, how an answer is stored, and what happens with none.
+
+The tables come from the models, as in the rest of this suite; the two things
+the SQL migration adds that an edit depends on (the deferred self-reference
+and the one-live-row index) are put on here, so `ProjectionAdjustment.record`
+runs in the order production runs it.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ from db.models.nba import (
     ProjectionAdjustment,
 )
 from db.models.nba.players import Player
+from schemas.common import ApiStatus
 from services.projection_model import season_label, season_start
 from services.valuation_client import StandardRank, Valuation
 
@@ -79,6 +88,12 @@ def seeded(editor_tables, clean_integration_tables):
     yield
 
 
+@pytest.fixture(autouse=True)
+def asked(engine):
+    """The engine every test here asks, for the ones that look at what was asked or take it away."""
+    return engine
+
+
 @pytest.fixture
 def client(monkeypatch):
     def by_minutes(players):
@@ -99,8 +114,29 @@ def _page(client):
     return res.json()["data"]
 
 
-def test_the_page_reads_what_the_pipeline_would_project(client):
+def _published() -> dict[int, tuple[float, str]]:
+    """The published snapshot: each player's minutes and the run that wrote him."""
+    rows = PlayerProjection.select().where((PlayerProjection.season == SEASON) & (PlayerProjection.source == "cv"))
+    return {r.player_id: (float(r.min), str(r.pipeline_run_id)) for r in rows}
+
+
+def _publish(**options):
+    import asyncio
+
+    from pipelines import run_pipeline
+
+    return asyncio.run(run_pipeline("cv_projection", options={"force": True, **options}))
+
+
+def test_the_page_reads_what_the_pipeline_would_project(client, asked):
     data = _page(client)
+
+    # One question, with what was read: three players' seasons (the retired one's too: he is still
+    # one of the players a role is measured against), ESPN's one line, the two in the league now.
+    (question,) = asked.preseasons()
+    assert question["target"] == season_start(SEASON) and question["roster"] == [STAR, VET]
+    assert sorted(row["player_id"] for row in question["history"]) == [STAR, VET, RETIRED]
+    assert [line["player_id"] for line in question["espn"]] == [STAR] and question["adjustments"] == []
 
     # The retired player keeps his history and is not projected: no current team, no ESPN line.
     assert [(p["player_id"], p["name"], p["team"]) for p in data["players"]] == [
@@ -177,6 +213,91 @@ def test_a_preview_changes_nothing_in_the_database(client):
     assert PlayerProjection.select().where(PlayerProjection.source == "cv").count() == 0
 
 
+def test_the_pipeline_stores_what_the_engine_answered(asked):
+    """Not a line of this platform's own: a figure the engine sends is the figure stored, rounded
+    as a stored line is."""
+    def with_a_mark(answer: dict) -> dict:
+        vet = next(p for p in answer["players"] if p["player_id"] == VET)
+        vet["final"]["per_game"]["pts"] = 12.3456
+        vet["final"]["games"] = 61.26
+        vet["final"]["dd_rate"] = 0.123456
+        return answer
+
+    asked.edit = with_a_mark
+
+    assert _publish().records_processed == 2
+
+    (question,) = asked.preseasons()
+    assert question["roster"] == [STAR, VET] and question["coefficients"]["version"]
+    stored = PlayerProjection.get(
+        (PlayerProjection.player == VET) & (PlayerProjection.season == SEASON) & (PlayerProjection.source == "cv"))
+    assert (float(stored.pts), stored.projected_gp) == (12.35, 61)
+    assert (stored.raw["games"], stored.raw["dd_rate"]) == (61.3, 0.1235)
+    assert stored.raw["version"] == question["coefficients"]["version"] and stored.raw["seasons"] == [
+        season_start(LAST_SEASON)]
+
+
+def _the_vet_left_out(answer: dict) -> dict:
+    return {**answer, "players": [p for p in answer["players"] if p["player_id"] != VET]}
+
+
+def _another_season(answer: dict) -> dict:
+    return {**answer, "target": answer["target"] + 1}
+
+
+def _a_stat_gone(answer: dict) -> dict:
+    del answer["players"][0]["final"]["per_game"]["pts"]
+    return answer
+
+
+@pytest.mark.parametrize("down, edit, reason", [
+    ("features_http_503", None, "features_http_503"),
+    ("features_timeout", None, "features_timeout"),
+    (None, _the_vet_left_out, "features_partial_answer"),
+    (None, _another_season, "features_wrong_season"),
+    (None, _a_stat_gone, "features_malformed_response"),
+], ids=["refused", "timed out", "part of the league", "another season", "a line short of a stat"])
+def test_without_a_whole_answer_the_run_fails_and_the_published_snapshot_stands(asked, down, edit, reason):
+    assert _publish().status == ApiStatus.SUCCESS
+    before = _published()
+    assert set(before) == {STAR, VET}
+    ProjectionAdjustment.record(STAR, SEASON, kind="role", minutes=37, note="more minutes", author="jp")
+
+    asked.down, asked.edit = down, edit
+    failed = _publish()
+
+    # No Python build stands in for it, and no part of an answer is stored
+    assert failed.status == ApiStatus.ERROR and reason in (failed.error or "")
+    assert _published() == before
+
+    asked.down, asked.edit = None, None
+    assert _publish().status == ApiStatus.SUCCESS and _published()[STAR][0] == 37.0
+
+
+def test_a_save_without_the_engine_is_kept_and_the_page_says_it_is_not_published(client, asked):
+    assert _publish().status == ApiStatus.SUCCESS
+    before = _published()
+    asked.down = "features_http_503"
+
+    res = client.put(f"{BASE}/{VET}/adjustment", headers=_AUTH,
+                     json={"kind": "role", "minutes": 33, "note": "starting after the trade"})
+
+    assert res.status_code == 200, res.text
+    saved = res.json()["data"]
+    assert saved["published"] is False and saved["adjustment"]["state"] == "live"
+    assert ProjectionAdjustment.select().count() == 1 and _published() == before
+    # The page and a preview can't be worked out either, and say why
+    assert client.get(BASE, headers=_AUTH).status_code == 503
+    tried = client.post(f"{BASE}/preview", headers=_AUTH, json={"player_id": VET, "adjustment": {"minutes": 30}})
+    assert tried.status_code == 503 and "features_http_503" in tried.json()["detail"]
+
+    # Back again: the page shows the saved line as not yet published, and Republish publishes it
+    asked.down = None
+    assert _page(client)["unpublished"] == 1
+    assert _publish().status == ApiStatus.SUCCESS and _published()[VET][0] == 33.0
+    assert _page(client)["unpublished"] == 0
+
+
 def test_a_save_for_an_unknown_player_writes_nothing(client):
     res = client.put(f"{BASE}/999999/adjustment", headers=_AUTH,
                      json={"kind": "role", "minutes": 30, "note": "who"})
@@ -188,27 +309,18 @@ def test_a_same_day_rerun_replaces_the_snapshot_rather_than_adding_to_it():
     """The published snapshot is the day's rows for exactly the players
     projected now: a second run updates them in place, and a player the first
     run projected who has since left the league is taken out."""
-    import asyncio
-
-    from pipelines import run_pipeline
-
-    def snapshot() -> dict[int, tuple[float, str]]:
-        rows = PlayerProjection.select().where(
-            (PlayerProjection.season == SEASON) & (PlayerProjection.source == "cv"))
-        return {r.player_id: (float(r.min), str(r.pipeline_run_id)) for r in rows}
-
-    first = asyncio.run(run_pipeline("cv_projection", options={"force": True}))
+    first = _publish()
     assert first.records_processed == 2
-    before = snapshot()
+    before = _published()
     assert set(before) == {STAR, VET}
 
     # The vet is waived (no team in the next profiles run) and the star gets more minutes.
     PlayerProfile.delete().where(PlayerProfile.player == VET).execute()
     ProjectionAdjustment.record(STAR, SEASON, kind="role", minutes=37, note="more minutes", author="jp")
 
-    second = asyncio.run(run_pipeline("cv_projection", options={"force": True}))
+    second = _publish()
     assert second.records_processed == 1
-    after = snapshot()
+    after = _published()
     assert set(after) == {STAR}
     assert after[STAR][0] == 37.0 and after[STAR][1] != before[STAR][1]       # updated, by the second run
     assert PlayerProjection.select().where(PlayerProjection.source == "cv").count() == 1

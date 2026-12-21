@@ -9331,7 +9331,7 @@
     },
     "/v1/dashboard/projections": {
       "get": {
-        "description": "Every projected player with the four lines side by side \u2014 statistical,\nESPN, blend, final \u2014 his live adjustment, and where the final line ranks in\nthe standard league next to ESPN's own ranks.\n\nThe lines are computed here from the same inputs cv-projection reads, so\nthe page reflects an adjustment the moment it is saved; `unpublished` says\nhow many of them the published snapshot has not caught up with.",
+        "description": "Every projected player with the four lines side by side \u2014 statistical,\nESPN, blend, final \u2014 his live adjustment, and where the final line ranks in\nthe standard league next to ESPN's own ranks.\n\nThe pricing engine works the lines out from the same inputs cv-projection\nreads, so the page reflects an adjustment the moment it is saved;\n`unpublished` says how many of them the published snapshot has not caught\nup with. When the engine can't be asked the answer is 503.",
         "operationId": "get_projections_v1_dashboard_projections_get",
         "responses": {
           "200": {
@@ -9463,7 +9463,7 @@
     },
     "/v1/dashboard/projections/preview": {
       "post": {
-        "description": "One player's final line and standard ranks as they stand, and as they\nwould be under the adjustment in the body (or with none at all). Nothing is\nwritten. The whole pool is re-valued, because a rank is a place among\neverybody.",
+        "description": "One player's final line and standard ranks as they stand, and as they\nwould be under the adjustment in the body (or with none at all). Nothing is\nwritten. The whole pool is re-valued, because a rank is a place among\neverybody.\n\nThe pricing engine works both lines out. When it can't be asked the\nanswer is 503: there is no other model to try an adjustment on.",
         "operationId": "preview_adjustment_v1_dashboard_projections_preview_post",
         "requestBody": {
           "content": {

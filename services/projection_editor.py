@@ -15,10 +15,14 @@ as stored this morning and his season note (services.projection_notes).
 Three kinds of work, kept apart so each runs where it should:
 
 - `load_state` reads the database, once (the caller runs it on a DB thread);
-- `breakdowns`, `build_view` and `build_preview` are pure;
+- `breakdowns` asks the pricing engine for the lines (step 6b of "Facts in
+  Python, processing in Rust": the model is the engine's, and this platform
+  sends it the inputs it read). There is no Python answer behind it: when
+  the engine can't be asked it raises `ProjectionUnavailable`, and the page
+  says so;
+- `build_view` and `build_preview` are pure;
 - the ranks come from the features service's valuation
-  (`services.valuation_client`). A page without ranks is still a page: the four
-  lines are computed here.
+  (`services.valuation_client`). A page without ranks is still a page.
 
 The lines sent for valuation are rounded exactly as cv-projection stores them,
 so the rank shown for a saved state is the rank a draft room shows.
@@ -44,6 +48,7 @@ from schemas.projections import (
     StandardRanks,
 )
 from services import projection_notes as notes
+from services.engine_client import EngineClient
 from services.projection_inputs import ProjectionInputs, load_inputs
 from services.projection_model import (
     LINE_KEYS,
@@ -51,7 +56,6 @@ from services.projection_model import (
     Breakdown,
     EspnLine,
     Projection,
-    project_breakdown,
     team_games_after,
 )
 from services.valuation_client import Valuation
@@ -141,11 +145,25 @@ def resolve_change(
     )
 
 
+class ProjectionUnavailable(Exception):
+    """The pricing engine could not be asked for the lines, and there is no other model."""
+
+    def __init__(self, reason: Optional[str]):
+        super().__init__(f"the pricing engine did not answer ({reason})")
+        self.reason = reason
+
+
 def breakdowns(
-    inputs: ProjectionInputs, override: Optional[tuple[int, Optional[Adjustment]]] = None
+    inputs: ProjectionInputs,
+    override: Optional[tuple[int, Optional[Adjustment]]] = None,
+    *,
+    engine: EngineClient,
+    correlation_id: Optional[str] = None,
 ) -> list[Breakdown]:
-    """Every projected player's lines. `override` tries one player's adjustment
-    (or, with None, his having none) in place of the live one."""
+    """Every projected player's lines, worked out by the pricing engine from
+    `inputs`. `override` tries one player's adjustment (or, with None, his
+    having none) in place of the live one. Blocking: call it off the event
+    loop. Raises `ProjectionUnavailable` when the engine can't answer."""
     adjustments = inputs.adjustments
     if override is not None:
         player_id, adjustment = override
@@ -153,9 +171,13 @@ def breakdowns(
             adjustments.pop(player_id, None)
         else:
             adjustments[player_id] = adjustment
-    return project_breakdown(
-        inputs.target, inputs.history, inputs.espn, adjustments, inputs.roster, inputs.coeffs
+    built = engine.preseason(
+        inputs.target, inputs.coeffs, inputs.history, inputs.espn, adjustments, inputs.roster,
+        correlation_id=correlation_id,
     )
+    if not built.available:
+        raise ProjectionUnavailable(built.reason)
+    return list(built.breakdowns)
 
 
 def valuation_players(lines: list[Breakdown], current: Mapping[int, str]) -> list[dict]:

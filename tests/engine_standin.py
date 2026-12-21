@@ -12,6 +12,11 @@ two questions with the Python live model, which stays in this repository until t
 6c: the same reads (`load_inputs`), the same build (`services.live_projection_rows`), written
 out in the engine's own answer shape and passed through the real client's parsing. A test that
 wants the engine away sets `down`.
+
+Since step 6b the preseason projection is the engine's too (the cv-projection pipeline, the
+projections editor's page and its preview of an adjustment). That question carries every fact
+with it, so the stand-in answers it from the request alone, with the Python preseason model
+(`services.projection_model`), which also stays until step 6c.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import json
 from datetime import date, datetime
 from typing import Callable, Optional
 
-from services.engine_client import ANALYST, MORNING_PATH, TRY_PATH, EngineClient
+from services.engine_client import ANALYST, MORNING_PATH, PRESEASON_PATH, TRY_PATH, EngineClient
 from services.live_notes import Note
 from services.live_projection_inputs import (
     LiveInputs,
@@ -32,6 +37,7 @@ from services.live_projection_inputs import (
 )
 from services.live_projection_model import LiveProjection, project
 from services.live_projection_rows import build_rows
+from services.projection_model import Adjustment, Coefficients, EspnLine, HistoryRow, Projection, project_breakdown
 
 
 def _day(value: Optional[str]) -> Optional[date]:
@@ -124,8 +130,66 @@ def try_answer(body: dict, inputs: Optional[LiveInputs] = None) -> dict:
     }
 
 
+def _stage(projection: Projection) -> dict:
+    return {
+        "minutes": projection.minutes, "games": projection.games, "per_game": dict(projection.per_game),
+        "dd_rate": projection.dd_rate, "td_rate": projection.td_rate,
+    }
+
+
+def preseason_answer(body: dict) -> dict:
+    """`POST /v1/preseason` as the engine answers it, worked out by the Python model from the
+    request alone: every rostered player's stages, the figures unrounded, and who is skipped."""
+    history: dict[int, list[HistoryRow]] = {}
+    for row in body["history"]:
+        history.setdefault(row["player_id"], []).append(HistoryRow(
+            player_id=row["player_id"], season=row["season"], gp=row["gp"], minutes=row["minutes"],
+            totals=dict(row["totals"]), age=row["age"], from_year=row["from_year"],
+        ))
+    espn = {
+        line["player_id"]: EspnLine(per_game=dict(line["per_game"]), minutes=line["minutes"], games=line["games"])
+        for line in body["espn"]
+    }
+    adjustments = {
+        sent["player_id"]: Adjustment(
+            id=sent["id"], minutes=sent["minutes"], games=sent["games"], games_available=sent["games_available"],
+            usage=sent["usage"], rates=dict(sent["rates"]),
+        )
+        for sent in body["adjustments"]
+    }
+    fitted = body["coefficients"]
+    coeffs = Coefficients(
+        curve=fitted["curve"], gp_beta=tuple(fitted["gp_beta"]), weights=tuple(fitted["weights"]),
+        reg_minutes=fitted["reg_minutes"], reg_games=fitted["reg_games"], gp_mean=fitted["gp_mean"],
+        gp_shrink=fitted["gp_shrink"], espn_weight=fitted["espn_weight"],
+        rookie_gp_mean=fitted["rookie_gp_mean"], version=fitted["version"],
+    )
+    lines = project_breakdown(body["target"], history, espn, adjustments, body["roster"], coeffs)
+    projected = {line.player_id for line in lines}
+    return {
+        "target": body["target"],
+        "version": coeffs.version,
+        "players": [
+            {
+                "player_id": line.player_id,
+                "statistical": _stage(line.statistical) if line.statistical is not None else None,
+                "blended": _stage(line.blended),
+                "final": _stage(line.final),
+                "age": line.final.components.get("age"),
+                "seasons": line.final.components.get("seasons"),
+                "espn_weight": line.final.components.get("espn_weight"),
+                "adjustment_id": line.final.components.get("adjustment_id"),
+            }
+            for line in lines
+        ],
+        "skipped": sorted(set(body["roster"]) - projected),
+        "ms": 0.0,
+    }
+
+
 class PythonEngine(EngineClient):
-    """An engine client whose service is the Python live model on the test database."""
+    """An engine client whose service is the Python live model on the test database, and the
+    Python preseason model on whatever a request carries."""
 
     def __init__(self):
         super().__init__("http://engine.test", "standin-token")
@@ -146,6 +210,8 @@ class PythonEngine(EngineClient):
             return None, self.down, None, "the stand-in engine is down"
         if path == MORNING_PATH:
             answer = morning_answer(body)
+        elif path == PRESEASON_PATH:
+            answer = preseason_answer(body)
         else:
             assert path == TRY_PATH, path
             answer = try_answer(body, self.morning_for(body) if self.morning_for else None)
@@ -162,14 +228,18 @@ class PythonEngine(EngineClient):
         """Each `try` question asked, in order."""
         return [body for path, body in self.asked if path == TRY_PATH]
 
+    def preseasons(self) -> list[dict]:
+        """Each preseason question asked, in order."""
+        return [body for path, body in self.asked if path == PRESEASON_PATH]
+
 
 def install(monkeypatch) -> PythonEngine:
     """Make every engine client built from the settings (the pipelines', the editor's) the
     stand-in, and return it."""
     from api.v1 import projections as projections_api
-    from pipelines import analyst, live_projection
+    from pipelines import analyst, cv_projection, live_projection
 
     engine = PythonEngine()
-    for module in (live_projection, analyst, projections_api):
+    for module in (live_projection, analyst, cv_projection, projections_api):
         monkeypatch.setattr(module, "engine_client_from_settings", lambda *_args, **_kwargs: engine)
     return engine

@@ -3,8 +3,21 @@ The Court Vision projection: a per-game stat line and expected games for every
 rostered player, built from three seasons of history, ESPN's projection, and
 the curated adjustments (docs/CV_RANKINGS_PLAN.md §2.1).
 
-Pure: no database, no network. `pipelines/cv_projection.py` loads the inputs
-and writes the output; `scripts/fit_cv_projection.py` fits the coefficients.
+Pure: no database, no network. `scripts/fit_cv_projection.py` fits the
+coefficients.
+
+Since step 6b of "Facts in Python, processing in Rust" this model is not what
+publishes the projection. The pricing engine in the features service holds the
+same model, rule for rule (`engine/src/preseason.rs` there), and the
+cv-projection pipeline and the projections editor ask it
+(services.engine_client) with the inputs they read. What stays in use here are
+the names the inputs and the answer are carried in (`HistoryRow`, `EspnLine`,
+`Adjustment`, `Coefficients`, `Projection`, `Breakdown`), the layout of a stored
+line (`Projection.line`) and the calendar helpers. The model itself (`project`,
+`project_breakdown` and what they call) is kept until step 6c for the offline
+fits, which measure it on past seasons, and for the stand-in that answers for
+the engine in this repository's tests (tests/engine_standin.py). A rule changed
+here alone changes no published number.
 
 **The statistical line** (Marcel-style, backtested on 14 seasons):
 

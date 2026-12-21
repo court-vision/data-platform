@@ -1,8 +1,10 @@
 """
 /v1/dashboard/projections: token-gated, the page's payload, a preview that
 writes nothing, and the two writes — each followed by a republish. The
-database read, the backend call and the pipeline run are stubbed; the editor's
-own arithmetic is not.
+database read, the backend call and the pipeline run are stubbed. The lines
+are the pricing engine's (step 6b of "Facts in Python, processing in Rust");
+here its stand-in works them out with the Python model from what the editor
+sends (tests/engine_standin.py), and can be taken away.
 
 The season's notes have the same four routes of their own (the Live rankings
 plan, step 3): a note tried on the live projection, a save and a retire that
@@ -103,6 +105,8 @@ def client(monkeypatch):
     monkeypatch.setattr(editor, "load_state", lambda season: seen.state)
     monkeypatch.setattr(projections, "_valuation", valuation)
     monkeypatch.setattr(projections, "run_pipeline", run_pipeline)
+    # The pricing engine works the lines out; its stand-in answers from the request alone
+    seen.engine = engine_standin.install(monkeypatch)
     seen.http = TestClient(app)
     return seen
 
@@ -137,6 +141,23 @@ def test_the_page_lists_every_projected_player(client):
     # One valuation call, for the whole pool, with lines as the pipeline stores them.
     (sent,) = client.valued
     assert [p["player_id"] for p in sent] == [1, 2] and sent[1]["line"]["min"] == 24.0
+    # And one question to the engine, carrying everything the lines are built from.
+    (asked,) = client.engine.preseasons()
+    assert (asked["target"], asked["roster"], asked["coefficients"]["version"]) == (2026, [1, 2], "test-1")
+    assert [row["player_id"] for row in asked["history"]] == [1, 2] and asked["adjustments"] == []
+    assert [line["player_id"] for line in asked["espn"]] == [1]
+
+
+def test_without_the_engine_the_page_says_so_and_values_nothing(client):
+    client.engine.down = "features_timeout"
+
+    res = client.http.get(BASE, headers=_AUTH)
+
+    assert res.status_code == 503
+    assert res.json()["detail"] == (
+        "The projection can't be worked out right now: the pricing engine did not answer (features_timeout). "
+        "Try again in a minute")
+    assert client.valued == [] and client.runs == []
 
 
 def test_a_preview_values_the_pool_twice_and_writes_nothing(client, monkeypatch):
@@ -153,6 +174,33 @@ def test_a_preview_values_the_pool_twice_and_writes_nothing(client, monkeypatch)
     # 36 minutes outranks the star's blended 34.
     assert (data["before"]["ranks"]["points"], data["after"]["ranks"]["points"]) == (2, 1)
     assert len(client.valued) == 2 and wrote == [] and client.runs == []
+    # The engine is asked for the league as it stands, then with the change in place.
+    before, after = client.engine.preseasons()
+    assert before["adjustments"] == []
+    assert after["adjustments"] == [{"player_id": 2, "id": None, "minutes": 36.0, "games": 75.0,
+                                     "games_available": None, "usage": None, "rates": {}}]
+    assert {key: after[key] for key in after if key != "adjustments"} == {
+        key: before[key] for key in before if key != "adjustments"}
+
+
+def test_without_the_engine_a_preview_says_so(client, monkeypatch):
+    wrote = []
+    monkeypatch.setattr(ProjectionAdjustment, "record", classmethod(lambda cls, *a, **k: wrote.append(a)))
+    client.engine.down = "features_http_503"
+
+    res = client.http.post(f"{BASE}/preview", headers=_AUTH, json={"player_id": 2, "adjustment": {"minutes": 36}})
+
+    assert res.status_code == 503 and "the pricing engine did not answer (features_http_503)" in res.json()["detail"]
+    assert client.valued == [] and wrote == [] and client.runs == []
+
+
+def test_part_of_a_league_is_not_shown_as_the_league(client):
+    """An answer that is not the whole league (here: the changed player left out) is no answer."""
+    client.engine.edit = lambda answer: {**answer, "players": answer["players"][:1]}
+
+    res = client.http.post(f"{BASE}/preview", headers=_AUTH, json={"player_id": 2, "adjustment": {"minutes": 36}})
+
+    assert res.status_code == 503 and "(features_partial_answer)" in res.json()["detail"]
 
 
 def test_previewing_no_adjustment_shows_the_line_without_the_live_one(client):
@@ -310,7 +358,6 @@ def season(client, monkeypatch):
     client.recorded = []
     # The pricing engine is asked about a note tried on (step 6a of "Facts in Python, processing
     # in Rust"). Its stand-in answers with the Python live model on the morning above
-    client.engine = engine_standin.install(monkeypatch)
     client.engine.morning_for = lambda body: _morning()
 
     def record(cls, player_id, season, **fields):

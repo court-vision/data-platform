@@ -3,6 +3,10 @@ The projections editor's pure parts: trying an edit on, what is sent for
 valuation, the page's rows, the preview, and the "is the board reading this?"
 count. Inputs are built by hand — two veterans and a rookie — so every number
 can be checked on paper; the database read and the routes have their own tests.
+
+The lines themselves are the pricing engine's since step 6b of "Facts in
+Python, processing in Rust". Here the stand-in answers for it
+(tests/engine_standin.py): the Python model, from what the editor sends alone.
 """
 
 from datetime import date, datetime
@@ -15,6 +19,7 @@ from services import projection_editor as editor
 from services.projection_inputs import ProjectionInputs
 from services.projection_model import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from services.valuation_client import StandardRank, Valuation
+from tests import engine_standin
 
 pytestmark = pytest.mark.unit
 
@@ -59,6 +64,11 @@ def _inputs(records=None) -> ProjectionInputs:
     )
 
 
+def _lines(inputs, override=None, engine=None):
+    """The league's lines as the editor asks the engine for them."""
+    return editor.breakdowns(inputs, override, engine=engine or engine_standin.PythonEngine())
+
+
 def _valuation(order_points, order_cats=None) -> Valuation:
     order_cats = order_cats or order_points
     ranks = {
@@ -93,23 +103,23 @@ def test_an_override_replaces_or_removes_one_players_live_adjustment():
     inputs = _inputs({VET: _record(VET, minutes=32.0)})
     by_id = lambda lines: {b.player_id: b for b in lines}      # noqa: E731
 
-    live = by_id(editor.breakdowns(inputs))
+    live = by_id(_lines(inputs))
     assert live[VET].final.minutes == 32.0 and live[VET].blended.minutes == pytest.approx(24.0)
 
-    tried = by_id(editor.breakdowns(
+    tried = by_id(_lines(
         inputs, override=(VET, editor.resolve_change(inputs, VET, AdjustmentChange(minutes=28.0)))))
     assert tried[VET].final.minutes == 28.0
     assert tried[STAR].final.line() == live[STAR].final.line()         # nobody else moves
 
-    without = by_id(editor.breakdowns(inputs, override=(VET, None)))
+    without = by_id(_lines(inputs, override=(VET, None)))
     assert without[VET].final.minutes == pytest.approx(24.0)
     # The inputs themselves are untouched: the next read still sees the live row.
-    assert by_id(editor.breakdowns(inputs))[VET].final.minutes == 32.0
+    assert by_id(_lines(inputs))[VET].final.minutes == 32.0
 
 
 def test_the_pool_is_sent_as_the_pipeline_stores_it():
     inputs = _inputs()
-    lines = editor.breakdowns(inputs)
+    lines = _lines(inputs)
     players = {p["player_id"]: p for p in editor.valuation_players(lines, inputs.current)}
 
     star = next(b for b in lines if b.player_id == STAR)
@@ -131,7 +141,7 @@ def test_the_page_shows_four_lines_ranks_and_the_live_adjustment():
         market={STAR: (1, 3), ROOKIE: (40, None)},
         published_as_of=date(2026, 10, 1),
     )
-    lines = editor.breakdowns(state.inputs)
+    lines = _lines(state.inputs)
     now = datetime(2026, 10, 1, 15, 0)
 
     data = editor.build_view(state, lines, _valuation([STAR, ROOKIE, VET], [VET, STAR, ROOKIE]), now)
@@ -165,7 +175,7 @@ def test_the_page_shows_four_lines_ranks_and_the_live_adjustment():
 
 def test_without_the_backend_the_page_still_has_its_lines():
     state = editor.EditorState(inputs=_inputs(), players={STAR: ("Star", "G"), VET: ("Vet", "F"), ROOKIE: ("Rookie", "C")})
-    data = editor.build_view(state, editor.breakdowns(state.inputs), Valuation.unavailable("timeout"))
+    data = editor.build_view(state, _lines(state.inputs), Valuation.unavailable("timeout"))
 
     assert not data.ranks_available and data.ranks_reason == "timeout" and data.league is None
     assert [row.name for row in data.players] == ["Rookie", "Star", "Vet"]      # name order instead
@@ -175,7 +185,7 @@ def test_without_the_backend_the_page_still_has_its_lines():
 
 def test_unpublished_counts_what_the_board_is_not_reading():
     state = editor.EditorState(inputs=_inputs())
-    lines = editor.breakdowns(state.inputs)
+    lines = _lines(state.inputs)
     stored = {b.player_id: (b.final.line(), int(round(b.final.games))) for b in lines}
 
     state.published = dict(stored)
@@ -200,9 +210,9 @@ def test_unpublished_counts_what_the_board_is_not_reading():
 
 def test_a_preview_is_the_same_player_before_and_after():
     inputs = _inputs()
-    before = editor.breakdowns(inputs)
+    before = _lines(inputs)
     change = editor.resolve_change(inputs, VET, AdjustmentChange(minutes=36.0, games=75))
-    after = editor.breakdowns(inputs, override=(VET, change))
+    after = _lines(inputs, override=(VET, change))
 
     preview = editor.build_preview(
         VET, before, _valuation([STAR, ROOKIE, VET]), after, _valuation([STAR, VET, ROOKIE], [VET, STAR, ROOKIE]),
@@ -218,7 +228,7 @@ def test_a_preview_is_the_same_player_before_and_after():
 
 def test_a_preview_without_ranks_says_why_and_an_unprojected_player_has_none():
     inputs = _inputs()
-    lines = editor.breakdowns(inputs)
+    lines = _lines(inputs)
     preview = editor.build_preview(VET, lines, _valuation([STAR, ROOKIE, VET]), lines, Valuation.unavailable("http_503"))
     assert not preview.ranks_available and preview.ranks_reason == "http_503"
     assert preview.before.ranks.points == 3 and preview.after.ranks.points is None

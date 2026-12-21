@@ -109,7 +109,8 @@ def adjustment_of(
 
 @dataclass
 class ProjectionInputs:
-    """Everything `services.projection_model.project` needs, fully materialized."""
+    """Everything the preseason projection is built from, fully materialized: what the pricing
+    engine is sent (`services.engine_client.preseason_request`)."""
 
     season: str
     target: int                                         # the season's start year

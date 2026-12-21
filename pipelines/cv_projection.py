@@ -3,10 +3,15 @@ CV Projection Pipeline
 
 Court Vision's own projection for the coming season, written to
 nba.player_projections with source='cv' — the table's `source` column exists
-for exactly this. The math is services.projection_model and the inputs are
-services.projection_inputs (history, ESPN's line, the live adjustments, the
-current roster); this pipeline only runs the one over the other and writes
-the result.
+for exactly this. The inputs are services.projection_inputs (history, ESPN's
+line, the live adjustments, the current roster). The math is the pricing
+engine's (step 6b of "Facts in Python, processing in Rust"): this pipeline
+sends it the inputs (services.engine_client), and writes what comes back.
+
+There is no Python build behind the engine. When it can't answer, the run
+fails and stores nothing: the snapshot the board reads stays the last one
+published, and the next run (tomorrow's, or the editor's Republish) asks
+again.
 
 Runs daily in its window as the last link of the preseason-market trigger's
 chain, after preseason-market (it wants the day's ESPN line; the day's rosters
@@ -19,6 +24,7 @@ latest snapshot" never sees half of one.
 
 from __future__ import annotations
 
+from core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
 from db.models.nba import PlayerProjection
@@ -26,11 +32,16 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.gates import preseason_market_window
+from services.engine_client import engine_client_from_settings
 from services.projection_inputs import load_inputs
-from services.projection_model import project, season_label
+from services.projection_model import season_label
 
 SOURCE = "cv"
 BATCH_SIZE = 500
+
+
+class CVProjectionFailed(RuntimeError):
+    """The run could not finish: it is recorded as failed, and nothing is stored."""
 
 
 class CVProjectionPipeline(BasePipeline):
@@ -46,6 +57,10 @@ class CVProjectionPipeline(BasePipeline):
         cron_job="preseason-market",    # last link of the chain: preseason-market, then this
         timeout_seconds=300,
     )
+
+    def __init__(self):
+        super().__init__()
+        self.engine = engine_client_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
         as_of_date = ctx.game_date()
@@ -63,7 +78,14 @@ class CVProjectionPipeline(BasePipeline):
             return
 
         adjustments = inputs.adjustments
-        projections = project(inputs.target, inputs.history, inputs.espn, adjustments, inputs.roster, coeffs)
+        built = self.engine.preseason(
+            inputs.target, coeffs, inputs.history, inputs.espn, adjustments, inputs.roster,
+            correlation_id=get_correlation_id(),
+        )
+        if not built.available:
+            ctx.increment_failed(1, f"engine:{built.reason}")
+            raise CVProjectionFailed(f"the engine could not build the projection ({built.reason})")
+        projections = built.projections
         # `coefficients`, not `version`: the log pipeline stamps every line with
         # the service's own version under that name.
         ctx.log.info(
