@@ -1,7 +1,7 @@
 """
 `DataQualityService.run_checks` posts one `quality_critical` alert per critical
 check that failed or errored, deduped per check for 24 h; the morning run
-(cron-runner's) also posts one `quality_warnings` list of the warning checks
+(gofer's) also posts one `quality_warnings` list of the warning checks
 that failed, and no other run does. The run/check models and `db.execute_sql`
 are stubbed — no database.
 """
@@ -88,7 +88,7 @@ def test_warnings_and_passing_checks_never_alert(service, alerts):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("trigger", ["cron-runner", "schedule"])
+@pytest.mark.parametrize("trigger", ["gofer", "cron-runner", "schedule"])
 def test_the_morning_run_lists_failed_warnings_once(service, alerts, trigger):
     run = service.run_checks(list(CHECKS), triggered_by=trigger)
     service.run_checks(list(CHECKS), triggered_by=trigger)  # a rerun the same morning
@@ -111,5 +111,5 @@ def test_other_runs_send_no_list(service, alerts, trigger):
 
 @pytest.mark.unit
 def test_a_clean_morning_sends_nothing(service, alerts):
-    service.run_checks(["crit_ok"], triggered_by="cron-runner")
+    service.run_checks(["crit_ok"], triggered_by="gofer")
     assert alerts.events == []

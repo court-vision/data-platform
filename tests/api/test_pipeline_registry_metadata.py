@@ -16,10 +16,10 @@ from api.v1.dashboard import PIPELINE_ROUTE_PREFIX, trigger_accepts_date, trigge
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
 from pipelines.config import CATEGORY_CRON_JOBS
 
-# cron-runner's job names (internal/jobs/registry.go on its main). A separate
+# gofer's job names (internal/jobs/registry.go on its main). A separate
 # repo, so this list is a copy: a typo in `cron_job=` fails nothing at runtime,
 # the dashboard just never finds that pipeline's cron runs.
-CRON_RUNNER_JOBS = {
+GOFER_JOBS = {
     "pre-game",
     "live-stats",
     "post-game",
@@ -29,16 +29,16 @@ CRON_RUNNER_JOBS = {
     "availability",
     "news",
     "daily-rankings",
-    # trigger runner step 2 (cron-runner#12): the event jobs that start these two pipelines
+    # trigger runner step 2 (gofer#12): the event jobs that start these two pipelines
     "news-claims",
     "analyst",
     # the last no-op triggers retired (backend migration 0075): player-profiles' own daily clock
     "player-profiles",
     # scheduled-pickups, dime-checkins, dime-asks and question-retention call the backend since step 3
-    # (cron-runner#15), like dime-events and late-scratch: no pipeline here is theirs.
+    # (gofer#15), like dime-events and late-scratch: no pipeline here is theirs.
 }
 
-# SCHEDULED pipelines that no cron-runner job fires (manual trigger only).
+# SCHEDULED pipelines that no gofer job fires (manual trigger only).
 UNSCHEDULED = {"season_history"}
 
 
@@ -108,11 +108,11 @@ class TestCronJobs:
             )
 
     @pytest.mark.parametrize("name,cls", REGISTERED)
-    def test_cron_job_names_are_cron_runners(self, name, cls):
+    def test_cron_job_names_are_gofers(self, name, cls):
         job = cls.config.cron_job_name
-        assert job is None or job in CRON_RUNNER_JOBS, (
-            f"{name}: {job!r} is not a cron-runner job. If cron-runner gained one, "
-            "add it to CRON_RUNNER_JOBS here"
+        assert job is None or job in GOFER_JOBS, (
+            f"{name}: {job!r} is not a gofer job. If gofer gained one, "
+            "add it to GOFER_JOBS here"
         )
 
     def test_preseason_market_picks_up_its_cron_runs(self):
@@ -121,13 +121,13 @@ class TestCronJobs:
         assert trigger_endpoint(config) == "/v1/internal/pipelines/preseason-market"
 
     def test_the_backend_clock_jobs_have_no_pipeline(self):
-        """The trigger runner's step 3: cron-runner calls the backend for the scheduled pickups and
+        """The trigger runner's step 3: gofer calls the backend for the scheduled pickups and
         Dime's asks and check-ins, so no pipeline here picks up those jobs' runs."""
         jobs = {cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()}
         assert not jobs & {"scheduled-pickups", "dime-checkins", "dime-asks", "question-retention"}
 
     def test_the_event_started_pipelines_pick_up_their_own_jobs_runs(self):
-        """cron-runner starts these on events now (news.to_read, boards.stored), not the feed jobs:
+        """gofer starts these on events now (news.to_read, boards.stored), not the feed jobs:
         their health is their own jobs' runs, never a feed tick's."""
         assert PIPELINE_REGISTRY["news_claims"].config.cron_job_name == "news-claims"
         assert PIPELINE_REGISTRY["analyst"].config.cron_job_name == "analyst"

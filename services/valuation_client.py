@@ -6,7 +6,7 @@ Python, processing in Rust"):
 
     POST {FEATURES_SERVER_ENDPOINT}/v1/boards/standard      {calendar, scoring, players}
     POST {FEATURES_SERVER_ENDPOINT}/v1/boards/daily         the morning's facts (`services.board_facts`)
-    Authorization: Bearer <FEATURES_TOKEN>                  (the token the backend and cron-runner send it)
+    Authorization: Bearer <FEATURES_TOKEN>                  (the token the backend and gofer send it)
 
 This platform reads the facts (the projection, this season's rows, the stored
 live projection, each player's team, the calendar) and the service values them.

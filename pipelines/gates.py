@@ -1,7 +1,7 @@
 """
 Batch gate decisions, as pure functions.
 
-The pre-game and post-game endpoints decide, each time cron-runner calls them
+The pre-game and post-game endpoints decide, each time gofer calls them
 (a clock for pre-game; an event or a due time for post-game), whether there is
 work to do. Those decisions used to be inline in `api/v1/pipelines.py`,
 where the only way to test them was to re-implement them in the test file —

@@ -1,8 +1,8 @@
 """
 The night's live sheet, carried on each answer of the live-stats route.
 
-cron-runner's live-stats job hands the sheet in each answer of
-POST /v1/internal/pipelines/live-stats to the live wire (cron-runner's
+gofer's live-stats job hands the sheet in each answer of
+POST /v1/internal/pipelines/live-stats to the live wire (gofer's
 cmd/live-wire), which streams it to the browsers that have the app open
 (server-sent events). The answer is sent when the run's writes are in, so
 nothing has to watch the tables for them: the writer's own answer is the push.

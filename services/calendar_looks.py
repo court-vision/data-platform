@@ -1,7 +1,7 @@
 """
 The jobs that run in one stretch of the calendar set their own next look (backend migration 0075).
 
-Until 2026-12-18 cron-runner called preseason-market and playoffs on daily clocks all year, and each
+Until 2026-12-18 gofer called preseason-market and playoffs on daily clocks all year, and each
 did nothing outside its stretch (James, 2026-12-13: "there should be no concept of a no-op event").
 Now each route answers a due event of its own and, whatever it ran, writes when it is next due:
 

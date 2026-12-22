@@ -1,7 +1,7 @@
 """
 POST /v1/internal/pipelines/pre-game on events: each team at its own time (backend migration 0073).
 
-cron-runner sends a team's pre_game.due when its time comes; the route runs what the look says is
+gofer sends a team's pre_game.due when its time comes; the route runs what the look says is
 due on the teams named (daily actions before the lineup alert), answers when they have run, and
 sets each team's next time (or drops it). A look at every team (a pre_game.due naming none, a
 schedule change) only sets times. A time that cannot be written fails the call. The look itself

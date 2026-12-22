@@ -3,7 +3,7 @@ Live Game Stats Pipeline
 
 Reads the NBA's live scoreboard and the live box score of each game still in
 play, and writes the players' current lines to nba.live_player_stats and one
-score snapshot a game to nba.live_game_score_snapshots. cron-runner triggers it
+score snapshot a game to nba.live_game_score_snapshots. gofer triggers it
 every 5 seconds while a game is on (every 15 from 2026-11-11, every 30 before),
 and every 15 around the games, where the endpoint answers quiet without a run.
 
@@ -369,7 +369,7 @@ def store_game(game_id: str, game_date: date, state: Mapping, lines: list[dict],
 # what reads the game log (the pricing engine first) moves on as each game ends. The night's
 # box-score batch still stores the NBA's game log over them (PlayerGameLogs, with its corrections),
 # and a line that batch wrote is never written over from here. Each write is recorded as one event
-# (ops.emit_event), the kind the pricing engine reruns on: cron-runner is what acts on it.
+# (ops.emit_event), the kind the pricing engine reruns on: gofer is what acts on it.
 FINAL_LINES_EVENT = "box_scores.stored"
 LIVE_STATS_PIPELINE = "live_game_stats"
 # What a game-log line holds that a final box score says

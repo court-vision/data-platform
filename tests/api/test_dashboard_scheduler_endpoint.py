@@ -1,8 +1,8 @@
 """
-GET /v1/dashboard/scheduler: the cron-runner's job runs over a chosen window,
+GET /v1/dashboard/scheduler: gofer's job runs over a chosen window,
 for the Overview's range selector. Token-gated, bounded in hours and in rows.
 The query is stubbed here (`CronJobRun` faked): no database. What a window
-past six hours counts, against real rows at cron-runner's cadence, is in
+past six hours counts, against real rows at gofer's cadence, is in
 tests/integration/test_scheduler_window.py.
 """
 
@@ -179,7 +179,7 @@ def counted(monkeypatch):
 @pytest.mark.api
 @pytest.mark.parametrize("hours, column_seconds", [(7, 262), (24, 900), (72, 2700), (168, 6300)])
 def test_past_six_hours_the_runs_are_counted_not_carried(cron_rows, counted, hours, column_seconds) -> None:
-    # cron-runner reports some 10,000 runs on a game night (live-stats every
+    # gofer reports some 10,000 runs on a game night (live-stats every
     # 5 s while a game is on): a day of rows is over the cap, and megabytes.
     response = TestClient(_make_app()).get(f"/v1/dashboard/scheduler?hours={hours}", headers=_AUTH)
     assert response.status_code == 200

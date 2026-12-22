@@ -1,7 +1,7 @@
 """
 When the live-stats pipeline stops re-reading a finished game.
 
-cron-runner polls live-stats every 5 s while a game is on. Until 2026-10 every
+gofer polls live-stats every 5 s while a game is on. Until 2026-10 every
 poll after the last final fetched every box score again and rewrote every row
 (about 138 rows a run, half of all DB execution time in prod). A game is now
 *settled*, and skipped, once a successful run has stored its box score at
@@ -335,7 +335,7 @@ def test_live_rows_open_is_any_row_of_the_date_not_yet_final(integration_db):
 
 # One night shaped like 2026-10-12 in prod, the night that measured these
 # queries (five games, tip to 4 AM ET, each game's ~28 rows final), at the
-# cadence cron-runner polls on while a game is on: every 5 s, so 8,256 runs and
+# cadence gofer polls on while a game is on: every 5 s, so 8,256 runs and
 # 41,280 snapshots (13,760 at 15 s). Prod's night, polled every 30 s, had 6,884
 # snapshots. Polled every 5 s to the end, which overstates it: once every game
 # is stored the endpoint answers quiet and the polls take no snapshot.

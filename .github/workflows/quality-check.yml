@@ -1,9 +1,9 @@
 name: Production Quality Check
 
 # Runs data quality checks against production on demand (workflow_dispatch), for
-# manual investigation. The morning run is cron-runner's data-quality job (7 AM ET)
+# manual investigation. The morning run is gofer's data-quality job (7 AM ET)
 # since 2026-12: GitHub's schedule fired this anywhere from 02:00 to 20:00 UTC, and
-# cron-runner is the one service with clocks. Its failures alert James through the
+# gofer is the one service with clocks. Its failures alert James through the
 # data platform's ops alerts; this run sends no morning list (triggered_by=ci).
 #
 # Required GitHub secrets (court-vision / production environment):

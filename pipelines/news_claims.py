@@ -43,7 +43,7 @@ comes without its cost is counted as `UNKNOWN_COST_USD`, several times a usual
 request, so a change in the API's shape cannot quietly switch the cap off.
 
 It has no clock: the news feed records a news.to_read event with the items it
-stores that this reads (`reads`; backend migration 0075), and cron-runner's
+stores that this reads (`reads`; backend migration 0075), and gofer's
 news-claims job calls the route on it, which still starts no run when nothing
 is unread (`idle_reason`). An item is read within the tick that stored it, and
 a run that failed is sent its events again.
@@ -409,7 +409,7 @@ class NewsClaimsPipeline(BasePipeline):
         target_table="nba.news_claims",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="news-claims",
-        cron_job="news-claims",         # cron-runner's news-claims job, on news.to_read
+        cron_job="news-claims",         # gofer's news-claims job, on news.to_read
         # Its route skips while nothing is unread; the dashboard's Run runs anyway.
         force_on_run=True,
         timeout_seconds=180,

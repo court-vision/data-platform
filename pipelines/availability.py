@@ -3,7 +3,7 @@ Availability pipeline: who is out, doubtful or available for each game, from
 every free source, as one verdict per player and date
 (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 2).
 
-cron-runner's `availability` job asks every 2 minutes. The route decides from
+gofer's `availability` job asks every 2 minutes. The route decides from
 the clock and the date's nba.games which sources are due (`due_sources`) and
 skips the tick, with no run row, when none is:
 
@@ -58,7 +58,7 @@ a game of the run's own date that has not tipped; build step 3b) is recorded onc
 as one verdict.reaction event per run (ops.emit_event; the "One trigger runner:
 cron-runner" plan, step 2). A verdict the report wrote for tomorrow's game is
 recorded by the first run of that game's own date, if it differs from his last
-game's (`written_ahead`). cron-runner sends the event to the backend's
+game's (`written_ahead`). gofer sends the event to the backend's
 late-scratch job, which plans the one swap the change calls for on every team
 whose Late scratches level is notify or act, makes it at act, and emails the
 owner of each team it swapped or suggested a swap on; and to Dime's events
@@ -144,7 +144,7 @@ from pipelines.transformers.availability import (
 
 # ---- when each source is due ----------------------------------------------------------
 
-# cron-runner fires `availability` at every even minute (*/2 * * * *). The slot
+# gofer fires `availability` at every even minute (*/2 * * * *). The slot
 # rule below assumes it: change both together.
 TICK_MINUTES = 2
 INJURIES_EVERY = 10

@@ -56,7 +56,7 @@ export function TokenGate() {
             <KeyRound size={15} aria-hidden /> Pipeline token
           </h1>
           <p className={dk.dialogText}>
-            The same bearer token cron-runner uses. It is kept in this browser&rsquo;s local storage and sent only to
+            The same bearer token gofer uses. It is kept in this browser&rsquo;s local storage and sent only to
             this origin.
           </p>
           <input

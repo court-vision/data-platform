@@ -395,7 +395,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 
 # The scheduler timeline: the status payload carries the last 6 hours; a longer
 # look comes from /scheduler, with the runs counted per column instead of
-# carried. cron-runner reports about 7,000 a day on a game night (live-stats
+# carried. gofer reports about 7,000 a day on a game night (live-stats
 # every 5 seconds while a game is on and every 15 the rest of its 16 hours,
 # some 6,000 of them; then availability every two minutes and news every five;
 # scheduled-pickups and Dime's asks, every minute until the trigger runner's
@@ -427,7 +427,7 @@ async def get_scheduler_runs(
     _: str = Security(verify_pipeline_token),
 ) -> SchedulerRunsResponse:
     """
-    The cron-runner's job runs over a longer window than the status payload's
+    gofer's job runs over a longer window than the status payload's
     six hours, for the Overview's range selector. Newest first, without the
     response bodies.
 
@@ -711,7 +711,7 @@ _SCHEDULER_ROWS_SQL = """
 def _build_scheduler_counts(hours: int, now: Optional[datetime] = None) -> SchedulerRunsData:
     """
     The scheduler window past six hours: every run counted per job and column, and
-    as rows only the runs a mark can open. A week at cron-runner's cadence is
+    as rows only the runs a mark can open. A week at gofer's cadence is
     a few hundred counts and rows, not seventy thousand.
 
     A column is the window cut in SCHEDULER_COLUMNS, measured from the epoch
@@ -761,7 +761,7 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
 
     PipelineRun is the authoritative source (records actual execution results
     including record counts and error messages). CronJobRun is written by the
-    cron-runner after each HTTP trigger and reflects recency accurately even
+    gofer after each HTTP trigger and reflects recency accurately even
     when PipelineRun records stop being written (e.g. after a service restart
     that called reset_stale_runs()).
 
@@ -772,7 +772,7 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
     Runs synchronously — caller must wrap in asyncio.to_thread.
     """
     # Pre-load the latest CronJobRun per job name so we avoid N extra queries.
-    # Category-triggered pipelines share a job: cron-runner fires one endpoint
+    # Category-triggered pipelines share a job: gofer fires one endpoint
     # that runs every pipeline in the group.
     cron_job_names = {
         cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()

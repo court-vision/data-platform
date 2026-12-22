@@ -1,7 +1,7 @@
 """
-The scheduler window past six hours, against real rows at cron-runner's cadence.
+The scheduler window past six hours, against real rows at gofer's cadence.
 
-cron-runner reports every firing. Its registry (cron-runner
+gofer reports every firing. Its registry (gofer
 internal/jobs/registry.go) has live-stats for 16 hours a day, every 5 seconds
 while a game is on and every 15 the rest of the time (the job rests on the
 endpoint's quiet answers), pre-game and post-game every 15 minutes for half a
@@ -38,7 +38,7 @@ AN_OUTAGE = datetime(2026, 3, 3, 3, 0)            # live-stats, in game time: ei
 
 
 def registry_firings(start: datetime, end: datetime) -> list[tuple[str, datetime]]:
-    """Every (job, moment) cron-runner's registry fires in [start, end], UTC."""
+    """Every (job, moment) gofer's registry fires in [start, end], UTC."""
     firings = []
     at = start
     while at <= end:
@@ -208,7 +208,7 @@ def test_runs_are_newest_first(firings):
 
 
 def test_a_run_reported_between_the_two_reads_is_in_neither(firings, monkeypatch):
-    """Counts and rows come from one snapshot: a failure cron-runner reports
+    """Counts and rows come from one snapshot: a failure gofer reports
     while the window is read must not open from a mark whose counts say all
     went well."""
     late = (NOW - timedelta(seconds=58)).replace(tzinfo=None)  # off the 5-second grid

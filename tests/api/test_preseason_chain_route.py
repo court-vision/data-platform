@@ -1,6 +1,6 @@
 """
 POST /pipelines/preseason-market runs a chain: player-profiles, then the
-market snapshot, then cv-projection. On cron-runner's preseason_market.due
+market snapshot, then cv-projection. On gofer's preseason_market.due
 (a body of events) it runs only inside the draft-prep window, without
 player-profiles (its own clock), and either way writes its next look.
 
@@ -124,7 +124,7 @@ def test_every_link_runs_whatever_the_others_did(chain, failing):
     assert _statuses(chain) == {
         name: (ApiStatus.ERROR if name == failing else ApiStatus.SUCCESS) for name in CHAIN
     }
-    # The cron-runner reads the market run's status, not the chain's.
+    # gofer reads the market run's status, not the chain's.
     assert res.json()["status"] == ("error" if failing == "preseason_market" else "success")
 
 

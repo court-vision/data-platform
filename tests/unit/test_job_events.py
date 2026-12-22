@@ -1,5 +1,5 @@
 """
-JobEvents.dates: the dates a cron-runner event body names, for the routes that take dated events.
+JobEvents.dates: the dates a gofer event body names, for the routes that take dated events.
 """
 
 from datetime import date

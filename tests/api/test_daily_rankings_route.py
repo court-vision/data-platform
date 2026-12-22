@@ -1,7 +1,7 @@
 """POST /pipelines/daily-rankings gates on the season and on the day being stored, and
 runs the morning's chain (the live projection, then the boards built on it) only
 when there is a board to store. It starts nothing after them: the boards stored are a
-boards.stored event, which cron-runner's analyst job answers by calling POST
+boards.stored event, which gofer's analyst job answers by calling POST
 /pipelines/analyst?if_due=true, tested here too."""
 
 import os
@@ -232,7 +232,7 @@ def test_the_projection_has_its_own_route_for_a_run_on_demand(run_calls, gate):
     assert gate["asked"] == []
 
 
-# ---- the analyst: its own route, asked by cron-runner on boards.stored -----------------------
+# ---- the analyst: its own route, asked by gofer on boards.stored -----------------------
 
 
 @pytest.mark.api
@@ -296,7 +296,7 @@ def test_the_analyst_has_its_own_route_for_a_run_on_demand(run_calls, gate, resu
     assert gate["analyst_asked"] == []
 
 
-# ---- when the boards are due again: cron-runner's daily_rankings.due -------------------------
+# ---- when the boards are due again: gofer's daily_rankings.due -------------------------
 #
 # The job runs at 03:15 ET on a clock and on daily_rankings.due. A call that could not build the
 # boards sets the next one itself, except a wait for last night's box scores: the post-game batch

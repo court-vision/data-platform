@@ -164,7 +164,7 @@ class PipelineInfo(ApiModel):
     trigger_endpoint: str
     accepts_date: bool
     force_on_run: bool = False                # the Run button posts ?force=true (the route skips idle ticks)
-    cron_job: Optional[str] = None            # cron-runner job that fires it
+    cron_job: Optional[str] = None            # gofer job that fires it
     depends_on: list[str] = Field(default_factory=list)
     allow_concurrent: bool = False
     espn_gated: bool = False                  # post-game: waits for ESPN's scoring period to flip
@@ -301,7 +301,7 @@ class SchedulerBucket(ApiModel):
 
 
 class SchedulerRunsData(ApiModel):
-    """Cron-runner job runs over a chosen window, for the scheduler timeline."""
+    """Gofer job runs over a chosen window, for the scheduler timeline."""
 
     hours: int
     # Newest first. `response_snippet` is always null here: the status

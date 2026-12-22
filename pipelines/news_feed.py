@@ -2,7 +2,7 @@
 News feed pipeline: what was written about players, from free sources, as items linked to
 the players and teams they are about (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 3).
 
-cron-runner's `news` job asks every 5 minutes. Each tick reads:
+gofer's `news` job asks every 5 minutes. Each tick reads:
 
     espn_injuries     ESPN's league-wide injury list (the availability pipeline's call):
                       each entry's note, by ESPN id
@@ -26,10 +26,10 @@ has something to do with it (backend migration 0075; until then every item was a
 event, 0067):
 - news.to_read {items}: the items the news reader reads (`news_claims.reads`: the kinds that
   say whether a player plays, about a few players on a team), recorded here with the items,
-  in the same transaction; cron-runner's news-claims job starts the reader on it.
+  in the same transaction; gofer's news-claims job starts the reader on it.
 - dime.news {items}: an item of the kinds Dime reacts to, written in the last three hours,
   about a player on the roster of a team Dime takes events on. A trigger on the item's player
-  links records it (backend), and cron-runner's dime-events job sends it to the backend.
+  links records it (backend), and gofer's dime-events job sends it to the backend.
 Until the trigger runner's step 2 this pipeline posted the items to the backend and the news
 trigger started the reader.
 

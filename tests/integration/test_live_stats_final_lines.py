@@ -4,7 +4,7 @@ The live-stats run writing a final game's lines into the game log (pipelines/liv
 the next morning.
 
 What must hold: a final box score lands once under the live run, with one box_scores.stored event
-(cron-runner reruns the engine on it); a re-read that changes nothing writes and records nothing; a
+(gofer reruns the engine on it); a re-read that changes nothing writes and records nothing; a
 line the night's batch stored is never written over; and the morning build still waits for the
 batch (`live_written_games`, `games_missing`), because its boards build on the NBA's game log.
 

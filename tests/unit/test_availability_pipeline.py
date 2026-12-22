@@ -72,7 +72,7 @@ NIGHT = slate(("0022600101", "NYK", "BOS", time(19, 30)), ("0022600102", "LAL", 
 
 
 def _ticks(day: date):
-    """Every tick cron-runner fires on an ET day: each even minute."""
+    """Every tick gofer fires on an ET day: each even minute."""
     start = et(day, 0, 0)
     return [start + timedelta(minutes=m) for m in range(0, 24 * 60, 2)]
 
