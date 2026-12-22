@@ -2,7 +2,7 @@ import { Loader2, RefreshCw, Upload } from "lucide-react"
 import { useSearchParams } from "react-router"
 
 import { AnalystDigestView } from "@/components/AnalystDigest"
-import { Block, Choice, Head, Notice, Page, Rail, Sep, SheetSkeleton, Tiles, type Tone } from "@/components/blocks"
+import { Block, Choice, Head, Notice, Page, Rail, SearchBox, Sep, SheetSkeleton, Tiles, type Tone } from "@/components/blocks"
 import { ProjectionsTable } from "@/components/ProjectionsTable"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
@@ -167,14 +167,7 @@ export function Projections() {
             title="Players"
             count={rows.length === data.players.length ? rows.length : `${rows.length} of ${data.players.length}`}
             right={
-              <input
-                type="search"
-                aria-label="Search players"
-                placeholder="Name, or a team code"
-                value={query}
-                onChange={(event) => update("q", event.target.value, "")}
-                className={`${dk.input} ${p.search}`}
-              />
+              <SearchBox label="Search players" placeholder="Name, or a team code" value={query} onChange={(value) => update("q", value, "")} />
             }
           >
             <div className={p.controls}>

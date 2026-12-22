@@ -25,6 +25,7 @@ from db.models.nba.availability import AvailabilityReport, PlayerAvailability
 from db.models.nba.news_claims import NewsClaim
 from db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.model_scores import ModelScore
+from db.models.nba.night_prices import NightPrice
 from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 from db.models.nba.player_rolling_stats import PlayerRollingStats
 from db.models.nba.team_stats import TeamStats
@@ -49,6 +50,7 @@ __all__ = [
     "DailyRanking",
     # How the pricing model's stored lines did, a night at a time
     "ModelScore",
+    "NightPrice",
     # Court Vision projection inputs
     "PlayerHistory",
     "ProjectionAdjustment",

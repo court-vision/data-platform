@@ -1,27 +1,37 @@
 import { TriangleAlert } from "lucide-react"
 import { Fragment, useState, type ReactNode } from "react"
 
-import { Block, Notice, SheetSkeleton, Tiles, type TileSpec } from "@/components/blocks"
+import { Block, Choice, Notice, SearchBox, SheetSkeleton, Tiles, type TileSpec } from "@/components/blocks"
 import { ModelChart } from "@/components/ModelChart"
 import { formatPercent } from "@/lib/availability"
 import {
+  barWidth,
   binLabel,
+  describeGame,
+  describePrice,
   formatLean,
   formatNumber,
   formatSigned,
   groupSections,
+  keptPrices,
   leanTone,
   leanWord,
   missOf,
+  NIGHT_ORDERS,
   NIGHT_ROWS,
+  nightPlayers,
+  nightTop,
   orderedStats,
+  priceLabel,
   statLabel,
   type ModelChanceBin,
   type ModelMeasure,
   type ModelNightDetail,
+  type ModelNightPlayer,
   type ModelScorecard,
+  type NightOrder,
 } from "@/lib/model"
-import { formatDay } from "@/lib/time"
+import { formatCentral, formatDay } from "@/lib/time"
 import dk from "@/desk/desk.module.css"
 import s from "./sheet.module.css"
 import m from "./model.module.css"
@@ -252,13 +262,21 @@ export function NightBlock({
   data,
   error,
   stale,
+  search,
+  order,
   onOpen,
+  onSearch,
+  onOrder,
 }: {
   data: ModelNightDetail | undefined
   error: Error | null
   /** Another night's players, on screen while this one's load. */
   stale: boolean
+  search: string
+  order: NightOrder
   onOpen: (night: string) => void
+  onSearch: (search: string) => void
+  onOrder: (order: NightOrder) => void
 }) {
   // Every player of the night asked for; another night starts short again
   const [all, setAll] = useState<string | null>(null)
@@ -271,8 +289,13 @@ export function NightBlock({
     )
   }
   const open = all === data.game_date
-  const rows = open ? data.players : data.players.slice(0, NIGHT_ROWS)
+  const searching = search.trim() !== ""
+  const found = nightPlayers(data.players, search, order)
+  // A search shows everyone it finds: a team is more than the first dozen
+  const rows = open || searching ? found : found.slice(0, NIGHT_ROWS)
   const played = data.players.filter((player) => player.had_points != null).length
+  // One scale for the whole night, so a bar means the same whoever is on screen
+  const top = nightTop(data.players)
   const step = (night: string | null, label: string): ReactNode => (
     <button type="button" className={dk.btn} disabled={night === null} onClick={() => night && onOpen(night)}>
       {label}
@@ -282,54 +305,93 @@ export function NightBlock({
     <Block
       title={title}
       count={formatDay(data.game_date)}
-      note={`${played} played of ${data.players.length} · that morning's lines`}
+      note={searching ? `${found.length} of ${data.players.length} players` : `${played} played of ${data.players.length}`}
       right={
         <>
           {step(data.previous, "Earlier")}
           {step(data.next, "Later")}
         </>
       }
-      text="The widest misses first, then the players who sat, the surest to play first."
+      text={
+        keptPrices(data.players)
+          ? "Fantasy points if he played: what we said that morning, each time the price moved by a point or his chance to play by 5% before his game, and what he had. The order goes by the last price. A player who sat has no miss."
+          : "Fantasy points if he played: what we said that morning, and what he had. Later prices were not kept for this night. A player who sat has no miss."
+      }
     >
       {error && <Notice>Could not load the night: {error.message} Showing {formatDay(data.game_date)}.</Notice>}
-      <div className={`${s.bleed} ${stale ? m.stale : ""}`}>
-        <table className={s.table} style={{ minWidth: "44rem" }}>
-          <thead>
-            <tr>
-              <th scope="col">Player</th>
-              <th scope="col" className={s.num}>Chance</th>
-              <th scope="col" className={s.num}>Minutes said</th>
-              <th scope="col" className={s.num}>Played</th>
-              <th scope="col" className={s.num}>Points said</th>
-              <th scope="col" className={s.num}>Had</th>
-              <th scope="col" className={s.num}>High or low</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((player) => (
-              <tr key={player.player_id}>
-                <th scope="row" className={s.nowrap}>
-                  {player.name}
-                  {player.team && <span className={s.under}>{player.team}</span>}
-                </th>
-                <td className={s.num}>{formatPercent(player.chance)}</td>
-                <td className={s.num}>{formatNumber(player.minutes)}</td>
-                <td className={`${s.num} ${player.had_minutes == null ? s.muted : ""}`}>
-                  {player.had_minutes == null ? "sat" : formatNumber(player.had_minutes, 0)}
-                </td>
-                <td className={s.num}>{formatNumber(player.points)}</td>
-                <td className={s.num}>{formatNumber(player.had_points, 0)}</td>
-                <td className={s.num}>{formatSigned(missOf(player))}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className={m.controls}>
+        <SearchBox label="Search the night's players" placeholder="Name, or a team code" value={search} onChange={onSearch} />
+        <Choice label="Order by" options={NIGHT_ORDERS} value={order} onChange={onOrder} />
       </div>
-      {data.players.length > NIGHT_ROWS && (
+      <div className={`${m.viz} ${stale ? m.stale : ""}`}>
+        <div className={`${m.barRow} ${m.barHead}`} aria-hidden>
+          <span className={m.barKeys}>
+            <span>
+              <span className={m.keyColumn} /> Said
+            </span>
+            <span>
+              <span className={m.keyDid} /> Did
+            </span>
+          </span>
+          <span className={m.barNum}>Points</span>
+          <span className={m.barNum}>Miss</span>
+          <span className={m.barNum}>Min</span>
+          <span className={m.barNum}>Chance</span>
+        </div>
+        <ul className={m.players}>
+          {rows.map((player) => (
+            <PlayerBars key={player.player_id} player={player} top={top} />
+          ))}
+        </ul>
+        {rows.length === 0 && <p className={s.empty}>{searching ? "Nobody matches." : "Nobody had a game."}</p>}
+      </div>
+      {!searching && data.players.length > NIGHT_ROWS && (
         <button type="button" className={dk.btn} style={{ marginTop: 12 }} onClick={() => setAll(open ? null : data.game_date)}>
           {open ? "Show fewer" : `Show all ${data.players.length}`}
         </button>
       )}
     </Block>
+  )
+}
+
+/** A player's night: a bar for each price we had on it, oldest first, then one for what he did. */
+function PlayerBars({ player, top }: { player: ModelNightPlayer; top: number }) {
+  return (
+    <li className={m.player}>
+      <span className={m.playerName}>
+        {player.name}
+        {player.team && <span className={s.under}>{player.team}</span>}
+      </span>
+      <ul className={m.bars}>
+        {player.prices.map((price, i) => (
+          <li key={price.at ?? "morning"} className={m.barRow} aria-label={describePrice(price, i, player)}>
+            <span className={m.barLabel} title={price.at ? formatCentral(price.at) : undefined}>
+              {priceLabel(price, i)}
+            </span>
+            <Bar value={price.points} top={top} />
+            <span className={m.barNum}>{formatNumber(price.points)}</span>
+            <span className={m.barNum}>{formatSigned(missOf(price, player))}</span>
+            <span className={m.barNum}>{formatNumber(price.minutes, 0)}</span>
+            <span className={m.barNum}>{formatPercent(price.chance)}</span>
+          </li>
+        ))}
+        <li className={m.barRow} data-did aria-label={describeGame(player)}>
+          <span className={m.barLabel}>{player.had_points == null ? "Sat" : "Did"}</span>
+          {player.had_points == null ? <span className={m.bar} /> : <Bar value={player.had_points} top={top} />}
+          <span className={m.barNum}>{formatNumber(player.had_points, 0)}</span>
+          <span className={m.barNum} />
+          <span className={m.barNum}>{formatNumber(player.had_minutes, 0)}</span>
+          <span className={m.barNum} />
+        </li>
+      </ul>
+    </li>
+  )
+}
+
+function Bar({ value, top }: { value: number; top: number }) {
+  return (
+    <span className={m.bar}>
+      <span className={m.barFill} style={{ width: `${barWidth(value, top)}%` }} />
+    </span>
   )
 }

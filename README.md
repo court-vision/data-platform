@@ -51,6 +51,7 @@ data-platform/
 │   ├── dashboard.py         # Pipeline monitoring dashboard (/v1/dashboard/*)
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── model_scores.py      # How the pricing model did (/v1/dashboard/model*)
+│   ├── night_prices.py      # Keeps tonight's prices when the engine has priced again (/v1/internal/night-prices)
 │   └── quality.py           # Data quality check endpoints (/v1/internal/quality/*)
 │
 ├── pipelines/
@@ -113,6 +114,7 @@ data-platform/
 │   ├── consistency_checks.py    # Cross-table checks: one table held against another
 │   ├── quality_check.py         # The shape of one check
 │   ├── model_scores.py          # The pricing model's scored nights, read: misses, leans, findings
+│   ├── night_prices.py          # Tonight's prices, kept as the engine changes them
 │   └── notification_service.py
 ├── utils/
 │   ├── patches.py           # Monkey-patches nba_api (applied before any imports)
@@ -396,11 +398,17 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 | `GET` | `/v1/dashboard/projections/{player_id}/news` | Token | The player's stored news of the last three weeks, newest first: what a season note can cite as evidence |
 | `GET` | `/v1/dashboard/projections/analyst` | Token | The analyst's morning digest (`?day=`, the newest morning with reads when omitted): every read with why the player was picked, what it came to, the note it left and the items it rests on, what it says against a note written by hand, the player without the analyst's notes beside the same player with them (`in_shadow` says which of the two everybody saw that morning), the widest moves between the two points boards, and the month's spend on reads from the backend's ledger. Runs nothing |
 | `GET` | `/v1/dashboard/model` | Token | How far off the pricing model's lines were over the last `?days=` (the season when omitted), on lines stored `?ahead=` 0, 7 or 28 days before each night: points, minutes and every stat, whether they ran high or low and how much of that luck could be, how often players given each chance to play did, the same by group, night by night, and what has been wrong for long enough to call out (`services/model_scores.py`) |
-| `GET` | `/v1/dashboard/model/nights/{game_date}` | Token | One night, player by player: what that morning's row said and what he did. 404 for a night with no score |
+| `GET` | `/v1/dashboard/model/nights/{game_date}` | Token | One night, player by player: every price his game had that day (`nba.night_prices`; the morning's stored line alone for a night whose prices were not kept) and what he did, the widest miss of the last price first. 404 for a night with no score |
 | `GET` | `/v1/dashboard/pipelines/{name}/runs` | Token | One pipeline's registry config and its newest runs (`?limit=`, 1–200, default 50) with a summary over that window; only `last_success_at` is all-time. A row left `running` past the two-hour cutoff of `PipelineRun.is_running` has the status `stuck`. 404 for a name not in the registry |
 | `GET` | `/v1/dashboard/scheduler` | Token | gofer job runs over the last `?hours=` (1–168, default 24), newest first, without response bodies. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Overview's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer reports about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours with bodies |
 | `GET` | `/v1/dashboard/quality` | Token | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
 | `GET` | `/v1/dashboard/quality/runs/{run_id}` | Token | One run's outcomes, errors and failures first, each with its definition (`null` once the check is gone from the code), and the ids of the runs before and after. 404 for an unknown or malformed id |
+
+### Night prices
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/v1/internal/night-prices` | Keep what the pricing engine says now of tonight's games (`nba.night_prices`, `services/night_prices.py`): each player's first price of the day, then each one a point or 5% of chance away from the last one kept, until his game tips off. gofer calls it after every `engine-rerun` that published new prices. Nothing is asked of the engine before the morning's projection is stored; once every game of the day has begun the answer carries `rest_until`, when the next day begins, and gofer does not call before then. 503 when the engine did not answer |
 
 ### Data Quality
 
@@ -644,6 +652,7 @@ Key tables written by this service:
 | `nba.player_projections` (`source='cv_live'`) | LiveProjectionPipeline |
 | `nba.player_projections` (`source='cv_live_shadow'`; live, also `source='cv_live'` again after its reads), `nba.daily_rankings` (`source='cv_plain'` and `source='cv'` again when live, `source='cv_shadow'` in shadow), `nba.analyst_reads` | AnalystPipeline |
 | `nba.model_scores` | ModelScorePipeline |
+| `nba.night_prices` | No pipeline: `POST /v1/internal/night-prices` (`services/night_prices.py`), which gofer calls after the pricing engine has priced again |
 | `nba.player_history` | SeasonHistoryPipeline |
 | `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (`services/live_notes.py` says when one is still in force). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
 | `nba.team_stats` | TeamStatsPipeline |

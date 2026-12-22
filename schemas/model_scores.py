@@ -11,7 +11,7 @@ from typing import Optional
 
 from pydantic import Field
 
-from schemas.common import ApiModel
+from schemas.common import ApiModel, ApiStatus
 
 
 class ModelMeasure(ApiModel):
@@ -134,8 +134,17 @@ class ModelScorecardResponse(ApiModel):
     data: ModelScorecard
 
 
+class ModelPrice(ApiModel):
+    """What the model said of a player's game at one moment of the day."""
+
+    at: Optional[datetime] = Field(description="None: the morning's stored line, on a night whose prices were not kept")
+    chance: float
+    minutes: float
+    points: float
+
+
 class ModelNightPlayer(ApiModel):
-    """What was said of one player that morning, and what he did."""
+    """What was said of one player, and what he did."""
 
     player_id: int
     name: str
@@ -145,6 +154,10 @@ class ModelNightPlayer(ApiModel):
     points: float
     had_minutes: Optional[float] = Field(description="None: he did not play")
     had_points: Optional[float]
+    prices: list[ModelPrice] = Field(
+        description="Every price his game had that day, oldest first and never empty: the morning's, then each one "
+                    "that had moved enough to matter, until tip-off. `chance`, `minutes` and `points` above are the "
+                    "morning's as stored, which is what the scores judge")
 
 
 class ModelNightDetail(ApiModel):
@@ -162,3 +175,19 @@ class ModelNightResponse(ApiModel):
     status: str
     message: str
     data: ModelNightDetail
+
+
+class NightPricesKept(ApiModel):
+    game_date: date
+    players: int = Field(description="Players whose game that night is still to come")
+    kept: int = Field(description="Prices stored: first ones of the day, and those that moved")
+    rest_until: Optional[datetime] = Field(
+        description="Set once every game of the day has begun: gofer does not call again before then")
+
+
+class NightPricesResponse(ApiModel):
+    """Response for POST /v1/internal/night-prices."""
+
+    status: ApiStatus
+    message: str
+    data: NightPricesKept

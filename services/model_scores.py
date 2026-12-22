@@ -43,7 +43,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from peewee import fn
 
 from core.settings import settings
-from db.models.nba import ModelScore, Player
+from db.models.nba import ModelScore, NightPrice, Player
 from schemas.model_scores import (
     ModelAgainstAverage,
     ModelChance,
@@ -54,6 +54,7 @@ from schemas.model_scores import (
     ModelNight,
     ModelNightDetail,
     ModelNightPlayer,
+    ModelPrice,
     ModelScorecard,
 )
 
@@ -463,8 +464,8 @@ def build_scorecard(
 
 
 def build_night(game_date: date) -> Optional[ModelNightDetail]:
-    """Every player of one night, said against had, the widest miss first; those who sat last, the
-    surest to play first. None for a night that was not scored."""
+    """Every player of one night, said against had, the widest miss first (of the last price before
+    his game); those who sat last, the surest to play first. None for a night that was not scored."""
     M = ModelScore
     night = M.get_or_none((M.game_date == game_date) & (M.days_ahead == 0))
     if night is None:
@@ -477,7 +478,22 @@ def build_night(game_date: date) -> Optional[ModelNightDetail]:
     said = night.nights or []
     ids = [player["player_id"] for player in said]
     names = dict(Player.select(Player.id, Player.name).where(Player.id.in_(ids)).tuples()) if ids else {}
-    players = [ModelNightPlayer(name=names.get(p["player_id"], str(p["player_id"])), **p) for p in said]
-    players.sort(key=lambda p: (p.had_points is None,
-                                -abs(p.points - p.had_points) if p.had_points is not None else -p.chance, p.name))
+    kept = NightPrice.of(game_date)
+    players = [
+        ModelNightPlayer(
+            name=names.get(p["player_id"], str(p["player_id"])),
+            prices=[ModelPrice(at=price.priced_at, chance=price.chance, minutes=price.minutes, points=price.points)
+                    for price in kept.get(p["player_id"], ())]
+            or [ModelPrice(at=None, chance=p["chance"], minutes=p["minutes"], points=p["points"])],
+            **p,
+        )
+        for p in said
+    ]
+
+    def order(player: ModelNightPlayer) -> tuple:
+        last = player.prices[-1]
+        sat = player.had_points is None
+        return sat, -last.chance if sat else -abs(last.points - player.had_points), player.name
+
+    players.sort(key=order)
     return ModelNightDetail(game_date=game_date, version=night.version, previous=before, next=after, players=players)

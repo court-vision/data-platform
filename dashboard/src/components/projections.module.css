@@ -3,12 +3,6 @@
  * its adjustment, and the editor. Desk tokens only.
  */
 
-.search {
-  width: 220px;
-  height: 30px;
-  font-size: 12px;
-}
-
 .controls {
   display: flex;
   align-items: center;

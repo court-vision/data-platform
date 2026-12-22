@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover"
 import { ArrowDown, ArrowLeft, ArrowUp, TriangleAlert } from "lucide-react"
-import type { ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { Link } from "react-router"
 
 import { useDeskPortal } from "@/desk/DeskFrame"
@@ -225,6 +225,40 @@ export function Choice<T extends string>(props: {
       <span className={dk.label}>{props.label}</span>
       <Rail {...props} />
     </span>
+  )
+}
+
+/**
+ * A block's search. The box keeps its own text and only starts from `value`:
+ * the search lives in the URL, which is written a moment after the key, and a
+ * box that waited for it would drop the letters typed in between.
+ */
+export function SearchBox({
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  label: string
+  placeholder: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  const box = useRef<HTMLInputElement>(null)
+  // A search changed from elsewhere, such as a link back to the bare page
+  useEffect(() => {
+    if (box.current && box.current !== document.activeElement) box.current.value = value
+  }, [value])
+  return (
+    <input
+      ref={box}
+      type="search"
+      aria-label={label}
+      placeholder={placeholder}
+      defaultValue={value}
+      onChange={(event) => onChange(event.target.value)}
+      className={`${dk.input} ${s.search}`}
+    />
   )
 }
 

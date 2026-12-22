@@ -2,21 +2,29 @@ import { describe, expect, test } from "bun:test"
 
 import { modelScorecardPath } from "@/hooks/useModel"
 import {
+  barWidth,
   binLabel,
   formatLean,
   formatNumber,
   formatSigned,
   groupSections,
+  keptPrices,
   leanWord,
   missOf,
+  NIGHT_ORDERS,
+  nightPlayers,
+  nightTop,
   orderedStats,
   parseAhead,
   parseNight,
+  parseNightOrder,
   parseWindow,
+  priceLabel,
   statLabel,
   symmetricTop,
   type ModelGroup,
   type ModelMeasure,
+  type ModelNightPlayer,
 } from "@/lib/model"
 
 const chance = { players: 10, said: 0.9, played: 0.8, lean: 0.1, noise: 0.02, clear: true, brier: 0.1 }
@@ -80,7 +88,64 @@ describe("names", () => {
   })
 })
 
-test("a player who sat has no miss", () => {
-  expect(missOf({ points: 40.5, had_points: 51 })).toBe(-10.5)
-  expect(missOf({ points: 40.5, had_points: null })).toBeNull()
+describe("one night's bars", () => {
+  test("a player who sat has no miss", () => {
+    expect(missOf({ points: 40.5 }, { had_points: 51 })).toBe(-10.5)
+    expect(missOf({ points: 40.5 }, { had_points: null })).toBeNull()
+  })
+
+  test("the day's first price is the morning's, unless it was first made after noon", () => {
+    const labels = (...times: (string | null)[]) => times.map((at, i) => priceLabel({ at }, i))
+    expect(labels(null)).toEqual(["Morning"])
+    expect(labels("2026-12-22T08:16:00Z", "2026-12-22T16:05:00Z", "2026-12-22T22:12:00Z")).toEqual(["Morning", "10:05 AM", "4:12 PM"])
+    expect(labels("2026-12-22T21:00:00Z")).toEqual(["3:00 PM"])
+  })
+
+  test("the widest bar is the most anyone was said to have or had, and none is narrower than nothing", () => {
+    const price = { at: null, chance: 1, minutes: 30 }
+    expect(nightTop([{ prices: [{ ...price, points: 30 }, { ...price, points: 60 }], had_points: 12 }, { prices: [], had_points: 48 }])).toBe(60)
+    expect(nightTop([])).toBe(1)
+    expect([barWidth(15, 60), barWidth(-4, 60), barWidth(0, 1)]).toEqual([25, 0, 0])
+  })
+
+  test("a night's players are searched by name or team and ordered by the last price", () => {
+    const player = (name: string, team: string, points: number, had: number | null, minutes: number, odds: number): ModelNightPlayer => {
+      const last = { at: null, points, minutes, chance: odds }
+      const first = { at: null, points: 99, minutes: 1, chance: 0.01 }
+      return { player_id: points, name, team, points: 99, minutes: 1, chance: 0.01, had_points: had, had_minutes: had, prices: [first, last] }
+    }
+    // As the API sends them: the widest miss first, those who sat last
+    const night = [
+      player("Luka Dončić", "LAL", 50, 80, 36, 0.9),
+      player("Victor Wembanyama", "SAS", 60, 40, 33, 0.97),
+      player("Dylan Harper", "SAS", 30, 25, 28, 0.99),
+      player("Austin Reaves", "LAL", 35, null, 34, 0.4),
+    ]
+    const names = (query: string, order: Parameters<typeof nightPlayers>[2]) =>
+      nightPlayers(night, query, order).map((found) => found.name.split(" ")[1])
+    expect(names("", "miss")).toEqual(["Dončić", "Wembanyama", "Harper", "Reaves"])
+    expect(names("", "high")).toEqual(["Wembanyama", "Harper", "Dončić", "Reaves"])
+    expect(names("", "low")).toEqual(["Dončić", "Harper", "Wembanyama", "Reaves"])
+    expect(names("", "said")).toEqual(["Wembanyama", "Dončić", "Reaves", "Harper"])
+    expect(names("", "did")).toEqual(["Dončić", "Wembanyama", "Harper", "Reaves"])
+    expect(names("", "minutes")).toEqual(["Dončić", "Reaves", "Wembanyama", "Harper"])
+    expect(names("", "chance")).toEqual(["Harper", "Wembanyama", "Dončić", "Reaves"])
+    expect(names("", "name")).toEqual(["Reaves", "Harper", "Dončić", "Wembanyama"])
+    expect(names("doncic", "miss")).toEqual(["Dončić"])
+    expect(names("sas", "low")).toEqual(["Harper", "Wembanyama"])
+    expect(names("nobody", "said")).toEqual([])
+    expect(night[0].name).toBe("Luka Dončić") // the night itself is left as it came
+  })
+
+  test("an order nobody offers is the default one", () => {
+    expect([...NIGHT_ORDERS.map((option) => option.key), "worst", null].map(parseNightOrder)).toEqual([
+      ...NIGHT_ORDERS.map((option) => option.key), "miss", "miss",
+    ])
+  })
+
+  test("a night's prices were kept when any has its time", () => {
+    const price = { chance: 1, minutes: 30, points: 20 }
+    expect(keptPrices([{ prices: [{ ...price, at: null }] }])).toBe(false)
+    expect(keptPrices([{ prices: [{ ...price, at: null }] }, { prices: [{ ...price, at: "2026-12-22T08:16:00Z" }] }])).toBe(true)
+  })
 })

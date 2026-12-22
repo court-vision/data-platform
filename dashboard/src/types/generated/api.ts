@@ -3701,7 +3701,7 @@ export interface components {
         };
         /**
          * ModelNightPlayer
-         * @description What was said of one player that morning, and what he did.
+         * @description What was said of one player, and what he did.
          */
         ModelNightPlayer: {
             /** Chance */
@@ -3721,6 +3721,11 @@ export interface components {
             player_id: number;
             /** Points */
             points: number;
+            /**
+             * Prices
+             * @description Every price his game had that day, oldest first and never empty: the morning's, then each one that had moved enough to matter, until tip-off. `chance`, `minutes` and `points` above are the morning's as stored, which is what the scores judge
+             */
+            prices: components["schemas"]["ModelPrice"][];
             /** Team */
             team: string | null;
         };
@@ -3734,6 +3739,23 @@ export interface components {
             message: string;
             /** Status */
             status: string;
+        };
+        /**
+         * ModelPrice
+         * @description What the model said of a player's game at one moment of the day.
+         */
+        ModelPrice: {
+            /**
+             * At
+             * @description None: the morning's stored line, on a night whose prices were not kept
+             */
+            at: string | null;
+            /** Chance */
+            chance: number;
+            /** Minutes */
+            minutes: number;
+            /** Points */
+            points: number;
         };
         /** ModelScorecard */
         ModelScorecard: {
