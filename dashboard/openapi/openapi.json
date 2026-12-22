@@ -2983,6 +2983,10 @@
         "title": "DigestSpend",
         "type": "object"
       },
+      "EspnPlayerId": {
+        "description": "a player in ESPN's numbering, not the NBA's",
+        "type": "integer"
+      },
       "EvidenceItem": {
         "description": "A stored item a note rests on, kept as it read when the note was written.",
         "properties": {
@@ -3592,9 +3596,10 @@
         "type": "object"
       },
       "LiveSheet": {
-        "description": "The night as a live run left it, for the live wire (services/live_sheet.py).",
+        "description": "The night as a live run left it, or the part of it that changed.",
         "properties": {
           "game_date": {
+            "description": "the night, an Eastern date (YYYY-MM-DD)",
             "title": "Game Date",
             "type": "string"
           },
@@ -3621,11 +3626,13 @@
                 "type": "null"
               }
             ],
+            "description": "the newest stamp on the sheet: UTC, written without an offset",
             "title": "Written At"
           }
         },
         "required": [
           "game_date",
+          "written_at",
           "games",
           "lines"
         ],
@@ -3652,6 +3659,7 @@
                 "type": "null"
               }
             ],
+            "description": "when the snapshot was taken: UTC, written without an offset",
             "title": "Captured At"
           },
           "game_clock": {
@@ -3663,13 +3671,14 @@
                 "type": "null"
               }
             ],
+            "description": "time left in the period, an ISO 8601 duration as the NBA writes it (PT07M23.00S)",
             "title": "Game Clock"
           },
           "game_id": {
-            "title": "Game Id",
-            "type": "string"
+            "$ref": "#/components/schemas/NbaGameId"
           },
           "game_status": {
+            "description": "1 scheduled, 2 in play, 3 final",
             "title": "Game Status",
             "type": "integer"
           },
@@ -3699,13 +3708,16 @@
           "away_team",
           "home_score",
           "away_score",
-          "game_status"
+          "period",
+          "game_clock",
+          "game_status",
+          "captured_at"
         ],
         "title": "LiveSheetGame",
         "type": "object"
       },
       "LiveSheetLine": {
-        "description": "One player's line as the run left it: the fields of the backend's\nGET /v1/live/players/today (LivePlayerItem).",
+        "description": "One player's line in one game as the run left it: the fields of the backend's GET\n/v1/live/players/today (LivePlayerItem), so a screen can lay it over the answer it holds.",
         "properties": {
           "ast": {
             "title": "Ast",
@@ -3718,13 +3730,12 @@
           "espn_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "$ref": "#/components/schemas/EspnPlayerId"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Espn Id"
+            ]
           },
           "fg3a": {
             "title": "Fg3A",
@@ -3763,17 +3774,19 @@
                 "type": "null"
               }
             ],
+            "description": "time left in the period, an ISO 8601 duration as the NBA writes it (PT07M23.00S)",
             "title": "Game Clock"
           },
           "game_date": {
+            "description": "the night, an Eastern date (YYYY-MM-DD)",
             "title": "Game Date",
             "type": "string"
           },
           "game_id": {
-            "title": "Game Id",
-            "type": "string"
+            "$ref": "#/components/schemas/NbaGameId"
           },
           "game_status": {
+            "description": "1 scheduled, 2 in play, 3 final",
             "title": "Game Status",
             "type": "integer"
           },
@@ -3786,6 +3799,7 @@
                 "type": "null"
               }
             ],
+            "description": "when the line was written, which every run does: UTC, written without an offset",
             "title": "Last Updated"
           },
           "min": {
@@ -3804,8 +3818,7 @@
             "title": "Period"
           },
           "player_id": {
-            "title": "Player Id",
-            "type": "integer"
+            "$ref": "#/components/schemas/NbaPlayerId"
           },
           "player_name": {
             "title": "Player Name",
@@ -3830,10 +3843,13 @@
         },
         "required": [
           "player_id",
+          "espn_id",
           "player_name",
           "game_id",
           "game_date",
           "game_status",
+          "period",
+          "game_clock",
           "fpts",
           "pts",
           "reb",
@@ -3847,7 +3863,8 @@
           "fg3m",
           "fg3a",
           "ftm",
-          "fta"
+          "fta",
+          "last_updated"
         ],
         "title": "LiveSheetLine",
         "type": "object"
@@ -3875,16 +3892,12 @@
         "type": "object"
       },
       "LiveStatsData": {
-        "description": "Data payload for the live stats trigger endpoint.",
+        "description": "What one call for the live stats did.",
         "properties": {
           "all_games_complete": {
             "default": false,
+            "description": "every game of the night is final",
             "title": "All Games Complete",
-            "type": "boolean"
-          },
-          "done": {
-            "default": false,
-            "title": "Done",
             "type": "boolean"
           },
           "duration_seconds": {
@@ -3909,6 +3922,7 @@
           },
           "quiet": {
             "default": false,
+            "description": "No game is on: no games today, more than 15 minutes before the first tip, or every game final and\nstored. Nothing was read, and gofer asks every 15 s instead of every 5 until an answer isn't quiet. A\nrun that read box scores, or lost the run lock to one that is reading them, is not quiet.",
             "title": "Quiet",
             "type": "boolean"
           },
@@ -3925,9 +3939,11 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "the night as this run left it; null when nothing ran, or when it could not be read back"
           },
           "status": {
+            "description": "how the run went, or \"skipped\" when the route answered without one",
             "title": "Status",
             "type": "string"
           }
@@ -3940,7 +3956,7 @@
         "type": "object"
       },
       "LiveStatsResponse": {
-        "description": "Response for the live stats trigger endpoint.\n\nThe done field signals gofer's loop mode to exit.",
+        "description": "The answer of a live-stats call.",
         "properties": {
           "data": {
             "$ref": "#/components/schemas/LiveStatsData"
@@ -4809,6 +4825,14 @@
         ],
         "title": "ModelScorecardResponse",
         "type": "object"
+      },
+      "NbaGameId": {
+        "description": "a game in the NBA's numbering (nba.games.game_id)",
+        "type": "string"
+      },
+      "NbaPlayerId": {
+        "description": "a player in the NBA's numbering (nba.players.id)",
+        "type": "integer"
       },
       "NewsClaimAgreementRow": {
         "description": "The readings where the two readers stood one way to each other.",
@@ -12090,7 +12114,7 @@
     },
     "/v1/internal/pipelines/live-stats": {
       "post": {
-        "description": "Trigger the live game stats pipeline.\n\nCalled every 5 seconds by gofer's live-stats job while a game is on.\nSelf-gates against the game schedule \u2014 returns immediately (no-op) if no\ngames are scheduled today, if we're more than 15 minutes before tip-off,\nor once every game is final and stored. Those answers say `quiet`, and\ngofer then asks every 15 seconds until one isn't.\n\nThe all_games_complete field in the response signals gofer\nloop to exit once all games for the day are final. After a run the\nanswer carries the night's `sheet` (services/live_sheet.py), which\ngofer hands to the live wire for the open screens.\n\nSafe to call frequently \u2014 runs in milliseconds when outside game window.",
+        "description": "Read the live box scores into nba.live_player_stats, and answer with the\nnight as the run left it.\n\nCalled every 5 seconds by gofer's live-stats job while a game is on.\nSelf-gates against the game schedule: returns at once, without a run, if no\ngames are scheduled today, if it is more than 15 minutes before tip-off, or\nonce every game is final and stored. Those answers say `quiet`, and gofer\nthen asks every 15 seconds until one isn't.\n\nAfter a run the answer carries the night's `sheet` (services/live_sheet.py),\nwhich gofer hands to the live wire for the open screens. The answer is part\nof this service's contract (schemas/live_stats.py).",
         "operationId": "trigger_live_stats_v1_internal_pipelines_live_stats_post",
         "responses": {
           "200": {

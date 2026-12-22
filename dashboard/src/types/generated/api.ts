@@ -1240,20 +1240,18 @@ export interface paths {
         put?: never;
         /**
          * Trigger Live Stats
-         * @description Trigger the live game stats pipeline.
+         * @description Read the live box scores into nba.live_player_stats, and answer with the
+         *     night as the run left it.
          *
          *     Called every 5 seconds by gofer's live-stats job while a game is on.
-         *     Self-gates against the game schedule — returns immediately (no-op) if no
-         *     games are scheduled today, if we're more than 15 minutes before tip-off,
-         *     or once every game is final and stored. Those answers say `quiet`, and
-         *     gofer then asks every 15 seconds until one isn't.
+         *     Self-gates against the game schedule: returns at once, without a run, if no
+         *     games are scheduled today, if it is more than 15 minutes before tip-off, or
+         *     once every game is final and stored. Those answers say `quiet`, and gofer
+         *     then asks every 15 seconds until one isn't.
          *
-         *     The all_games_complete field in the response signals gofer
-         *     loop to exit once all games for the day are final. After a run the
-         *     answer carries the night's `sheet` (services/live_sheet.py), which
-         *     gofer hands to the live wire for the open screens.
-         *
-         *     Safe to call frequently — runs in milliseconds when outside game window.
+         *     After a run the answer carries the night's `sheet` (services/live_sheet.py),
+         *     which gofer hands to the live wire for the open screens. The answer is part
+         *     of this service's contract (schemas/live_stats.py).
          */
         post: operations["trigger_live_stats_v1_internal_pipelines_live_stats_post"];
         delete?: never;
@@ -3056,6 +3054,8 @@ export interface components {
             /** Prompt Version */
             prompt_version: string | null;
         };
+        /** @description a player in ESPN's numbering, not the NBA's */
+        EspnPlayerId: number;
         /**
          * EvidenceItem
          * @description A stored item a note rests on, kept as it read when the note was written.
@@ -3319,17 +3319,23 @@ export interface components {
         };
         /**
          * LiveSheet
-         * @description The night as a live run left it, for the live wire (services/live_sheet.py).
+         * @description The night as a live run left it, or the part of it that changed.
          */
         LiveSheet: {
-            /** Game Date */
+            /**
+             * Game Date
+             * @description the night, an Eastern date (YYYY-MM-DD)
+             */
             game_date: string;
             /** Games */
             games: components["schemas"]["LiveSheetGame"][];
             /** Lines */
             lines: components["schemas"]["LiveSheetLine"][];
-            /** Written At */
-            written_at?: string | null;
+            /**
+             * Written At
+             * @description the newest stamp on the sheet: UTC, written without an offset
+             */
+            written_at: string | null;
         };
         /**
          * LiveSheetGame
@@ -3340,33 +3346,40 @@ export interface components {
             away_score: number;
             /** Away Team */
             away_team: string;
-            /** Captured At */
-            captured_at?: string | null;
-            /** Game Clock */
-            game_clock?: string | null;
-            /** Game Id */
-            game_id: string;
-            /** Game Status */
+            /**
+             * Captured At
+             * @description when the snapshot was taken: UTC, written without an offset
+             */
+            captured_at: string | null;
+            /**
+             * Game Clock
+             * @description time left in the period, an ISO 8601 duration as the NBA writes it (PT07M23.00S)
+             */
+            game_clock: string | null;
+            game_id: components["schemas"]["NbaGameId"];
+            /**
+             * Game Status
+             * @description 1 scheduled, 2 in play, 3 final
+             */
             game_status: number;
             /** Home Score */
             home_score: number;
             /** Home Team */
             home_team: string;
             /** Period */
-            period?: number | null;
+            period: number | null;
         };
         /**
          * LiveSheetLine
-         * @description One player's line as the run left it: the fields of the backend's
-         *     GET /v1/live/players/today (LivePlayerItem).
+         * @description One player's line in one game as the run left it: the fields of the backend's GET
+         *     /v1/live/players/today (LivePlayerItem), so a screen can lay it over the answer it holds.
          */
         LiveSheetLine: {
             /** Ast */
             ast: number;
             /** Blk */
             blk: number;
-            /** Espn Id */
-            espn_id?: number | null;
+            espn_id: components["schemas"]["EspnPlayerId"] | null;
             /** Fg3A */
             fg3a: number;
             /** Fg3M */
@@ -3381,22 +3394,32 @@ export interface components {
             fta: number;
             /** Ftm */
             ftm: number;
-            /** Game Clock */
-            game_clock?: string | null;
-            /** Game Date */
+            /**
+             * Game Clock
+             * @description time left in the period, an ISO 8601 duration as the NBA writes it (PT07M23.00S)
+             */
+            game_clock: string | null;
+            /**
+             * Game Date
+             * @description the night, an Eastern date (YYYY-MM-DD)
+             */
             game_date: string;
-            /** Game Id */
-            game_id: string;
-            /** Game Status */
+            game_id: components["schemas"]["NbaGameId"];
+            /**
+             * Game Status
+             * @description 1 scheduled, 2 in play, 3 final
+             */
             game_status: number;
-            /** Last Updated */
-            last_updated?: string | null;
+            /**
+             * Last Updated
+             * @description when the line was written, which every run does: UTC, written without an offset
+             */
+            last_updated: string | null;
             /** Min */
             min: number;
             /** Period */
-            period?: number | null;
-            /** Player Id */
-            player_id: number;
+            period: number | null;
+            player_id: components["schemas"]["NbaPlayerId"];
             /** Player Name */
             player_name: string;
             /** Pts */
@@ -3420,19 +3443,15 @@ export interface components {
         };
         /**
          * LiveStatsData
-         * @description Data payload for the live stats trigger endpoint.
+         * @description What one call for the live stats did.
          */
         LiveStatsData: {
             /**
              * All Games Complete
+             * @description every game of the night is final
              * @default false
              */
             all_games_complete?: boolean;
-            /**
-             * Done
-             * @default false
-             */
-            done?: boolean;
             /** Duration Seconds */
             duration_seconds?: number | null;
             /**
@@ -3444,6 +3463,9 @@ export interface components {
             pipeline_name: string;
             /**
              * Quiet
+             * @description No game is on: no games today, more than 15 minutes before the first tip, or every game final and
+             *     stored. Nothing was read, and gofer asks every 15 s instead of every 5 until an answer isn't quiet. A
+             *     run that read box scores, or lost the run lock to one that is reading them, is not quiet.
              * @default false
              */
             quiet?: boolean;
@@ -3452,15 +3474,17 @@ export interface components {
              * @default 0
              */
             records_processed?: number;
+            /** @description the night as this run left it; null when nothing ran, or when it could not be read back */
             sheet?: components["schemas"]["LiveSheet"] | null;
-            /** Status */
+            /**
+             * Status
+             * @description how the run went, or "skipped" when the route answered without one
+             */
             status: string;
         };
         /**
          * LiveStatsResponse
-         * @description Response for the live stats trigger endpoint.
-         *
-         *     The done field signals gofer's loop mode to exit.
+         * @description The answer of a live-stats call.
          */
         LiveStatsResponse: {
             data: components["schemas"]["LiveStatsData"];
@@ -3848,6 +3872,10 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** @description a game in the NBA's numbering (nba.games.game_id) */
+        NbaGameId: string;
+        /** @description a player in the NBA's numbering (nba.players.id) */
+        NbaPlayerId: number;
         /**
          * NewsClaimAgreementRow
          * @description The readings where the two readers stood one way to each other.

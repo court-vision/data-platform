@@ -13,7 +13,7 @@ import pytest
 from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 from db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.players import Player
-from schemas.pipeline import LiveSheet
+from schemas.live_stats import LiveSheet
 from services.live_sheet import live_sheet
 
 pytestmark = pytest.mark.integration

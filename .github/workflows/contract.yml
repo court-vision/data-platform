@@ -1,0 +1,44 @@
+name: Contract
+
+# The answers other services and the browser read by type (api/contract.py), checked against the type
+# registry and published there. The registry generates the other side's types from them. A change that
+# a build without it can't take fails here.
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: contract-${{ github.head_ref || github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write the contract
+        run: python scripts/export_contract.py > "$RUNNER_TEMP/data-platform.json"
+
+      - name: Publish it
+        uses: court-vision/typestry@dfe90151a5a36414fa77fc1b3a16958af1194e3c
+        with:
+          service: data-platform
+          document: ${{ runner.temp }}/data-platform.json
+          key: ${{ secrets.TYPESTRY_DEPLOY_KEY }}

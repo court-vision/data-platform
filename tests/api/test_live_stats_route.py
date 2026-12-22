@@ -174,8 +174,7 @@ def test_a_night_whose_games_are_all_stored_final_is_done_without_a_run(client, 
     assert body["status"] == "success"
     assert body["message"] == f"All 2 games final and stored for {GAME_DATE}"
     data = body["data"]
-    # What gofer and the dashboard read: the night is over.
-    assert data["all_games_complete"] is True and data["done"] is True
+    assert data["all_games_complete"] is True
     assert data["status"] == "skipped" and data["records_processed"] == 0
     assert data["games_total"] == 2
 
@@ -202,7 +201,7 @@ def test_a_scheduled_game_no_run_has_seen_keeps_the_night_open(client, night):
     assert night["runs"] == [GAME_DATE]
     assert night["scoreboard"] == 1
     data = body["data"]
-    assert data["all_games_complete"] is False and data["done"] is False
+    assert data["all_games_complete"] is False
     assert data["games_total"] == 3
 
 
@@ -250,7 +249,7 @@ def test_a_game_still_to_settle_runs_the_pipeline_and_asks_the_scoreboard(client
     assert night["finalize_by_time"] == 1
     assert night["finalize_all"] == 0
     assert body["data"]["status"] == "success" and body["data"]["records_processed"] == 40
-    assert body["data"]["all_games_complete"] is False and body["data"]["done"] is False
+    assert body["data"]["all_games_complete"] is False
 
 
 @pytest.mark.api
@@ -285,7 +284,7 @@ def test_the_scoreboard_still_ends_a_night_the_store_has_not_caught_up_with(clie
 
     assert night["runs"] == [GAME_DATE]
     assert night["finalize_all"] == 1
-    assert body["data"]["all_games_complete"] is True and body["data"]["done"] is True
+    assert body["data"]["all_games_complete"] is True
 
 
 @pytest.mark.api
@@ -371,7 +370,7 @@ def test_a_skip_carries_no_sheet(client, night):
 @pytest.mark.api
 def test_a_sheet_that_does_not_hold_together_leaves_the_answer_as_it_was(client, night):
     """A row that fails the sheet's shape costs the wire this run's sheet, not
-    gofer the run's answer (its `done`)."""
+    gofer the run's answer."""
     bad = {**SHEET, "lines": [{**SHEET["lines"][0], "fpts": "not a number"}]}
     night["state"]["sheet"] = bad
 
@@ -379,7 +378,7 @@ def test_a_sheet_that_does_not_hold_together_leaves_the_answer_as_it_was(client,
         body = _post(client)
 
     assert body["status"] == "success"
-    assert body["data"]["done"] is False
+    assert body["data"]["quiet"] is False
     assert body["data"]["sheet"] is None
 
 

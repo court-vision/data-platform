@@ -20,9 +20,10 @@ rewrites the lines of the games it reads, which moves their `last_updated` even
 when nothing else on them changed (a game whose final box score is stored keeps
 its stamps), so the wire leaves the stamps out when it compares.
 
-A line's fields are the backend's LivePlayerItem (schemas/live.py there):
-LINE_FIELDS plus `game_date`. scripts/check_backend_mirror.py holds the two
-together.
+The sheet's shape is schemas/live_stats.py, which gofer's and the browser's types
+are generated from. A line's fields are the backend's LivePlayerItem
+(schemas/live.py there): LINE_FIELDS plus `game_date`.
+scripts/check_backend_mirror.py holds the two together.
 """
 
 from __future__ import annotations

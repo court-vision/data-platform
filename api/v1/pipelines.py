@@ -79,12 +79,10 @@ from schemas.pipeline import (
     PipelineJobInfo,
     PipelineJobDetail,
     PipelineJobResult,
-    LiveStatsResponse,
-    LiveStatsData,
-    LiveSheet,
 )
 from schemas.common import ApiStatus
 from schemas.job_events import JobEvents
+from schemas.live_stats import LiveSheet, LiveStatsData, LiveStatsResponse
 from services import calendar_looks
 from services import events as bus
 from services import pre_game_schedule
@@ -1709,20 +1707,18 @@ async def trigger_live_stats(
     _: str = Security(verify_pipeline_token),
 ) -> LiveStatsResponse:
     """
-    Trigger the live game stats pipeline.
+    Read the live box scores into nba.live_player_stats, and answer with the
+    night as the run left it.
 
     Called every 5 seconds by gofer's live-stats job while a game is on.
-    Self-gates against the game schedule — returns immediately (no-op) if no
-    games are scheduled today, if we're more than 15 minutes before tip-off,
-    or once every game is final and stored. Those answers say `quiet`, and
-    gofer then asks every 15 seconds until one isn't.
+    Self-gates against the game schedule: returns at once, without a run, if no
+    games are scheduled today, if it is more than 15 minutes before tip-off, or
+    once every game is final and stored. Those answers say `quiet`, and gofer
+    then asks every 15 seconds until one isn't.
 
-    The all_games_complete field in the response signals gofer
-    loop to exit once all games for the day are final. After a run the
-    answer carries the night's `sheet` (services/live_sheet.py), which
-    gofer hands to the live wire for the open screens.
-
-    Safe to call frequently — runs in milliseconds when outside game window.
+    After a run the answer carries the night's `sheet` (services/live_sheet.py),
+    which gofer hands to the live wire for the open screens. The answer is part
+    of this service's contract (schemas/live_stats.py).
     """
     import time
     from datetime import datetime, timedelta
@@ -1768,7 +1764,6 @@ async def trigger_live_stats(
                     quiet=True,
                     games_total=0,
                     all_games_complete=True,
-                    done=True,
                     duration_seconds=round(time.monotonic() - start_time, 3),
                 ),
             )
@@ -1788,7 +1783,6 @@ async def trigger_live_stats(
                     quiet=True,
                     games_total=games_count,
                     all_games_complete=False,
-                    done=False,
                     duration_seconds=round(time.monotonic() - start_time, 3),
                 ),
             )
@@ -1823,7 +1817,6 @@ async def trigger_live_stats(
                         quiet=True,
                         games_total=games_count,
                         all_games_complete=False,
-                        done=False,
                         duration_seconds=round(time.monotonic() - start_time, 3),
                     ),
                 )
@@ -1865,7 +1858,6 @@ async def trigger_live_stats(
                 # scoreboard listed that nba.games does not have.
                 games_total=len(stored.seen),
                 all_games_complete=True,
-                done=True,
                 duration_seconds=round(time.monotonic() - start_time, 3),
             ),
         )
@@ -1879,7 +1871,7 @@ async def trigger_live_stats(
     pipeline = LiveGameStatsPipeline()
     result = await pipeline.run(nba_date=game_date)
 
-    # Check if all games are final so gofer knows when to exit
+    # Check if all games are final, for the full finalize below and the answer
     nba_extractor = NBAApiExtractor()
     try:
         all_complete = await asyncio.to_thread(nba_extractor.check_all_games_final, game_date)
@@ -1948,7 +1940,6 @@ async def trigger_live_stats(
             records_processed=result.records_processed or 0,
             games_total=games_count,
             all_games_complete=all_complete,
-            done=all_complete,
             duration_seconds=result.duration_seconds,
             sheet=sheet,
         ),
