@@ -382,6 +382,12 @@
   white-space: nowrap;
 }
 
+.search {
+  width: 220px;
+  height: 30px;
+  font-size: 12px;
+}
+
 /* A head that orders its table (SortHead): the head's own type, the whole label the target. */
 .sortHead {
   display: inline-flex;

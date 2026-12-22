@@ -5,7 +5,7 @@ import { ChanceBlock, FindingsBlock, GroupsBlock, ModelTiles, NightBlock, Nights
 import { usePageContext } from "@/components/shell/pageContext"
 import { MODEL_REFETCH_MS, useModelNight, useModelScorecard } from "@/hooks/useModel"
 import { useNow } from "@/hooks/useNow"
-import { AHEADS, parseAhead, parseNight, parseWindow, WINDOWS, type Ahead, type Window } from "@/lib/model"
+import { AHEADS, parseAhead, parseNight, parseNightOrder, parseWindow, WINDOWS, type Ahead, type Window } from "@/lib/model"
 import { formatCentral, formatDay } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 
@@ -14,7 +14,8 @@ import s from "@/components/sheet.module.css"
  * lines, scored once the night's box scores are in. What has been wrong for
  * weeks comes first, then the misses over the window, the chance to play, who
  * and what it misses on, and one night player by player. The window, how old
- * the lines were and the night live in the URL.
+ * the lines were, the night and how its players are searched and ordered
+ * live in the URL.
  */
 export function Model() {
   usePageContext("Model")
@@ -100,7 +101,18 @@ export function Model() {
               <StatsBlock data={data} />
             </>
           )}
-          {picked && <NightBlock data={night.data} error={night.error} stale={night.isPlaceholderData} onOpen={openNight} />}
+          {picked && (
+            <NightBlock
+              data={night.data}
+              error={night.error}
+              stale={night.isPlaceholderData}
+              search={params.get("q") ?? ""}
+              order={parseNightOrder(params.get("order"))}
+              onOpen={openNight}
+              onSearch={(value) => update("q", value, "")}
+              onOrder={(value) => update("order", value, "miss")}
+            />
+          )}
         </>
       )}
     </Page>

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import { ChanceBlock, FindingsBlock, GroupsBlock, ModelTiles, NightBlock, StatsBlock } from "@/components/ModelBlocks"
 import { describeNight, ModelChart } from "@/components/ModelChart"
-import type { ModelMeasure, ModelNight, ModelNightDetail, ModelScorecard } from "@/lib/model"
+import type { ModelMeasure, ModelNight, ModelNightDetail, ModelNightPlayer, ModelScorecard, NightOrder } from "@/lib/model"
 
 // No DOM and no network: the blocks render to markup from data made by hand, and are read as text.
 
@@ -113,25 +113,66 @@ describe("the chart", () => {
 })
 
 describe("one night", () => {
-  const players = Array.from({ length: 14 }, (_, i) => ({
+  const morning = { at: null, chance: 0.99, minutes: 32, points: 71.9 }
+  const players: ModelNightPlayer[] = Array.from({ length: 14 }, (_, i) => ({
     player_id: i, name: i === 0 ? "Victor Wembanyama" : `Player ${i}`, team: "SAS", chance: 0.99, minutes: 32, points: 71.9,
-    had_minutes: i === 13 ? null : 34, had_points: i === 13 ? null : 49,
+    had_minutes: i === 13 ? null : 34, had_points: i === 13 ? null : 49, prices: [morning],
   }))
   const detail: ModelNightDetail = { game_date: "2026-12-20", version: "live-1", previous: "2026-12-19", next: null, players }
-  const block = (data: ModelNightDetail | undefined, error: Error | null = null) =>
-    renderToStaticMarkup(<NightBlock data={data} error={error} stale={false} onOpen={() => {}} />)
+  const block = (data: ModelNightDetail | undefined, error: Error | null = null, view: { search?: string; order?: NightOrder } = {}) =>
+    renderToStaticMarkup(
+      <NightBlock data={data} error={error} stale={false} search={view.search ?? ""} order={view.order ?? "miss"}
+        onOpen={() => {}} onSearch={() => {}} onOrder={() => {}} />,
+    )
 
-  test("said against had, the first dozen, with a way to the rest and the nights beside it", () => {
+  test("the morning's bar and what he did, the first dozen, with a way to the rest and the nights beside it", () => {
     const html = block(detail)
     expect(text(html)).toContain("13 played of 14")
-    expect(text(html)).toContain("Victor Wembanyama SAS 99% 32.0 34 71.9 49 +22.9")
+    expect(text(html)).toContain("Later prices were not kept for this night.")
+    expect(text(html)).toContain("Victor Wembanyama SAS Morning 71.9 +22.9 32 99% Did 49 34")
     expect(text(html)).toContain("Show all 14")
     expect(text(html)).not.toContain("Player 12")
     expect(html).toMatch(/<button type="button" class="btn">Earlier<\/button><button type="button" class="btn" disabled="">Later/)
   })
 
-  test("a player who sat", () => {
-    expect(text(block({ ...detail, players: players.slice(13) }))).toContain("Player 13 SAS 99% 32.0 sat 71.9 — —")
+  test("a bar for each price of the day, on one scale with what he did", () => {
+    const wemby = {
+      ...players[0],
+      prices: [
+        { ...morning, at: "2026-12-20T08:16:00Z", points: 50, minutes: 33 },
+        { ...morning, at: "2026-12-20T22:12:00Z", points: 24.5, minutes: 20, chance: 0.6 },
+      ],
+      had_points: 100,
+    }
+    const html = block({ ...detail, players: [wemby] })
+    expect(text(html)).toContain("Morning 50.0 −50.0 33 99% 4:12 PM 24.5 −75.5 20 60% Did 100 34")
+    expect(html.match(/width:[\d.]+%/g)).toEqual(["width:50%", "width:24.5%", "width:100%"])
+    expect(html).toContain('aria-label="4:12 PM: said 24.5 points in 20 minutes, 60% to play, 75.5 too low"')
+    expect(text(html)).not.toContain("Later prices were not kept")
+  })
+
+  test("a player who sat has our bars and none of his own", () => {
+    const html = block({ ...detail, players: players.slice(13) })
+    expect(text(html)).toContain("Player 13 SAS Morning 71.9 — 32 99% Sat — —")
+    expect(html.match(/width:/g)).toHaveLength(1)
+  })
+
+  test("a search shows everyone it finds, past the first dozen", () => {
+    const team = text(block(detail, null, { search: "sas" }))
+    expect(team).toContain("14 of 14 players")
+    expect(team).toContain("Player 13")
+    expect(team).not.toContain("Show all")
+    const wemby = text(block(detail, null, { search: "wemb" }))
+    expect(wemby).toContain("1 of 14 players")
+    expect(wemby).not.toContain("Player 1 ")
+    expect(text(block(detail, null, { search: "nobody" }))).toContain("Nobody matches.")
+  })
+
+  test("the first dozen are the first of the order asked for", () => {
+    const html = block({ ...detail, players: players.map((p) => ({ ...p, had_points: p.player_id })) }, null, { order: "did" })
+    expect(html).toMatch(/aria-pressed="true"[^>]*>(<span[^>]*><\/span>)?<span[^>]*>Did</)
+    expect(text(html)).toContain("Player 13")
+    expect(text(html)).not.toContain("Victor Wembanyama")
   })
 
   test("a night that did not load says so", () => {

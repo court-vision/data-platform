@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover"
 import { ArrowDown, ArrowLeft, ArrowUp, TriangleAlert } from "lucide-react"
-import type { ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { Link } from "react-router"
 
 import { useDeskPortal } from "@/desk/DeskFrame"
@@ -225,6 +225,48 @@ export function Choice<T extends string>(props: {
       <span className={dk.label}>{props.label}</span>
       <Rail {...props} />
     </span>
+  )
+}
+
+/**
+ * A block's search. The box keeps its own text and only starts from `value`:
+ * the search lives in the URL, which is written a moment after the key, and a
+ * box that waited for it would drop the letters typed in between. So what was
+ * typed comes back in `value` a little later and is left alone; anything else
+ * that turns up there (Back, a link to the bare page) is put in the box.
+ */
+export function SearchBox({
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  label: string
+  placeholder: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  const box = useRef<HTMLInputElement>(null)
+  // Typed and not yet back in `value`, oldest first
+  const typed = useRef<string[]>([])
+  useEffect(() => {
+    const at = typed.current.indexOf(value)
+    typed.current = typed.current.slice(at + 1)
+    if (at < 0 && box.current) box.current.value = value
+  }, [value])
+  return (
+    <input
+      ref={box}
+      type="search"
+      aria-label={label}
+      placeholder={placeholder}
+      defaultValue={value}
+      onChange={(event) => {
+        typed.current.push(event.target.value)
+        onChange(event.target.value)
+      }}
+      className={`${dk.input} ${s.search}`}
+    />
   )
 }
 

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import model_scores as model_scores_api
-from schemas.model_scores import ModelNightDetail, ModelNightPlayer
+from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
 from services import model_scores
 from tests.unit.test_model_scores import _night
 
@@ -44,9 +44,11 @@ def client(monkeypatch):
             return None
         return ModelNightDetail(game_date=NIGHT, version="v1", previous=None, next=None, players=[
             ModelNightPlayer(player_id=1641705, name="Victor Wembanyama", team="SAS", chance=0.9, minutes=32.4,
-                             points=50.1, had_minutes=35.0, had_points=61.0),
+                             points=50.1, had_minutes=35.0, had_points=61.0, prices=[
+                                 ModelPrice(at=NOW, chance=0.9, minutes=32.4, points=50.1)]),
             ModelNightPlayer(player_id=1642264, name="Stephon Castle", team="SAS", chance=0.6, minutes=28.0,
-                             points=27.0, had_minutes=None, had_points=None),
+                             points=27.0, had_minutes=None, had_points=None, prices=[
+                                 ModelPrice(at=None, chance=0.6, minutes=28.0, points=27.0)]),
         ])
 
     monkeypatch.setattr(model_scores_api, "run_in_db_thread", direct)

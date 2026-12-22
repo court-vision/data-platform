@@ -89,6 +89,7 @@ from services.valuation_client import post_features
 MORNING_PATH = "/v1/morning"
 TRY_PATH = "/v1/morning/try"
 SCORE_PATH = "/v1/morning/score"
+LINES_PATH = "/v1/lines"
 PRESEASON_PATH = "/v1/preseason"
 # Whose notes a build reads
 HAND = "hand"
@@ -110,6 +111,8 @@ TRY_READ_TIMEOUT_SECONDS = 20.0
 SCORE_READ_TIMEOUT_SECONDS = 20.0
 # The engine works a league out in a few milliseconds; a person is waiting on the editor's page
 PRESEASON_READ_TIMEOUT_SECONDS = 20.0
+# One night of a few hundred players, from a state already built
+LINES_READ_TIMEOUT_SECONDS = 10.0
 # What reading an answer that is not the shape promised raises. Arithmetic too: JSON can carry a
 # number no float holds, and Python's reader takes Infinity
 _MALFORMED = (KeyError, TypeError, ValueError, AttributeError, ArithmeticError)
@@ -649,6 +652,52 @@ def _scored_player(player: Any) -> dict:
     }
 
 
+@dataclass(frozen=True)
+class Price:
+    """What the engine says now of one player's game on a night: the chance he plays, and his
+    minutes and line if he does."""
+
+    player_id: int
+    team: str
+    chance: float
+    minutes: float
+    line: dict[str, float]
+
+
+@dataclass(frozen=True)
+class PricedNight:
+    """The engine's prices of a night as they stand, or why there are none. A player it does not
+    project, or whose team it holds no game for that night, has no price."""
+
+    available: bool
+    reason: Optional[str] = None
+    state: int = 0                              # the version of the state it answered from
+    prices: tuple[Price, ...] = ()
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "PricedNight":
+        return cls(available=False, reason=reason)
+
+    @classmethod
+    def from_answer(cls, data: Any, request: dict) -> "PricedNight":
+        """Build from the service's answer to `request`. Anything malformed is unavailable, and so
+        is an answer that is not about every player asked for, in the order asked."""
+        try:
+            if [player["player_id"] for player in data["players"]] != request["players"]:
+                return cls.unavailable("features_partial_answer")
+            prices = tuple(
+                Price(
+                    player_id=_whole(player["player_id"]), team=str(player["team"]),
+                    chance=_number(night["chance"]), minutes=_number(night["minutes"]),
+                    line={key: _number(night["line"][key]) for key in LINE_KEYS},
+                )
+                for player in data["players"] for night in player["nights"] if night["date"] == request["start"]
+            )
+            return cls(available=True, state=_whole(data["state"]["version"]), prices=prices)
+        except _MALFORMED:
+            return cls.unavailable("features_malformed_response")
+
+
 class EngineClient:
     """Asks the features service's engine to build a morning. Disabled when it isn't configured."""
 
@@ -778,6 +827,36 @@ class EngineClient:
             error=error,
         )
         return scored
+
+    def night(self, day: date, players: Sequence[int], correlation_id: Optional[str] = None) -> PricedNight:
+        """What the engine says now of these players' games on `day`, from the state it holds:
+        nothing is read or built for it."""
+        if not self.enabled:
+            return PricedNight.unavailable("features_not_configured")
+        started = time.monotonic()
+        answer, reason, status_code, error = None, None, None, None
+        request = {"players": list(players), "start": day.isoformat(), "end": day.isoformat()}
+        try:
+            answer, reason, status_code, error = self._post(LINES_PATH, request, LINES_READ_TIMEOUT_SECONDS,
+                                                            correlation_id)
+        except Exception as exc:  # a client bug fails the call with a reason, not a traceback
+            reason, error = f"features_{type(exc).__name__}", None
+        priced = (PricedNight.from_answer(answer, request) if answer is not None
+                  else PricedNight.unavailable(reason or "features_unavailable"))
+        log = self._log.info if priced.available else self._log.warning
+        log(
+            "engine_night_priced",
+            day=day.isoformat(),
+            asked=len(players),
+            priced=len(priced.prices),
+            state=priced.state or None,
+            available=priced.available,
+            reason=priced.reason,
+            status_code=status_code,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            error=error,
+        )
+        return priced
 
     def preseason(
         self,

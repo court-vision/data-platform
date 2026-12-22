@@ -16,7 +16,7 @@ import pytest
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import ModelScore, PlayerHistory, PlayerProfile, PlayerProjection
+from db.models.nba import ModelScore, NightPrice, PlayerHistory, PlayerProfile, PlayerProjection
 from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
 from db.models.nba.players import Player
@@ -42,9 +42,9 @@ LINE = dict.fromkeys(LINE_KEYS, 1.0)
 
 @pytest.fixture(scope="module", autouse=True)
 def tables(integration_db):
-    db.create_tables([PlayerProfile, PlayerHistory, PlayerProjection, ModelScore], safe=True)
+    db.create_tables([PlayerProfile, PlayerHistory, PlayerProjection, ModelScore, NightPrice], safe=True)
     yield
-    db.drop_tables([ModelScore])
+    db.drop_tables([ModelScore, NightPrice])
 
 
 def _game_id(n: int) -> str:

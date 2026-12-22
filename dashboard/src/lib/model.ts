@@ -1,5 +1,7 @@
 import type { Tone } from "@/components/blocks"
 import type { Schemas } from "@/lib/api"
+import { matchesQuery } from "@/lib/projections"
+import { formatClockCentral, parseUtc } from "@/lib/time"
 
 export type ModelScorecard = Schemas["ModelScorecard"]
 export type ModelMeasure = Schemas["ModelMeasure"]
@@ -8,6 +10,7 @@ export type ModelGroup = Schemas["ModelGroup"]
 export type ModelChanceBin = Schemas["ModelChanceBin"]
 export type ModelNightDetail = Schemas["ModelNightDetail"]
 export type ModelNightPlayer = Schemas["ModelNightPlayer"]
+export type ModelPrice = Schemas["ModelPrice"]
 
 // ---------------------------------------------------------------- what is on screen
 
@@ -155,6 +158,99 @@ export function symmetricTop(values: readonly (number | null | undefined)[]): nu
 /** Players shown before "Show all". */
 export const NIGHT_ROWS = 12
 
-export function missOf(player: Pick<ModelNightPlayer, "points" | "had_points">): number | null {
-  return player.had_points == null ? null : player.points - player.had_points
+/** A price less what he had: above zero when we said too much. Null when he sat. */
+export function missOf(price: Pick<ModelPrice, "points">, player: Pick<ModelNightPlayer, "had_points">): number | null {
+  return player.had_points == null ? null : price.points - player.had_points
+}
+
+/** Whether the day's prices were kept for this night, or only the morning's stored lines. */
+export function keptPrices(players: readonly Pick<ModelNightPlayer, "prices">[]): boolean {
+  return players.some((player) => player.prices.some((price) => price.at != null))
+}
+
+/**
+ * When a price was made: "Morning" for the day's first, "4:12 PM" (Central) for the rest. A first
+ * price made after noon says its time, since nothing was kept of that morning.
+ */
+export function priceLabel(price: Pick<ModelPrice, "at">, index: number): string {
+  const at = parseUtc(price.at)
+  if (!at) return "Morning"
+  const clock = formatClockCentral(at.getTime())
+  return index === 0 && /AM/i.test(clock) ? "Morning" : clock
+}
+
+/** A price's row in words, for a screen reader. */
+export function describePrice(price: ModelPrice, index: number, player: Pick<ModelNightPlayer, "had_points">): string {
+  const miss = missOf(price, player)
+  const off = miss == null ? "" : `, ${formatNumber(Math.abs(miss))} too ${miss < 0 ? "low" : "high"}`
+  return `${priceLabel(price, index)}: said ${formatNumber(price.points)} points in ${formatNumber(price.minutes, 0)} minutes, ${Math.round(price.chance * 100)}% to play${off}`
+}
+
+/** What he did, in words. */
+export function describeGame(player: Pick<ModelNightPlayer, "had_points" | "had_minutes">): string {
+  return player.had_points == null
+    ? "Sat"
+    : `Did: ${formatNumber(player.had_points, 0)} points in ${formatNumber(player.had_minutes, 0)} minutes`
+}
+
+/** How a night's players are ordered. Each goes by the last price before his game. */
+export type NightOrder = "miss" | "high" | "low" | "said" | "did" | "minutes" | "chance" | "name"
+
+export const NIGHT_ORDERS: readonly { key: NightOrder; label: string }[] = [
+  { key: "miss", label: "Widest miss" },
+  { key: "high", label: "Too high" },
+  { key: "low", label: "Too low" },
+  { key: "said", label: "Said" },
+  { key: "did", label: "Did" },
+  { key: "minutes", label: "Minutes" },
+  { key: "chance", label: "Chance" },
+  { key: "name", label: "Name" },
+]
+
+export function parseNightOrder(raw: string | null): NightOrder {
+  return NIGHT_ORDERS.some((option) => option.key === raw) ? (raw as NightOrder) : "miss"
+}
+
+/** What an order reads off a player, the largest first. Null (he sat, so no miss) goes last. */
+const NIGHT_VALUES: Record<Exclude<NightOrder, "miss" | "name">, (player: ModelNightPlayer) => number | null> = {
+  high: (player) => missOf(lastPrice(player), player),
+  low: (player) => {
+    const miss = missOf(lastPrice(player), player)
+    return miss == null ? null : -miss
+  },
+  said: (player) => lastPrice(player).points,
+  did: (player) => player.had_points,
+  minutes: (player) => lastPrice(player).minutes,
+  chance: (player) => lastPrice(player).chance,
+}
+
+function lastPrice(player: ModelNightPlayer): Pick<ModelPrice, "points" | "minutes" | "chance"> {
+  return player.prices.at(-1) ?? player
+}
+
+/**
+ * A night's players whose name or team matches, in the order asked for. The
+ * API sends the widest miss first, then those who sat, the surest to play
+ * first: that is the default order, and what breaks a tie in the others.
+ */
+export function nightPlayers(players: readonly ModelNightPlayer[], query: string, order: NightOrder): ModelNightPlayer[] {
+  const found = players.filter((player) => matchesQuery(player, query))
+  if (order === "miss") return found
+  if (order === "name") return found.sort((a, b) => a.name.localeCompare(b.name))
+  const value = NIGHT_VALUES[order]
+  return found.sort((a, b) => {
+    const [x, y] = [value(a), value(b)]
+    if (x == null || y == null) return Number(x == null) - Number(y == null)
+    return y - x
+  })
+}
+
+/** The points a full-width bar stands for: the most anyone was said to have or had that night. */
+export function nightTop(players: readonly Pick<ModelNightPlayer, "prices" | "had_points">[]): number {
+  return Math.max(1, ...players.flatMap((player) => [player.had_points ?? 0, ...player.prices.map((price) => price.points)]))
+}
+
+/** A bar's width in percent. A night below zero (turnovers) has no bar; its number says so. */
+export function barWidth(points: number, top: number): number {
+  return Math.round((Math.max(0, points) / top) * 1000) / 10
 }

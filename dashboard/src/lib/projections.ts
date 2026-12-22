@@ -83,7 +83,7 @@ function fold(text: string): string {
 }
 
 /** Name or team, accents ignored: "doncic" finds Dončić. */
-export function matchesQuery(row: ProjectionRow, query: string): boolean {
+export function matchesQuery(row: Pick<ProjectionRow, "name" | "team">, query: string): boolean {
   const needle = fold(query.trim())
   if (!needle) return true
   return fold(row.name).includes(needle) || (row.team ?? "").toLowerCase() === needle
