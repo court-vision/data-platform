@@ -861,12 +861,15 @@ def rates_of(state: PlayerState, coeffs: Coefficients, generic: Optional[Mapping
         rate[k] = (season.get(k, 0.0) + before) / (season.get("min", 0.0) + w)
         if k != "tov":
             rate[k] *= grow
+    if level is not None:       # each stat has its own level, and a three is still a shot
+        rate["fg3a"] = min(rate["fg3a"], rate["fga"])
     fg2a = max(rate["fga"] - rate["fg3a"], 0.0)
     pct: dict[str, float] = {}
     for name, (made, tried) in SHOOTING.items():
         w = float(weights[name])
         before = (prior.get(made, 0.0) + PCT_PAD * LEAGUE_PCT[name]) / (prior.get(tried, 0.0) + PCT_PAD)
-        before = min(before * at.get(name, 1.0), 1.0)
+        if level is not None:
+            before = min(before * at.get(name, 1.0), 1.0)
         pct[name] = (season.get(made, 0.0) + w * before) / (season.get(tried, 0.0) + w)
     fg2m, fg3m, ftm = fg2a * pct["fg2"], rate["fg3a"] * pct["fg3"], rate["fta"] * pct["ft"]
     return {

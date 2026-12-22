@@ -603,6 +603,27 @@ class TestNearRates:
         # nobody is projected to make more than all of them
         assert near["ftm"] <= near["fta"]
 
+    def test_a_three_is_still_a_shot_at_any_level(self):
+        # nearly every shot he is projected for is a three, and the league takes more of those than
+        # projected and no more shots
+        prior = replace(_prior(30.0, 70.0), per_game=_prior(30.0, 70.0).per_game | {"fgm": 3.7, "fga": 10.0, "fg3m": 3.4, "fg3a": 9.5})
+        state = PlayerState(player_id=1, team="AAA", prior=prior, totals={k: 0.0 for k in LINE_KEYS} | {"min": 0.0})
+        level = {k: 1.0 for k in (*VOLUME_KEYS, "fg2", "fg3", "ft")}
+        near = rates_of(state, self._coeffs(), level=Level(AS_OF, level | {"fg3a": 1.1}))
+        assert near["fg3a"] == near["fga"] == pytest.approx(1 / 3)
+        assert near["fgm"] == pytest.approx(near["fg3m"])
+        as_projected = rates_of(state, self._coeffs(), level=Level(AS_OF, level))
+        assert as_projected["fg3a"] == pytest.approx(9.5 / 30) and as_projected == rates_of(state, self._coeffs())
+
+    def test_without_a_level_a_projection_is_read_as_it_always_was(self):
+        # more makes than attempts, which no projection should have: the season's rates do not mend it
+        prior = replace(_prior(30.0, 70.0), per_game=_prior(30.0, 70.0).per_game | {"ftm": 8.0, "fta": 4.0})
+        state = PlayerState(player_id=1, team="AAA", prior=prior, totals={k: 0.0 for k in LINE_KEYS} | {"min": 0.0})
+        level = Level(AS_OF, {k: 1.0 for k in (*VOLUME_KEYS, "fg2", "fg3", "ft")})
+        assert rates_of(state, self._coeffs())["ftm"] > rates_of(state, self._coeffs())["fta"]
+        near = rates_of(state, self._coeffs(), level=level)
+        assert near["ftm"] == near["fta"]
+
     def test_a_young_player_has_tonights_growth_and_the_seasons_later(self):
         coeffs = self._coeffs(development={"u22": 0.06, "u24": 0.04}, near_development={"u22": 0.01})
         morning = self._morning(PER_MINUTE, ages={STAR: 21.0, STARTER: 23.0, BENCH: 30.0})
