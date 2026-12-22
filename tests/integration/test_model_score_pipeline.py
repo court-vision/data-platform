@@ -1,0 +1,232 @@
+"""
+The model-score pipeline against Postgres: which stored rows and box scores a
+night is scored from, what is stored, and what a later run does. The engine is
+a stand-in that notes what it was asked and counts it (its arithmetic is tested
+in the features repository); the season is made up.
+
+Today is Dec 22. SAS and DEN met on the 1st, 8th, 15th and 21st, and a live
+projection was stored on each of those mornings.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+import pytest
+
+from core.settings import settings
+from db.base import db
+from db.models.nba import ModelScore, PlayerHistory, PlayerProfile, PlayerProjection
+from db.models.nba.games import Game
+from db.models.nba.player_game_stats import PlayerGameStats
+from db.models.nba.players import Player
+from db.models.pipeline_run import PipelineRun
+from pipelines import model_score
+from pipelines.model_score import ModelScorePipeline
+from schemas.common import ApiStatus
+from services import model_scores
+from services.engine_client import ScoredNight
+from services.live_projection_inputs import LIVE_STATS_PIPELINE
+from services.live_projection_shapes import LINE_KEYS
+from services.projection_shapes import season_label, season_start
+
+pytestmark = pytest.mark.integration
+
+SEASON = settings.nba_season
+YEAR = season_start(SEASON)
+TODAY = date(YEAR, 12, 22)
+NIGHTS = [date(YEAR, 12, day) for day in (1, 8, 15, 21)]
+WEMBY, CASTLE, JOKIC, MOVED = 1641705, 1642264, 203999, 7
+LINE = dict.fromkeys(LINE_KEYS, 1.0)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def tables(integration_db):
+    db.create_tables([PlayerProfile, PlayerHistory, PlayerProjection, ModelScore], safe=True)
+    yield
+    db.drop_tables([ModelScore])
+
+
+def _game_id(n: int) -> str:
+    return f"002{YEAR % 100:02d}{n:05d}"
+
+
+def _box(pid: int, team: str, n: int, pts: int = 24, run: PipelineRun | None = None) -> None:
+    stats = dict.fromkeys(LINE_KEYS, 1) | {"pts": pts}
+    PlayerGameStats.create(player=pid, team=team, game=_game_id(n), game_date=NIGHTS[n], min=30, fpts=0,
+                           pipeline_run_id=run.id if run else None, **stats)
+
+
+def _row(pid: int, team: str, day: date) -> None:
+    PlayerProjection.create(
+        player=pid, season=SEASON, source="cv_live", as_of_date=day, projected_gp=50, min=31.5, **LINE,
+        raw={"version": "v1", "games": 50.2, "team": team, "rates": LINE, "timeline": [[day.isoformat(), day.isoformat(),
+             1, 0.9, 31.5, 1.0]], "prior": "cv", "parts": {"games_played": 12, "streak": 0, "slope": 0.03}},
+    )
+
+
+class Engine:
+    """Notes each question and answers with counts of what it was sent."""
+
+    def __init__(self):
+        self.asked = []
+        self.fails_on = None
+
+    def scored(self, as_of, game_date, weights, players, correlation_id=None):
+        if game_date == self.fails_on:
+            return ScoredNight.unavailable("features_timeout")
+        self.asked.append((as_of, game_date, {p["player_id"]: p for p in players}))
+        played = [p for p in players if p["had"]]
+        miss = {"n": len(played), "said": 25.0 * len(played), "had": 24.0 * len(played), "off": 9.0 * len(played),
+                "squared": 150.0 * len(played)}
+        odds = {"n": len(players), "said": 0.9 * len(players), "played": len(played), "squared": 0.0}
+        return ScoredNight(
+            available=True, versions=("v1",), players=len(players), played=len(played),
+            score={"points": miss, "minutes": miss, "points_at_his_minutes": miss, "stats": {"pts": miss},
+                   "against_average": {}, "chance": odds, "chance_bins": [], "groups": []},
+            nights=tuple({"player_id": p["player_id"], "chance": 0.9, "minutes": 31.5, "points": 25.0,
+                          "had_minutes": p["had"] and p["had"]["min"], "had_points": p["had"] and p["had"]["pts"]}
+                         for p in players),
+        )
+
+    def nights(self):
+        return [(game_date, (game_date - as_of).days) for as_of, game_date, _players in self.asked]
+
+
+@pytest.fixture(autouse=True)
+def engine(clean_integration_tables, monkeypatch):
+    db.execute_sql("TRUNCATE nba.player_projections, nba.player_history, nba.player_profiles, nba.model_scores "
+                   "RESTART IDENTITY CASCADE")
+    for pid, name in ((WEMBY, "Victor Wembanyama"), (CASTLE, "Stephon Castle"), (JOKIC, "Nikola Jokic"), (MOVED, "Moved")):
+        Player.create(id=pid, name=name, name_normalized=name.lower())
+    PlayerHistory.create(player_id=WEMBY, season=season_label(YEAR - 1), player_name="Victor Wembanyama", team="SAS",
+                         age=21.9, from_year=2023, gp=60, min=1900)
+    for n, day in enumerate(NIGHTS):
+        Game.create(game_id=_game_id(n), game_date=day, season=SEASON, home_team="SAS", away_team="DEN", status="final")
+        _box(WEMBY, "SAS", n, pts=20 + n)
+        _box(JOKIC, "DEN", n)
+        for pid, team in ((WEMBY, "SAS"), (CASTLE, "SAS"), (JOKIC, "DEN")):
+            _row(pid, team, day)
+        _row(MOVED, "SAS" if n == 0 else "LAL", day)        # traded after the 1st, to a team with no game
+    stand_in = Engine()
+    monkeypatch.setattr(model_score, "engine_client_from_settings", lambda: stand_in)
+    monkeypatch.setattr(model_score, "today_et", lambda now=None: TODAY)
+    return stand_in
+
+
+def _run(**options):
+    return ModelScorePipeline()._run_sync(options=options or None)
+
+
+def test_the_first_run_scores_every_night_since_the_first_stored_morning(engine):
+    result = _run()
+    assert result.status == ApiStatus.SUCCESS and result.records_processed == 6
+    assert engine.nights() == [(NIGHTS[0], 0), (NIGHTS[1], 7), (NIGHTS[1], 0), (NIGHTS[2], 7), (NIGHTS[2], 0),
+                               (NIGHTS[3], 0)]
+    stored = {(row.game_date, row.days_ahead): row for row in ModelScore.select()}
+    assert len(stored) == 6
+    own = stored[NIGHTS[1], 0]
+    assert (own.season, own.version, own.players, own.played) == (SEASON, "v1", 3, 2)
+    assert own.score["points"]["n"] == 2 and own.pipeline_run_id is not None
+    assert [(p["player_id"], p["team"], p["had_points"]) for p in own.nights] == [
+        (JOKIC, "DEN", 24.0), (WEMBY, "SAS", 21.0), (CASTLE, "SAS", None)]
+    assert stored[NIGHTS[1], 7].nights is None
+
+
+def test_a_player_is_sent_as_he_was_stored_with_what_he_did(engine):
+    _run()
+    own, week_before = (next(players for as_of, night, players in engine.asked
+                             if night == NIGHTS[2] and (night - as_of).days == days) for days in (0, 7))
+    wemby = own[WEMBY]
+    assert wemby["line"]["min"] == 31.5 and set(wemby["line"]) == {"min", *LINE_KEYS}
+    assert set(wemby["raw"]) == {"version", "rates", "near", "timeline", "parts"}
+    assert wemby["raw"]["near"] is None and wemby["raw"]["parts"] == {"games_played": 12, "streak": 0}
+    assert wemby["age"] == pytest.approx(22.9) and wemby["had"]["pts"] == 22.0
+    # his average is of the games before the morning, not before the night
+    assert wemby["average"]["games"] == 2 and wemby["average"]["line"]["pts"] == 20.5
+    assert week_before[WEMBY]["average"]["games"] == 1
+    assert own[CASTLE]["had"] is None and own[CASTLE]["average"] is None
+
+
+def test_a_player_whose_team_changed_since_is_not_held_to_the_old_one(engine):
+    _run()
+    first = engine.asked[0][2]
+    assert MOVED in first                       # on his own morning he was a Spur, and sat
+    a_week_on = next(players for as_of, night, players in engine.asked if as_of == NIGHTS[0] and night == NIGHTS[1])
+    assert set(a_week_on) == {WEMBY, CASTLE, JOKIC}
+
+
+def test_a_later_run_scores_what_is_new_and_the_last_few_nights_again(engine):
+    _run()
+    engine.asked.clear()
+    assert _run().records_processed == 1
+    assert engine.nights() == [(NIGHTS[3], 0)]
+    assert ModelScore.select().count() == 6
+
+    engine.asked.clear()
+    assert _run(force=True).records_processed == 6
+
+
+def test_a_night_whose_batch_has_not_landed_waits(engine):
+    run = PipelineRun.create(pipeline_name=LIVE_STATS_PIPELINE, started_at=datetime.utcnow(), status="success")
+    PlayerGameStats.update(pipeline_run_id=run.id).where(PlayerGameStats.game == _game_id(3)).execute()
+    _run()
+    assert (NIGHTS[3], 0) not in engine.nights() and len(engine.asked) == 5
+
+
+def test_a_night_the_engine_cannot_score_fails_the_run_and_the_next_takes_it_up(engine, monkeypatch):
+    engine.fails_on = NIGHTS[2]
+    result = _run()
+    assert result.status == ApiStatus.ERROR and "features_timeout" in (result.error or result.message)
+    assert ModelScore.select().count() == 3
+    engine.fails_on = None
+    engine.asked.clear()
+    assert _run().status == ApiStatus.SUCCESS
+    assert engine.nights() == [(NIGHTS[2], 7), (NIGHTS[2], 0), (NIGHTS[3], 0)]
+
+
+def test_nothing_is_done_before_the_table_exists_or_a_morning_is_stored(engine):
+    PlayerProjection.delete().execute()
+    assert _run().status == ApiStatus.SUCCESS and engine.asked == []
+    db.drop_tables([ModelScore])
+    try:
+        result = _run()
+        assert result.status == ApiStatus.SUCCESS and result.records_skipped == 1
+    finally:
+        db.create_tables([ModelScore])
+
+
+def test_the_page_reads_what_was_stored(engine):
+    _run()
+    card = model_scores.build_scorecard(days=8)
+    assert (card.available, card.nights, card.since, card.until) == (True, 2, NIGHTS[2], NIGHTS[3])
+    assert (card.points.lines, card.points.lean, card.scored_at is not None) == (4, 1.0, True)
+    assert model_scores.build_scorecard(days=None, days_ahead=7).nights == 2
+    assert not model_scores.build_scorecard(days=None, days_ahead=28).available
+
+    night = model_scores.build_night(NIGHTS[1])
+    assert (night.previous, night.next) == (NIGHTS[0], NIGHTS[2])
+    assert [(p.name, p.had_points) for p in night.players] == [
+        ("Victor Wembanyama", 21.0), ("Nikola Jokic", 24.0), ("Stephon Castle", None)]
+    assert model_scores.build_night(NIGHTS[0]).previous is None
+    assert model_scores.build_night(date(YEAR, 12, 2)) is None
+
+
+def test_only_what_is_new_is_sent(engine, monkeypatch):
+    sent = []
+
+    class Alerts:
+        notify = staticmethod(sent.append)
+
+    finding = model_scores.ModelFinding(key="points_high", title="Lines ran 1.2 points high", detail="So.")
+    monkeypatch.setattr(model_score, "get_alert_service", lambda: Alerts)
+    monkeypatch.setattr(model_score, "new_findings", lambda nights: [finding])
+    _run()
+    assert sent == []                           # the first run scores the season so far: a catch-up, not news
+    ModelScore.delete().where(ModelScore.game_date == NIGHTS[3]).execute()
+    _run()
+    assert [(event.key, event.severity, event.title) for event in sent] == [
+        ("model_finding:points_high", "warning", "Pricing model: Lines ran 1.2 points high")]
+    # the night scored again for the NBA's corrections is not a new one
+    _run()
+    assert len(sent) == 1

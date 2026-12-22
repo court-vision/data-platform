@@ -65,6 +65,7 @@ MIRRORED = [
     "db/models/nba/breakout_candidates.py",
     "db/models/nba/daily_rankings.py",  # dp writes (daily_rankings pipeline), backend reads
     "db/models/nba/draft_market.py",
+    "db/models/nba/model_scores.py",   # dp writes (model_score pipeline) and reads (the Model page)
     "db/models/nba/news.py",           # dp writes (news pipeline), backend reads
     "db/models/nba/news_claims.py",    # dp writes (news-claims pipeline, in shadow)
     "db/models/nba/player_advanced_stats.py",

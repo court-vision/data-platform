@@ -195,6 +195,13 @@
   color: var(--text-3);
 }
 
+/* Two tiles to a row leave a note no room on one line. */
+@media (max-width: 767.98px) {
+  .tileNote {
+    white-space: normal;
+  }
+}
+
 [data-tone="up"] {
   --tone: var(--up);
 }

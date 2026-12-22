@@ -1,7 +1,8 @@
 """POST /pipelines/daily-rankings gates on the season and on the day being stored, and
 runs the morning's chain (the live projection, then the boards built on it) only
-when there is a board to store. It starts nothing after them: the boards stored are a
-boards.stored event, which gofer's analyst job answers by calling POST
+when there is a board to store. Once they are stored it starts the model's score (how the
+stored lines did on the nights since) behind the answer, and nothing else: the boards stored
+are a boards.stored event, which gofer's analyst job answers by calling POST
 /pipelines/analyst?if_due=true, tested here too."""
 
 import os
@@ -244,7 +245,26 @@ def test_the_chain_starts_no_analyst_on_any_tick(run_calls, gate):
 
     gate["stored"] = Stored(cv=1040, espn=820)
     assert _client().post(PATH, headers=_auth()).json()["status"] == "skipped"
-    assert gate["background"] == [] and gate["analyst_asked"] == []
+    assert gate["background"] == ["model_score"] and gate["analyst_asked"] == []
+
+
+@pytest.mark.api
+def test_the_model_is_scored_only_once_the_boards_are_stored(run_calls, gate, results):
+    results["daily_rankings"] = PipelineResult(status=ApiStatus.ERROR, message="the backend could not be read",
+                                               started_at="2026-11-16T06:00:00")
+    assert _client().post(f"{PATH}?force=true", headers=_auth()).json()["status"] == "error"
+    assert run_calls != [] and gate["background"] == []
+
+
+@pytest.mark.api
+def test_the_model_score_has_its_own_route_for_a_run_on_demand(run_calls, gate, results):
+    path = "/v1/internal/pipelines/model-score"
+    results["model_score"] = PipelineResult(status=ApiStatus.SUCCESS, message="model_score completed successfully",
+                                            started_at="2026-11-16T06:00:00", records_processed=61)
+    assert _client().post(path).status_code in (401, 403)
+    assert _client().post(path, headers=_auth()).json()["data"]["records_processed"] == 61
+    assert _client().post(f"{path}?force=true", headers=_auth()).status_code == 200
+    assert run_calls == [("model_score", None), ("model_score", {"force": True})]
 
 
 ANALYST = "/v1/internal/pipelines/analyst"

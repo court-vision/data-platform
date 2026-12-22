@@ -2782,6 +2782,10 @@ async def trigger_daily_rankings(
     Between midnight and 3 AM ET the backend's day is still yesterday, and a
     run then, forced or not, stores nothing: yesterday morning's projection
     and boards are never replaced by ones that have seen last night's games.
+
+    Once the boards are stored, the model-score pipeline is started in the
+    background: how the stored lines did on the nights since. Nothing waits
+    for it, and the next morning's run makes up for one that failed.
     """
     if not force:
         reason = await _daily_rankings_idle()
@@ -2806,6 +2810,26 @@ async def trigger_daily_rankings(
     log.info("daily_rankings_chain_complete", live_projection=projection.status, daily_rankings=result.status)
     if result.status == ApiStatus.ERROR and not force:
         await _daily_rankings_again(result)
+    if result.status == ApiStatus.SUCCESS:
+        _start_in_background(run_pipeline("model_score"))
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+@router.post("/model-score", response_model=PipelineResponse)
+async def trigger_model_score(
+    _: str = Security(verify_pipeline_token),
+    force: bool = Query(False, description="Score every night of the season again, not only the ones with no score."),
+) -> PipelineResponse:
+    """
+    Trigger the model-score pipeline: how far off the live projection's lines
+    and chances to play were on every night since that has no score yet, and
+    on the last few nights again, into nba.model_scores.
+
+    It has no cron job of its own: the daily-rankings trigger starts it in the
+    background once the day's boards are stored. This route is the same run on
+    demand.
+    """
+    result = await run_pipeline("model_score", options={"force": True} if force else None)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 

@@ -31,7 +31,7 @@ from core.settings import settings
 from core.spa import DIST, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
-from api.v1 import ai_spend, availability, dashboard, latency, pipelines, projections, quality, webhooks
+from api.v1 import ai_spend, availability, dashboard, latency, model_scores, pipelines, projections, quality, webhooks
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -90,6 +90,7 @@ app.include_router(projections.router, prefix="/v1")
 app.include_router(latency.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
+app.include_router(model_scores.router, prefix="/v1")
 app.include_router(pipelines.router, prefix="/v1/internal")
 app.include_router(quality.router, prefix="/v1/internal")
 # Railway's project webhook (deploys that failed, crashed or ran out of memory) -> ops alerts

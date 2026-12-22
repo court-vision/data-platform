@@ -5,6 +5,7 @@ in Rust"):
 
     POST {FEATURES_SERVER_ENDPOINT}/v1/morning        {season, as_of, notes, reading}
     POST {FEATURES_SERVER_ENDPOINT}/v1/morning/try    {season, as_of, analyst_notes, player_id, note}
+    POST {FEATURES_SERVER_ENDPOINT}/v1/morning/score  {as_of, game_date, weights, players}
     POST {FEATURES_SERVER_ENDPOINT}/v1/preseason      {target, coefficients, history, espn, adjustments, roster}
     Authorization: Bearer <FEATURES_TOKEN>            (the token the valuation client sends it)
 
@@ -27,6 +28,10 @@ the tables itself, as it does for its own state, and works every number out.
   analyst worked that out with this platform's own copy of the model.
 - `tried` asks for one player as he stands and as a note would leave him: the
   projections editor's preview.
+- `scored` asks how a morning's stored rows did on a night since (the
+  model-score pipeline). Like the preseason it reads nothing: this platform
+  sends the rows, the box scores and what a stat is worth in points, and gets
+  back sums (services.model_scores reads them).
 - `preseason` asks for the projection of the season ahead (step 6b). Unlike a
   morning the engine reads nothing for it: this platform sends what it read
   (services.projection_inputs: three seasons of history, ESPN's line, the
@@ -68,6 +73,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from core.logging import get_logger
 from core.settings import settings as default_settings
 from db.models.nba import PlayerProjection
+from services.model_scores import Score
 from services.projection_shapes import (
     LINE_KEYS,
     RATE_KEYS,
@@ -82,6 +88,7 @@ from services.valuation_client import post_features
 
 MORNING_PATH = "/v1/morning"
 TRY_PATH = "/v1/morning/try"
+SCORE_PATH = "/v1/morning/score"
 PRESEASON_PATH = "/v1/preseason"
 # Whose notes a build reads
 HAND = "hand"
@@ -99,6 +106,8 @@ SAME_MINUTES = 1e-9
 MORNING_READ_TIMEOUT_SECONDS = 60.0
 # A person is waiting on the preview
 TRY_READ_TIMEOUT_SECONDS = 20.0
+# A night takes the engine a few milliseconds; the background run that asks can wait
+SCORE_READ_TIMEOUT_SECONDS = 20.0
 # The engine works a league out in a few milliseconds; a person is waiting on the editor's page
 PRESEASON_READ_TIMEOUT_SECONDS = 20.0
 # What reading an answer that is not the shape promised raises. Arithmetic too: JSON can carry a
@@ -588,6 +597,58 @@ class BuiltPreseason:
             return cls.unavailable("features_malformed_response")
 
 
+@dataclass(frozen=True)
+class ScoredNight:
+    """One night scored on one morning's rows, as nba.model_scores stores it, or why there is none."""
+
+    available: bool
+    reason: Optional[str] = None
+    versions: tuple[str, ...] = ()              # what the rows were built with
+    players: int = 0
+    played: int = 0
+    score: dict = field(default_factory=dict)   # sums (services.model_scores.Score)
+    nights: tuple[dict, ...] = ()               # every player sent, in the order sent
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "ScoredNight":
+        return cls(available=False, reason=reason)
+
+    @classmethod
+    def from_answer(cls, data: Any, request: dict) -> "ScoredNight":
+        """Build from the service's answer to `request`. Anything malformed is unavailable; so is
+        an answer for another night or morning, and one that is not about every player sent."""
+        try:
+            if data["as_of"] != request["as_of"] or data["game_date"] != request["game_date"]:
+                return cls.unavailable("features_wrong_night")
+            nights = tuple(_scored_player(player) for player in data["nights"])
+            played = sum(1 for player in nights if player["had_points"] is not None)
+            score = Score.of(data["score"])
+            if ([player["player_id"] for player in nights] != [player["player_id"] for player in request["players"]]
+                    or _whole(data["players"]) != len(nights) or _whole(data["played"]) != played
+                    or score.chance.n != len(nights) or score.points.n != played):
+                return cls.unavailable("features_partial_answer")
+            versions = data["versions"]
+            if not (isinstance(versions, list) and versions and all(v and isinstance(v, str) for v in versions)):
+                return cls.unavailable("features_malformed_response")
+            return cls(available=True, versions=tuple(versions), players=len(nights), played=played, score=data["score"],
+                       nights=nights)
+        except _MALFORMED:
+            return cls.unavailable("features_malformed_response")
+
+
+def _scored_player(player: Any) -> dict:
+    """One player's night: what was said of him, and what he had (both nulls when he sat)."""
+    had = (player["had_minutes"], player["had_points"])
+    if (had[0] is None) != (had[1] is None):
+        raise ValueError("half a box score")
+    return {
+        "player_id": _whole(player["player_id"]),
+        **{key: _number(player[key]) for key in ("chance", "minutes", "points")},
+        "had_minutes": None if had[0] is None else _number(had[0]),
+        "had_points": None if had[1] is None else _number(had[1]),
+    }
+
+
 class EngineClient:
     """Asks the features service's engine to build a morning. Disabled when it isn't configured."""
 
@@ -684,6 +745,39 @@ class EngineClient:
             error=error,
         )
         return tried
+
+    def scored(self, as_of: date, game_date: date, weights: Mapping[str, float], players: Sequence[dict],
+               correlation_id: Optional[str] = None) -> ScoredNight:
+        """How the rows stored on the morning of `as_of` did on the night of `game_date`. `players`
+        is every player whose team played, each in the engine's own shape: his stored `line` and
+        `raw`, his `age`, his `average` so far, and what he `had` (None: he sat)."""
+        if not self.enabled:
+            return ScoredNight.unavailable("features_not_configured")
+        started = time.monotonic()
+        answer, reason, status_code, error = None, None, None, None
+        request = {"as_of": as_of.isoformat(), "game_date": game_date.isoformat(), "weights": dict(weights),
+                   "players": list(players)}
+        try:
+            answer, reason, status_code, error = self._post(SCORE_PATH, request, SCORE_READ_TIMEOUT_SECONDS,
+                                                            correlation_id)
+        except Exception as exc:  # a client bug fails the run with a reason, not a traceback
+            reason, error = f"features_{type(exc).__name__}", None
+        scored = (ScoredNight.from_answer(answer, request) if answer is not None
+                  else ScoredNight.unavailable(reason or "features_unavailable"))
+        log = self._log.info if scored.available else self._log.warning
+        log(
+            "engine_night_scored",
+            as_of=as_of.isoformat(),
+            game_date=game_date.isoformat(),
+            players=len(players),
+            played=scored.played,
+            available=scored.available,
+            reason=scored.reason,
+            status_code=status_code,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            error=error,
+        )
+        return scored
 
     def preseason(
         self,

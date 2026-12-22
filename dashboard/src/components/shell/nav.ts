@@ -1,9 +1,9 @@
-import { Activity, Coins, Database, FlaskConical, SlidersHorizontal, Timer, UserX, type LucideIcon } from "lucide-react"
+import { Activity, Coins, Database, FlaskConical, SlidersHorizontal, Target, Timer, UserX, type LucideIcon } from "lucide-react"
 
 export interface Page {
   to: string
   label: string
-  /** Shown instead of the label on a phone, where seven words do not fit the bar. */
+  /** Shown instead of the label on a phone, where eight words do not fit the bar. */
   icon: LucideIcon
   /** The number key that opens it. */
   key: string
@@ -18,6 +18,7 @@ export const PAGES: readonly Page[] = [
   { to: "/latency", label: "Latency", icon: Timer, key: "5" },
   { to: "/availability", label: "Availability", icon: UserX, key: "6" },
   { to: "/ai-spend", label: "AI spend", icon: Coins, key: "7" },
+  { to: "/model", label: "Model", icon: Target, key: "8" },
 ]
 
 /**

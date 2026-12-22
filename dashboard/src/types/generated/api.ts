@@ -264,6 +264,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dashboard/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model Scorecard
+         * @description How far off the model's lines were (points, minutes, every stat), whether
+         *     they ran high or low and by how much more than luck, how often players
+         *     given each chance to play did, the same for each group of players, and
+         *     what has been wrong for long enough to call out.
+         */
+        get: operations["get_model_scorecard_v1_dashboard_model_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/model/nights/{game_date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model Night
+         * @description Every player of one night: what that morning's row said of him, and what he did.
+         */
+        get: operations["get_model_night_v1_dashboard_model_nights__game_date__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dashboard/pipelines/{name}/runs": {
         parameters: {
             query?: never;
@@ -938,6 +981,10 @@ export interface paths {
          *     Between midnight and 3 AM ET the backend's day is still yesterday, and a
          *     run then, forced or not, stores nothing: yesterday morning's projection
          *     and boards are never replaced by ones that have seen last night's games.
+         *
+         *     Once the boards are stored, the model-score pipeline is started in the
+         *     background: how the stored lines did on the nights since. Nothing waits
+         *     for it, and the next morning's run makes up for one that failed.
          */
         post: operations["trigger_daily_rankings_v1_internal_pipelines_daily_rankings_post"];
         delete?: never;
@@ -1209,6 +1256,32 @@ export interface paths {
          *     Safe to call frequently — runs in milliseconds when outside game window.
          */
         post: operations["trigger_live_stats_v1_internal_pipelines_live_stats_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/internal/pipelines/model-score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Model Score
+         * @description Trigger the model-score pipeline: how far off the live projection's lines
+         *     and chances to play were on every night since that has no score yet, and
+         *     on the last few nights again, into nba.model_scores.
+         *
+         *     It has no cron job of its own: the daily-rankings trigger starts it in the
+         *     background once the day's boards are stored. This route is the same run on
+         *     demand.
+         */
+        post: operations["trigger_model_score_v1_internal_pipelines_model_score_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3427,6 +3500,331 @@ export interface components {
              * @description His share of the offense against his usual one
              */
             usage: number;
+        };
+        /**
+         * ModelAgainstAverage
+         * @description The line beside the simplest one there is, over the players with five games or more.
+         */
+        ModelAgainstAverage: {
+            /** Average Lean */
+            average_lean: number;
+            /**
+             * Average Typical
+             * @description The same for each player's average so far this season
+             */
+            average_typical: number;
+            /**
+             * Key
+             * @description points or minutes
+             */
+            key: string;
+            /** Lean */
+            lean: number;
+            /** Lines */
+            lines: number;
+            /**
+             * Typical
+             * @description The typical miss, big ones counting for more (root mean square)
+             */
+            typical: number;
+        };
+        /**
+         * ModelChance
+         * @description The chance to play, over every player whose team played.
+         */
+        ModelChance: {
+            /**
+             * Brier
+             * @description The average squared gap between the chance and what happened: 0 is perfect
+             */
+            brier: number;
+            /** Clear */
+            clear: boolean;
+            /** Lean */
+            lean: number;
+            /** Noise */
+            noise: number | null;
+            /**
+             * Played
+             * @description The share who played
+             */
+            played: number;
+            /** Players */
+            players: number;
+            /**
+             * Said
+             * @description The average chance said
+             */
+            said: number;
+        };
+        /**
+         * ModelChanceBin
+         * @description The players said to play about this often.
+         */
+        ModelChanceBin: {
+            /** Clear */
+            clear: boolean;
+            /** From Chance */
+            from_chance: number;
+            /** Noise */
+            noise: number | null;
+            /** Played */
+            played: number;
+            /** Players */
+            players: number;
+            /** Said */
+            said: number;
+            /** To Chance */
+            to_chance: number;
+        };
+        /**
+         * ModelFinding
+         * @description Something wrong with the model that has lasted.
+         */
+        ModelFinding: {
+            /** Detail */
+            detail: string;
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * ModelGroup
+         * @description The players alike in one way.
+         */
+        ModelGroup: {
+            /**
+             * By
+             * @description minutes (said), age, games (played this season) or missed (in a row)
+             */
+            by: string;
+            chance: components["schemas"]["ModelChance"];
+            /** Key */
+            key: string;
+            minutes: components["schemas"]["ModelMeasure"] | null;
+            /** @description None when none of them played */
+            points: components["schemas"]["ModelMeasure"] | null;
+        };
+        /**
+         * ModelMeasure
+         * @description One measure over the lines of the players who played, as averages a line.
+         */
+        ModelMeasure: {
+            /**
+             * Clear
+             * @description The lean is at least twice its noise
+             */
+            clear: boolean;
+            /** Had */
+            had: number;
+            /**
+             * Key
+             * @description points, minutes, points_at_his_minutes or a stat
+             */
+            key: string;
+            /**
+             * Lean
+             * @description said - had: over 0, the model runs high
+             */
+            lean: number;
+            /** Lines */
+            lines: number;
+            /**
+             * Miss
+             * @description How far off a line is, whichever way
+             */
+            miss: number;
+            /**
+             * Noise
+             * @description How far the lean could be off by luck (one standard error); None from a single night
+             */
+            noise: number | null;
+            /** Said */
+            said: number;
+        };
+        /**
+         * ModelNight
+         * @description One night in the chart.
+         */
+        ModelNight: {
+            /**
+             * Game Date
+             * Format: date
+             */
+            game_date: string;
+            /** Lines */
+            lines: number;
+            /** Minutes Lean */
+            minutes_lean: number | null;
+            /**
+             * New Weights
+             * @description When the lines came from other weights than the night before's: what is new in them (empty when some were only taken out). The chances by status, refitted daily, don't count
+             */
+            new_weights: string[] | null;
+            /** Points Lean */
+            points_lean: number | null;
+            /** Points Miss */
+            points_miss: number | null;
+            /**
+             * Trailing Lean
+             * @description The points lean over the four weeks ending this night
+             */
+            trailing_lean: number | null;
+            /**
+             * Version
+             * @description What the lines were built with
+             */
+            version: string;
+        };
+        /** ModelNightDetail */
+        ModelNightDetail: {
+            /**
+             * Game Date
+             * Format: date
+             */
+            game_date: string;
+            /** Next */
+            next: string | null;
+            /**
+             * Players
+             * @description The widest miss in points first, then those who sat, the surest to play first
+             */
+            players: components["schemas"]["ModelNightPlayer"][];
+            /**
+             * Previous
+             * @description The scored night before this one
+             */
+            previous: string | null;
+            /** Version */
+            version: string;
+        };
+        /**
+         * ModelNightPlayer
+         * @description What was said of one player that morning, and what he did.
+         */
+        ModelNightPlayer: {
+            /** Chance */
+            chance: number;
+            /**
+             * Had Minutes
+             * @description None: he did not play
+             */
+            had_minutes: number | null;
+            /** Had Points */
+            had_points: number | null;
+            /** Minutes */
+            minutes: number;
+            /** Name */
+            name: string;
+            /** Player Id */
+            player_id: number;
+            /** Points */
+            points: number;
+            /** Team */
+            team: string | null;
+        };
+        /**
+         * ModelNightResponse
+         * @description Response for GET /v1/dashboard/model/nights/{game_date}.
+         */
+        ModelNightResponse: {
+            data: components["schemas"]["ModelNightDetail"];
+            /** Message */
+            message: string;
+            /** Status */
+            status: string;
+        };
+        /** ModelScorecard */
+        ModelScorecard: {
+            /** Against Average */
+            against_average: components["schemas"]["ModelAgainstAverage"][];
+            /**
+             * Available
+             * @description False until a night has been scored
+             */
+            available: boolean;
+            /**
+             * By Night
+             * @description Oldest first
+             */
+            by_night: components["schemas"]["ModelNight"][];
+            chance: components["schemas"]["ModelChance"] | null;
+            /**
+             * Chance Bins
+             * @description The surest first
+             */
+            chance_bins: components["schemas"]["ModelChanceBin"][];
+            /**
+             * Days
+             * @description The days read; None for the whole season
+             */
+            days: number | null;
+            /**
+             * Days Ahead
+             * @description How long before each night its lines were stored
+             */
+            days_ahead: number;
+            /** Finding Days */
+            finding_days: number;
+            /**
+             * Findings
+             * @description Always over the last `finding_days` days of each night's own morning, whatever is asked
+             */
+            findings: components["schemas"]["ModelFinding"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Groups */
+            groups: components["schemas"]["ModelGroup"][];
+            minutes: components["schemas"]["ModelMeasure"] | null;
+            /**
+             * Nights
+             * @default 0
+             */
+            nights: number;
+            /**
+             * Played
+             * @default 0
+             */
+            played: number;
+            /**
+             * Players
+             * @description Every player whose team played, summed over the nights
+             * @default 0
+             */
+            players: number;
+            points: components["schemas"]["ModelMeasure"] | null;
+            /** @description The points miss had his minutes been known: what is left once playing time is right */
+            points_at_his_minutes: components["schemas"]["ModelMeasure"] | null;
+            /** Scored At */
+            scored_at: string | null;
+            /** Season */
+            season: string;
+            /** Since */
+            since: string | null;
+            /** Stats */
+            stats: components["schemas"]["ModelMeasure"][];
+            /** Until */
+            until: string | null;
+            /**
+             * Version
+             * @description What the newest night's lines were built with
+             */
+            version: string | null;
+        };
+        /**
+         * ModelScorecardResponse
+         * @description Response for GET /v1/dashboard/model.
+         */
+        ModelScorecardResponse: {
+            data: components["schemas"]["ModelScorecard"];
+            /** Message */
+            message: string;
+            /** Status */
+            status: string;
         };
         /**
          * NewsClaimAgreementRow
@@ -5870,6 +6268,71 @@ export interface operations {
             };
         };
     };
+    get_model_scorecard_v1_dashboard_model_get: {
+        parameters: {
+            query?: {
+                /** @description Days through the newest scored night. Omit for the whole season. */
+                days?: number | null;
+                /** @description How many days before each night its lines were stored: 0, 7 or 28 */
+                ahead?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelScorecardResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_model_night_v1_dashboard_model_nights__game_date__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                game_date: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelNightResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_pipeline_runs_v1_dashboard_pipelines__name__runs_get: {
         parameters: {
             query?: {
@@ -6996,6 +7459,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LiveStatsResponse"];
+                };
+            };
+        };
+    };
+    trigger_model_score_v1_internal_pipelines_model_score_post: {
+        parameters: {
+            query?: {
+                /** @description Score every night of the season again, not only the ones with no score. */
+                force?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -1,0 +1,207 @@
+/*
+ * The Model page. The chart's two marks differ in shape as well as colour (a
+ * grey column per night, a blue line across them), so neither is read by hue
+ * alone: the grey and the first hue of the palette the AI spend page uses,
+ * validated there against every desk theme's ground.
+ */
+
+.viz {
+  --m-night: #9a958c;
+  --m-trailing: #2a78d6;
+}
+
+[data-scheme="dark"] .viz {
+  --m-night: #6f6b65;
+  --m-trailing: #3987e5;
+}
+
+.column {
+  outline: none;
+  cursor: pointer;
+}
+
+.columnBar {
+  fill: var(--m-night);
+  transition: opacity 120ms ease;
+}
+
+/* The night listed at the foot of the page. */
+.column[aria-pressed="true"] .columnBar {
+  fill: var(--text-2);
+}
+
+/* While one night is pointed at, the rest step back. */
+.plot[data-hovering="true"] .column:not([data-active="true"]) .columnBar {
+  opacity: 0.45;
+}
+
+.column:focus-visible .hit {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.trailing {
+  fill: none;
+  stroke: var(--m-trailing);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.zero {
+  stroke: var(--line-2);
+}
+
+/* New weights from this night on. */
+.change {
+  stroke: var(--text-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+.keyColumn,
+.keyLine,
+.keyChange {
+  display: inline-block;
+  width: 10px;
+}
+
+.keyColumn {
+  height: 10px;
+  border-radius: calc(2px * var(--round, 1));
+  background: var(--m-night);
+}
+
+.keyLine {
+  height: 0;
+  border-top: 2px solid var(--m-trailing);
+}
+
+.keyChange {
+  width: 0;
+  height: 12px;
+  border-left: 1.5px dashed var(--text-3);
+}
+
+/* ---------------------------------------------------------------- findings */
+
+.findings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finding {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.finding svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.findingTitle {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.findingDetail {
+  display: block;
+  margin-top: 2px;
+  max-width: 720px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* ---------------------------------------------------------------- said against played */
+
+/* A chance on a 0 to 100% track: a tick where we said, a dot where they played. */
+.track {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 9rem;
+  height: 12px;
+}
+
+.track::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--line);
+}
+
+.trackGap {
+  position: absolute;
+  top: 5px;
+  height: 2px;
+  background: var(--m-trailing);
+}
+
+.trackSaid {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  background: var(--text);
+}
+
+.trackPlayed {
+  position: absolute;
+  top: 2px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--m-trailing);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.trackCell {
+  width: 32%;
+}
+
+.keySaid {
+  display: inline-block;
+  width: 2px;
+  height: 12px;
+  background: var(--text);
+}
+
+.keyPlayed {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--m-trailing);
+}
+
+/* ---------------------------------------------------------------- tables */
+
+.section th {
+  padding-top: 14px;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.stale {
+  opacity: 0.6;
+  transition: opacity 120ms ease;
+}
