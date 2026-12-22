@@ -63,6 +63,23 @@ the morning and ten after it:
    of steps 2 to 4 with the lift and the near slope in as they are published,
    within `TOLERANCE`. A slower fade reads the next games a little better
    still and costs the season's price. The backtest runs without it.
+8. *Near rates,* after everything else: what a player does per minute now,
+   against what he is expected to do over the rest of the season
+   (`fit_near_level`, `fit_rates_half_life`). Two things part the two. A young
+   player's growth (step 4) is fitted on the rest of the season and mostly has
+   not happened by the next game, so tonight's has its own, by the same buckets.
+   And the league as a whole plays above or below its preseason projections, by
+   a stat or by all of them, in a way that shows within weeks and is not any one
+   player's: the projection's part of each near rate is taken at the league's
+   level so far this season (`league_level`), and how many minutes of league
+   play it takes before that level counts half is fitted. Both on the error in
+   fantasy points in each team's next game, where the near rates are taken
+   whole. How many days it takes them to close half of the way to the season's
+   is a trade: the longer, the better the next ten games read and the worse the
+   rest of the season does. The pick is the one that gains the most over the two
+   together, each error counted as a share of its own at the season's rates
+   everywhere, among those the rest of the season cannot tell from them
+   (`TOLERANCE`). The backtest runs without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -80,11 +97,13 @@ from typing import Iterable, Mapping, Optional, Sequence
 
 from fits.live_projection_model import (
     BUCKETS,
+    DEVELOPING,
     HORIZON,
     PCT_PAD,
     LEAGUE_PCT,
     PRE_DEBUT,
     SHOOTING,
+    USAGE_LINE_KEYS,
     VOLUME_KEYS,
     Coefficients,
     Morning,
@@ -97,12 +116,15 @@ from fits.live_projection_model import (
     build_morning,
     development_bucket,
     generic_prior,
+    league_level,
     minutes_for,
     outlooks,
     prior_share,
     prior_totals,
     project_player,
+    rates_of,
     role_of,
+    usage_factor,
 )
 from fits.projection_fit import POINTS, _least_squares, _spearman
 from fits.projection_model import cell_means, role_cells, statistical_line
@@ -543,8 +565,9 @@ def score(samples: Sequence[Sample], coeffs: Coefficients) -> dict:
     boards: list[dict[str, float]] = []
     for s in samples:
         rows = []
+        level = league_level(s.morning, coeffs)
         for r in records([s], fitted_on=False):
-            live = project_player(r.state, r.look, s.morning.ahead.get(r.state.team, []), coeffs, r.generic)
+            live = project_player(r.state, r.look, s.morning.ahead.get(r.state.team, []), coeffs, r.generic, level=level)
             blend = blend_line(r.state)
             left = len(s.morning.ahead.get(r.state.team, []))
             actual = fpts(r.after.totals)
@@ -575,7 +598,7 @@ def score(samples: Sequence[Sample], coeffs: Coefficients) -> dict:
             if state.prior is None or pid in s.after or pid not in s.looks:
                 continue
             left = len(s.morning.ahead.get(state.team, []))
-            live = project_player(state, s.looks[pid], s.morning.ahead.get(state.team, []), coeffs)
+            live = project_player(state, s.looks[pid], s.morning.ahead.get(state.team, []), coeffs, level=level)
             rows.append({"n": state.n, "left": left, "after": 0, "actual": 0.0,
                          "blend": fpts(blend_line(state)), "blend_games": prior_share(state.prior) * left,
                          "live": fpts(live.per_game), "live_games": live.games})
@@ -699,6 +722,7 @@ class NextGames:
     out: dict[int, Availability]
     played: dict[str, dict[int, float]]         # team -> player -> minutes in its next game
     ahead_played: dict[str, list[dict[int, float]]] = field(default_factory=dict)   # its next NEAR_GAMES, the same
+    ahead_points: dict[str, list[dict[int, float]]] = field(default_factory=dict)   # and everyone's fantasy points in them
 
     def morning(self, positions: Positions) -> Morning:
         return build_morning(self.lines, self.priors, self.ahead, self.cutoff, teams=self.teams, ages=self.ages,
@@ -727,12 +751,14 @@ def build_next_games(
             games.append(l.game_id)
     played: dict[str, dict[int, float]] = {}
     ahead_played: dict[str, list[dict[int, float]]] = {team: [{} for _ in games] for team, games in order.items()}
+    ahead_points: dict[str, list[dict[int, float]]] = {team: [{} for _ in games] for team, games in order.items()}
     for l in lines:
         if first.get(l.team) == l.game_id:
             played.setdefault(l.team, {})[l.player_id] = float(l.minutes)
         games = order.get(l.team, ())
         if l.game_id in games:
             ahead_played[l.team][games.index(l.game_id)][l.player_id] = float(l.minutes)
+            ahead_points[l.team][games.index(l.game_id)][l.player_id] = fpts(l.stats)
     out: dict[int, Availability] = {}
     for team, members in sample.morning.rosters.items():
         for m in members:
@@ -742,6 +768,7 @@ def build_next_games(
     return NextGames(
         season=season, days=days, lines=lines, priors=priors, ahead=sample.morning.ahead, cutoff=cutoff,
         teams=debut, ages=dict(ages or {}), out=out, played=played, ahead_played=ahead_played,
+        ahead_points=ahead_points,
     )
 
 
@@ -1009,3 +1036,186 @@ def fit_near_prior(errors: Sequence[Sequence[tuple[float, float, int, int]]],
         "within_tolerance": [names[i] for i in kept],
     }
     return float(grid[best][0]), float(grid[best][1]), table
+
+
+# ---- near rates ------------------------------------------------------------------------------------
+
+GRID_NEAR_DEVELOPMENT = (0.0, 0.01, 0.02, 0.03, 0.04, 0.06)
+# minutes of league play before its level counts half (a night of seven games is 3,360, a season
+# about 590,000); the last is as good as no level at all
+GRID_LEVEL_MINUTES = (0.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 1e9)
+GRID_RATES_HALF_LIFE = (0.0, 3.0, 5.0, 7.0, 10.0, 14.0, 21.0, 28.0)     # days; 0: the season's rates everywhere
+LEVEL_DAYS = (3, 5, 7, 10, *POSITION_DAYS)  # the level is youngest, and least sure, in the first mornings
+
+
+@dataclass(frozen=True)
+class GamePlayed:
+    """One player's game after a morning, as the model prices everything in it but his rates."""
+
+    game: int                                   # which of his team's games after the morning (0: the next)
+    day: date
+    state: PlayerState
+    minutes: float
+    usage: float
+    actual: float                               # his fantasy points in it
+
+    def points(self, rates: Mapping[str, float]) -> tuple[float, float]:
+        """His fantasy points in it at `rates`: from the stats a young player's growth lifts, and
+        from his turnovers, which it does not."""
+        line = {k: rates[k] * self.minutes * (self.usage if k in USAGE_LINE_KEYS else 1.0) for k in LINE_KEYS}
+        lost = POINTS["tov"] * line["tov"]
+        return fpts(line) - lost, lost
+
+
+def games_played(sample: NextGames, coeffs: Coefficients, positions: Mapping[int, str],
+                 games: int = NEAR_GAMES) -> tuple[Morning, list[GamePlayed]]:
+    """The morning, and the first `games` games after it of every projected player with a game this
+    season: the ones he played for the team he was on (`ahead_prior_errors`' players)."""
+    morning = sample.morning(Positions(positions, coeffs.position_lift))
+    looks = outlooks(morning, coeffs, sample.out)
+    out: list[GamePlayed] = []
+    for team, played in sample.ahead_points.items():
+        days = morning.ahead.get(team, [])
+        for game, points in enumerate(played[:games]):
+            for pid, actual in points.items():
+                state = morning.players.get(pid)
+                if state is None or state.team != team or state.prior is None or not state.n:
+                    continue
+                look = looks.get(pid)
+                if look is None or len(look.missing) <= game:
+                    continue
+                out.append(GamePlayed(
+                    game=game, day=days[game], state=state, actual=actual,
+                    minutes=minutes_for(role_of(state, coeffs), state, look.missing[game], coeffs, game=game),
+                    usage=usage_factor(state, look.missing_usage[game], coeffs),
+                ))
+    return morning, out
+
+
+def next_game_rates_errors(sample: NextGames, coeffs: Coefficients,
+                           positions: Mapping[int, str]) -> dict[str, tuple[int, list[list[float]]]]:
+    """For each development bucket (and `older`, everyone past them): how many next games it is
+    over, and the summed absolute error in fantasy points in them at each [league minutes of
+    `GRID_LEVEL_MINUTES`][growth of `GRID_NEAR_DEVELOPMENT`], the near rates taken whole. `older`
+    has no growth to try, so its one column is none."""
+    morning, rows = games_played(sample, coeffs, positions, games=1)
+    names = [name for name, _limit in DEVELOPING]
+    count = {name: 0 for name in (*names, "older")}
+    errors = {name: [[0.0] * (len(GRID_NEAR_DEVELOPMENT) if name in names else 1) for _ in GRID_LEVEL_MINUTES]
+              for name in count}
+    for i, minutes in enumerate(GRID_LEVEL_MINUTES):
+        c = replace(coeffs, near_development={}, near_level_minutes=minutes, near_rates_half_life=1.0)
+        level = league_level(morning, c)
+        for row in rows:
+            lifted, lost = row.points(rates_of(row.state, c, level=level))
+            name = development_bucket(row.state.age) or "older"
+            count[name] += i == 0
+            for j, growth in enumerate(GRID_NEAR_DEVELOPMENT if name in names else (0.0,)):
+                errors[name][i][j] += abs(lifted * (1.0 + growth) + lost - row.actual)
+    return {name: (count[name], errors[name]) for name in count}
+
+
+def fit_near_level(errors: Sequence[Mapping[str, tuple[int, list[list[float]]]]]) -> tuple[dict[str, float], float, dict]:
+    """The growth of each bucket and the league minutes with the smallest error in the next game
+    (`next_game_rates_errors` of each morning), and the table they were picked from. Each bucket's
+    growth moves its own players alone, so at each number of league minutes the best is each
+    bucket's own best."""
+    names = list(errors[0]) if errors else []
+    count = {name: sum(e[name][0] for e in errors) for name in names}
+    if not sum(count.values()):
+        return {}, 0.0, {}
+    total = {name: [[sum(e[name][1][i][j] for e in errors) for j in range(len(errors[0][name][1][i]))]
+                    for i in range(len(GRID_LEVEL_MINUTES))] for name in names}
+    best = [sum(min(total[name][i]) for name in names) for i in range(len(GRID_LEVEL_MINUTES))]
+    pick = best.index(min(best))
+    every = sum(count.values())
+    growth = {name: GRID_NEAR_DEVELOPMENT[total[name][pick].index(min(total[name][pick]))]
+              for name in names if name != "older" and count[name]}
+    return growth, GRID_LEVEL_MINUTES[pick], {
+        "next_games_scored": every,
+        "fpts_mae_next_game_by_level_minutes": {f"{m:g}": round(v / every, 4) for m, v in zip(GRID_LEVEL_MINUTES, best)},
+        "fpts_mae_next_game_by_growth": {
+            name: {"next_games": count[name],
+                   **{str(g): round(v / count[name], 4) for g, v in zip(GRID_NEAR_DEVELOPMENT, total[name][pick])}}
+            for name in growth
+        },
+    }
+
+
+def ahead_rates_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping[int, str],
+                       grid: Sequence[float] = GRID_RATES_HALF_LIFE) -> list[tuple[float, float, int, int]]:
+    """For each half-life on `grid`: the summed absolute error in fantasy points over each team's
+    next `NEAR_GAMES` games, the same for its next game alone, and how many player games each is
+    over. `coeffs` has the near rates' growth and league minutes."""
+    morning, rows = games_played(sample, coeffs, positions)
+    level = league_level(morning, replace(coeffs, near_rates_half_life=1.0))
+    whole: dict[int, tuple[dict[str, float], dict[str, float]]] = {}
+    for row in rows:
+        if row.state.player_id not in whole:
+            whole[row.state.player_id] = (rates_of(row.state, coeffs), rates_of(row.state, coeffs, level=level))
+    out = []
+    for half in grid:
+        every = first = 0.0
+        first_n = 0
+        for row in rows:
+            season, near = whole[row.state.player_id]
+            share = level.share(row.day, half) if half else 0.0
+            error = abs(sum(row.points({k: v + share * (near[k] - v) for k, v in season.items()})) - row.actual)
+            every += error
+            if row.game == 0:
+                first += error
+                first_n += 1
+        out.append((every, first, len(rows), first_n))
+    return out
+
+
+def season_rates_errors(sample: Sample, coeffs: Coefficients,
+                        grid: Sequence[float] = GRID_RATES_HALF_LIFE) -> list[tuple[float, int]]:
+    """For each half-life on `grid`: the summed absolute error of the published line's fantasy
+    points a game against what each player averaged over the rest of the season, and how many
+    players it is over: `season_prior_errors`' players, on the same mornings built the same way."""
+    pool = records([sample])
+    out = []
+    for half in grid:
+        c = replace(coeffs, near_rates_half_life=half)
+        level = league_level(sample.morning, c)
+        total = 0.0
+        for r in pool:
+            live = project_player(r.state, r.look, sample.morning.ahead.get(r.state.team, []), c, r.generic, level=level)
+            total += abs(fpts(live.per_game) - fpts(r.after.totals) / r.after.games)
+        out.append((total, len(pool)))
+    return out
+
+
+def fit_rates_half_life(errors: Sequence[Sequence[tuple[float, float, int, int]]],
+                        season_errors: Sequence[Sequence[tuple[float, int]]],
+                        grid: Sequence[float] = GRID_RATES_HALF_LIFE) -> tuple[float, dict]:
+    """The near rates' half-life in days, and the table it was picked from (`ahead_rates_errors`
+    of each morning, `season_rates_errors` of each of the fit's). The first on `grid` is the
+    season's rates everywhere (0), which wins ties.
+
+    Step 7 takes the smallest error over the next ten games within the rest of the season's
+    tolerance, where a slower fade buys the next games a percent. Here the last steps up the grid
+    buy them a hundredth of one and cost the rest of the season several times that, so the two are
+    weighed: each error as a share of the first's, the smallest sum of them, inside the same
+    tolerance."""
+    every = [sum(e[i][0] for e in errors) for i in range(len(grid))]
+    first = [sum(e[i][1] for e in errors) for i in range(len(grid))]
+    every_n = sum(e[0][2] for e in errors) if errors else 0
+    first_n = sum(e[0][3] for e in errors) if errors else 0
+    season = [sum(e[i][0] for e in season_errors) for i in range(len(grid))]
+    season_n = sum(e[0][1] for e in season_errors) if season_errors else 0
+    if not first_n or not season_n:
+        return 0.0, {}
+    kept = [i for i in range(len(grid)) if season[i] <= season[0] * (1.0 + TOLERANCE)]
+    best = min(kept, key=lambda i: (every[i] / every[0] + season[i] / season[0], i))
+    names = [f"{h:g}" for h in grid]
+    return float(grid[best]), {
+        "player_games_scored": every_n,
+        "season_players_scored": season_n,
+        "rest_of_season_tolerance": TOLERANCE,
+        "fpts_mae_next_ten": {name: round(v / every_n, 4) for name, v in zip(names, every)},
+        "fpts_mae_next_game": {name: round(v / first_n, 4) for name, v in zip(names, first)},
+        "fpts_mae_rest_of_season": {name: round(v / season_n, 4) for name, v in zip(names, season)},
+        "within_tolerance": [names[i] for i in kept],
+    }

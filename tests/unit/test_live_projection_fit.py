@@ -508,3 +508,113 @@ def test_a_fade_has_to_read_the_next_ten_games_as_well_as_none():
     assert fitting.fit_near_prior(worse, whole, grid)[:2] == (3.0, 0.0)
     better = [[(1000.0, 300.0, 100, 10), (990.0, 200.0, 100, 10)]]
     assert fitting.fit_near_prior(better, whole, grid)[:2] == (0.25, 1.0)
+
+
+# ---- near rates --------------------------------------------------------------------------------------
+
+
+def _level_season(rng: random.Random, league: float = 1.0, growth: float = 0.0):
+    """Two teams, sixty games, everyone at his projected minutes. The whole league rebounds at
+    `league` of its projections from the first night on, and AAA's players (the young ones) add
+    `growth` to everything but turnovers by the last game, little by little."""
+    lines, priors = [], {}
+    for t, team in enumerate(("AAA", "BBB")):
+        for i, minutes in enumerate(MINUTES):
+            priors[100 * t + i] = _prior(minutes)
+        for g in range(60):
+            day = OPENER + timedelta(days=2 * g + t)
+            grown = 1.0 + growth * g / 59 if t == 0 else 1.0
+            for i, minutes in enumerate(MINUTES):
+                rate = {k: v * (1.0 if k == "tov" else grown) * (league if k == "reb" else 1.0)
+                        for k, v in PER_MINUTE.items()}
+                lines.append(_line(100 * t + i, team, f"{team}{g}", day, minutes + rng.uniform(-1.0, 1.0), rate))
+    return lines, priors, {i: 21.0 for i in range(len(MINUTES))} | {100 + i: 28.0 for i in range(len(MINUTES))}
+
+
+def _rates_coefficients(**over):
+    return replace(_flat_coefficients(), situation_slope=0.0, minutes_prior_games=3.0, **over)
+
+
+def test_a_league_short_of_its_projections_has_its_level_taken():
+    lines, priors, ages = _level_season(random.Random(3), league=0.7)
+    coeffs = _rates_coefficients()
+    errors = [fitting.next_game_rates_errors(fitting.build_next_games(2025, days, lines, priors, ages), coeffs, {})
+              for days in (6, 12, 20)]
+    growth, minutes, table = fitting.fit_near_level(errors)
+    # rebounds are three tenths down for everyone: the sooner the league's level counts the better
+    assert minutes == 0.0 and growth["u22"] <= 0.01
+    by_level = list(table["fpts_mae_next_game_by_level_minutes"].values())
+    assert by_level == sorted(by_level) and by_level[0] < by_level[-1]
+    assert table["next_games_scored"] == 3 * 2 * len(MINUTES)
+    assert table["fpts_mae_next_game_by_growth"]["u22"]["next_games"] == 3 * len(MINUTES)
+
+
+def test_a_young_players_growth_is_fitted_on_his_own_next_game():
+    lines, priors, ages = _level_season(random.Random(3), growth=0.0)
+    # AAA's players already do 4% more than their projections say, and BBB's what theirs do
+    lines = [replace(l, stats={k: v * (1.04 if l.team == "AAA" and k != "tov" else 1.0) for k, v in l.stats.items()})
+             for l in lines]
+    errors = [fitting.next_game_rates_errors(fitting.build_next_games(2025, 3, lines, priors, ages),
+                                             _rates_coefficients(), {})]
+    growth, _minutes, _table = fitting.fit_near_level(errors)
+    assert growth["u22"] >= 0.03 and "older" not in growth
+    assert fitting.fit_near_level([]) == ({}, 0.0, {})
+
+
+def test_no_half_life_is_the_published_line_without_near_rates():
+    lines, priors, ages = _level_season(random.Random(3), league=0.7)
+    coeffs = _rates_coefficients(near_development={"u22": 0.0}, near_level_minutes=0.0)
+    sample = build_sample(2025, 26, lines, priors, ages).attach(coeffs)
+    season, near = fitting.season_rates_errors(sample, coeffs, (0.0, 1000.0))
+    # the league stays where it is all season, so its level reads the rest of it better too
+    assert near[0] < season[0] and season[1] == near[1] == 2 * len(MINUTES)
+    from fits.live_projection_model import project_player
+    want = sum(abs(fpts(project_player(r.state, r.look, sample.morning.ahead[r.state.team], coeffs, r.generic).per_game)
+                   - fpts(r.after.totals) / r.after.games) for r in records([sample]))
+    assert season[0] == want
+
+
+def test_the_next_ten_games_are_scored_on_the_days_they_are_played():
+    lines, priors, ages = _level_season(random.Random(3), league=0.7)
+    coeffs = _rates_coefficients(near_level_minutes=0.0)
+    sample = fitting.build_next_games(2025, 20, lines, priors, ages)
+    grid = (0.0, 2.0, 14.0, 1000.0)
+    errors = fitting.ahead_rates_errors(sample, coeffs, {}, grid)
+    assert [e[2] for e in errors] == [2 * len(MINUTES) * fitting.NEAR_GAMES] * 4
+    assert [e[3] for e in errors] == [2 * len(MINUTES)] * 4
+    # the level is real and lasts: the longer it is read the better
+    assert errors[0][0] > errors[1][0] > errors[2][0] > errors[3][0]
+    # one half-life of a thousand days is the near rates in every game, whole or nearly so
+    level = fitting.next_game_rates_errors(sample, coeffs, {})
+    assert errors[3][1] == pytest.approx(level["u22"][1][0][0] + level["older"][1][0][0], rel=1e-3)
+
+
+def test_the_half_life_weighs_the_next_ten_games_against_the_season():
+    grid = (0.0, 3.0, 7.0, 21.0, 28.0)
+    # per morning: (next ten, next game, player games, next games), then (rest of season, players)
+    errors = [[(1000.0, 97.0, 100, 10), (992.0, 96.0, 100, 10), (988.0, 95.9, 100, 10), (987.0, 95.8, 100, 10),
+               (980.0, 95.8, 100, 10)]]
+    whole = [[(350.0, 100), (350.1, 100), (350.2, 100), (350.6, 100), (351.0, 100)]]
+    half, table = fitting.fit_rates_half_life(errors, whole, grid)
+    # 28 days reads the next ten best and is past the season's tolerance; 21 costs the season more
+    # than it gains over 7
+    assert half == 7.0 and table["within_tolerance"] == ["0", "3", "7", "21"]
+    # near rates that read the next ten no better than the season's are not taken
+    assert fitting.fit_rates_half_life([[(1000.0, 97.0, 100, 10)] * 5], whole, grid)[0] == 0.0
+    assert fitting.fit_rates_half_life([], [], grid) == (0.0, {})
+
+
+def test_the_near_rates_workers_build_their_own_mornings(monkeypatch):
+    from fits.live_projection_model import Positions
+    from scripts import fit_live_projection as script
+
+    lines, priors, ages = _level_season(random.Random(3), league=0.7)
+    coeffs = _rates_coefficients(near_level_minutes=0.0, position_lift=1.0)
+    where = {pid: "G" if pid % 2 else "C" for pid in priors}
+    monkeypatch.setattr(script, "_INPUTS", {})
+    script._share_inputs({2025: (lines, priors, ages, {})})
+    sample = fitting.build_next_games(2025, 26, lines, priors, ages, {})
+    assert script._next_game_rates_errors((2025, 26, coeffs, where)) == fitting.next_game_rates_errors(sample, coeffs, where)
+    assert script._ahead_rates_errors((2025, 26, coeffs, where)) == fitting.ahead_rates_errors(sample, coeffs, where)
+    lifted = build_sample(2025, 26, lines, priors, ages, positions=Positions(where, 1.0)).attach(coeffs)
+    assert script._season_rates_errors((2025, 26, coeffs, where)) == fitting.season_rates_errors(lifted, coeffs)

@@ -459,6 +459,7 @@ def flat_coefficients(doc: dict) -> dict:
     out["minutes"].pop("near_prior_half_life", None)
     out["usage_slope"] = 0.0
     out["development"] = {}
+    out.pop("near_rates", None)
     return out
 
 

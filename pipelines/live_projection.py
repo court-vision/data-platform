@@ -8,7 +8,10 @@ return curves and the availability feed) in nba.player_projections under its
 own source, `cv_live`: one row per player a day, his rest-of-season line when
 he plays, the games he is expected to play from here (`projected_gp`, and
 unrounded in `raw.games`), and in `raw` the timeline that prices any window of
-days and what each part read.
+days, his line per minute, and what each part read. That line comes twice:
+`rates` is what he is expected to do over the rest of the season, `near` what
+he does now, which counts whole on the row's own day and half as much every
+`near.half_life_days` after it.
 
 The numbers are the pricing engine's (the features service; step 6a of "Facts
 in Python, processing in Rust"). This pipeline decides when the morning may be
