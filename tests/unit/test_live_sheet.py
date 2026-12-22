@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from schemas.pipeline import LiveSheet
+from schemas.live_stats import LiveSheet, LiveSheetGame, LiveSheetLine
 from services.live_sheet import GAME_FIELDS, LINE_FIELDS, sheet_from_rows
 
 GAME_DATE = date(2026, 3, 4)
@@ -46,12 +46,9 @@ def test_lines_read_like_the_backends_live_lines():
     assert line["player_id"] == 1641705 and line["espn_id"] == 1641706
     assert line["game_date"] == "2026-03-04"
     assert line["last_updated"] == "2026-03-05T01:30:02.500000"
-    # Every field of the backend's LivePlayerItem, and nothing else.
-    assert set(line) == {
-        "espn_id", "player_id", "player_name", "game_id", "game_date", "game_status", "period",
-        "game_clock", "fpts", "pts", "reb", "ast", "stl", "blk", "tov", "min", "fgm", "fga",
-        "fg3m", "fg3a", "ftm", "fta", "last_updated",
-    }
+    # Every field of the contract and nothing else: one the model doesn't have would be dropped unsaid.
+    assert set(line) == set(LiveSheetLine.model_fields)
+    assert set(sheet["games"][0]) == set(LiveSheetGame.model_fields)
     assert sheet["games"][0]["captured_at"] == "2026-03-05T01:30:02.900000"
     LiveSheet.model_validate(sheet)
 
