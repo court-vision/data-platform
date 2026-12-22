@@ -82,12 +82,12 @@ export function Model() {
       ) : (
         <>
           {(data.available || data.findings.length > 0) && <FindingsBlock data={data} />}
-          <Block title="The misses" right={choices} note={AHEADS.find((option) => option.key === ahead)?.lines}>
+          <Block title="The misses" right={choices} note={AHEADS.find((option) => option.key === String(data.days_ahead))?.lines}>
             {!data.available && (
               <p className={s.empty}>
-                {ahead === "0"
+                {data.days_ahead === 0
                   ? "No night has been scored yet. The next morning run scores every night the season has stored lines for."
-                  : `No night yet has lines stored ${ahead} days before it.`}
+                  : `No night yet has lines stored ${data.days_ahead} days before it.`}
               </p>
             )}
           </Block>

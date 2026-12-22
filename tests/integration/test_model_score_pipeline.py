@@ -222,6 +222,9 @@ def test_only_what_is_new_is_sent(engine, monkeypatch):
     monkeypatch.setattr(model_score, "get_alert_service", lambda: Alerts)
     monkeypatch.setattr(model_score, "new_findings", lambda nights: [finding])
     _run()
+    assert sent == []                           # the first run scores the season so far: a catch-up, not news
+    ModelScore.delete().where(ModelScore.game_date == NIGHTS[3]).execute()
+    _run()
     assert [(event.key, event.severity, event.title) for event in sent] == [
         ("model_finding:points_high", "warning", "Pricing model: Lines ran 1.2 points high")]
     # the night scored again for the NBA's corrections is not a new one

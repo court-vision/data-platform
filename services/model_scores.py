@@ -175,7 +175,7 @@ class Lean:
     noise: Optional[float]
 
     def clear(self, times: float = CLEAR) -> bool:
-        return self.noise is not None and abs(self.lean) >= times * self.noise
+        return bool(self.noise is not None and self.lean and abs(self.lean) >= times * self.noise)
 
 
 def lean_of(nights: Iterable[tuple[int, float, float]]) -> Optional[Lean]:

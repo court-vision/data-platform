@@ -75,6 +75,8 @@ def test_its_noise_is_how_much_whole_nights_differ():
     # nights that all agree leave nothing to luck
     same = ms.lean_of([(100, 2100.0, 2000.0)] * 5)
     assert same.lean == 1.0 and same.noise == pytest.approx(0.0) and same.clear()
+    level = ms.lean_of([(1, 30.0, 30.0), (1, 25.0, 25.0)])
+    assert (level.lean, level.noise) == (0.0, 0.0) and not level.clear()
 
 
 def test_one_night_has_no_noise_to_tell_a_lean_by():

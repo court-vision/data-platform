@@ -627,10 +627,10 @@ class ScoredNight:
                     or _whole(data["players"]) != len(nights) or _whole(data["played"]) != played
                     or score.chance.n != len(nights) or score.points.n != played):
                 return cls.unavailable("features_partial_answer")
-            versions = tuple(version for version in data["versions"] if isinstance(version, str) and version)
-            if not versions:
+            versions = data["versions"]
+            if not (isinstance(versions, list) and versions and all(v and isinstance(v, str) for v in versions)):
                 return cls.unavailable("features_malformed_response")
-            return cls(available=True, versions=versions, players=len(nights), played=played, score=data["score"],
+            return cls(available=True, versions=tuple(versions), players=len(nights), played=played, score=data["score"],
                        nights=nights)
         except _MALFORMED:
             return cls.unavailable("features_malformed_response")

@@ -26,9 +26,7 @@ describe("what the URL asks for", () => {
   test("anything it does not know is the default", () => {
     expect([parseWindow("7"), parseWindow("season"), parseWindow("90"), parseWindow(null)]).toEqual(["7", "season", "28", "28"])
     expect([parseAhead("28"), parseAhead("3"), parseAhead(null)]).toEqual(["28", "0", "0"])
-    expect([parseNight("2026-12-20"), parseNight("2026-13-40"), parseNight("tonight"), parseNight(null)]).toEqual([
-      "2026-12-20", null, null, null,
-    ])
+    expect(["2026-12-20", "2026-02-30", "2026-13-40", "tonight", null].map(parseNight)).toEqual(["2026-12-20", null, null, null, null])
   })
 
   test("the season is asked for with no window", () => {

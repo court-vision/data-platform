@@ -47,7 +47,7 @@ const render = (node: React.ReactElement) => text(renderToStaticMarkup(node))
 describe("what needs a look", () => {
   test("each finding is its sentence and what it rests on", () => {
     const html = render(<FindingsBlock data={card()} />)
-    expect(html).toContain("over the last 4 weeks, and too large to be luck")
+    expect(html).toContain("over the last 4 weeks")
     expect(html).toContain("Lines ran 1.2 points high 3,776 lines over 25 nights.")
   })
 

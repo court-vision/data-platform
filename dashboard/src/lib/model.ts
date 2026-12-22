@@ -38,7 +38,10 @@ export function parseAhead(raw: string | null): Ahead {
 
 /** A `YYYY-MM-DD` from the URL, or null for anything else. */
 export function parseNight(raw: string | null): string | null {
-  return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) && !Number.isNaN(Date.parse(`${raw}T00:00:00Z`)) ? raw : null
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  const day = new Date(`${raw}T00:00:00Z`)
+  // Read back: "2026-02-30" parses, as March 2
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(raw) ? raw : null
 }
 
 // ---------------------------------------------------------------- numbers

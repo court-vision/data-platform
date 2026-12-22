@@ -34,7 +34,7 @@ export function FindingsBlock({ data }: { data: ModelScorecard }) {
       title="Needs a look"
       count={data.findings.length}
       countTone={data.findings.length > 0 ? "warn" : undefined}
-      note={`over the last ${weeks} weeks, and too large to be luck`}
+      note={`over the last ${weeks} weeks`}
     >
       {data.findings.length === 0 ? (
         <p className={s.empty}>Nothing that has lasted. One bad night says next to nothing, so it is not listed here.</p>

@@ -81,6 +81,8 @@ def _change(path: tuple, value):
     (_change(("nights", 0, "had_minutes"), None), "features_malformed_response"),
     (_change(("nights", 0, "chance"), None), "features_malformed_response"),
     (_change(("versions",), []), "features_malformed_response"),
+    (_change(("versions",), "v1"), "features_malformed_response"),
+    (_change(("versions",), ["v1", None]), "features_malformed_response"),
 ])
 def test_an_answer_that_is_not_the_whole_night_asked_about_is_none(change, reason):
     answer = copy.deepcopy(_answer())

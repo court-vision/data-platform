@@ -37,6 +37,8 @@ export function modelNightQuery(night: string) {
   return queryOptions({
     queryKey: [...KEY, "night", night] as const,
     queryFn: async () => (await apiFetch<Schemas["ModelNightResponse"]>(`/v1/dashboard/model/nights/${night}`)).data,
+    // With the scorecard: a morning's run scores a night again, and gives the newest one a later neighbour.
+    refetchInterval: MODEL_REFETCH_MS,
     placeholderData: (previous) => previous,
     retry: (failures, error) => giveUpOn(error, failures),
   })

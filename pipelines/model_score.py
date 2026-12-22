@@ -211,7 +211,8 @@ class ModelScorePipeline(BasePipeline):
             if ahead == 0 and (night, 0) not in scored:
                 first_time.add(night)
         ctx.log.info("model_scored", mornings=len(plan), nights=len(nights), new_nights=len(first_time))
-        self._tell(ctx, season, first_time)
+        if any(ahead == 0 for _night, ahead in scored):     # the season's first run catches up, and sends nothing
+            self._tell(ctx, season, first_time)
 
     @staticmethod
     def _scheduled(season: str, before: date) -> dict[date, set[str]]:
