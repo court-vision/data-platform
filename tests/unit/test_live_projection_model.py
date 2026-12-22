@@ -9,6 +9,7 @@ the committed coefficients file is checked for shape, not for its values.
 import json
 from dataclasses import replace
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +22,7 @@ from fits.live_projection_model import (
     VOLUME_KEYS,
     Coefficients,
     GameAhead,
+    Level,
     PlayerState,
     Positions,
     bucket,
@@ -30,6 +32,7 @@ from fits.live_projection_model import (
     expand,
     game_prior_games,
     game_slope,
+    league_level,
     minutes_for,
     outlooks,
     play_chances,
@@ -42,7 +45,7 @@ from fits.live_projection_model import (
     role_of,
     usage_of,
 )
-from fits.live_projection_rows import COEFFICIENTS_PATH
+from fits.live_projection_rows import COEFFICIENTS_PATH, RATE_DECIMALS, row_of
 from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 
 pytestmark = pytest.mark.unit
@@ -540,13 +543,137 @@ class TestSkill:
                            prior=_prior(30.0, 70.0))
         young = rates_of(replace(base, age=21.0), coeffs)
         assert young["reb"] == pytest.approx(0.2 * 1.06) and young["tov"] == pytest.approx(0.06)
-        assert [development_of(age, coeffs) for age in (21.0, 22.0, 23.5, 24.0, 27.0, None)] == [
+        assert [development_of(age, coeffs.development) for age in (21.0, 22.0, 23.5, 24.0, 27.0, None)] == [
             1.06, 1.06, 1.04, 1.04, 1.0, 1.0]
 
     def test_a_player_nothing_projects_starts_from_the_pool(self):
         generic = {k: v * 1000.0 for k, v in PER_MINUTE.items()} | {"min": 1000.0, "fg2m": 180.0, "fg2a": 340.0}
         state = PlayerState(player_id=9, team="AAA", totals={k: 0.0 for k in LINE_KEYS} | {"min": 0.0})
         assert rates_of(state, _coeffs(), generic)["ast"] == pytest.approx(0.15)
+
+
+class TestNearRates:
+    """What he does per minute now, against the season's."""
+
+    # a league short of its projections by a tenth in rebounds and by a fifth in threes made
+    SHORT = PER_MINUTE | {"reb": 0.18, "fg3m": 0.048}
+
+    def _coeffs(self, **over) -> Coefficients:
+        return _coeffs(**({"near_rates_half_life": 7.0} | over))
+
+    def _morning(self, per_minute=None, ages=None):
+        lines = [replace(l, stats={k: v * l.minutes for k, v in (per_minute or self.SHORT).items()}) for l in _aaa()]
+        return build_morning(lines, PRIORS, AHEAD, AS_OF, ages=ages)
+
+    def test_the_level_is_the_leagues_season_against_its_projections(self):
+        level = league_level(self._morning(), self._coeffs())
+        assert level.as_of == AS_OF
+        assert level.of["reb"] == pytest.approx(0.9)
+        for k in ("ast", "stl", "blk", "tov", "fga", "fg3a", "fta"):
+            assert level.of[k] == pytest.approx(1.0)
+        # a percentage is against the one its projection gives, which starts a little toward the league's
+        attempts = {pid: 0.16 * _prior(m).minutes * 70.0 for pid, m in ((STAR, 34.0), (STARTER, 30.0), (BENCH, 12.0))}
+        minutes = {STAR: 102.0, STARTER: 120.0, BENCH: 58.0}
+        due = sum(0.16 * minutes[p] * (0.375 * a + 50 * 0.355) / (a + 50) for p, a in attempts.items())
+        assert level.of["fg3"] == pytest.approx(0.048 * 280.0 / due)
+        assert level.of["fg2"] < 1.1 and level.of["ft"] == pytest.approx(1.0, abs=0.02)
+
+    def test_the_first_nights_move_it_less(self):
+        # 280 minutes played: against as many the level counts half
+        level = league_level(self._morning(), self._coeffs(near_level_minutes=280.0))
+        assert level.of["reb"] == pytest.approx(0.95)
+        opening = build_morning([], PRIORS, AHEAD, D, teams={p: "AAA" for p in PRIORS})
+        assert set(league_level(opening, self._coeffs()).of.values()) == {1.0}
+
+    def test_a_player_nothing_projects_is_no_part_of_it(self):
+        with_him = self._morning()
+        with_him.players[NEW] = PlayerState(player_id=NEW, team="AAA", minutes=[30.0], vacated=[0.0], vacated_usage=[0.0],
+                                            current=[True], totals={k: 30.0 for k in LINE_KEYS} | {"min": 30.0})
+        assert league_level(with_him, self._coeffs()) == league_level(self._morning(), self._coeffs())
+
+    def test_the_level_moves_the_projections_part_and_not_his_games(self):
+        coeffs = self._coeffs()
+        state = PlayerState(player_id=1, team="AAA", prior=_prior(30.0, 70.0),
+                            totals={k: v * 400.0 for k, v in PER_MINUTE.items()} | {"min": 400.0})
+        level = Level(AS_OF, {k: 1.0 for k in (*VOLUME_KEYS, "fg2", "fg3", "ft")} | {"reb": 0.9, "ft": 1.5})
+        season, near = rates_of(state, coeffs), rates_of(state, coeffs, level=level)
+        # 400 minutes played at 400 minutes' weight: half of him is the projection, a tenth lower
+        assert season["reb"] == pytest.approx(0.2) and near["reb"] == pytest.approx(0.19)
+        assert near["ast"] == season["ast"] and near["blk"] == season["blk"]
+        # nobody is projected to make more than all of them
+        assert near["ftm"] <= near["fta"]
+
+    def test_a_three_is_still_a_shot_at_any_level(self):
+        # nearly every shot he is projected for is a three, and the league takes more of those than
+        # projected and no more shots
+        prior = replace(_prior(30.0, 70.0), per_game=_prior(30.0, 70.0).per_game | {"fgm": 3.7, "fga": 10.0, "fg3m": 3.4, "fg3a": 9.5})
+        state = PlayerState(player_id=1, team="AAA", prior=prior, totals={k: 0.0 for k in LINE_KEYS} | {"min": 0.0})
+        level = {k: 1.0 for k in (*VOLUME_KEYS, "fg2", "fg3", "ft")}
+        near = rates_of(state, self._coeffs(), level=Level(AS_OF, level | {"fg3a": 1.1}))
+        assert near["fg3a"] == near["fga"] == pytest.approx(1 / 3)
+        assert near["fgm"] == pytest.approx(near["fg3m"])
+        as_projected = rates_of(state, self._coeffs(), level=Level(AS_OF, level))
+        assert as_projected["fg3a"] == pytest.approx(9.5 / 30) and as_projected == rates_of(state, self._coeffs())
+
+    def test_without_a_level_a_projection_is_read_as_it_always_was(self):
+        # more makes than attempts, which no projection should have: the season's rates do not mend it
+        prior = replace(_prior(30.0, 70.0), per_game=_prior(30.0, 70.0).per_game | {"ftm": 8.0, "fta": 4.0})
+        state = PlayerState(player_id=1, team="AAA", prior=prior, totals={k: 0.0 for k in LINE_KEYS} | {"min": 0.0})
+        level = Level(AS_OF, {k: 1.0 for k in (*VOLUME_KEYS, "fg2", "fg3", "ft")})
+        assert rates_of(state, self._coeffs())["ftm"] > rates_of(state, self._coeffs())["fta"]
+        near = rates_of(state, self._coeffs(), level=level)
+        assert near["ftm"] == near["fta"]
+
+    def test_a_young_player_has_tonights_growth_and_the_seasons_later(self):
+        coeffs = self._coeffs(development={"u22": 0.06, "u24": 0.04}, near_development={"u22": 0.01})
+        morning = self._morning(PER_MINUTE, ages={STAR: 21.0, STARTER: 23.0, BENCH: 30.0})
+        out = project(morning, coeffs)
+        for pid, tonight, later in ((STAR, 1.01, 1.06), (STARTER, 1.0, 1.04), (BENCH, 1.0, 1.0)):
+            assert out[pid].near.rates["reb"] == pytest.approx(0.2 * tonight)
+            assert out[pid].rates["reb"] == pytest.approx(0.2 * later)
+            assert out[pid].near.rates["tov"] == pytest.approx(out[pid].rates["tov"])
+
+    def test_a_game_reads_the_near_rates_today_and_the_seasons_far_from_it(self):
+        out = project(self._morning(), self._coeffs())[STARTER]
+        assert out.rates_on(AS_OF) == pytest.approx(out.near.rates)
+        halfway = out.rates_on(AS_OF + timedelta(days=7))
+        for k in LINE_KEYS:
+            assert halfway[k] == pytest.approx((out.near.rates[k] + out.rates[k]) / 2)
+        assert out.rates_on(AS_OF + timedelta(days=140)) == pytest.approx(out.rates, abs=1e-6)
+        # a day before the morning (a snapshot read late) is the morning's
+        assert out.rates_on(AS_OF - timedelta(days=1)) == pytest.approx(out.near.rates)
+        # and the line published is the games' own, each on its day
+        first = out.game_line(out.games_ahead[0])
+        assert first["reb"] == pytest.approx(out.near.rates["reb"] * out.games_ahead[0].minutes)
+        assert first["reb"] < out.per_game["reb"] < out.rates["reb"] * out.minutes
+
+    def test_without_them_every_game_reads_the_seasons_exactly(self):
+        morning = self._morning(ages={STAR: 21.0})
+        coeffs = _coeffs(development={"u22": 0.06})
+        assert league_level(morning, coeffs) is None
+        out = project(morning, coeffs)[STAR]
+        assert out.near is None and out.rates_on(AS_OF) == out.rates
+
+    def test_the_row_carries_both(self):
+        coeffs = self._coeffs()
+        inputs = SimpleNamespace(season="2026-27", as_of=AS_OF, status_table=None, prior_source="cv")
+        near = row_of(project(self._morning(), coeffs)[STARTER], inputs, coeffs, None)["raw"]
+        assert near["near"]["half_life_days"] == 7.0 and set(near["near"]["rates"]) == set(LINE_KEYS)
+        assert near["near"]["rates"]["reb"] == round(near["near"]["rates"]["reb"], RATE_DECIMALS) < near["rates"]["reb"]
+        bare = row_of(project(self._morning(), _coeffs())[STARTER], inputs, _coeffs(), None)["raw"]
+        assert "near" not in bare and bare["rates"] == near["rates"]
+
+    def test_they_are_read_from_the_coefficients(self):
+        doc = _coeffs().to_json()
+        assert "near_rates" not in doc and Coefficients.from_json(doc).near_rates_half_life == 0.0
+        doc["near_rates"] = {"development": {"u22": 0.01}, "level_minutes": 5000.0, "half_life_days": 7.0}
+        read = Coefficients.from_json(doc)
+        assert (read.near_development, read.near_level_minutes, read.near_rates_half_life) == ({"u22": 0.01}, 5000.0, 7.0)
+        assert read.to_json()["near_rates"] == doc["near_rates"]
+        for key, bad in (("development", {"u22": -1.0}), ("development", {"u22": float("nan")}), ("level_minutes", -1.0),
+                         ("level_minutes", float("inf")), ("half_life_days", -7.0), ("half_life_days", float("nan"))):
+            with pytest.raises(ValueError):
+                Coefficients.from_json(doc | {"near_rates": doc["near_rates"] | {key: bad}})
 
 
 def _fill_in_morning():

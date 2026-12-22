@@ -12,6 +12,13 @@ the rest of the season in three parts that are updated separately:
   preseason projection, in minutes for the per-minute volumes and in attempts
   for the three shooting percentages, because a free-throw percentage settles
   far more slowly than a rebound rate. Points are derived from the makes.
+  He has two sets of them (`LiveProjection.rates_on`). The season's are what
+  he is expected to do over the games left, a young player's growth in it
+  included. The near ones are what he does now (`rates_of` at a `Level`): the
+  projection's part is taken at the level the league has played to so far this
+  season against its projections (`league_level`), and little or none of that
+  growth is in them, because it has not happened yet. A game today reads the
+  near rates, and they close to the season's over the days after it.
 - **Role**: his minutes, and his share of the offense, in a given situation.
   Every game this season is filed under how many of the team's regulars'
   minutes were missing that night. His minutes for a game still to come start
@@ -76,6 +83,7 @@ and remake the engine's corpus.
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_left
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -205,6 +213,9 @@ class Coefficients:
     near_half_life: float = 0.0                 # games ahead after which the near slope's extra counts half
     near_prior_games: Optional[float] = None    # the projection's weight on minutes for his team's next game (None: as the rest)
     near_prior_half_life: float = 0.0           # games ahead after which half of the gap to the season's weight is closed
+    near_development: Mapping[str, float] = field(default_factory=dict)     # bucket -> the growth already there tonight
+    near_level_minutes: float = 0.0             # league minutes at which its level so far counts half
+    near_rates_half_life: float = 0.0           # days ahead after which the near rates count half (0: no near rates)
 
     @classmethod
     def from_json(cls, doc: Mapping) -> "Coefficients":
@@ -227,6 +238,16 @@ class Coefficients:
             raise ValueError(f"near_prior_games {near_prior} is below 0")
         if not near_prior_half_life >= 0.0:
             raise ValueError(f"near_prior_half_life {near_prior_half_life} is below 0")
+        near_rates = doc.get("near_rates") or {}
+        near_development = {k: float(v) for k, v in (near_rates.get("development") or {}).items()}
+        if not all(-1.0 < v < math.inf for v in near_development.values()):
+            raise ValueError(f"near_rates development {near_development} is not a growth")
+        level_minutes = float(near_rates.get("level_minutes", 0.0))
+        if not 0.0 <= level_minutes < math.inf:
+            raise ValueError(f"near_rates level_minutes {level_minutes} is below 0 or not a number")
+        rates_half_life = float(near_rates.get("half_life_days", 0.0))
+        if not 0.0 <= rates_half_life < math.inf:
+            raise ValueError(f"near_rates half_life_days {rates_half_life} is below 0 or not a number")
         return cls(
             plays=tuple(tuple(float(v) for v in row) for row in games["plays"]),
             played_once_back=tuple(float(v) for v in games["played_once_back"]),
@@ -247,6 +268,9 @@ class Coefficients:
             near_half_life=near_half_life,
             near_prior_games=near_prior,
             near_prior_half_life=near_prior_half_life,
+            near_development=near_development,
+            near_level_minutes=level_minutes,
+            near_rates_half_life=rates_half_life,
         )
 
     def to_json(self) -> dict:
@@ -274,6 +298,9 @@ class Coefficients:
             },
             "usage_slope": self.usage_slope,
             "development": dict(self.development),
+            **({"near_rates": {"development": dict(self.near_development), "level_minutes": self.near_level_minutes,
+                               "half_life_days": self.near_rates_half_life}}
+               if self.near_rates_half_life else {}),
             "prior_weights": dict(self.prior_weights),
         }
 
@@ -738,9 +765,10 @@ def development_bucket(age: Optional[float]) -> Optional[str]:
     return None
 
 
-def development_of(age: Optional[float], coeffs: Coefficients) -> float:
+def development_of(age: Optional[float], development: Mapping[str, float]) -> float:
+    """What `development` (bucket -> growth) multiplies the volumes of a player of `age` by."""
     name = development_bucket(age)
-    return 1.0 + float(coeffs.development.get(name, 0.0)) if name else 1.0
+    return 1.0 + float(development.get(name, 0.0)) if name else 1.0
 
 
 def _with_twos(totals: Mapping[str, float]) -> dict[str, float]:
@@ -760,10 +788,61 @@ def prior_totals(prior: Prior) -> dict[str, float]:
     return _with_twos(out)
 
 
-def rates_of(state: PlayerState, coeffs: Coefficients, generic: Optional[Mapping[str, float]] = None) -> dict[str, float]:
+@dataclass(frozen=True)
+class Level:
+    """How the league has produced so far this season against its projections: what a projection's
+    per-minute volumes (VOLUME_KEYS) and percentages (SHOOTING) are multiplied by to sit at the
+    league's level (`league_level`)."""
+
+    as_of: date
+    of: Mapping[str, float]
+
+    def share(self, day: date, half_life: float) -> float:
+        """How much of the near rates counts in a game on `day`: all of them on the morning's own
+        day, half as much every `half_life` days after it."""
+        return 0.5 ** (max((day - self.as_of).days, 0) / half_life)
+
+
+def league_level(morning: Morning, coeffs: Coefficients) -> Optional[Level]:
+    """The league's level on the morning; None when the coefficients have no near rates.
+
+    Every projected player's season so far, against what his projection says for the minutes he has
+    played, summed over the league: a stat the whole league is short of its projections in is one
+    they are high in, whoever they are about. The first nights say little, so the level counts half
+    at `near_level_minutes` of play.
+    """
+    if not coeffs.near_rates_half_life:
+        return None
+    made = {k: 0.0 for k in (*VOLUME_KEYS, *SHOOTING)}
+    said = dict(made)
+    minutes = 0.0
+    for state in morning.players.values():
+        if state.prior is None or not state.n:
+            continue
+        season, prior = _with_twos(state.totals), prior_totals(state.prior)
+        prior_minutes = max(prior["min"], 1.0)
+        minutes += season["min"]
+        for k in VOLUME_KEYS:
+            made[k] += season[k]
+            said[k] += season["min"] * prior[k] / prior_minutes
+        for name, (hit, tried) in SHOOTING.items():
+            made[name] += season[hit]
+            said[name] += season[tried] * (prior[hit] + PCT_PAD * LEAGUE_PCT[name]) / (prior[tried] + PCT_PAD)
+    counts = minutes / (minutes + coeffs.near_level_minutes) if minutes else 0.0
+    return Level(as_of=morning.as_of, of={
+        k: 1.0 + counts * (made[k] / said[k] - 1.0) if said[k] > 0 else 1.0 for k in made
+    })
+
+
+def rates_of(state: PlayerState, coeffs: Coefficients, generic: Optional[Mapping[str, float]] = None,
+             level: Optional[Level] = None) -> dict[str, float]:
     """His per-minute line at his usual share of the offense: this season's games
     against the projection, a weight per stat. `generic` is the pool's projection
-    totals, the prior of a player nothing projects."""
+    totals, the prior of a player nothing projects.
+
+    With the league's `level` they are his near rates, what he does now: the projection's part is
+    taken at that level, and a young player has the growth of tonight's game (`near_development`)
+    instead of the rest of the season's."""
     season = _with_twos(state.totals)
     if state.prior is not None:
         prior = prior_totals(state.prior)
@@ -772,19 +851,25 @@ def rates_of(state: PlayerState, coeffs: Coefficients, generic: Optional[Mapping
     else:
         prior = season
     prior_minutes = max(prior.get("min", 0.0), 1.0)
-    grow = development_of(state.age, coeffs)
+    grow = development_of(state.age, coeffs.development if level is None else coeffs.near_development)
+    at = level.of if level is not None else {}
     weights = coeffs.prior_weights
     rate: dict[str, float] = {}
     for k in VOLUME_KEYS:
         w = float(weights[k])
-        rate[k] = (season.get(k, 0.0) + w * prior.get(k, 0.0) / prior_minutes) / (season.get("min", 0.0) + w)
+        before = w * prior.get(k, 0.0) / prior_minutes * at.get(k, 1.0)
+        rate[k] = (season.get(k, 0.0) + before) / (season.get("min", 0.0) + w)
         if k != "tov":
             rate[k] *= grow
+    if level is not None:       # each stat has its own level, and a three is still a shot
+        rate["fg3a"] = min(rate["fg3a"], rate["fga"])
     fg2a = max(rate["fga"] - rate["fg3a"], 0.0)
     pct: dict[str, float] = {}
     for name, (made, tried) in SHOOTING.items():
         w = float(weights[name])
         before = (prior.get(made, 0.0) + PCT_PAD * LEAGUE_PCT[name]) / (prior.get(tried, 0.0) + PCT_PAD)
+        if level is not None:
+            before = min(before * at.get(name, 1.0), 1.0)
         pct[name] = (season.get(made, 0.0) + w * before) / (season.get(tried, 0.0) + w)
     fg2m, fg3m, ftm = fg2a * pct["fg2"], rate["fg3a"] * pct["fg3"], rate["fta"] * pct["ft"]
     return {
@@ -818,6 +903,15 @@ class GameAhead:
     usage: float                # his share of the offense against his usual one (1.0: as usual)
 
 
+@dataclass(frozen=True)
+class NearRates:
+    """What he does per minute now, and how fast it gives way to the season's."""
+
+    rates: dict[str, float]     # per minute, at his usual share of the offense (`rates_of` at a level)
+    half_life: float            # days ahead after which they count half
+    level: Level
+
+
 @dataclass
 class LiveProjection:
     player_id: int
@@ -825,9 +919,18 @@ class LiveProjection:
     games: float                                    # games he is expected to play from here
     minutes: float                                  # a game, when he plays
     per_game: dict[str, float]                      # LINE_KEYS, when he plays
-    rates: dict[str, float]                         # per minute, at his usual share of the offense
+    rates: dict[str, float]                         # per minute over the season, at his usual share of the offense
     games_ahead: list[GameAhead] = field(default_factory=list)
     parts: dict = field(default_factory=dict)       # what each part read, for the reasons shown later
+    near: Optional[NearRates] = None                # what he does per minute now, when the coefficients have it
+
+    def rates_on(self, day: date) -> dict[str, float]:
+        """Per minute in a game on `day`: his near rates on the morning's own day, closing to the
+        season's as the days go by."""
+        if self.near is None:
+            return self.rates
+        share = self.near.level.share(day, self.near.half_life)
+        return {k: v + share * (self.near.rates[k] - v) for k, v in self.rates.items()}
 
     def line(self) -> dict[str, float]:
         """The row nba.player_projections stores: LINE_KEYS plus min, per game."""
@@ -837,8 +940,9 @@ class LiveProjection:
 
     def game_line(self, game: GameAhead) -> dict[str, float]:
         """His line in one remaining game, if he plays it."""
+        rates = self.rates_on(game.day)
         return {
-            k: self.rates[k] * game.minutes * (game.usage if k in USAGE_LINE_KEYS else 1.0)
+            k: rates[k] * game.minutes * (game.usage if k in USAGE_LINE_KEYS else 1.0)
             for k in LINE_KEYS
         }
 
@@ -1055,10 +1159,12 @@ def project_player(
     generic: Optional[Mapping[str, float]] = None,
     note: Optional[RoleNote] = None,
     teammate_chances: Optional[Sequence[float]] = None,
+    level: Optional[Level] = None,
 ) -> LiveProjection:
     """One player's projection. `note` is the role part of his season note in
     force, and `teammate_chances` the chance the teammate it depends on plays
-    each of `days` (None when it depends on no one)."""
+    each of `days` (None when it depends on no one). `level` is the league's on
+    the morning (`league_level`): without it every game reads the season's rates."""
     role = role_of(state, coeffs)
     rates = rates_of(state, coeffs, generic)
     ahead = [
@@ -1074,8 +1180,11 @@ def project_player(
     if note is not None:
         held = holds(note, [g.day for g in ahead], teammate_chances)
         ahead = [noted(game, note, hold) for game, hold in zip(ahead, held)]
+    near = None
+    if level is not None and coeffs.near_rates_half_life:
+        near = NearRates(rates_of(state, coeffs, generic, level), coeffs.near_rates_half_life, level)
     out = LiveProjection(player_id=state.player_id, team=state.team, games=outlook.games, minutes=0.0,
-                         per_game={}, rates=rates, games_ahead=ahead)
+                         per_game={}, rates=rates, games_ahead=ahead, near=near)
     weights = outlook.chances if outlook.games > 0 else [1.0] * len(ahead)
     total = sum(weights)
     if ahead and total > 0:
@@ -1121,10 +1230,10 @@ def average_line(
     generic: Optional[Mapping[str, float]] = None,
 ) -> tuple[float, dict[str, float]]:
     """His minutes and line straight from the outlook's averages: `project_player`'s
-    answer whenever no single game's minutes hit a bound and neither the slope nor the
-    projection's weight changes with the game (`game_slope`, `game_prior_games`). The fit
-    reads this one, thousands of times, at the season's slope and weight; what is published
-    and what is scored is `project_player`."""
+    answer whenever no single game's minutes hit a bound and neither the slope, the
+    projection's weight nor the rates change with the game (`game_slope`, `game_prior_games`,
+    `LiveProjection.rates_on`). The fit reads this one, thousands of times, at the season's
+    slope, weight and rates; what is published and what is scored is `project_player`."""
     minutes = minutes_for(role_of(state, coeffs), state, outlook.average(outlook.missing), coeffs)
     usage = usage_factor(state, outlook.average(outlook.missing_usage), coeffs)
     rates = rates_of(state, coeffs, generic)
@@ -1149,6 +1258,7 @@ def project(
     """
     looks = outlooks(morning, coeffs, known, statuses)
     generic = generic_prior(morning)
+    level = league_level(morning, coeffs)
     notes = notes or {}
     out: dict[int, LiveProjection] = {}
     for pid, state in morning.players.items():
@@ -1156,7 +1266,7 @@ def project(
         note = notes.get(pid)
         teammate = morning.players.get(note.depends_on) if (note is not None and note.depends_on is not None) else None
         waits_on = looks[teammate.player_id].chances if (teammate is not None and teammate.team == state.team) else None
-        out[pid] = project_player(state, looks[pid], days, coeffs, generic, note=note, teammate_chances=waits_on)
+        out[pid] = project_player(state, looks[pid], days, coeffs, generic, note=note, teammate_chances=waits_on, level=level)
         info = (known or {}).get(pid)
         if info is not None:
             out[pid].parts["known"] = {
