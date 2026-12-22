@@ -26,6 +26,7 @@ from typing import Mapping, Optional
 
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
 
+from core.locks import NAMESPACE, lock_key
 from core.nba_calendar import EASTERN, fantasy_day, fantasy_day_start
 from db.base import db
 from db.models.nba import Game, NightPrice
@@ -35,6 +36,8 @@ from services.engine_client import Price, PricedNight
 # How far a price has to move from the last one kept to be kept too
 POINTS_MOVED = 1.0
 CHANCE_MOVED = 0.05
+
+WRITE_LOCK = "night_prices_write"
 
 PROJECTED_SQL = """
     SELECT player_id FROM nba.player_projections
@@ -69,8 +72,13 @@ def points_of(line: Mapping[str, float]) -> float:
 def worth_keeping(last: Optional[Kept], price: Price) -> bool:
     if last is None:
         return True
-    return (abs(points_of(price.line) - last.points) >= POINTS_MOVED
-            or abs(price.chance - last.chance) >= CHANCE_MOVED)
+    return (_moved(last.points, points_of(price.line), POINTS_MOVED)
+            or _moved(last.chance, price.chance, CHANCE_MOVED))
+
+
+def _moved(last: float, now: float, by: float) -> bool:
+    """Rounded, because 0.95 to 0.90 is a hair under 0.05 in floats."""
+    return round(abs(now - last), 6) >= by
 
 
 def teams_to_play(day: date, now: datetime) -> list[str]:
@@ -93,12 +101,18 @@ def to_price(now: datetime) -> ToPrice:
 
 
 def keep(day: date, night: PricedNight, now: datetime) -> int:
-    """Store the prices that are worth keeping, and say how many were."""
-    last = {pid: Kept(prices[-1].chance, prices[-1].points) for pid, prices in NightPrice.of(day).items()}
-    rows = [_row(day, night.state, price, now) for price in night.prices
-            if worth_keeping(last.get(price.player_id), price)]
-    if rows:
-        NightPrice.insert_many(rows).execute()
+    """
+    Store the prices that are worth keeping, and say how many were. Two calls
+    can overlap (gofer asks again when an answer is slow), so one waits for the
+    other's rows: both would otherwise keep the same move.
+    """
+    with db.atomic():
+        db.execute_sql("SELECT pg_advisory_xact_lock(%s, %s)", (NAMESPACE, lock_key(WRITE_LOCK)))
+        last = {pid: Kept(prices[-1].chance, prices[-1].points) for pid, prices in NightPrice.of(day).items()}
+        rows = [_row(day, night.state, price, now) for price in night.prices
+                if worth_keeping(last.get(price.player_id), price)]
+        if rows:
+            NightPrice.insert_many(rows).execute()
     return len(rows)
 
 

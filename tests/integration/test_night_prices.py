@@ -9,6 +9,7 @@ no game.
 
 from __future__ import annotations
 
+import threading
 from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
@@ -96,11 +97,6 @@ def signal(monkeypatch):
     app.include_router(route.router, prefix="/v1/internal")
     client = TestClient(app)
 
-    async def direct(fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    monkeypatch.setattr(route, "run_in_db_thread", direct)
-
     def send(now: datetime):
         class Clock(datetime):
             @classmethod
@@ -148,6 +144,34 @@ def test_a_price_is_kept_first_and_then_only_when_it_has_moved(signal, engine):
     assert _stored(LUKA) == [(40.0, 0.9, 1), (40.0, 0.85, 3)]
     kept = NightPrice.of(NIGHT)[WEMBY][1]
     assert (kept.team, kept.priced_at, kept.line["pts"]) == ("SAS", _at(16), 41.2)
+
+
+@pytest.mark.parametrize("last, now, kept", [(0.95, 0.90, 1), (0.90, 0.95, 1), (0.35, 0.30, 1), (0.95, 0.91, 0)])
+def test_a_move_of_exactly_five_points_of_chance_is_kept(signal, engine, last, now, kept):
+    _project()
+    engine.chance = dict.fromkeys(TEAMS, last)
+    signal(MORNING)
+    engine.chance = {**engine.chance, WEMBY: now}
+    assert signal(_at(15))["kept"] == kept
+
+
+def test_overlapping_calls_keep_a_price_once(engine):
+    """The second reads what is kept only once the first has committed."""
+    night, kept = engine.night(NIGHT, (WEMBY,)), []
+
+    def second():
+        with db.connection_context():
+            kept.append(night_prices.keep(NIGHT, night, _at(13, 1)))
+
+    rival = threading.Thread(target=second, daemon=True)
+    with db.atomic():
+        assert night_prices.keep(NIGHT, night, MORNING) == 1
+        rival.start()
+        rival.join(0.5)
+        assert rival.is_alive() and kept == []                     # it waits
+    rival.join(10)
+    assert kept == [0]
+    assert _stored(WEMBY) == [(40.0, 0.9, 1)]
 
 
 def test_a_player_is_priced_until_his_own_game_tips_off(signal, engine):
