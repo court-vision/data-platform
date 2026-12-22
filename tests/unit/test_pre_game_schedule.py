@@ -118,7 +118,7 @@ def test_a_settled_day_looks_to_the_next_game_day():
 
 @pytest.mark.unit
 def test_a_look_after_the_windows_closed_runs_nothing_late():
-    # cron-runner was down: the alert's time passed and daily actions closed at the tip
+    # gofer was down: the alert's time passed and daily actions closed at the tip
     look = look_at_team(team(), et(DAY, 19, 5), DAYS, set())
     assert look == TeamLook(7, next_at=et(NEXT, 17).astimezone(UTC), day=NEXT)
 

@@ -112,7 +112,7 @@ DEPLOY_ALERT_DEDUPE = timedelta(hours=12)
 # produce a second message for the same night.
 POST_GAME_INCOMPLETE_DEDUPE = timedelta(hours=12)
 
-# The trigger runner's bus (ops.events; services/events.py). cron-runner starts post-game on the
+# The trigger runner's bus (ops.events; services/events.py). gofer starts post-game on the
 # first two, the engine's rerun on the third, and the morning's boards on the fourth.
 SLATE_FINAL = "slate.final"              # every game of a night final and stored (live stats)
 POST_GAME_DUE = "post_game.due"          # a night's next look (this module's post-game looks)
@@ -124,7 +124,7 @@ SCHEDULE_CHANGED = "schedule.changed"    # nba.games moved (backend migration 00
 PRE_GAME_BUSY_WAIT = timedelta(minutes=2)
 # What the engine and the morning's boards read of a night: its game log and its season lines.
 GAME_LOG_PIPELINES = ("player_game_stats", "player_season_stats")
-# cron-runner builds the morning's boards on a clock at this Eastern time, after the backend's day
+# gofer builds the morning's boards on a clock at this Eastern time, after the backend's day
 # turns at 3 AM ET (its daily-rankings job). Keep the two the same.
 DAILY_RANKINGS_AT_ET = time(3, 15)
 _SEASON_RE = re.compile(r"^\d{4}-\d{2}$")
@@ -198,7 +198,7 @@ async def trigger_daily_matchup_scores(
 
     Direct trigger: the ESPN batch gate lives in the post-game endpoint, which
     is what production calls. A `?watch=true` loop mode used to duplicate that
-    gate here for a cron-runner job that was never registered; it referenced an
+    gate here for a gofer job that was never registered; it referenced an
     `ApiStatus` member that does not exist, so it would have raised on its first
     real request. Removed rather than fixed — one gate is the point.
     """
@@ -627,7 +627,7 @@ async def trigger_game_start_times(
 
     Loads the NBA schedule feed for settings.nba_season and upserts every
     regular-season game's tip-off time to nba.games. Used by the pre-game,
-    post-game and live gates. Fired weekly by the cron-runner "schedule-sync"
+    post-game and live gates. Fired weekly by gofer's "schedule-sync"
     job with ?source=cdn.
     """
     result = await run_pipeline(
@@ -673,7 +673,7 @@ async def trigger_pre_game(
     """
     Pre-game: each team's daily actions and lineup alert, at the team's own times.
 
-    cron-runner calls this on events (the trigger runner's bus), with no clock:
+    gofer calls this on events (the trigger runner's bus), with no clock:
 
     - `pre_game.due {teams}`: a team's next pre-game time, which this route sets
       after each look at it (services.pre_game_schedule): its daily actions'
@@ -687,7 +687,7 @@ async def trigger_pre_game(
     A look runs what is due on the teams named, daily actions before the lineup
     alert, and answers once they have run (each team is a backend call or two);
     then it sets each team's next time, or drops it when nothing is switched on.
-    A time that cannot be written fails the call (503) so cron-runner sends the
+    A time that cannot be written fails the call (503) so gofer sends the
     events again: a run already settled is not run twice (usr.notification_log).
 
     Called with no events (by hand), every PRE_GAME pipeline gates itself as on
@@ -873,7 +873,7 @@ async def _pre_game_looks(body: JobEvents) -> PipelineResponse:
 
     if named is None and due:
         # A look at every team only sets times: the ones due now are sent back a few at a
-        # time (cron-runner's batch), each call then runs its own.
+        # time (gofer's batch), each call then runs its own.
         idle += [pre_game_schedule.TeamLook(look.team_id, next_at=now, day=look.day) for look in due]
         due = []
 
@@ -961,7 +961,7 @@ async def trigger_post_game(
     """
     Post-game pipelines for a night, started by what happens rather than a poll.
 
-    cron-runner calls this on two kinds of event (the trigger runner's bus):
+    gofer calls this on two kinds of event (the trigger runner's bus):
 
     - `slate.final {dates}`: live stats has every game of the night final and
       its box score stored (`/live-stats` records it once a night).
@@ -1185,7 +1185,7 @@ def _recovery_look(now: datetime, closes_at: datetime) -> datetime:
 
 async def _post_game_due(keys: dict, at: datetime) -> None:
     """Set the night's next look. Nothing else would ask again, so a write that fails fails the call (503):
-    cron-runner sends the event again, and the look is taken again."""
+    gofer sends the event again, and the look is taken again."""
     if not await run_in_db_thread(bus.emit_due, POST_GAME_DUE, keys, at):
         raise HTTPException(
             status_code=503,
@@ -1305,13 +1305,13 @@ async def _after_post_game_batch(
     batch, or earlier tonight), and only if no event for the night is on the
     bus yet: a batch whose process restarted before it got here leaves the
     event to the next batch's end, or to the look that closes the night.
-    cron-runner reprices the engine on it, and after the 03:15 ET day turn it
+    gofer reprices the engine on it, and after the 03:15 ET day turn it
     also sets the morning's boards due now (before it, the day-turn clock
     builds them). A forced batch that ran them records it again: it rewrote
     them. A backfill records it when the batch ran them.
 
     A batch of tonight's looks (not a forced one) then looks again in place of
-    a poll: run what its success let through (a due time of now, so cron-runner
+    a poll: run what its success let through (a due time of now, so gofer
     starts it), or set the next due time, or close the night.
     """
     try:
@@ -1609,7 +1609,7 @@ async def trigger_news(
     `news.to_read` with the items the news-claims reader reads, and the
     backend's trigger on the item's player links records `dime.news` for an
     item about a player on a roster Dime listens on (backend migration 0075);
-    cron-runner's event jobs answer each.
+    gofer's event jobs answer each.
     """
     result = await run_pipeline("news_feed")
     return PipelineResponse(status=result.status, message=result.message, data=result)
@@ -1656,7 +1656,7 @@ async def trigger_news_claims(
     moves the player's verdict until the NBA's report speaks
     (pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).
 
-    Called by cron-runner's 'news-claims' event job on each `news.to_read`
+    Called by gofer's 'news-claims' event job on each `news.to_read`
     event (the news feed stored an item this reads; backend migration 0075),
     and answers when the run is done. A run that leaves work (its cap, its
     time budget, a failed request, a claim not written) sets `news.to_read`
@@ -1711,16 +1711,16 @@ async def trigger_live_stats(
     """
     Trigger the live game stats pipeline.
 
-    Called every 5 seconds by cron-runner's live-stats job while a game is on.
+    Called every 5 seconds by gofer's live-stats job while a game is on.
     Self-gates against the game schedule — returns immediately (no-op) if no
     games are scheduled today, if we're more than 15 minutes before tip-off,
     or once every game is final and stored. Those answers say `quiet`, and
-    cron-runner then asks every 15 seconds until one isn't.
+    gofer then asks every 15 seconds until one isn't.
 
-    The all_games_complete field in the response signals the cron-runner
+    The all_games_complete field in the response signals gofer
     loop to exit once all games for the day are final. After a run the
     answer carries the night's `sheet` (services/live_sheet.py), which
-    cron-runner hands to the live wire for the open screens.
+    gofer hands to the live wire for the open screens.
 
     Safe to call frequently — runs in milliseconds when outside game window.
     """
@@ -1879,7 +1879,7 @@ async def trigger_live_stats(
     pipeline = LiveGameStatsPipeline()
     result = await pipeline.run(nba_date=game_date)
 
-    # Check if all games are final so the cron-runner knows when to exit
+    # Check if all games are final so gofer knows when to exit
     nba_extractor = NBAApiExtractor()
     try:
         all_complete = await asyncio.to_thread(nba_extractor.check_all_games_final, game_date)
@@ -1909,7 +1909,7 @@ async def trigger_live_stats(
     )
 
     # The run that leaves every game of the night final and stored says so,
-    # once: `slate.final {dates}` starts the night's post-game batch (cron-runner's
+    # once: `slate.final {dates}` starts the night's post-game batch (gofer's
     # post-game job). Every later call returns above without a run, so this is
     # the only run that finds the night newly complete. Asked only when the check
     # above found no live row (`stored` is None while one is open, and a run
@@ -1928,7 +1928,7 @@ async def trigger_live_stats(
             await run_in_db_thread(bus.emit, SLATE_FINAL, date_keys([game_date]))
 
     # The night as this run and the finalize steps above left it, for the live
-    # wire: cron-runner hands it on, and the wire streams what changed to the
+    # wire: gofer hands it on, and the wire streams what changed to the
     # open screens (services/live_sheet.py). The answer is the push, so no one
     # watches the tables. A sheet that can't be read, or doesn't hold together as
     # one (a row that fails validation), leaves the run's answer as it was: the
@@ -2349,15 +2349,15 @@ async def trigger_deploy(
     Trigger nightly production deploys via GitHub repository_dispatch.
 
     Sends a `nightly-deploy` event to both the backend and data-platform GitHub repos,
-    which fires their deploy workflows (railway up + smoke tests). Called by cron-runner
+    which fires their deploy workflows (railway up + smoke tests). Called by gofer
     daily at 2AM CST and available for manual dashboard triggers.
 
     When source=manual the endpoint self-records to cron_job_runs so the result
-    appears in the scheduler timeline and deployments section immediately. Cron-runner
-    triggered runs are recorded by the cron-runner reporter instead.
+    appears in the scheduler timeline and deployments section immediately. Gofer
+    triggered runs are recorded by gofer's reporter instead.
 
     Any dispatch failing answers **502** `{status: "error", data: outcomes}` (so the
-    cron-runner records a failure and its streak alert can fire) and posts a
+    gofer records a failure and its streak alert can fire) and posts a
     `deploy_dispatch_failed` alert to the ops webhook.
 
     Requires:
@@ -2446,7 +2446,7 @@ async def trigger_deploy(
         ))
 
     # Self-record when triggered manually from the dashboard so the run
-    # appears in the timeline and deployment cards without waiting for cron-runner.
+    # appears in the timeline and deployment cards without waiting for gofer.
     if source == "manual":
         snippet = _json.dumps(outcomes)[:300]
         error_msg = None if all_ok else _json.dumps(failed_repos)
@@ -2506,10 +2506,10 @@ async def trigger_playoffs(
     and upserts to nba.playoff_series. Then starts game_history with no options:
     this season's play-in and playoff games and box scores, reloaded whole. It
     runs in the background because two whole-postseason calls can outlast
-    cron-runner's 30 s request; its run has its own row in nba.pipeline_runs
+    gofer's 30 s request; its run has its own row in nba.pipeline_runs
     and alerts on failure like any run. The response is the bracket's.
 
-    cron-runner calls it on `playoffs.due` (services/calendar_looks.py; backend
+    gofer calls it on `playoffs.due` (services/calendar_looks.py; backend
     migration 0075): the two run only on a postseason morning (the night just
     played is in the postseason after this season's last regular-season night),
     and either way the route writes its next look first: each postseason
@@ -2518,7 +2518,7 @@ async def trigger_playoffs(
     anything runs, so the event sent again runs the two once. Whether the
     morning is a postseason one is read at the look's due time, so a late
     delivery reads the morning it was for. With no body (by hand, or a
-    cron-runner still on its old daily clock) the two run as they always did
+    gofer still on its old daily clock) the two run as they always did
     (game_history idles outside the postseason), and the next look is written
     too; there a look that can't be written is logged, and the two still run.
     """
@@ -2533,7 +2533,7 @@ async def trigger_playoffs(
         # By hand: the run goes ahead; the pending look (0075's, or the last one set) still holds
         log.warning("playoffs_next_look_not_set", at=at.isoformat())
     result = None
-    # Decided from when the look was due, so one delivered late (cron-runner down, catching up) reads
+    # Decided from when the look was due, so one delivered late (gofer down, catching up) reads
     # the morning it was for
     if body is None or calendar_looks.in_postseason(last_regular, _due_time(body, calendar_looks.PLAYOFFS_DUE, now)):
         result = await run_pipeline("playoff_bracket")
@@ -2622,7 +2622,7 @@ async def trigger_preseason_market(
     the same window. Both no-op outside the Aug 15 – Oct 31 window and while
     the league has not rolled to the target season.
 
-    cron-runner calls it on `preseason_market.due` (services/calendar_looks.py;
+    gofer calls it on `preseason_market.due` (services/calendar_looks.py;
     backend migration 0075): inside the window (at the look's due time, so a
     late delivery reads the day it was for) the two run, outside it nothing
     does, and either way the route first writes its next look (11:00 UTC each
@@ -2633,7 +2633,7 @@ async def trigger_preseason_market(
     current team, a new signing's nba.players row), so the snapshot can attach
     ESPN's rank and line to him.
 
-    With no body (by hand, the dashboard's Run, or a cron-runner still on its
+    With no body (by hand, the dashboard's Run, or a gofer still on its
     old daily clock) it runs as it always did: player-profiles first, then the
     two, each whatever the one before it did; and it writes the next look too
     (a look that can't be written is logged there, and the chain still runs).
@@ -2753,7 +2753,7 @@ async def trigger_daily_rankings(
     reads that projection) and ESPN's ranks that morning, into
     nba.daily_rankings.
 
-    cron-runner's 'daily-rankings' job calls it at 03:15 ET, once the
+    gofer's 'daily-rankings' job calls it at 03:15 ET, once the
     backend's day has turned (DAILY_RANKINGS_AT_ET), and when
     `daily_rankings.due {dates}` comes due. Gates on the calendar and on the
     day (no run row): outside the regular season there is nothing to store, and
@@ -2906,7 +2906,7 @@ async def trigger_analyst(
     if_due: bool = Query(
         False,
         description="Start it only when it is due: today's projection and boards stored, no run going and none "
-                    "succeeded today (cron-runner's 'analyst' job).",
+                    "succeeded today (gofer's 'analyst' job).",
     ),
 ) -> PipelineResponse:
     """
@@ -2924,7 +2924,7 @@ async def trigger_analyst(
     the pair kept beside (`cv_live_shadow`, boards `cv_shadow`) and nothing a
     user sees reads any of it.
 
-    cron-runner's 'analyst' job calls it with `if_due` on each `boards.stored`
+    gofer's 'analyst' job calls it with `if_due` on each `boards.stored`
     event (a write to nba.daily_rankings, migration 0067) and on two clock
     ticks after the morning build, which start a run again after a failed one:
     it starts only once the day's projection and boards are stored, no run is

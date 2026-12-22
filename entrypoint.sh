@@ -2,7 +2,7 @@
 set -e
 
 # Private server: full app on Railway's internal IPv6 network only.
-# Cron-runner and backend reach this via *.railway.internal hostnames.
+# Gofer and backend reach this via *.railway.internal hostnames.
 PRIVATE_PORT="${PRIVATE_PORT:-8001}"
 
 # Public server: dashboard only on all IPv4 interfaces.

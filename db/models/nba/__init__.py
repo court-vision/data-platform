@@ -70,7 +70,7 @@ __all__ = [
     "LiveGameScoreSnapshot",
     # Breakout detection
     "BreakoutCandidate",
-    # Cron-runner audit
+    # Gofer audit
     "CronJobRun",
     # Batch decision audit
     "PipelineBatch",

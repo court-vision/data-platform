@@ -1,11 +1,11 @@
 """
 Cron Job Run API Routes
 
-Endpoints for cron-runner execution reports. The cron-runner POSTs a report
+Endpoints for gofer execution reports. gofer POSTs a report
 after each job completes; the dashboard reads the history for the timeline.
 
 Routes:
-    POST /v1/internal/cron/job-runs   — ingest one run report (cron-runner)
+    POST /v1/internal/cron/job-runs   — ingest one run report (gofer)
     GET  /v1/internal/cron/job-runs   — list recent runs (dashboard)
 
 Alerting (`cron_failure_streak`): after a failure report the job's consecutive
@@ -115,8 +115,8 @@ async def ingest_cron_run(
     _: str = Security(verify_pipeline_token),
 ) -> dict:
     """
-    Ingest a cron job execution report from the cron-runner.
-    Called fire-and-forget by the cron-runner after each trigger attempt.
+    Ingest a cron job execution report from gofer.
+    Called fire-and-forget by gofer after each trigger attempt.
     """
     def _write() -> list[str]:
         CronJobRun.create(

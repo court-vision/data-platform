@@ -1,5 +1,5 @@
 """POST /pipelines/news runs the feed and starts nothing after it (the store records news.to_read for
-the items the reader reads, which cron-runner's news-claims job answers); POST /pipelines/news-claims, that job's route,
+the items the reader reads, which gofer's news-claims job answers); POST /pipelines/news-claims, that job's route,
 runs the reader only when it has something to ask, and answers when it is done."""
 
 import os
@@ -91,7 +91,7 @@ def test_the_readers_own_route_skips_an_idle_tick_and_says_why(runs, monkeypatch
 @pytest.mark.api
 def test_the_readers_own_route_runs_it_when_due_or_forced(runs, monkeypatch):
     _idle(monkeypatch, None)
-    assert _client().post(CLAIMS, headers=_auth()).json()["status"] == "success"   # awaited: cron-runner's answer
+    assert _client().post(CLAIMS, headers=_auth()).json()["status"] == "success"   # awaited: gofer's answer
     assert runs["background"] == []
     _idle(monkeypatch, "nothing_unread")
     assert _client().post(f"{CLAIMS}?force=true", headers=_auth()).json()["status"] == "success"

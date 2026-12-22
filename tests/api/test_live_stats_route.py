@@ -1,7 +1,7 @@
 """
 POST /v1/internal/pipelines/live-stats once the night is over.
 
-cron-runner fires live-stats until 4 AM ET, every 5 s while a game is on and
+gofer fires live-stats until 4 AM ET, every 5 s while a game is on and
 every 15 s after an answer that says none is (`quiet`). Until 2026-10 every one of those polls ran the pipeline after the last
 final: it fetched every box score again and rewrote every row, 531 runs on
 2026-10-12 alone and half of all DB execution time in prod. When every game of
@@ -174,7 +174,7 @@ def test_a_night_whose_games_are_all_stored_final_is_done_without_a_run(client, 
     assert body["status"] == "success"
     assert body["message"] == f"All 2 games final and stored for {GAME_DATE}"
     data = body["data"]
-    # What cron-runner and the dashboard read: the night is over.
+    # What gofer and the dashboard read: the night is over.
     assert data["all_games_complete"] is True and data["done"] is True
     assert data["status"] == "skipped" and data["records_processed"] == 0
     assert data["games_total"] == 2
@@ -331,7 +331,7 @@ def test_complete_means_every_listed_game_settled_and_no_live_row(stored, comple
 
 @pytest.mark.api
 def test_a_run_answers_with_the_night_it_left_for_the_live_wire(client, night):
-    """cron-runner hands the sheet to the live wire: it is read after the run and
+    """gofer hands the sheet to the live wire: it is read after the run and
     the finalize steps, for the slate gated on, and carried whole."""
     night["state"]["stored"] = ONE_STILL_ON
 
@@ -371,7 +371,7 @@ def test_a_skip_carries_no_sheet(client, night):
 @pytest.mark.api
 def test_a_sheet_that_does_not_hold_together_leaves_the_answer_as_it_was(client, night):
     """A row that fails the sheet's shape costs the wire this run's sheet, not
-    cron-runner the run's answer (its `done`)."""
+    gofer the run's answer (its `done`)."""
     bad = {**SHEET, "lines": [{**SHEET["lines"][0], "fpts": "not a number"}]}
     night["state"]["sheet"] = bad
 
@@ -470,7 +470,7 @@ def test_a_store_that_cannot_be_read_records_nothing(client, night, bus, monkeyp
     ["no games", "scoreboard says not yet", "before tip", "all final and stored"],
 )
 def test_an_answer_from_the_gate_is_quiet(client, night, case):
-    """No game on, nothing read: cron-runner goes back to asking every 15 s
+    """No game on, nothing read: gofer goes back to asking every 15 s
     instead of every 5 (its live-stats job rests on `quiet`)."""
     at = DURING_GAMES
     if case == "no games":

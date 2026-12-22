@@ -1,7 +1,7 @@
 """
-Live Game Scheduling - Cron-Runner Read Endpoint
+Live Game Scheduling - gofer Read Endpoint
 
-Read-only endpoint for the cron-runner's live polling loop to determine
+Read-only endpoint for gofer's live polling loop to determine
 when to wake up and start polling for live game stats.
 
 No authentication required (data is non-sensitive game schedule info).
@@ -29,7 +29,7 @@ async def get_today_schedule() -> dict:
     """
     Get game scheduling info for today's live polling.
 
-    Returns the first tip-off time so the cron-runner's live loop can
+    Returns the first tip-off time so gofer's live loop can
     sleep until 30 minutes before the first game rather than relying on
     a hardcoded cron start time. Reads from the precomputed game schedule
     in the DB (populated by GameStartTimesPipeline).

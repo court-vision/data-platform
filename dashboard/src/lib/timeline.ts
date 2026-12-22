@@ -50,7 +50,7 @@ export function rangeMs(range: TimelineRange): number {
   return range.hours * HOUR_MS
 }
 
-/** cron-runner's jobs in display order. The batch three always get a lane;
+/** gofer's jobs in display order. The batch three always get a lane;
  * the rest appear when they have fired inside the window. */
 export const LANES = ["pre-game", "live-stats", "post-game", "schedule-sync", "playoffs", "preseason-market"] as const
 export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["pre-game", "live-stats", "post-game"])

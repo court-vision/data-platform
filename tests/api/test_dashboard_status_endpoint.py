@@ -139,7 +139,7 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks() -
     # skips a tick with no source due, the news-claims route one with no item
     # unread, and the daily-rankings route one whose day is stored, so without
     # ?force=true Run did nothing. (The scheduled pickups and Dime's asks and
-    # check-ins were here until the trigger runner's step 3; cron-runner calls
+    # check-ins were here until the trigger runner's step 3; gofer calls
     # the backend for them now.)
     # The run tables are bound to in-memory SQLite (schema stripped), empty.
     models = [PipelineRun, CronJobRun]

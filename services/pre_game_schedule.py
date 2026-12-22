@@ -9,7 +9,7 @@ Two automations run before a game day's first tip, each on its own team:
   minutes before the first tip (at most 150) until 15 minutes before it.
 
 Each such team holds its next pre-game time on the bus, `pre_game.due {"teams": [id]}`, and
-cron-runner calls the pre-game route then, naming it. A look at a team (`look_at_team`) says
+gofer calls the pre-game route then, naming it. A look at a team (`look_at_team`) says
 what to run now, or when the team is next due: a window opening, a retry 15 minutes after a
 failed run while its window lasts, else the next game day's first window. A team with
 neither automation on is due never, until its settings change (the backend's triggers set it
@@ -44,7 +44,7 @@ AUTOMATIONS = (DAILY_ACTIONS, LINEUP_ALERTS)
 # A failed run (the backend, ESPN or the email unreachable) is tried again this much later,
 # while its window lasts. The 15-minute tick did the same.
 RETRY_AFTER_FAILURE = timedelta(minutes=15)
-# A window this close to opening counts as open: cron-runner sends a due event a second
+# A window this close to opening counts as open: gofer sends a due event a second
 # after its time by the database's clock, and this one may run a little behind it.
 CLOCK_SLACK = timedelta(seconds=5)
 # Lineup alerts stop this long before the first tip.

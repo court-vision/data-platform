@@ -1,5 +1,5 @@
 """
-What cron-runner posts to a job it starts on events (the trigger runner's bus, ops.events): the
+What gofer posts to a job it starts on events (the trigger runner's bus, ops.events): the
 events that started the run, oldest first. A clock run posts no body. `keys` is what the event
 touched, by kind; a route reads the kinds it takes and leaves the rest. A due event carries the
 time it was due (`due_at`).
@@ -24,7 +24,7 @@ class JobEvent(BaseModel):
 
 
 class JobEvents(BaseModel):
-    """POST body of a cron-runner event run."""
+    """POST body of a gofer event run."""
 
     model_config = ConfigDict(extra="ignore")
 

@@ -547,7 +547,7 @@ export interface paths {
         };
         /**
          * Get Scheduler Runs
-         * @description The cron-runner's job runs over a longer window than the status payload's
+         * @description gofer's job runs over a longer window than the status payload's
          *     six hours, for the Overview's range selector. Newest first, without the
          *     response bodies.
          *
@@ -713,7 +713,7 @@ export interface paths {
          *     the pair kept beside (`cv_live_shadow`, boards `cv_shadow`) and nothing a
          *     user sees reads any of it.
          *
-         *     cron-runner's 'analyst' job calls it with `if_due` on each `boards.stored`
+         *     gofer's 'analyst' job calls it with `if_due` on each `boards.stored`
          *     event (a write to nba.daily_rankings, migration 0067) and on two clock
          *     ticks after the morning build, which start a run again after a failed one:
          *     it starts only once the day's projection and boards are stored, no run is
@@ -857,7 +857,7 @@ export interface paths {
          *
          *     Direct trigger: the ESPN batch gate lives in the post-game endpoint, which
          *     is what production calls. A `?watch=true` loop mode used to duplicate that
-         *     gate here for a cron-runner job that was never registered; it referenced an
+         *     gate here for a gofer job that was never registered; it referenced an
          *     `ApiStatus` member that does not exist, so it would have raised on its first
          *     real request. Removed rather than fixed — one gate is the point.
          */
@@ -909,7 +909,7 @@ export interface paths {
          *     reads that projection) and ESPN's ranks that morning, into
          *     nba.daily_rankings.
          *
-         *     cron-runner's 'daily-rankings' job calls it at 03:15 ET, once the
+         *     gofer's 'daily-rankings' job calls it at 03:15 ET, once the
          *     backend's day has turned (DAILY_RANKINGS_AT_ET), and when
          *     `daily_rankings.due {dates}` comes due. Gates on the calendar and on the
          *     day (no run row): outside the regular season there is nothing to store, and
@@ -960,15 +960,15 @@ export interface paths {
          * @description Trigger nightly production deploys via GitHub repository_dispatch.
          *
          *     Sends a `nightly-deploy` event to both the backend and data-platform GitHub repos,
-         *     which fires their deploy workflows (railway up + smoke tests). Called by cron-runner
+         *     which fires their deploy workflows (railway up + smoke tests). Called by gofer
          *     daily at 2AM CST and available for manual dashboard triggers.
          *
          *     When source=manual the endpoint self-records to cron_job_runs so the result
-         *     appears in the scheduler timeline and deployments section immediately. Cron-runner
-         *     triggered runs are recorded by the cron-runner reporter instead.
+         *     appears in the scheduler timeline and deployments section immediately. Gofer
+         *     triggered runs are recorded by gofer's reporter instead.
          *
          *     Any dispatch failing answers **502** `{status: "error", data: outcomes}` (so the
-         *     cron-runner records a failure and its streak alert can fire) and posts a
+         *     gofer records a failure and its streak alert can fire) and posts a
          *     `deploy_dispatch_failed` alert to the ops webhook.
          *
          *     Requires:
@@ -1045,7 +1045,7 @@ export interface paths {
          *
          *     Loads the NBA schedule feed for settings.nba_season and upserts every
          *     regular-season game's tip-off time to nba.games. Used by the pre-game,
-         *     post-game and live gates. Fired weekly by the cron-runner "schedule-sync"
+         *     post-game and live gates. Fired weekly by gofer's "schedule-sync"
          *     job with ?source=cdn.
          */
         post: operations["trigger_game_start_times_v1_internal_pipelines_game_start_times_post"];
@@ -1195,16 +1195,16 @@ export interface paths {
          * Trigger Live Stats
          * @description Trigger the live game stats pipeline.
          *
-         *     Called every 5 seconds by cron-runner's live-stats job while a game is on.
+         *     Called every 5 seconds by gofer's live-stats job while a game is on.
          *     Self-gates against the game schedule — returns immediately (no-op) if no
          *     games are scheduled today, if we're more than 15 minutes before tip-off,
          *     or once every game is final and stored. Those answers say `quiet`, and
-         *     cron-runner then asks every 15 seconds until one isn't.
+         *     gofer then asks every 15 seconds until one isn't.
          *
-         *     The all_games_complete field in the response signals the cron-runner
+         *     The all_games_complete field in the response signals gofer
          *     loop to exit once all games for the day are final. After a run the
          *     answer carries the night's `sheet` (services/live_sheet.py), which
-         *     cron-runner hands to the live wire for the open screens.
+         *     gofer hands to the live wire for the open screens.
          *
          *     Safe to call frequently — runs in milliseconds when outside game window.
          */
@@ -1263,7 +1263,7 @@ export interface paths {
          *     `news.to_read` with the items the news-claims reader reads, and the
          *     backend's trigger on the item's player links records `dime.news` for an
          *     item about a player on a roster Dime listens on (backend migration 0075);
-         *     cron-runner's event jobs answer each.
+         *     gofer's event jobs answer each.
          */
         post: operations["trigger_news_v1_internal_pipelines_news_post"];
         delete?: never;
@@ -1290,7 +1290,7 @@ export interface paths {
          *     moves the player's verdict until the NBA's report speaks
          *     (pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).
          *
-         *     Called by cron-runner's 'news-claims' event job on each `news.to_read`
+         *     Called by gofer's 'news-claims' event job on each `news.to_read`
          *     event (the news feed stored an item this reads; backend migration 0075),
          *     and answers when the run is done. A run that leaves work (its cap, its
          *     time budget, a failed request, a claim not written) sets `news.to_read`
@@ -1424,10 +1424,10 @@ export interface paths {
          *     and upserts to nba.playoff_series. Then starts game_history with no options:
          *     this season's play-in and playoff games and box scores, reloaded whole. It
          *     runs in the background because two whole-postseason calls can outlast
-         *     cron-runner's 30 s request; its run has its own row in nba.pipeline_runs
+         *     gofer's 30 s request; its run has its own row in nba.pipeline_runs
          *     and alerts on failure like any run. The response is the bracket's.
          *
-         *     cron-runner calls it on `playoffs.due` (services/calendar_looks.py; backend
+         *     gofer calls it on `playoffs.due` (services/calendar_looks.py; backend
          *     migration 0075): the two run only on a postseason morning (the night just
          *     played is in the postseason after this season's last regular-season night),
          *     and either way the route writes its next look first: each postseason
@@ -1436,7 +1436,7 @@ export interface paths {
          *     anything runs, so the event sent again runs the two once. Whether the
          *     morning is a postseason one is read at the look's due time, so a late
          *     delivery reads the morning it was for. With no body (by hand, or a
-         *     cron-runner still on its old daily clock) the two run as they always did
+         *     gofer still on its old daily clock) the two run as they always did
          *     (game_history idles outside the postseason), and the next look is written
          *     too; there a look that can't be written is logged, and the two still run.
          */
@@ -1460,7 +1460,7 @@ export interface paths {
          * Trigger Post Game
          * @description Post-game pipelines for a night, started by what happens rather than a poll.
          *
-         *     cron-runner calls this on two kinds of event (the trigger runner's bus):
+         *     gofer calls this on two kinds of event (the trigger runner's bus):
          *
          *     - `slate.final {dates}`: live stats has every game of the night final and
          *       its box score stored (`/live-stats` records it once a night).
@@ -1513,7 +1513,7 @@ export interface paths {
          * Trigger Pre Game
          * @description Pre-game: each team's daily actions and lineup alert, at the team's own times.
          *
-         *     cron-runner calls this on events (the trigger runner's bus), with no clock:
+         *     gofer calls this on events (the trigger runner's bus), with no clock:
          *
          *     - `pre_game.due {teams}`: a team's next pre-game time, which this route sets
          *       after each look at it (services.pre_game_schedule): its daily actions'
@@ -1527,7 +1527,7 @@ export interface paths {
          *     A look runs what is due on the teams named, daily actions before the lineup
          *     alert, and answers once they have run (each team is a backend call or two);
          *     then it sets each team's next time, or drops it when nothing is switched on.
-         *     A time that cannot be written fails the call (503) so cron-runner sends the
+         *     A time that cannot be written fails the call (503) so gofer sends the
          *     events again: a run already settled is not run twice (usr.notification_log).
          *
          *     Called with no events (by hand), every PRE_GAME pipeline gates itself as on
@@ -1562,7 +1562,7 @@ export interface paths {
          *     the same window. Both no-op outside the Aug 15 – Oct 31 window and while
          *     the league has not rolled to the target season.
          *
-         *     cron-runner calls it on `preseason_market.due` (services/calendar_looks.py;
+         *     gofer calls it on `preseason_market.due` (services/calendar_looks.py;
          *     backend migration 0075): inside the window (at the look's due time, so a
          *     late delivery reads the day it was for) the two run, outside it nothing
          *     does, and either way the route first writes its next look (11:00 UTC each
@@ -1573,7 +1573,7 @@ export interface paths {
          *     current team, a new signing's nba.players row), so the snapshot can attach
          *     ESPN's rank and line to him.
          *
-         *     With no body (by hand, the dashboard's Run, or a cron-runner still on its
+         *     With no body (by hand, the dashboard's Run, or a gofer still on its
          *     old daily clock) it runs as it always did: player-profiles first, then the
          *     two, each whatever the one before it did; and it writes the next look too
          *     (a look that can't be written is logged there, and the chain still runs).
@@ -3089,7 +3089,7 @@ export interface components {
         };
         /**
          * JobEvents
-         * @description POST body of a cron-runner event run.
+         * @description POST body of a gofer event run.
          */
         JobEvents: {
             /** Events */
@@ -3387,7 +3387,7 @@ export interface components {
          * LiveStatsResponse
          * @description Response for the live stats trigger endpoint.
          *
-         *     The done field signals the cron-runner loop mode to exit.
+         *     The done field signals gofer's loop mode to exit.
          */
         LiveStatsResponse: {
             data: components["schemas"]["LiveStatsData"];
@@ -4952,7 +4952,7 @@ export interface components {
         };
         /**
          * SchedulerRunsData
-         * @description Cron-runner job runs over a chosen window, for the scheduler timeline.
+         * @description Gofer job runs over a chosen window, for the scheduler timeline.
          */
         SchedulerRunsData: {
             /** Bucket Seconds */
@@ -6448,7 +6448,7 @@ export interface operations {
             query?: {
                 /** @description Answer with the run's result instead of starting it in the background (it takes minutes). */
                 wait?: boolean;
-                /** @description Start it only when it is due: today's projection and boards stored, no run going and none succeeded today (cron-runner's 'analyst' job). */
+                /** @description Start it only when it is due: today's projection and boards stored, no run going and none succeeded today (gofer's 'analyst' job). */
                 if_due?: boolean;
             };
             header?: never;

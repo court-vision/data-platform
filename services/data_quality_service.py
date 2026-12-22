@@ -14,8 +14,8 @@ in `details`, beside the count.
 
 Alerting (`quality_critical`): once a run is recorded, every critical check that
 failed (or could not execute) posts one critical alert (services.alert_service:
-a push to the owners), deduped per check for 24 h. The morning run cron-runner
-starts (`triggered_by=cron-runner`, the data-quality job) also sends one
+a push to the owners), deduped per check for 24 h. The morning run gofer
+starts (`triggered_by=gofer`, the data-quality job) also sends one
 `quality_warnings` alert, a warning (an email to the owners), listing every
 warning-severity check that failed; a run started by hand or from the
 dashboard doesn't.
@@ -37,9 +37,10 @@ from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.quality_check import SQLQualityCheck
 
 QUALITY_ALERT_DEDUPE = timedelta(hours=24)
-# Who starts the morning run (cron-runner's data-quality job): only its runs send
-# the morning's list of failed warning checks. The GitHub workflow said "schedule".
-SCHEDULED_TRIGGERS = frozenset({"cron-runner", "schedule"})
+# Who starts the morning run (gofer's data-quality job): only its runs send
+# the morning's list of failed warning checks. The GitHub workflow said "schedule";
+# gofer sends "cron-runner", its old name, until its rename deploys.
+SCHEDULED_TRIGGERS = frozenset({"gofer", "cron-runner", "schedule"})
 # The morning list: once a day, whatever reruns the morning brings.
 QUALITY_WARNINGS_DEDUPE = timedelta(hours=20)
 
@@ -214,7 +215,7 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 # ---------------------------------------------------------------------------
 
 # Scheduled, but with no run to expect on a given day.
-#   game_start_times   weekly (cron-runner's schedule-sync job, Mondays)
+#   game_start_times   weekly (gofer's schedule-sync job, Mondays)
 #   news_claims        only when the news feed stores an item it reads (news.to_read),
 #                      and never without an OpenRouter key
 #   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (their
@@ -222,7 +223,7 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 #   playoff_bracket,   only on postseason mornings (the playoffs route's own look,
 #   game_history       playoffs.due), and game_history by hand for history loads
 # (The scheduled pickups and Dime's asks and check-ins were here until the
-# trigger runner's step 3; cron-runner calls the backend for them now, so they
+# trigger runner's step 3; gofer calls the backend for them now, so they
 # have no pipeline runs.)
 NO_DAILY_RUN: frozenset[str] = frozenset({
     "game_start_times", "news_claims", "preseason_market", "cv_projection", "playoff_bracket", "game_history",

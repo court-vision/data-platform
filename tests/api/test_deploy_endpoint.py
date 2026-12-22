@@ -95,7 +95,7 @@ def test_both_dispatches_ok(client, deploy_env, alerts):
     assert body["status"] == "success"
     assert body["data"] == {"backend": {"ok": True, "status": 204}, "data_platform": {"ok": True, "status": 204}}
     assert alerts.events == []
-    assert deploy_env == []  # cron-triggered runs are recorded by the cron-runner, not here
+    assert deploy_env == []  # cron-triggered runs are recorded by gofer, not here
     assert {call[0] for call in FakeAsyncClient.calls} == {"cv/backend", "cv/data-platform"}
     assert FakeAsyncClient.calls[0][1] == {"event_type": "nightly-deploy"}
     assert FakeAsyncClient.calls[0][2]["Authorization"] == "Bearer ghp_test"

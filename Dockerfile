@@ -70,7 +70,7 @@ COPY --from=dashboard /dashboard/dist ./dashboard/dist
 RUN useradd -m -u 1000 appuser
 USER appuser
 
-# Private port: full app, Railway internal IPv6 only (cron-runner, backend)
+# Private port: full app, Railway internal IPv6 only (gofer, backend)
 # Public port:  dashboard only, routed from data.courtvision.dev via Railway's PORT env var
 EXPOSE 8001
 EXPOSE 8080

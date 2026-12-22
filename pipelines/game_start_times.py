@@ -5,7 +5,7 @@ Loads the NBA league schedule feed (scheduleLeagueV2_1.json) and upserts one
 nba.games row per regular-season game with start_time_et populated. This is
 the only writer of *future* games into nba.games: the pre-game, post-game and
 live gates read start_time_et from that table and return early when a date has
-no rows, so it runs weekly (cron-runner job "schedule-sync") and once before
+no rows, so it runs weekly (gofer job "schedule-sync") and once before
 opening night.
 
 Source selection (ctx.options["source"]):

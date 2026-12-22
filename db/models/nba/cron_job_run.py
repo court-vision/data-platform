@@ -1,8 +1,8 @@
 """
 Cron Job Run Model
 
-Tracks execution history for cron-runner jobs (pre-game, live-stats, post-game).
-Written by the cron-runner service after each trigger attempt completes.
+Tracks execution history for gofer jobs (pre-game, live-stats, post-game).
+Written by gofer service after each trigger attempt completes.
 """
 
 import uuid
@@ -21,7 +21,7 @@ from db.base import BaseModel
 
 class CronJobRun(BaseModel):
     """
-    Records one execution of a cron-runner job.
+    Records one execution of a gofer job.
 
     Attributes:
         id:               Unique run identifier
@@ -31,7 +31,7 @@ class CronJobRun(BaseModel):
         duration_ms:      Wall-clock duration in milliseconds
         result:           "success" | "failure"
         http_status:      HTTP status code returned by data-platform (null if no response)
-        attempts:         Total retry attempts made by the cron-runner
+        attempts:         Total retry attempts made by gofer
         error_message:    Error string on failure (null on success)
         response_snippet: First 300 chars of the response body (for context)
     """

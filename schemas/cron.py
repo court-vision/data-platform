@@ -1,7 +1,7 @@
 """
 Cron Job Run Schemas
 
-Pydantic models for cron-runner execution reports.
+Pydantic models for gofer execution reports.
 """
 
 from datetime import datetime
@@ -13,7 +13,7 @@ from schemas.common import ApiModel
 
 
 class CronJobRunCreate(BaseModel):
-    """Payload sent by the cron-runner after each job execution."""
+    """Payload sent by gofer after each job execution."""
 
     job_name: str
     triggered_at: datetime

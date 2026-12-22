@@ -39,7 +39,7 @@ interface Props {
   error?: string | null
 }
 
-/** cron-runner activity over the chosen window, one lane per job. */
+/** gofer activity over the chosen window, one lane per job. */
 export function SchedulerTimeline({ runs, now, range = DEFAULT_RANGE, onRangeChange, counted = null, loading = false, truncated = false, error = null }: Props) {
   const windowMs = rangeMs(range)
   const lanes = buildLanes(runs, now, windowMs, counted)
@@ -50,7 +50,7 @@ export function SchedulerTimeline({ runs, now, range = DEFAULT_RANGE, onRangeCha
     <Block
       title="Scheduler"
       count={loading ? "…" : shown.toLocaleString()}
-      note={`cron-runner job runs · last ${range.words} · Central time · click a mark for details${truncated ? " · the oldest runs in this window are not shown" : ""}`}
+      note={`gofer job runs · last ${range.words} · Central time · click a mark for details${truncated ? " · the oldest runs in this window are not shown" : ""}`}
       right={
         onRangeChange && (
           <Rail

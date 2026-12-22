@@ -379,7 +379,7 @@ def test_daily_rankings_reads_the_day_off_the_loop(client, blocking, monkeypatch
 
 @pytest.mark.api
 def test_the_analyst_asks_whether_it_is_due_off_the_loop(client, blocking, monkeypatch):
-    """cron-runner's analyst job (on boards.stored): whether it is due is three reads of the database."""
+    """gofer's analyst job (on boards.stored): whether it is due is three reads of the database."""
     blocking.fake(pipelines_api, "analyst_due_reason", "the analyst has run this morning")
     monkeypatch.setattr(pipelines_api, "get_season_phase", lambda today: "regular")
 

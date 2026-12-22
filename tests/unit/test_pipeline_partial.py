@@ -211,7 +211,7 @@ def test_a_pipeline_waiting_on_its_data_is_a_failed_run_but_not_a_crash(alerts, 
     with capture_logs() as logs:
         result = Waiting()._run_sync()
 
-    # To the batch and to cron-runner it is the failure it always was: the
+    # To the batch and to gofer it is the failure it always was: the
     # run is recorded failed, so it has no success and the next poll retries.
     assert result.status == "error"
     assert "Data not ready yet — will retry" in result.error

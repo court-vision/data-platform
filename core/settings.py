@@ -120,7 +120,7 @@ class Settings(BaseSettings):
     # The features service (the Rust valuation the standard boards and the projections
     # editor's ranks are asked of first, services/valuation_client.py; "Facts in Python,
     # processing in Rust" step 3a). Both set, or the backend answers as before. The token
-    # is the one the backend and cron-runner send it (FEATURES_TOKEN). Railway private
+    # is the one the backend and gofer send it (FEATURES_TOKEN). Railway private
     # networking only (validator below): production http://features.railway.internal:8080.
     features_server_endpoint: Optional[str] = None
     features_token: Optional[SecretStr] = None
@@ -138,7 +138,7 @@ class Settings(BaseSettings):
     backend_timeout_seconds: float = 45.0
     # Daily actions at Act (POST /v1/internal/jobs/daily-actions/run): board and
     # free-agent reads and writes, each verified, so its read timeout is its own.
-    # (The name is the scheduled-pickups tick's, which went to cron-runner at the
+    # (The name is the scheduled-pickups tick's, which went to gofer at the
     # trigger runner's step 3.)
     pickups_backend_timeout_seconds: float = 120.0
 

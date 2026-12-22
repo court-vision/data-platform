@@ -57,7 +57,7 @@ So `cv_live_shadow` is the projection nobody is shown, whichever that is that
 day, and the board source stored beside `cv` says which it was. The
 projections editor shows the morning as a digest either way.
 
-cron-runner's analyst job starts it (`if_due`) when the day's boards are
+gofer's analyst job starts it (`if_due`) when the day's boards are
 stored (boards.stored), and its two fallback ticks that morning start it again
 until a run has succeeded. Its own boards are written as the analyst's
 (`BOARD_WRITER`), so they record no boards.stored and start nothing. A run that
@@ -111,7 +111,7 @@ SHADOW_BOARDS = "cv_shadow"                 # with the analyst's notes, while it
 PLAIN_BOARDS = "cv_plain"                   # without them, once it is live
 # Who stores the boards, for the database's boards.stored trigger (backend migration 0071): a
 # transaction that says it is the analyst's records no event, so the analyst's own boards don't
-# start cron-runner's analyst job again. `cv` alone can't tell: the morning build writes it too.
+# start gofer's analyst job again. `cv` alone can't tell: the morning build writes it too.
 BOARD_WRITER = "analyst"
 # The second projection is read once, by the boards built on it and the digest beside
 # them; the boards are what is graded and are kept for good
@@ -189,7 +189,7 @@ class AnalystPipeline(BasePipeline):
         target_table="nba.analyst_reads",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="analyst",
-        cron_job="analyst",             # cron-runner's analyst job: on boards.stored, and its morning clock
+        cron_job="analyst",             # gofer's analyst job: on boards.stored, and its morning clock
         timeout_seconds=900,
     )
 

@@ -25,8 +25,8 @@ class PipelineCategory(str, Enum):
     SCHEDULED = "scheduled"
 
 
-# cron-runner job that fires each category's batch endpoint (names are
-# cron-runner's, internal/jobs/registry.go). SCHEDULED has no batch: those
+# gofer job that fires each category's batch endpoint (names are
+# gofer's, internal/jobs/registry.go). SCHEDULED has no batch: those
 # pipelines name their own job with `PipelineConfig.cron_job`.
 CATEGORY_CRON_JOBS: dict[PipelineCategory, str] = {
     PipelineCategory.PRE_GAME: "pre-game",
@@ -56,7 +56,7 @@ class PipelineConfig:
         allow_concurrent: Whether multiple instances can run simultaneously
         depends_on: Pipeline names that must complete first
         trigger_slug: Last segment of this pipeline's own trigger route
-        cron_job: cron-runner job that fires this pipeline, when it is not the
+        cron_job: gofer job that fires this pipeline, when it is not the
             category's batch job
         force_on_run: The dashboard's Run button posts ?force=true to the
             trigger route (one that skips a cron tick with nothing to do)
@@ -109,7 +109,7 @@ class PipelineConfig:
     # button posts to it.
     trigger_slug: Optional[str] = None
 
-    # cron-runner job that fires this pipeline, when it is not the category's
+    # gofer job that fires this pipeline, when it is not the category's
     # batch job. SCHEDULED pipelines set it, or leave it None when nothing
     # schedules them. Read it through `cron_job_name`.
     cron_job: Optional[str] = None
@@ -117,7 +117,7 @@ class PipelineConfig:
     # The dashboard's Run button posts ?force=true to the trigger route. For a
     # route that gates on whether there is work and skips an idle cron tick
     # without a run row (availability, news_claims), so an operator's Run still runs;
-    # cron-runner posts the bare route and stays gated. Not for a route whose
+    # gofer posts the bare route and stays gated. Not for a route whose
     # `force` means something else (cv-projection: outside the preseason window).
     force_on_run: bool = False
 
@@ -130,5 +130,5 @@ class PipelineConfig:
 
     @property
     def cron_job_name(self) -> Optional[str]:
-        """The cron-runner job whose runs cover this pipeline, or None."""
+        """gofer job whose runs cover this pipeline, or None."""
         return self.cron_job or CATEGORY_CRON_JOBS.get(self.category)

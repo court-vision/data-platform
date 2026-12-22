@@ -3,7 +3,7 @@ Writing to the trigger runner's bus (ops.events, the backend's migrations 0066 a
 
 An event says something happened ("slate.final": every game of a night is final and stored); a
 due event says when something should next be looked at ("post_game.due": the night's next gate
-opens at 2:00 CST). cron-runner is the only reader: it starts the jobs that take a kind, and
+opens at 2:00 CST). gofer is the only reader: it starts the jobs that take a kind, and
 holds a due event until its time. ops.emit_due replaces the due event of the same kind and keys
 that no job has handled yet, so one night or one day has one due time, its newest; ops.cancel_due
 drops it. Keys are arrays, as on every event ({"dates": ["2026-12-12"]}), and a due event is
@@ -78,7 +78,7 @@ def emit_due(kind: str, keys: dict, due_at: datetime) -> bool:
     """Set (or move) when `kind` for `keys` is next due (ops.emit_due). `due_at` must be aware.
 
     False when it could not be written: a caller whose next step rests on it
-    alone (nothing else will ask again) answers with a failure, so cron-runner
+    alone (nothing else will ask again) answers with a failure, so gofer
     sends the event again.
     """
     if due_at.tzinfo is None:

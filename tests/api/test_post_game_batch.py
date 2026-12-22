@@ -245,7 +245,7 @@ class TestCompletenessSweep:
     def test_before_the_games_are_final_nothing_is_swept_or_recorded(
         self, client, batches, alerts, bus, monkeypatch
     ):
-        """A look before the window opens (by hand: cron-runner only looks once the games are over).
+        """A look before the window opens (by hand: gofer only looks once the games are over).
 
         The scoreboard is not asked: before the night's games it can still show the
         night before, and a scoreboard on another date reads as final."""
@@ -393,13 +393,13 @@ def _only_last_night_succeeded(monkeypatch):
 
 
 def _slate_final(night: str = "2026-03-04") -> dict:
-    """cron-runner's body for the slate.final event live stats records."""
+    """gofer's body for the slate.final event live stats records."""
     return {"trigger": "event", "events": [
         {"id": 7, "kind": "slate.final", "keys": {"dates": [night]}, "at": "2026-03-05T05:50:00Z"}]}
 
 
 def _due_look(night: str = "2026-03-04") -> dict:
-    """cron-runner's body for a night's post_game.due coming due."""
+    """gofer's body for a night's post_game.due coming due."""
     return {"trigger": "event", "events": [
         {"id": 9, "kind": "post_game.due", "keys": {"dates": [night]}, "at": "2026-03-05T05:51:00Z",
          "due_at": "2026-03-05T08:00:00Z"}]}
@@ -796,7 +796,7 @@ class TestNightLooks:
         assert bus.due("post_game.due") == [({"dates": ["2026-03-04"]}, recover_at)]
 
     def test_a_next_look_that_cannot_be_set_fails_the_call(self, client, batches, alerts, bus, monkeypatch):
-        """Nothing else would look again: a 503, so cron-runner sends the event again."""
+        """Nothing else would look again: a 503, so gofer sends the event again."""
         dispatched = _dispatches(monkeypatch)
         _ran(monkeypatch, STATS)
         bus.unwritable.add("post_game.due")

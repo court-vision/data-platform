@@ -2,10 +2,10 @@
 Court Vision Data Platform
 
 Standalone ETL service that runs all data pipelines for the Court Vision
-fantasy basketball platform. Triggered by cron-runner instances and writes
+fantasy basketball platform. Triggered by gofer instances and writes
 to the shared PostgreSQL database via Railway's private network.
 
-No user-facing routes — this service is only called by the cron-runner.
+No user-facing routes — this service is only called by gofer.
 
 Usage:
     uvicorn main:app --host 0.0.0.0 --port 8001

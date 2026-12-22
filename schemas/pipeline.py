@@ -18,7 +18,7 @@ class PipelineResult(BaseModel):
     records_skipped: int = 0   # items intentionally not processed (ctx.increment_skipped)
     partial: bool = False      # success with records_failed > 0
     error: Optional[str] = None
-    done: bool = True  # Loop completion signal for cron-runner loop mode
+    done: bool = True  # Loop completion signal for gofer loop mode
 
     model_config = ConfigDict(use_enum_values=True)
 
@@ -182,23 +182,23 @@ class LiveStatsData(BaseModel):
     records_processed: int = 0
     games_total: int = 0
     all_games_complete: bool = False
-    done: bool = False  # Generic loop completion signal read by cron-runner loop mode
+    done: bool = False  # Generic loop completion signal read by gofer loop mode
     duration_seconds: Optional[float] = None
     # No game is on: the endpoint answered from its gate (no games today, before
     # the window opens 15 min ahead of the first tip, or every game final and
-    # stored) and read nothing. cron-runner then asks every 15 s instead of
+    # stored) and read nothing. gofer then asks every 15 s instead of
     # every 5, so only game time is polled at the short tick. A run that read
     # box scores, or lost the run lock to one that is reading them, is not quiet.
     quiet: bool = False
     # The night as this run left it, when a run happened (not on a skip):
-    # cron-runner hands it to the live wire, which streams it to open screens.
+    # gofer hands it to the live wire, which streams it to open screens.
     sheet: Optional[LiveSheet] = None
 
 
 class LiveStatsResponse(BaseModel):
     """Response for the live stats trigger endpoint.
 
-    The done field signals the cron-runner loop mode to exit.
+    The done field signals gofer's loop mode to exit.
     """
 
     status: ApiStatus
