@@ -1,0 +1,296 @@
+"""
+Model Score Pipeline: how the pricing model's lines did, scored each morning.
+
+Every morning of the season `live_projection` stores each player's line and
+the chance he plays, for every game his team has left. This scores those rows
+against the box scores of the nights since, and stores the sums in
+nba.model_scores. The dashboard's Model page reads them, and so does the alert
+this sends when the model starts to miss in a way that lasts
+(services/model_scores.py says what counts as one).
+
+One night is judged on up to three mornings' rows (`DAYS_AHEAD`): its own,
+the week before's and the one four weeks before. The first is what tonight's
+prices were; the others, how the same row did a week and a month out.
+
+Facts here, arithmetic in the engine: this decides which nights are over, and
+reads the stored rows, the box scores, each player's age and his average so
+far; the features service prices the rows for the night and scores them
+(`EngineClient.scored`), as it does for every reader of them. What a stat is
+worth in points is sent too: Court Vision's standard scoring, from cv-core.
+
+It runs as the last link of the daily-rankings trigger, in the background once
+the day's boards are stored, so nothing a user reads waits for it or fails
+with it. Each run scores every night that has stored rows and no score yet, so
+the first one catches up on the whole season and one after a morning that
+failed makes up for it. It also scores the last `RESCORE_DAYS` days again: the
+NBA corrects its box scores for a few days. A forced run (`?force=true`)
+scores the season again, for a change to the scoring itself.
+
+A night counts once the box-score batch has written every game of it. One
+still short after `LATE_DAYS` days is scored on the games it has. A player
+counts when the team his row names played that night, whether or not he did:
+that he sat is what his chance to play is judged on. On rows a week or more
+old, one who has changed teams since is left out (his row priced other games).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any, Iterable, Iterator, Mapping, Optional
+
+from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
+
+from core.logging import get_correlation_id
+from core.settings import settings
+from db.base import db
+from db.models.nba import Game, ModelScore
+from pipelines.base import BasePipeline
+from pipelines.config import PipelineCategory, PipelineConfig
+from pipelines.context import PipelineContext
+from pipelines.daily_rankings import today_et
+from pipelines.live_projection import SOURCE
+from pipelines.readiness import REGULAR_SEASON_PREFIX
+from services.alert_service import AlertEvent, get_alert_service
+from services.engine_client import ScoredNight, engine_client_from_settings
+from services.live_projection_inputs import box_lines, live_written_games, player_ages
+from services.live_projection_shapes import LINE_KEYS, BoxLine
+from services.model_scores import DAYS_AHEAD, new_findings, stored_nights
+
+# The NBA corrects its box scores for a few days
+RESCORE_DAYS = 3
+# A night still short of a game's box score after this many days is scored without it
+LATE_DAYS = 3
+# A finding is sent once; nothing sends it again the same day
+FINDING_DEDUPE = timedelta(hours=20)
+
+MORNINGS_SQL = """
+    SELECT DISTINCT as_of_date FROM nba.player_projections WHERE season = %s AND source = %s
+"""
+# Of `raw`, what prices a day and how he stood that morning: the rest is several times the size
+ROWS_SQL = f"""
+    SELECT player_id, raw->>'team', min, {", ".join(LINE_KEYS)},
+           jsonb_build_object(
+               'version', raw->'version', 'rates', raw->'rates', 'near', raw->'near', 'timeline', raw->'timeline',
+               'parts', jsonb_build_object('games_played', raw->'parts'->'games_played',
+                                           'streak', raw->'parts'->'streak'))
+    FROM nba.player_projections
+    WHERE season = %s AND source = %s AND as_of_date = %s
+    ORDER BY player_id
+"""
+TEAMS_SQL = """
+    SELECT as_of_date, player_id, raw->>'team' FROM nba.player_projections
+    WHERE season = %s AND source = %s AND as_of_date = ANY(%s)
+"""
+
+class ModelScoreFailed(RuntimeError):
+    """The engine could not score a night. What was scored before it is stored, and the next run
+    takes up the rest."""
+
+
+@dataclass
+class Night:
+    """A night that is over: who played in it."""
+
+    had: dict[int, dict[str, float]] = field(default_factory=dict)
+    teams: set[str] = field(default_factory=set)
+
+
+def line_of(minutes: float, stats: Mapping[str, float]) -> dict[str, float]:
+    return {"min": minutes, **{key: stats[key] for key in LINE_KEYS}}
+
+
+def nights_over(
+    lines: Iterable[BoxLine], scheduled: Mapping[date, set[str]], early: frozenset[str], today: date,
+) -> tuple[dict[date, Night], dict[date, int]]:
+    """(the regular-season nights before `today` that can be scored, the recent ones that can't yet
+    with how many games each is short of). A game whose lines only the live-stats run has written
+    (`early`) is one still to come."""
+    nights: dict[date, Night] = defaultdict(Night)
+    landed: dict[date, set[str]] = defaultdict(set)
+    for line in lines:
+        if (line.game_date < today and line.game_id.startswith(REGULAR_SEASON_PREFIX)
+                and line.game_id not in early):
+            night = nights[line.game_date]
+            night.had[line.player_id] = line_of(line.minutes, line.stats)
+            night.teams.add(line.team)
+            landed[line.game_date].add(line.game_id)
+    short = {}
+    for day, games in scheduled.items():
+        missing = len(games - landed[day])
+        if missing and today - timedelta(days=LATE_DAYS) <= day < today:
+            short[day] = missing
+            nights.pop(day, None)
+    return dict(nights), short
+
+
+class Averages:
+    """Each player's average over his games before a morning, for mornings asked in order."""
+
+    def __init__(self, lines: Iterable[BoxLine]):
+        self._lines = sorted(lines, key=lambda line: line.game_date)
+        self._at = 0
+        self._games: dict[int, int] = defaultdict(int)
+        self._sums: dict[int, dict[str, float]] = {}
+
+    def before(self, morning: date) -> dict[int, dict[str, Any]]:
+        while self._at < len(self._lines) and self._lines[self._at].game_date < morning:
+            line = self._lines[self._at]
+            sums = self._sums.setdefault(line.player_id, dict.fromkeys(("min", *LINE_KEYS), 0.0))
+            for key, value in line_of(line.minutes, line.stats).items():
+                sums[key] += value
+            self._games[line.player_id] += 1
+            self._at += 1
+        return {
+            pid: {"games": self._games[pid], "line": {key: value / self._games[pid] for key, value in sums.items()}}
+            for pid, sums in self._sums.items()
+        }
+
+
+def mornings_to_score(
+    mornings: Iterable[date], nights: Iterable[date], scored: set[tuple[date, int]], today: date, force: bool,
+) -> dict[date, list[int]]:
+    """Which stored mornings to score, in order, and how many days ahead of each: the nights with no
+    score yet, and the last `RESCORE_DAYS` days' again."""
+    over, again = set(nights), today - timedelta(days=RESCORE_DAYS)
+    out = {}
+    for morning in sorted(mornings):
+        ahead = []
+        for days in DAYS_AHEAD:
+            night = morning + timedelta(days=days)
+            if night in over and (force or (night, days) not in scored or night >= again):
+                ahead.append(days)
+        if ahead:
+            out[morning] = ahead
+    return out
+
+
+class ModelScorePipeline(BasePipeline):
+    """Score the pricing model's stored lines against the nights since."""
+
+    config = PipelineConfig(
+        name="model_score",
+        display_name="Model Score",
+        description="How far off the pricing model's lines and chances to play were, night by night",
+        target_table="nba.model_scores",
+        category=PipelineCategory.SCHEDULED,
+        trigger_slug="model-score",
+        cron_job="daily-rankings",      # the last link of the chain, in the background after the day's boards
+        timeout_seconds=300,
+    )
+
+    def __init__(self):
+        super().__init__()
+        self.engine = engine_client_from_settings()
+
+    def execute(self, ctx: PipelineContext) -> None:
+        force = bool((ctx.options or {}).get("force"))
+        season, today = settings.nba_season, today_et()
+        if not ModelScore.table_exists():
+            # the backend's migration 0078 has not been applied yet
+            ctx.increment_skipped(1, "no_table")
+            ctx.log.warning("model_score_no_table")
+            return
+
+        lines = box_lines(season, today)
+        early = live_written_games(season, today - timedelta(days=LATE_DAYS))
+        nights, short = nights_over(lines, self._scheduled(season, today), early, today)
+        if short:
+            ctx.log.info("model_score_nights_short", nights={str(day): games for day, games in sorted(short.items())})
+        mornings = [day for (day,) in db.execute_sql(MORNINGS_SQL, (season, SOURCE)).fetchall()]
+        scored = set(ModelScore.select(ModelScore.game_date, ModelScore.days_ahead)
+                     .where(ModelScore.season == season).tuples())
+        plan = mornings_to_score(mornings, nights, scored, today, force)
+        if not plan:
+            ctx.log.info("model_score_nothing_to_score", nights=len(nights), mornings=len(mornings))
+            return
+
+        first_time = set()
+        for night, ahead in self._score(ctx, season, plan, nights, lines):
+            if ahead == 0 and (night, 0) not in scored:
+                first_time.add(night)
+        ctx.log.info("model_scored", mornings=len(plan), nights=len(nights), new_nights=len(first_time))
+        self._tell(ctx, season, first_time)
+
+    @staticmethod
+    def _scheduled(season: str, before: date) -> dict[date, set[str]]:
+        games: dict[date, set[str]] = defaultdict(set)
+        for day, game_id in (
+            Game.select(Game.game_date, Game.game_id)
+            .where((Game.season == season) & (Game.game_date < before)
+                   & Game.game_id.startswith(REGULAR_SEASON_PREFIX)).tuples()
+        ):
+            games[day].add(game_id)
+        return games
+
+    def _score(
+        self, ctx: PipelineContext, season: str, plan: Mapping[date, list[int]], nights: Mapping[date, Night],
+        lines: list[BoxLine],
+    ) -> Iterator[tuple[date, int]]:
+        """Score and store each morning of the plan; each (night, days ahead) as it is stored."""
+        ages = player_ages(season, max(plan))
+        averages = Averages(lines)
+        later = sorted({morning + timedelta(days=days) for morning, ahead in plan.items() for days in ahead if days})
+        teams_on: dict[tuple[date, int], Optional[str]] = {
+            (day, pid): team for day, pid, team in db.execute_sql(TEAMS_SQL, (season, SOURCE, later)).fetchall()
+        } if later else {}
+
+        for morning, ahead in plan.items():
+            rows = db.execute_sql(ROWS_SQL, (season, SOURCE, morning)).fetchall()
+            before = averages.before(morning)
+            for days in ahead:
+                day = morning + timedelta(days=days)
+                night = nights[day]
+                players, teams = [], {}
+                for pid, team, minutes, *stats, raw in rows:
+                    if team not in night.teams or (days and teams_on.get((day, pid), team) != team):
+                        continue
+                    teams[pid] = team
+                    players.append({
+                        "player_id": pid,
+                        "line": line_of(float(minutes or 0), {k: float(v or 0) for k, v in zip(LINE_KEYS, stats)}),
+                        "raw": raw,
+                        "age": ages.get(pid),
+                        "average": before.get(pid),
+                        "had": night.had.get(pid),
+                    })
+                if not players:
+                    continue
+                answer = self.engine.scored(morning, day, DEFAULT_POINT_WEIGHTS, players,
+                                            correlation_id=get_correlation_id())
+                if not answer.available:
+                    ctx.increment_failed(1, f"engine:{answer.reason}")
+                    raise ModelScoreFailed(f"the engine could not score {day} on {morning}'s rows ({answer.reason})")
+                self._store(ctx, season, day, days, answer, teams)
+                ctx.increment_records()
+                yield day, days
+
+    @staticmethod
+    def _store(
+        ctx: PipelineContext, season: str, day: date, days: int, answer: ScoredNight, teams: Mapping[int, str],
+    ) -> None:
+        """Replace the night's score. Who did what is kept for the night's own morning alone."""
+        nights = [{**player, "team": teams[player["player_id"]]} for player in answer.nights] if days == 0 else None
+        ModelScore.replace_night(
+            day, days, season=season, version=", ".join(answer.versions), players=answer.players,
+            played=answer.played, score=answer.score, nights=nights, pipeline_run_id=ctx.run_id,
+        )
+
+    @staticmethod
+    def _tell(ctx: PipelineContext, season: str, first_time: set[date]) -> None:
+        """Send what the newest night says is wrong with the model and no night of the two weeks
+        before did. Only for a night scored for the first time: a correction is not news."""
+        nights = stored_nights(season)
+        if not nights or nights[-1].game_date not in first_time:
+            return
+        for found in new_findings(nights):
+            ctx.log.info("model_finding", finding=found.key, title=found.title)
+            get_alert_service().notify(AlertEvent(
+                key=f"model_finding:{found.key}",
+                severity="warning",
+                title=f"Pricing model: {found.title}",
+                body=f"{found.detail} See https://data.courtvision.dev/model",
+                fields={"through": str(nights[-1].game_date), "version": nights[-1].version},
+                dedupe=FINDING_DEDUPE,
+            ))

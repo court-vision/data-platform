@@ -4005,6 +4005,764 @@
         "title": "LiveStretch",
         "type": "object"
       },
+      "ModelAgainstAverage": {
+        "description": "The line beside the simplest one there is, over the players with five games or more.",
+        "properties": {
+          "average_lean": {
+            "title": "Average Lean",
+            "type": "number"
+          },
+          "average_typical": {
+            "description": "The same for each player's average so far this season",
+            "title": "Average Typical",
+            "type": "number"
+          },
+          "key": {
+            "description": "points or minutes",
+            "title": "Key",
+            "type": "string"
+          },
+          "lean": {
+            "title": "Lean",
+            "type": "number"
+          },
+          "lines": {
+            "title": "Lines",
+            "type": "integer"
+          },
+          "typical": {
+            "description": "The typical miss, big ones counting for more (root mean square)",
+            "title": "Typical",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "lines",
+          "typical",
+          "average_typical",
+          "lean",
+          "average_lean"
+        ],
+        "title": "ModelAgainstAverage",
+        "type": "object"
+      },
+      "ModelChance": {
+        "description": "The chance to play, over every player whose team played.",
+        "properties": {
+          "brier": {
+            "description": "The average squared gap between the chance and what happened: 0 is perfect",
+            "title": "Brier",
+            "type": "number"
+          },
+          "clear": {
+            "title": "Clear",
+            "type": "boolean"
+          },
+          "lean": {
+            "title": "Lean",
+            "type": "number"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noise"
+          },
+          "played": {
+            "description": "The share who played",
+            "title": "Played",
+            "type": "number"
+          },
+          "players": {
+            "title": "Players",
+            "type": "integer"
+          },
+          "said": {
+            "description": "The average chance said",
+            "title": "Said",
+            "type": "number"
+          }
+        },
+        "required": [
+          "players",
+          "said",
+          "played",
+          "lean",
+          "noise",
+          "clear",
+          "brier"
+        ],
+        "title": "ModelChance",
+        "type": "object"
+      },
+      "ModelChanceBin": {
+        "description": "The players said to play about this often.",
+        "properties": {
+          "clear": {
+            "title": "Clear",
+            "type": "boolean"
+          },
+          "from_chance": {
+            "title": "From Chance",
+            "type": "number"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noise"
+          },
+          "played": {
+            "title": "Played",
+            "type": "number"
+          },
+          "players": {
+            "title": "Players",
+            "type": "integer"
+          },
+          "said": {
+            "title": "Said",
+            "type": "number"
+          },
+          "to_chance": {
+            "title": "To Chance",
+            "type": "number"
+          }
+        },
+        "required": [
+          "from_chance",
+          "to_chance",
+          "players",
+          "said",
+          "played",
+          "noise",
+          "clear"
+        ],
+        "title": "ModelChanceBin",
+        "type": "object"
+      },
+      "ModelFinding": {
+        "description": "Something wrong with the model that has lasted.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "detail"
+        ],
+        "title": "ModelFinding",
+        "type": "object"
+      },
+      "ModelGroup": {
+        "description": "The players alike in one way.",
+        "properties": {
+          "by": {
+            "description": "minutes (said), age, games (played this season) or missed (in a row)",
+            "title": "By",
+            "type": "string"
+          },
+          "chance": {
+            "$ref": "#/components/schemas/ModelChance"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when none of them played"
+          }
+        },
+        "required": [
+          "by",
+          "key",
+          "points",
+          "minutes",
+          "chance"
+        ],
+        "title": "ModelGroup",
+        "type": "object"
+      },
+      "ModelMeasure": {
+        "description": "One measure over the lines of the players who played, as averages a line.",
+        "properties": {
+          "clear": {
+            "description": "The lean is at least twice its noise",
+            "title": "Clear",
+            "type": "boolean"
+          },
+          "had": {
+            "title": "Had",
+            "type": "number"
+          },
+          "key": {
+            "description": "points, minutes, points_at_his_minutes or a stat",
+            "title": "Key",
+            "type": "string"
+          },
+          "lean": {
+            "description": "said - had: over 0, the model runs high",
+            "title": "Lean",
+            "type": "number"
+          },
+          "lines": {
+            "title": "Lines",
+            "type": "integer"
+          },
+          "miss": {
+            "description": "How far off a line is, whichever way",
+            "title": "Miss",
+            "type": "number"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far the lean could be off by luck (one standard error); None from a single night",
+            "title": "Noise"
+          },
+          "said": {
+            "title": "Said",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "lines",
+          "said",
+          "had",
+          "miss",
+          "lean",
+          "noise",
+          "clear"
+        ],
+        "title": "ModelMeasure",
+        "type": "object"
+      },
+      "ModelNight": {
+        "description": "One night in the chart.",
+        "properties": {
+          "game_date": {
+            "format": "date",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "lines": {
+            "title": "Lines",
+            "type": "integer"
+          },
+          "minutes_lean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes Lean"
+          },
+          "new_weights": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the lines came from other weights than the night before's: what is new in them (empty when some were only taken out). The chances by status, refitted daily, don't count",
+            "title": "New Weights"
+          },
+          "points_lean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points Lean"
+          },
+          "points_miss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points Miss"
+          },
+          "trailing_lean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The points lean over the four weeks ending this night",
+            "title": "Trailing Lean"
+          },
+          "version": {
+            "description": "What the lines were built with",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "game_date",
+          "version",
+          "lines",
+          "points_miss",
+          "points_lean",
+          "minutes_lean",
+          "trailing_lean",
+          "new_weights"
+        ],
+        "title": "ModelNight",
+        "type": "object"
+      },
+      "ModelNightDetail": {
+        "properties": {
+          "game_date": {
+            "format": "date",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "players": {
+            "description": "The widest miss in points first, then those who sat, the surest to play first",
+            "items": {
+              "$ref": "#/components/schemas/ModelNightPlayer"
+            },
+            "title": "Players",
+            "type": "array"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scored night before this one",
+            "title": "Previous"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "game_date",
+          "version",
+          "previous",
+          "next",
+          "players"
+        ],
+        "title": "ModelNightDetail",
+        "type": "object"
+      },
+      "ModelNightPlayer": {
+        "description": "What was said of one player that morning, and what he did.",
+        "properties": {
+          "chance": {
+            "title": "Chance",
+            "type": "number"
+          },
+          "had_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: he did not play",
+            "title": "Had Minutes"
+          },
+          "had_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Had Points"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "player_id": {
+            "title": "Player Id",
+            "type": "integer"
+          },
+          "points": {
+            "title": "Points",
+            "type": "number"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          }
+        },
+        "required": [
+          "player_id",
+          "name",
+          "team",
+          "chance",
+          "minutes",
+          "points",
+          "had_minutes",
+          "had_points"
+        ],
+        "title": "ModelNightPlayer",
+        "type": "object"
+      },
+      "ModelNightResponse": {
+        "description": "Response for GET /v1/dashboard/model/nights/{game_date}.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ModelNightDetail"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "title": "ModelNightResponse",
+        "type": "object"
+      },
+      "ModelScorecard": {
+        "properties": {
+          "against_average": {
+            "items": {
+              "$ref": "#/components/schemas/ModelAgainstAverage"
+            },
+            "title": "Against Average",
+            "type": "array"
+          },
+          "available": {
+            "description": "False until a night has been scored",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "by_night": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ModelNight"
+            },
+            "title": "By Night",
+            "type": "array"
+          },
+          "chance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelChance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chance_bins": {
+            "description": "The surest first",
+            "items": {
+              "$ref": "#/components/schemas/ModelChanceBin"
+            },
+            "title": "Chance Bins",
+            "type": "array"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The days read; None for the whole season",
+            "title": "Days"
+          },
+          "days_ahead": {
+            "description": "How long before each night its lines were stored",
+            "title": "Days Ahead",
+            "type": "integer"
+          },
+          "finding_days": {
+            "title": "Finding Days",
+            "type": "integer"
+          },
+          "findings": {
+            "description": "Always over the last `finding_days` days of each night's own morning, whatever is asked",
+            "items": {
+              "$ref": "#/components/schemas/ModelFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ModelGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nights": {
+            "default": 0,
+            "title": "Nights",
+            "type": "integer"
+          },
+          "played": {
+            "default": 0,
+            "title": "Played",
+            "type": "integer"
+          },
+          "players": {
+            "default": 0,
+            "description": "Every player whose team played, summed over the nights",
+            "title": "Players",
+            "type": "integer"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points_at_his_minutes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The points miss had his minutes been known: what is left once playing time is right"
+          },
+          "scored_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scored At"
+          },
+          "season": {
+            "title": "Season",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "stats": {
+            "items": {
+              "$ref": "#/components/schemas/ModelMeasure"
+            },
+            "title": "Stats",
+            "type": "array"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the newest night's lines were built with",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "available",
+          "season",
+          "days",
+          "days_ahead",
+          "generated_at",
+          "since",
+          "until",
+          "nights",
+          "players",
+          "played",
+          "version",
+          "scored_at",
+          "points",
+          "minutes",
+          "points_at_his_minutes",
+          "stats",
+          "against_average",
+          "chance",
+          "chance_bins",
+          "groups",
+          "by_night",
+          "findings",
+          "finding_days"
+        ],
+        "title": "ModelScorecard",
+        "type": "object"
+      },
+      "ModelScorecardResponse": {
+        "description": "Response for GET /v1/dashboard/model.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ModelScorecard"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "data"
+        ],
+        "title": "ModelScorecardResponse",
+        "type": "object"
+      },
       "NewsClaimAgreementRow": {
         "description": "The readings where the two readers stood one way to each other.",
         "properties": {
@@ -9267,6 +10025,126 @@
         ]
       }
     },
+    "/v1/dashboard/model": {
+      "get": {
+        "description": "How far off the model's lines were (points, minutes, every stat), whether\nthey ran high or low and by how much more than luck, how often players\ngiven each chance to play did, the same for each group of players, and\nwhat has been wrong for long enough to call out.",
+        "operationId": "get_model_scorecard_v1_dashboard_model_get",
+        "parameters": [
+          {
+            "description": "Days through the newest scored night. Omit for the whole season.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Days through the newest scored night. Omit for the whole season.",
+              "title": "Days"
+            }
+          },
+          {
+            "description": "How many days before each night its lines were stored: 0, 7 or 28",
+            "in": "query",
+            "name": "ahead",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "How many days before each night its lines were stored: 0, 7 or 28",
+              "title": "Ahead",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelScorecardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Model Scorecard",
+        "tags": [
+          "model"
+        ]
+      }
+    },
+    "/v1/dashboard/model/nights/{game_date}": {
+      "get": {
+        "description": "Every player of one night: what that morning's row said of him, and what he did.",
+        "operationId": "get_model_night_v1_dashboard_model_nights__game_date__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Game Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelNightResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Model Night",
+        "tags": [
+          "model"
+        ]
+      }
+    },
     "/v1/dashboard/pipelines/{name}/runs": {
       "get": {
         "description": "One pipeline's page: what the registry says about it (trigger, cron job,\ngates, dependencies) and its newest runs with a summary over that window.",
@@ -10570,7 +11448,7 @@
     },
     "/v1/internal/pipelines/daily-rankings": {
       "post": {
-        "description": "Trigger the morning's rankings: the live-projection pipeline (every\nplayer's line for each game left), then the daily-rankings pipeline: Court\nVision's two standard boards (points and 9-cat, from the backend, which\nreads that projection) and ESPN's ranks that morning, into\nnba.daily_rankings.\n\ngofer's 'daily-rankings' job calls it at 03:15 ET, once the\nbackend's day has turned (DAILY_RANKINGS_AT_ET), and when\n`daily_rankings.due {dates}` comes due. Gates on the calendar and on the\nday (no run row): outside the regular season there is nothing to store, and\nonce today's boards and ESPN's ranks are both in there is nothing to do. A\ncall before last night's box scores have landed, or while the batch that\nwrites them is not done, fails as waiting and sets the boards due at 10 AM\nET; the post-game batch that stores them sets them due at once over that.\nAny other failure, or a wait once the night's box scores are in, is due\nagain sooner (_daily_rankings_again).\n\nThe boards wait for the projection through the early morning: a tick whose\nprojection was not built (it is waiting, or it failed) stores no boards,\nand answers with the projection's result. From 10 AM ET they are stored on\nwhat there is: the backend reads the newest projection it has and, with\nnone in the last days, the blend it used before, and the board's `model`\nsays which.\n\nA projection run that was skipped because another one holds its lock (a\nnote saved in the editor, the dashboard's Run button, a request retried\nwhile the first is still going) is still building today's projection, so\nno boards are built on this tick, forced or not: they would read\nyesterday's projection and, kept for the day, never see today's. They are\ndue again five minutes later.\n\n`force` skips both gates and those waits, and replaces today's rows.\nBetween midnight and 3 AM ET the backend's day is still yesterday, and a\nrun then, forced or not, stores nothing: yesterday morning's projection\nand boards are never replaced by ones that have seen last night's games.",
+        "description": "Trigger the morning's rankings: the live-projection pipeline (every\nplayer's line for each game left), then the daily-rankings pipeline: Court\nVision's two standard boards (points and 9-cat, from the backend, which\nreads that projection) and ESPN's ranks that morning, into\nnba.daily_rankings.\n\ngofer's 'daily-rankings' job calls it at 03:15 ET, once the\nbackend's day has turned (DAILY_RANKINGS_AT_ET), and when\n`daily_rankings.due {dates}` comes due. Gates on the calendar and on the\nday (no run row): outside the regular season there is nothing to store, and\nonce today's boards and ESPN's ranks are both in there is nothing to do. A\ncall before last night's box scores have landed, or while the batch that\nwrites them is not done, fails as waiting and sets the boards due at 10 AM\nET; the post-game batch that stores them sets them due at once over that.\nAny other failure, or a wait once the night's box scores are in, is due\nagain sooner (_daily_rankings_again).\n\nThe boards wait for the projection through the early morning: a tick whose\nprojection was not built (it is waiting, or it failed) stores no boards,\nand answers with the projection's result. From 10 AM ET they are stored on\nwhat there is: the backend reads the newest projection it has and, with\nnone in the last days, the blend it used before, and the board's `model`\nsays which.\n\nA projection run that was skipped because another one holds its lock (a\nnote saved in the editor, the dashboard's Run button, a request retried\nwhile the first is still going) is still building today's projection, so\nno boards are built on this tick, forced or not: they would read\nyesterday's projection and, kept for the day, never see today's. They are\ndue again five minutes later.\n\n`force` skips both gates and those waits, and replaces today's rows.\nBetween midnight and 3 AM ET the backend's day is still yesterday, and a\nrun then, forced or not, stores nothing: yesterday morning's projection\nand boards are never replaced by ones that have seen last night's games.\n\nOnce the boards are stored, the model-score pipeline is started in the\nbackground: how the stored lines did on the nights since. Nothing waits\nfor it, and the next morning's run makes up for one that failed.",
         "operationId": "trigger_daily_rankings_v1_internal_pipelines_daily_rankings_post",
         "parameters": [
           {
@@ -11185,6 +12063,57 @@
           }
         ],
         "summary": "Trigger Live Stats",
+        "tags": [
+          "pipelines"
+        ]
+      }
+    },
+    "/v1/internal/pipelines/model-score": {
+      "post": {
+        "description": "Trigger the model-score pipeline: how far off the live projection's lines\nand chances to play were on every night since that has no score yet, and\non the last few nights again, into nba.model_scores.\n\nIt has no cron job of its own: the daily-rankings trigger starts it in the\nbackground once the day's boards are stored. This route is the same run on\ndemand.",
+        "operationId": "trigger_model_score_v1_internal_pipelines_model_score_post",
+        "parameters": [
+          {
+            "description": "Score every night of the season again, not only the ones with no score.",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Score every night of the season again, not only the ones with no score.",
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trigger Model Score",
         "tags": [
           "pipelines"
         ]

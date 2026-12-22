@@ -37,6 +37,7 @@ from pipelines.news_feed import NewsFeedPipeline
 from pipelines.news_claims import NewsClaimsPipeline
 from pipelines.daily_rankings import DailyRankingsPipeline
 from pipelines.live_projection import LiveProjectionPipeline
+from pipelines.model_score import ModelScorePipeline
 from pipelines.analyst import AnalystPipeline
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
@@ -91,6 +92,9 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     # Court Vision's two standard boards and ESPN's ranks, stored each morning of the
     # season (hourly through the morning; its route gates on the day being stored).
     "daily_rankings": DailyRankingsPipeline,
+    # How the stored lines did on the nights since (started in the background by the
+    # daily-rankings trigger once the day's boards are stored).
+    "model_score": ModelScorePipeline,
     # The live rankings' analyst: the morning's reads, then the day's projection and
     # boards again with its notes applied, and a second pair without them (started in
     # the background by the daily-rankings trigger once the day's boards are stored).
@@ -222,6 +226,7 @@ __all__ = [
     "CVProjectionPipeline",
     "LiveProjectionPipeline",
     "DailyRankingsPipeline",
+    "ModelScorePipeline",
     "AnalystPipeline",
     # Registry
     "PIPELINE_REGISTRY",

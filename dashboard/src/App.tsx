@@ -9,6 +9,7 @@ import { Availability } from "@/routes/Availability"
 import { Freshness } from "@/routes/Freshness"
 import { Latency } from "@/routes/Latency"
 import { LatencyRoute } from "@/routes/LatencyRoute"
+import { Model } from "@/routes/Model"
 import { NotFound } from "@/routes/NotFound"
 import { Overview } from "@/routes/Overview"
 import { PipelineDetail } from "@/routes/PipelineDetail"
@@ -34,6 +35,7 @@ const router = createBrowserRouter([
       { path: "quality", element: <Quality /> },
       { path: "quality/runs/:runId", element: <QualityRun /> },
       { path: "projections", element: <Projections /> },
+      { path: "model", element: <Model /> },
       { path: "latency", element: <Latency /> },
       { path: "latency/route", element: <LatencyRoute /> },
       { path: "availability", element: <Availability /> },
