@@ -17,14 +17,12 @@ import re
 from datetime import datetime
 from typing import Any, Iterable, Mapping, Optional
 
-# A play as a screen shows it: the backend's GamePlay (schemas/games.py there), in the same names.
-# scripts/check_backend_mirror.py holds the two together.
-SHOWN_FIELDS = (
+# A play as it is kept, and as a screen gets it: the backend's GamePlay (schemas/games.py there), in the
+# same names. scripts/check_backend_mirror.py holds the two together.
+PLAY_FIELDS = (
     "play_id", "position", "period", "clock", "kind", "team", "player_id", "player",
-    "words", "note", "made", "points", "home_score", "away_score", "players",
+    "words", "note", "made", "points", "home_score", "away_score", "players", "happened_at",
 )
-# And what else is kept of it
-PLAY_FIELDS = (*SHOWN_FIELDS, "happened_at")
 
 POINTS = {"2pt": 2, "3pt": 3, "freethrow": 1, "heave": 3}
 
