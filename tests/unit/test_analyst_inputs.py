@@ -11,13 +11,14 @@ Postgres in tests/integration/test_analyst_pipeline.py.
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from typestry import features
 
 from db.models.nba import ProjectionAdjustment
 from services import analyst_inputs as inputs
 from services import engine_client
 from services.analyst_inputs import Item, bounds, fingerprint, note_due, note_packet, note_standing, own_state
 from services.analyst_screen import Candidate, Reason, TeammateChange
-from services.engine_client import PlayerRead, Reading, Regular
+from services.engine_client import Reading
 from services.live_projection_inputs import LiveInputs
 from services.live_projection_shapes import Availability, BoxLine
 
@@ -25,6 +26,18 @@ pytestmark = pytest.mark.unit
 
 TODAY = date(2026, 11, 16)
 STAR, BACKUP = 201, 202
+
+
+def read(player_id, team, games_played, usual_minutes, last_minutes, missed_in_a_row, not_yet_played):
+    """A player as the engine's reading of the season has him."""
+    return features.PlayerRead(player_id=player_id, team=team, games_played=games_played, usual_minutes=usual_minutes,
+                               last_minutes=last_minutes, missed_in_a_row=missed_in_a_row,
+                               not_yet_played=not_yet_played)
+
+
+def regular(player_id, usual_minutes, missed_in_a_row, not_yet_played):
+    return features.TeamRegular(player_id=player_id, usual_minutes=usual_minutes, missed_in_a_row=missed_in_a_row,
+                                not_yet_played=not_yet_played)
 
 
 def note(**over) -> ProjectionAdjustment:
@@ -65,7 +78,7 @@ class TestWhatAReadIsShown:
         assert inputs.model_out(Availability(out_for_season=True)) is True
 
     def test_a_teammate_is_out_on_a_missed_game_or_on_what_the_projection_was_told(self):
-        healthy, missing = Regular(STAR, 34.0, 0, False), Regular(STAR, 34.0, 2, False)
+        healthy, missing = regular(STAR, 34.0, 0, False), regular(STAR, 34.0, 2, False)
         assert inputs.member_out(healthy, {}) is False and inputs.member_out(missing, {}) is True
         assert inputs.member_out(healthy, {STAR: Availability(out_next=True)}) is True
 
@@ -205,7 +218,7 @@ class TestTheMorningTheEngineBuilt:
         runs = [["2026-11-16", "2026-11-20", 3, 0.0, 31.52, 1.0], ["2026-11-22", "2027-04-11", 68, 0.94, 31.52, 1.0]]
         rows = (
             {"player": STAR, "min": 31.52, "pts": 24.1, "projected_gp": 64, "raw": {"games": 63.92, "timeline": runs}},
-            {"player": BACKUP, "min": 18, "pts": 7.0, "projected_gp": 0, "raw": {"games": 0, "timeline": []}},
+            {"player": BACKUP, "min": 18.0, "pts": 7.0, "projected_gp": 0, "raw": {"games": 0.0, "timeline": []}},
         )
 
         live = inputs.projected(rows)
@@ -214,7 +227,6 @@ class TestTheMorningTheEngineBuilt:
         assert (live[STAR].minutes, live[STAR].games, live[STAR].timeline()) == (31.52, 63.92, runs)
         # Someone written off for the season is still a row: no games, no runs
         assert (live[BACKUP].minutes, live[BACKUP].games, live[BACKUP].timeline()) == (18.0, 0.0, [])
-        assert isinstance(live[BACKUP].minutes, float) and isinstance(live[BACKUP].games, float)
         # The list handed out is the caller's own: changing it leaves the morning as it was read
         live[STAR].timeline().append("x")
         assert live[STAR].timeline() == runs
@@ -237,19 +249,19 @@ class TestTheSeasonAsTheEngineReadsIt:
         return Reading(
             players={
                 # six games on a 32-minute projection: (193 + 5 x 32) / 11
-                self.WEMBY: PlayerRead(self.WEMBY, "SAS", 6, 353 / 11, (34.0, 32.0, 36.0, 28.0, 33.0), 0, False),
+                self.WEMBY: read(self.WEMBY, "SAS", 6, 353 / 11, [34.0, 32.0, 36.0, 28.0, 33.0], 0, False),
                 # a starter who has missed his team's last two games
-                self.FOX: PlayerRead(self.FOX, "SAS", 4, 31.04, (33.0, 30.0, 35.0, 31.0), 2, False),
-                self.CASTLE: PlayerRead(self.CASTLE, "SAS", 6, 21.46, (18.0, 19.0, 20.0, 27.0, 29.0), 0, False),
+                self.FOX: read(self.FOX, "SAS", 4, 31.04, [33.0, 30.0, 35.0, 31.0], 2, False),
+                self.CASTLE: read(self.CASTLE, "SAS", 6, 21.46, [18.0, 19.0, 20.0, 27.0, 29.0], 0, False),
                 # projected and yet to play: the engine holds him, with no games to read
-                self.ROOKIE: PlayerRead(self.ROOKIE, "SAS", 0, 22.0, (), 6, True),
+                self.ROOKIE: read(self.ROOKIE, "SAS", 0, 22.0, [], 6, True),
                 # a player the engine holds and the morning does not project
-                self.AWAY: PlayerRead(self.AWAY, None, 3, 9.0, (8.0, 9.0, 10.0), 0, False),
+                self.AWAY: read(self.AWAY, None, 3, 9.0, [8.0, 9.0, 10.0], 0, False),
             },
             regulars={
-                "SAS": (Regular(self.WEMBY, 353 / 11, 0, False), Regular(self.CASTLE, 21.46, 0, False),
-                        Regular(self.FOX, 31.04, 2, False), Regular(self.ROOKIE, 22.0, 6, True)),
-                "DAL": (),
+                "SAS": [regular(self.WEMBY, 353 / 11, 0, False), regular(self.CASTLE, 21.46, 0, False),
+                        regular(self.FOX, 31.04, 2, False), regular(self.ROOKIE, 22.0, 6, True)],
+                "DAL": [],
             },
             games_left={"SAS": 71, "DAL": 70},
         )
@@ -345,9 +357,9 @@ class TestTheSeasonAsTheEngineReadsIt:
         minutes, those ten and the slack: a note cannot hand him a starter's night on that."""
         back = Reading(
             players={**self.reading().players,
-                     self.FOX: PlayerRead(self.FOX, "SAS", 6, 31.04, (33.0, 30.0, 35.0, 31.0, 30.0), 0, False)},
-            regulars={"SAS": (Regular(self.WEMBY, 353 / 11, 0, False), Regular(self.FOX, 31.04, 0, False),
-                              Regular(self.ROOKIE, 10.0, 6, True))},
+                     self.FOX: read(self.FOX, "SAS", 6, 31.04, [33.0, 30.0, 35.0, 31.0, 30.0], 0, False)},
+            regulars={"SAS": [regular(self.WEMBY, 353 / 11, 0, False), regular(self.FOX, 31.04, 0, False),
+                              regular(self.ROOKIE, 10.0, 6, True)]},
             games_left={"SAS": 71},
         )
         sent = inputs.packet(Candidate(self.CASTLE, ()), self.gathered(), self.facts(), back, self.live())

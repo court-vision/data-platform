@@ -23,6 +23,7 @@ from typing import Annotated, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from .common import ApiStatus
+from .flows import NightState
 
 # ------------------------------- ids ------------------------------- #
 # Named (`type`), so each stays a type of its own in the contract, in Go and in TypeScript, where one
@@ -122,6 +123,9 @@ class LiveStatsData(Message):
     have been read to the end or the night has settled (its box scores stored for good, 15 minutes after
     the last final; the night's own run reads what is left). Only named beside a sheet. gofer asks POST /v1/internal/live-plays for them, beside this call's own
     beat, so a slow read of the plays holds up no stat line. Null when there are none."""
+    night: Optional[NightState] = None
+    """where the night stands, for the flow that runs it; null before the games start, on a day without
+    any, and when it could not be read"""
 
 
 class LiveStatsResponse(Message):

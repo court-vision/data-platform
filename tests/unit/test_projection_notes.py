@@ -2,10 +2,10 @@
 page shows, and a note tried on a morning without touching the one stored:
 what the pricing engine is asked, and its answer as the page shows it."""
 
-import json
 from datetime import date, datetime, timedelta
 
 import pytest
+from typestry import features
 
 from core.nba_calendar import EASTERN
 from db.models.nba import PlayerProjection, ProjectionAdjustment
@@ -17,6 +17,7 @@ from services.live_notes import ENDED, IN_FORCE, Note, Standing, standing
 from services.live_projection_inputs import LiveInputs, eastern, note_of, noted_inputs, with_notes
 from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 from tests import engine_standin
+from tests.features_fakes import answered
 
 pytestmark = pytest.mark.unit
 
@@ -192,7 +193,8 @@ def _answered(morning: LiveInputs, player_id: int, note: dict | None) -> TriedNo
     wire. The stand-in engine prices it with the Python model."""
     body = {"season": morning.season, "as_of": TODAY.isoformat(), "analyst_notes": False,
             "player_id": player_id, "note": note}
-    return TriedNote.from_answer(json.loads(json.dumps(engine_standin.try_answer(body, morning))), player_id, TODAY)
+    answer = answered(features.MORNING_TRY, engine_standin.try_answer(body, morning))
+    return TriedNote.from_answer(answer, player_id, TODAY)
 
 
 def test_a_preview_is_the_engines_answer_as_the_page_shows_it():

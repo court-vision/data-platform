@@ -24,6 +24,7 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 import pytz
+from typestry import features
 
 from core.settings import settings
 from db.base import db
@@ -38,7 +39,6 @@ from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
-from services.engine_client import MORNING_PATH
 from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE
 from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_inputs, tips_of, tips_through
 from services.live_projection_shapes import LINE_KEYS, Availability
@@ -302,7 +302,7 @@ def test_box_scores_read_while_their_batch_was_writing_are_not_projected_from(mo
 def test_the_engine_is_asked_for_the_morning_everybody_is_shown(monkeypatch, engine):
     assert _run().status == ApiStatus.SUCCESS
     # live, the analyst's notes are read under the ones written by hand
-    assert engine.asked == [(MORNING_PATH, {"season": SEASON, "as_of": TODAY.isoformat(), "notes": ["analyst"]})]
+    assert engine.asked == [(features.MORNING.path, {"season": SEASON, "as_of": TODAY.isoformat(), "notes": ["analyst"]})]
     run_ids = {row.pipeline_run_id for row in _rows().values()}
     assert len(run_ids) == 1 and None not in run_ids
 

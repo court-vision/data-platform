@@ -38,9 +38,10 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Any, Iterable, Iterator, Mapping, Optional
+from typing import Iterable, Iterator, Mapping, Optional, cast
 
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
+from typestry import features
 
 from core.logging import get_correlation_id
 from core.settings import settings
@@ -93,12 +94,13 @@ class ModelScoreFailed(RuntimeError):
 class Night:
     """A night that is over: who played in it."""
 
-    had: dict[int, dict[str, float]] = field(default_factory=dict)
+    had: dict[int, features.StoredLine] = field(default_factory=dict)
     teams: set[str] = field(default_factory=set)
 
 
-def line_of(minutes: float, stats: Mapping[str, float]) -> dict[str, float]:
-    return {"min": minutes, **{key: stats[key] for key in LINE_KEYS}}
+def line_of(minutes: float, stats: Mapping[str, float]) -> features.StoredLine:
+    """A line as the engine is sent it: `LINE_KEYS` and the minutes are its stats, by name."""
+    return cast(features.StoredLine, {"min": minutes, **{key: stats[key] for key in LINE_KEYS}})
 
 
 def nights_over(
@@ -134,16 +136,19 @@ class Averages:
         self._games: dict[int, int] = defaultdict(int)
         self._sums: dict[int, dict[str, float]] = {}
 
-    def before(self, morning: date) -> dict[int, dict[str, Any]]:
+    def before(self, morning: date) -> dict[int, features.SeasonAverage]:
         while self._at < len(self._lines) and self._lines[self._at].game_date < morning:
             line = self._lines[self._at]
             sums = self._sums.setdefault(line.player_id, dict.fromkeys(("min", *LINE_KEYS), 0.0))
-            for key, value in line_of(line.minutes, line.stats).items():
-                sums[key] += value
+            sums["min"] += line.minutes
+            for key in LINE_KEYS:
+                sums[key] += line.stats[key]
             self._games[line.player_id] += 1
             self._at += 1
         return {
-            pid: {"games": self._games[pid], "line": {key: value / self._games[pid] for key, value in sums.items()}}
+            pid: {"games": self._games[pid],
+                  "line": line_of(sums["min"] / self._games[pid],
+                                  {key: value / self._games[pid] for key, value in sums.items()})}
             for pid, sums in self._sums.items()
         }
 
@@ -243,7 +248,8 @@ class ModelScorePipeline(BasePipeline):
             for days in ahead:
                 day = morning + timedelta(days=days)
                 night = nights[day]
-                players, teams = [], {}
+                players: list[features.ScoredPlayer] = []
+                teams = {}
                 for pid, team, minutes, *stats, raw in rows:
                     if team not in night.teams or (days and teams_on.get((day, pid), team) != team):
                         continue
@@ -260,22 +266,23 @@ class ModelScorePipeline(BasePipeline):
                     continue
                 answer = self.engine.scored(morning, day, DEFAULT_POINT_WEIGHTS, players,
                                             correlation_id=get_correlation_id())
-                if not answer.available:
+                if not answer.available or answer.score is None:
                     ctx.increment_failed(1, f"engine:{answer.reason}")
                     raise ModelScoreFailed(f"the engine could not score {day} on {morning}'s rows ({answer.reason})")
-                self._store(ctx, season, day, days, answer, teams)
+                self._store(ctx, season, day, days, answer, answer.score, teams)
                 ctx.increment_records()
                 yield day, days
 
     @staticmethod
     def _store(
-        ctx: PipelineContext, season: str, day: date, days: int, answer: ScoredNight, teams: Mapping[int, str],
+        ctx: PipelineContext, season: str, day: date, days: int, answer: ScoredNight, score: features.NightScore,
+        teams: Mapping[int, str],
     ) -> None:
         """Replace the night's score. Who did what is kept for the night's own morning alone."""
         nights = [{**player, "team": teams[player["player_id"]]} for player in answer.nights] if days == 0 else None
         ModelScore.replace_night(
             day, days, season=season, version=", ".join(answer.versions), players=answer.players,
-            played=answer.played, score=answer.score, nights=nights, pipeline_run_id=ctx.run_id,
+            played=answer.played, score=dict(score), nights=nights, pipeline_run_id=ctx.run_id,
         )
 
     @staticmethod

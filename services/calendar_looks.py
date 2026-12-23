@@ -17,6 +17,12 @@ Now each route answers a due event of its own and, whatever it ran, writes when 
 
 ops.emit_due keeps one unhandled due time per kind and keys, the newest, so a look written twice
 (a by-hand run, a redeploy) is one look. The backend's migration set both due once, at its deploy.
+
+The other two jobs of the durable flows' calendar (services/calendar_flow.py) come round in New York time:
+
+    day-turn                 3:05 AM ET, five minutes after the fantasy day turns, while a game is still to
+                             come; with none on the schedule, again in 30 days.
+    data-quality             7:00 AM ET every day.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
+from core.eastern import next_et
 from core.nba_calendar import nba_date_et
 from pipelines.game_history import postseason_window
 from pipelines.gates import PRESEASON_MARKET_OPENS, preseason_market_window
@@ -35,7 +42,11 @@ PLAYOFFS_DUE = "playoffs.due"
 PRESEASON_LOOK_AT = time(11, 0)
 # The postseason's look, after the night's last game
 PLAYOFFS_LOOK_AT = time(6, 0)
-# How long a look outside any postseason it can see waits before it looks again
+# After the fantasy day's turn at 3 AM ET, and before the morning's rankings
+DAY_TURN_AT_ET = time(3, 5)
+# The morning check: last night's tables are due by then
+QUALITY_AT_ET = time(7, 0)
+# How long a look outside any season it can see waits before it looks again
 OUT_OF_SEASON_LOOK = timedelta(days=30)
 
 
@@ -75,3 +86,13 @@ def next_playoffs_look(last_regular: Optional[date], now: datetime) -> datetime:
     if in_postseason(last_regular, candidate):
         return candidate
     return now + OUT_OF_SEASON_LOOK
+
+
+def next_day_turn(next_game: Optional[date], now: datetime) -> datetime:
+    """When the day next turns for the engine, given the next day with a game on the schedule."""
+    turn = next_et(now, DAY_TURN_AT_ET)
+    return turn if next_game is not None else turn + OUT_OF_SEASON_LOOK
+
+
+def next_quality_look(now: datetime) -> datetime:
+    return next_et(now, QUALITY_AT_ET)

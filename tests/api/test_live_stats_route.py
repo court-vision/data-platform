@@ -23,7 +23,7 @@ are contract tests for the endpoint's decisions.
 from __future__ import annotations
 
 import os
-from datetime import date, time
+from datetime import date, datetime, time, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -38,6 +38,7 @@ from pipelines import live_game_stats
 from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
 from schemas.common import ApiStatus
+from schemas.flows import NightState
 from schemas.pipeline import PipelineResult
 
 PATH = "/v1/internal/pipelines/live-stats"
@@ -163,6 +164,16 @@ def night(monkeypatch):
         return [game.game_id for game in games if game.game_id in state["plays_due"]]
 
     monkeypatch.setattr(pipelines_api, "plays_due", plays_due)
+
+    # Where the night stands, for the flow that runs it (services/night_state.py).
+    state["lines_at"] = None
+
+    def night_state(game_date, final):
+        if isinstance(state["lines_at"], Exception):
+            raise state["lines_at"]
+        return NightState(night=game_date, final=final, lines_at=state["lines_at"])
+
+    monkeypatch.setattr(pipelines_api, "night_state", night_state)
     did["state"] = state
     return did
 
@@ -543,3 +554,54 @@ def test_a_run_that_lost_the_lock_is_not_quiet(client, night, monkeypatch):
 
     assert body["data"]["status"] == "skipped"
     assert body["data"]["quiet"] is False
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("stored, final, runs", [(ONE_STILL_ON, False, 1), (ALL_STORED, True, 0)])
+def test_an_answer_says_where_the_night_stands(client, night, stored, final, runs):
+    """What the clock sends on to the Night object: whether the night is over, and when a final box score's
+    lines last went into the game log."""
+    night["state"]["stored"] = stored
+    night["state"]["lines_at"] = datetime(2026, 3, 5, 0, 58, tzinfo=timezone.utc)
+
+    with freeze_time(DURING_GAMES):
+        said = _post(client)["data"]["night"]
+
+    assert said == {"night": "2026-03-04", "final": final, "lines_at": "2026-03-05T00:58:00Z"}
+    assert len(night["runs"]) == runs
+
+
+@pytest.mark.api
+def test_the_run_that_stores_the_last_final_says_the_night_is_over(client, night, monkeypatch):
+    """Read again after the run: the night is over on the answer of the run that ended it."""
+    asked = []
+
+    def stored(game_date, settle_minutes=None):
+        asked.append(len(night["runs"]))
+        return ALL_STORED if night["runs"] else ONE_STILL_ON
+
+    monkeypatch.setattr(live_game_stats, "stored_final_games", stored)
+    night["state"]["scoreboard_final"] = True
+    with freeze_time(DURING_GAMES):
+        said = _post(client)["data"]["night"]
+
+    assert night["runs"] == [GAME_DATE] and asked[-1] == 1
+    assert said["final"] is True
+
+
+@pytest.mark.api
+def test_an_answer_without_the_state_is_still_an_answer(client, night):
+    night["state"]["lines_at"] = RuntimeError("connection pool exhausted")
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert body["status"] == "success" and body["data"]["night"] is None
+
+
+@pytest.mark.api
+def test_before_the_first_tip_there_is_no_state_to_send(client, night):
+    with freeze_time(BEFORE_TIP):
+        body = _post(client)
+
+    assert body["data"]["night"] is None

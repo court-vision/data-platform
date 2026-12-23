@@ -18,8 +18,9 @@ from schemas.projections import AdjustmentChange
 from services import projection_editor as editor
 from services.projection_inputs import ProjectionInputs
 from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
-from services.valuation_client import StandardRank, Valuation
+from services.valuation_client import Valuation
 from tests import engine_standin
+from tests.features_fakes import ranked
 
 pytestmark = pytest.mark.unit
 
@@ -67,17 +68,6 @@ def _inputs(records=None) -> ProjectionInputs:
 def _lines(inputs, override=None, engine=None):
     """The league's lines as the editor asks the engine for them."""
     return editor.breakdowns(inputs, override, engine=engine or engine_standin.PythonEngine())
-
-
-def _valuation(order_points, order_cats=None) -> Valuation:
-    order_cats = order_cats or order_points
-    ranks = {
-        pid: StandardRank(player_id=pid, points_rank=order_points.index(pid) + 1, points_value=30.0,
-                          category_rank=order_cats.index(pid) + 1, category_value=28.0)
-        for pid in order_points
-    }
-    return Valuation(available=True, ranks=ranks, league_size=12, rounds=13, playoff_weight=2.0,
-                     playoff_weeks=(20, 21, 22, 23))
 
 
 # ---- trying an edit on -------------------------------------------------------------------
@@ -144,7 +134,7 @@ def test_the_page_shows_four_lines_ranks_and_the_live_adjustment():
     lines = _lines(state.inputs)
     now = datetime(2026, 10, 1, 15, 0)
 
-    data = editor.build_view(state, lines, _valuation([STAR, ROOKIE, VET], [VET, STAR, ROOKIE]), now)
+    data = editor.build_view(state, lines, ranked([STAR, ROOKIE, VET], [VET, STAR, ROOKIE]), now)
 
     assert (data.season, data.coefficients_version, data.espn_weight) == ("2026-27", "test-1", 0.5)
     assert (data.espn_as_of, data.published_as_of, data.fetched_at) == (date(2026, 9, 30), date(2026, 10, 1), now)
@@ -215,7 +205,7 @@ def test_a_preview_is_the_same_player_before_and_after():
     after = _lines(inputs, override=(VET, change))
 
     preview = editor.build_preview(
-        VET, before, _valuation([STAR, ROOKIE, VET]), after, _valuation([STAR, VET, ROOKIE], [VET, STAR, ROOKIE]),
+        VET, before, ranked([STAR, ROOKIE, VET]), after, ranked([STAR, VET, ROOKIE], [VET, STAR, ROOKIE]),
     )
 
     assert preview.player_id == VET and preview.ranks_available
@@ -229,7 +219,7 @@ def test_a_preview_is_the_same_player_before_and_after():
 def test_a_preview_without_ranks_says_why_and_an_unprojected_player_has_none():
     inputs = _inputs()
     lines = _lines(inputs)
-    preview = editor.build_preview(VET, lines, _valuation([STAR, ROOKIE, VET]), lines, Valuation.unavailable("http_503"))
+    preview = editor.build_preview(VET, lines, ranked([STAR, ROOKIE, VET]), lines, Valuation.unavailable("http_503"))
     assert not preview.ranks_available and preview.ranks_reason == "http_503"
     assert preview.before.ranks.points == 3 and preview.after.ranks.points is None
     assert editor.build_preview(404, lines, Valuation(available=True), lines, Valuation(available=True)) is None

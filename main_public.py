@@ -4,7 +4,8 @@ Court Vision Data Platform — Public Interface
 Serves the pipeline monitoring dashboard on a public-facing port
 (0.0.0.0:$PORT): the React app at / (core/spa.py) and, beside it, the routes
 the dashboard calls, all token-authed: its status API, the projections editor,
-the backend latency page, the availability scorecard, the AI spend page, the pipeline triggers and the quality checks. Live routes, cron reporting and the API docs stay on
+the backend latency page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
+and the engine's reprice. Live routes, cron reporting and the API docs stay on
 the private port (::8001) only.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes
@@ -31,7 +32,7 @@ from core.settings import settings
 from core.spa import DIST, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
-from api.v1 import ai_spend, availability, dashboard, latency, model_scores, pipelines, projections, quality, webhooks
+from api.v1 import ai_spend, availability, dashboard, engine, latency, model_scores, pipelines, projections, quality, webhooks
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -93,6 +94,7 @@ app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")
 app.include_router(pipelines.router, prefix="/v1/internal")
 app.include_router(quality.router, prefix="/v1/internal")
+app.include_router(engine.router, prefix="/v1/internal")
 # Railway's project webhook (deploys that failed, crashed or ran out of memory) -> ops alerts
 app.include_router(webhooks.router, prefix="/v1")
 

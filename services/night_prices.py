@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional
 
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
 
@@ -64,7 +64,7 @@ class Kept:
     points: float
 
 
-def points_of(line: Mapping[str, float]) -> float:
+def points_of(line: Mapping[str, Any]) -> float:
     """A line at Court Vision's standard scoring."""
     return sum(weight * line[stat] for stat, weight in DEFAULT_POINT_WEIGHTS.items())
 

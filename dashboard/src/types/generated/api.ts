@@ -658,6 +658,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/internal/engine/reprice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reprice
+         * @description Have the pricing engine read its tables again. The answer says it was asked, not that it is done:
+         *     it prices within a few seconds.
+         */
+        post: operations["reprice_v1_internal_engine_reprice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/internal/pipelines/": {
         parameters: {
             query?: never;
@@ -1276,8 +1297,10 @@ export interface paths {
          *
          *     After a run the answer carries the night's `sheet` (services/live_sheet.py),
          *     which gofer hands to the live wire for the open screens, and names the games
-         *     whose plays are due (`plays_due`), which gofer then asks for on their own. The
-         *     answer is part of this service's contract (schemas/live_stats.py).
+         *     whose plays are due (`plays_due`), which gofer then asks for on their own. It
+         *     also says where the night stands (`night`), once the games start and until the
+         *     next day: gofer hands that to the night's durable flow, whose post-game work
+         *     starts when every game is final and stored. The answer is part of this service's contract (schemas/live_stats.py).
          */
         post: operations["trigger_live_stats_v1_internal_pipelines_live_stats_post"];
         delete?: never;
@@ -2771,6 +2794,22 @@ export interface components {
             us_only: number;
         };
         /**
+         * BaseResponse
+         * @description Base response model that all API responses should extend.
+         *     Provides consistent structure across all endpoints.
+         */
+        BaseResponse: {
+            /** Data */
+            data?: unknown | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Message */
+            message: string;
+            status: components["schemas"]["ApiStatus"];
+            /** Timestamp */
+            timestamp?: string | null;
+        };
+        /**
          * CronJobRunEntry
          * @description A single cron job run record returned by the API.
          */
@@ -3485,6 +3524,11 @@ export interface components {
              * @default 0
              */
             games_total?: number;
+            /**
+             * @description where the night stands, for the flow that runs it; null before the games start, on a day without
+             *     any, and when it could not be read
+             */
+            night?: components["schemas"]["NightState"] | null;
             /** Pipeline Name */
             pipeline_name: string;
             /**
@@ -4299,6 +4343,29 @@ export interface components {
              * @description The five words, in the report's order
              */
             words: components["schemas"]["NewsClaimWord"][];
+        };
+        /**
+         * NightState
+         * @description Where a game night stands, as live stats has it. It is a state and not a change: gofer's clock
+         *     sends it on until it is taken, and again when it reads differently, and a repeat changes nothing.
+         */
+        NightState: {
+            /**
+             * Final
+             * @description every game of the night is final and its final box score is stored
+             */
+            final: boolean;
+            /**
+             * Lines At
+             * @description when a final box score's lines last went into the game log, which the pricing engine reads
+             */
+            lines_at?: string | null;
+            /**
+             * Night
+             * Format: date
+             * @description which night, an Eastern date
+             */
+            night: string;
         };
         /**
          * NoteChange
@@ -6900,6 +6967,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardStatusResponse"];
+                };
+            };
+        };
+    };
+    reprice_v1_internal_engine_reprice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaseResponse"];
                 };
             };
         };

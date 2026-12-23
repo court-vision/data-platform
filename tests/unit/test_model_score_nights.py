@@ -7,8 +7,9 @@ Postgres in tests/integration/test_model_score_pipeline.py.
 from datetime import date
 
 import pytest
+from typestry import features
 
-from pipelines.model_score import Averages, mornings_to_score, nights_over
+from pipelines.model_score import Averages, line_of, mornings_to_score, nights_over
 from services.live_projection_shapes import LINE_KEYS, BoxLine
 
 pytestmark = pytest.mark.unit
@@ -79,3 +80,9 @@ def test_a_scored_night_is_left_alone_but_for_the_last_few_and_a_forced_run():
     assert list(mornings_to_score(mornings, nights, scored, date(2026, 12, 30), True)) == nights
     # one a failed morning left out is made up for
     assert mornings_to_score(mornings, nights, scored - {(_dec(10), 0)}, date(2026, 12, 30), False) == {_dec(10): [0]}
+
+
+def test_a_line_is_sent_under_the_contracts_own_stat_names():
+    """`line_of` builds it from `LINE_KEYS`, which a type checker can't follow."""
+    line = line_of(30.0, dict.fromkeys(LINE_KEYS, 1.0))
+    assert set(line) == features.StoredLine.__required_keys__ == features.StoredLine.__annotations__.keys()
