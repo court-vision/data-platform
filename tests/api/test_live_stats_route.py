@@ -153,6 +153,16 @@ def night(monkeypatch):
         return state["sheet"]
 
     monkeypatch.setattr(pipelines_api, "live_sheet", sheet)
+
+    # Whose plays are to be read next, worked out from the sheet's games.
+    state["plays_due"] = []
+
+    def plays_due(games):
+        if isinstance(state["plays_due"], Exception):
+            raise state["plays_due"]
+        return [game.game_id for game in games if game.game_id in state["plays_due"]]
+
+    monkeypatch.setattr(pipelines_api, "plays_due", plays_due)
     did["state"] = state
     return did
 
@@ -301,6 +311,23 @@ def test_a_store_that_cannot_be_read_falls_back_to_the_full_run(client, night, m
     assert night["runs"] == [GAME_DATE]
     assert night["scoreboard"] == 1
     assert body["data"]["all_games_complete"] is True
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("due,sheet,said", [
+    (["g1", "g9"], SHEET, ["g1"]),
+    ([], SHEET, None),
+    (RuntimeError("relation nba.game_play_feeds does not exist"), SHEET, None),
+    (["g1"], RuntimeError("no sheet"), None),
+], ids=["in-play", "none-due", "cannot-be-read", "no-sheet"])
+def test_a_run_names_the_games_whose_plays_are_due(client, night, due, sheet, said):
+    night["state"]["plays_due"], night["state"]["sheet"] = due, sheet
+
+    with freeze_time(DURING_GAMES):
+        body = _post(client)
+
+    assert body["status"] == "success"
+    assert body["data"]["plays_due"] == said
 
 
 @pytest.mark.api

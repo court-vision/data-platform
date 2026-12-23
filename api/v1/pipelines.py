@@ -88,6 +88,7 @@ from services import events as bus
 from services import pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
 from services.events import date_keys
+from services.game_plays import plays_due
 from services.live_sheet import live_sheet
 from services.schedule_service import get_season_phase
 
@@ -250,6 +251,23 @@ async def trigger_move_ledger(
         message=result.message,
         data=result,
     )
+
+
+@router.post("/game-plays", response_model=PipelineResponse)
+async def trigger_game_plays(
+    _: str = Security(verify_pipeline_token),
+    date: Optional[date] = Query(None, description="Override game date (YYYY-MM-DD). Omit for automatic date."),
+) -> PipelineResponse:
+    """
+    Trigger the game plays pipeline: every play of the night's games once more,
+    for what the NBA has corrected since they ended, and of any earlier game of
+    the season whose plays are missing or stop short (pipelines/game_plays.py).
+    Part of the post-game batch; while a game is on, its plays are read by
+    POST /v1/internal/live-plays instead.
+    Pass ?date=YYYY-MM-DD to settle a specific night, and the season up to it.
+    """
+    result = await run_pipeline("game_plays", date_override=date)
+    return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
 _ESPN_ENDPOINT = (
@@ -1717,8 +1735,9 @@ async def trigger_live_stats(
     then asks every 15 seconds until one isn't.
 
     After a run the answer carries the night's `sheet` (services/live_sheet.py),
-    which gofer hands to the live wire for the open screens. The answer is part
-    of this service's contract (schemas/live_stats.py).
+    which gofer hands to the live wire for the open screens, and names the games
+    whose plays are due (`plays_due`), which gofer then asks for on their own. The
+    answer is part of this service's contract (schemas/live_stats.py).
     """
     import time
     from datetime import datetime, timedelta
@@ -1931,6 +1950,13 @@ async def trigger_live_stats(
         log.warning("live_sheet_failed", game_date=str(game_date), error=str(e))
         sheet = None
 
+    # Whose plays gofer is to ask for next, beside this beat (POST /v1/internal/live-plays).
+    try:
+        due = await run_in_db_thread(plays_due, sheet.games) if sheet else []
+    except Exception as e:
+        log.warning("plays_due_failed", game_date=str(game_date), error=str(e))
+        due = []
+
     return LiveStatsResponse(
         status=result.status,
         message=result.message,
@@ -1942,6 +1968,7 @@ async def trigger_live_stats(
             all_games_complete=all_complete,
             duration_seconds=result.duration_seconds,
             sheet=sheet,
+            plays_due=due or None,
         ),
     )
 

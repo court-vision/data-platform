@@ -27,7 +27,7 @@ from core.settings import settings
 from core.telemetry import init_sentry
 from db.base import init_db, close_db
 from services.schedule_service import assert_calendar_available
-from api.v1 import pipelines, live, dashboard, latency, projections, quality, cron, availability, ai_spend, model_scores, night_prices
+from api.v1 import pipelines, live, dashboard, latency, projections, quality, cron, availability, ai_spend, model_scores, night_prices, live_plays
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -86,6 +86,7 @@ setup_middleware(app)                         # exception handlers + CORS
 app.include_router(pipelines.router, prefix="/v1/internal")
 app.include_router(quality.router, prefix="/v1/internal")
 app.include_router(night_prices.router, prefix="/v1/internal")
+app.include_router(live_plays.router, prefix="/v1/internal")
 app.include_router(cron.router, prefix="/v1/internal")
 app.include_router(live.router, prefix="/v1/live")
 app.include_router(dashboard.router, prefix="/v1")

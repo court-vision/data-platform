@@ -48,6 +48,7 @@ data-platform/
 ├── api/v1/
 │   ├── pipelines.py         # Pipeline trigger endpoints (/v1/internal/pipelines/*)
 │   ├── live.py              # Live schedule endpoint for gofer (/v1/live/*)
+│   ├── live_plays.py        # Reads the plays of the games in play, answers what changed (/v1/internal/live-plays)
 │   ├── dashboard.py         # Pipeline monitoring dashboard (/v1/dashboard/*)
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── model_scores.py      # How the pricing model did (/v1/dashboard/model*)
@@ -207,6 +208,9 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `ESPN_GATE_MAX_ATTEMPTS` | No | `3` | Runs per night an ESPN-gated pipeline may start before the gate stops retrying |
 | `LIVE_STATS_SETTLE_MINUTES` | No | `15` | Minutes after a game goes final that live-stats keeps re-reading its box score; after that one stored read settles the game and later polls skip it |
 | `LIVE_BOX_SCORE_WORKERS` | No | `8` | Box scores one live-stats run reads at a time; `1` reads them one after another |
+| `LIVE_PLAYS_WORKERS` | No | `8` | Play-by-play files one read of the plays fetches at a time |
+| `LIVE_PLAYS_TIMEOUT_SECONDS` | No | `8` | How long one of those files gets; a game that takes longer is asked for again on the next beat |
+| `LIVE_PLAYS_VIA_PROXY` | No | `false` | Read the play-by-play files through `NBA_API_PROXY_URL` (paid by the GB: a full night is a few hundred MB) should cdn.nba.com turn Railway away |
 | `NBA_CDN_KEEP_CONNECTIONS` | No | `true` | Read cdn.nba.com (the live scoreboard and box scores) over kept connections; `false` opens one per file |
 | `RESEND_API_KEY` | No | — | Resend API key for lineup alert emails |
 | `VAPID_PRIVATE_KEY` | No | — | Web push key (base64url P-256 scalar, the same on backend and data-platform); unset, alerts only email. The browser's public key is derived from it (`GET /v1/internal/notifications/push`) |
@@ -331,7 +335,7 @@ All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_
 | `POST` | `/v1/internal/pipelines/all` | Fire-and-forget: run all non-SCHEDULED pipelines, return job ID |
 | `POST` | `/v1/internal/pipelines/post-game` | Run all `POST_GAME` pipelines (after games complete) |
 | `POST` | `/v1/internal/pipelines/pre-game` | Run all `PRE_GAME` pipelines (before tip-off) |
-| `POST` | `/v1/internal/pipelines/live-stats` | Run the `LIVE` pipeline once; answers with the night's sheet (`schemas/live_stats.py`, part of this service's contract) |
+| `POST` | `/v1/internal/pipelines/live-stats` | Run the `LIVE` pipeline once; answers with the night's sheet and the games whose plays are due, `plays_due` (`schemas/live_stats.py`, part of this service's contract) |
 | `POST` | `/v1/internal/pipelines/daily-player-stats` | Individual: player game stats |
 | `POST` | `/v1/internal/pipelines/cumulative-player-stats` | Individual: season totals |
 | `POST` | `/v1/internal/pipelines/player-advanced-stats` | Individual: advanced metrics |
@@ -403,6 +407,14 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 | `GET` | `/v1/dashboard/scheduler` | Token | gofer job runs over the last `?hours=` (1–168, default 24), newest first, without response bodies. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Overview's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer reports about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours with bodies |
 | `GET` | `/v1/dashboard/quality` | Token | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
 | `GET` | `/v1/dashboard/quality/runs/{run_id}` | Token | One run's outcomes, errors and failures first, each with its definition (`null` once the check is gone from the code), and the ids of the runs before and after. 404 for an unknown or malformed id |
+
+### Live plays
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/v1/internal/live-plays` | Read the play-by-play of the games named (`{"game_date", "games"}`), keep it (`nba.game_plays`, `services/game_plays.py`), and answer what changed since the last read: new plays, corrected ones and the ones the NBA took back, each game under the revision it leads to (`schemas/live_plays.py`, part of this service's contract). gofer asks for the games a live-stats answer named in `plays_due`, beside that call's own beat, and hands the changes to the live wire. A game whose file can't be read is named in `unread`; the status is `error` only when that is all of them |
+
+After a night the `game-plays` pipeline reads each of its finals again for the NBA's corrections (and after the next two nights with games), and fills in any finished game of the season whose plays are missing or stop short.
 
 ### Night prices
 
@@ -658,6 +670,7 @@ Key tables written by this service:
 | `nba.team_stats` | TeamStatsPipeline |
 | `nba.games` | GameSchedulePipeline, GameStartTimesPipeline |
 | `nba.live_player_stats` | LiveGameStatsPipeline |
+| `nba.game_plays`, `nba.game_play_feeds` | `POST /v1/internal/live-plays` while a game is on (`services/game_plays.py`), then GamePlaysPipeline once the night is over |
 | `nba.player_injuries` | AvailabilityPipeline, as a copy of each date's verdicts for the table's readers (`write_injuries_compat`). ESPNInjuryStatusPipeline, which wrote it once a game day, was retired 2026-12 |
 | `nba.breakout_candidates` | Nothing since 2026-12 (BreakoutDetectionPipeline retired; the stored picks are kept) |
 | `nba.pipeline_runs` | All pipelines (audit) |
