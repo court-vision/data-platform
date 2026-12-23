@@ -30,15 +30,14 @@ async def read_live_plays(asked: LivePlaysRequest, _: str = Security(verify_pipe
     """
     Read the plays of these games and answer with what changed since the last
     read: new plays, corrected ones, and the ones the NBA took back, each game
-    under the revision it leads to. A game whose file could not be read is named
-    in `unread` and costs the others nothing. Safe to call again: a play already
+    under the revision it leads to. A game whose file could not be read, or whose
+    plays could not be stored, is named in `unread` and costs the others nothing. Safe to call again: a play already
     kept changes nothing.
     """
     games = sorted(set(asked.games))
     have = await run_in_db_thread(game_plays.stored_copies, games)
     reads = await asyncio.gather(*map(asyncio.wrap_future, game_plays.start_reads(games, have)))
-    changes = await run_in_db_thread(game_plays.keep_all, asked.game_date, reads)
-    unread = [read.game_id for read in reads if isinstance(read, game_plays.Unread)]
+    changes, unread = await run_in_db_thread(game_plays.keep_all, asked.game_date, reads)
     plays = sum(len(change["plays"]) for change in changes)
     return LivePlaysResponse(
         status=ApiStatus.SUCCESS if len(unread) < len(games) or not games else ApiStatus.ERROR,

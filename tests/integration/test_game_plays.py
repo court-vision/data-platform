@@ -86,6 +86,14 @@ def test_an_older_copy_takes_nothing_back(integration_db):
     assert (feed().rev, feed().last_modified) == (1, AT)
 
 
+def test_nor_after_an_answer_that_had_no_date(integration_db):
+    keep(TIP, DUNK, MISS)
+
+    assert keep(TIP, DUNK, MISS, at=None) is None
+    assert keep(TIP, DUNK, at=AT - timedelta(seconds=5)) is None
+    assert (stored(), feed().last_modified) == ([2, 7, 9], AT)
+
+
 def test_a_file_with_no_plays_never_empties_a_game(integration_db):
     assert keep(at=None) is None
     keep(TIP, DUNK)
@@ -130,29 +138,36 @@ def test_due_are_the_games_in_play_and_those_over_until_read_to_the_end(integrat
 
 @pytest.fixture
 def season(integration_db):
-    """Two finals tonight, one of them read to its end; an earlier final never read, one read in full and one cut short."""
+    """Two finals tonight, one of them read to its end; an earlier final never read, one read in full and one cut
+    short. The nights with games just before, and those after the break, were read in full."""
     for game_id, day, status in [
         ("0022600400", NIGHT, "final"), ("0022600401", NIGHT, "final"), ("0022600402", NIGHT, "scheduled"),
         ("0022600100", date(2026, 11, 1), "final"), ("0022600101", date(2026, 11, 1), "final"),
         ("0022600102", date(2026, 11, 2), "final"), ("0012600009", date(2026, 10, 5), "final"),
         ("0022500900", date(2026, 3, 4), "final"),
+        ("0022600390", BEFORE[0], "final"), ("0022600391", BEFORE[1], "final"),
+        ("0022600410", AFTER[0], "scheduled"), ("0022600411", AFTER[1], "scheduled"), ("0022600412", AFTER[2], "scheduled"),
     ]:
         Game.create(game_id=game_id, game_date=day, season="2025-26" if game_id.startswith("00225") else "2026-27",
                     home_team="SAS", away_team="DAL", status=status)
     keep(TIP, DUNK, END), keep(TIP, END, game_id="0022600101"), keep(TIP, DUNK, game_id="0022600102")
+    keep(TIP, END, game_id="0022600390"), keep(TIP, END, game_id="0022600391")
 
 
-TO_SETTLE = ["0022600400", "0022600401", "0022600102", "0022600100"]
+BEFORE = [date(2026, 12, 16), date(2026, 12, 15)]
+AFTER = [date(2026, 12, 27), date(2026, 12, 28), date(2026, 12, 30)]
+TO_SETTLE = ["0022600400", "0022600401", "0022600390", "0022600391", "0022600102", "0022600100"]
 
 
 def test_settled_are_the_nights_finals_and_the_seasons_gaps(season):
     assert [game_id for game_id, _ in game_plays.games_to_settle(NIGHT, "2026-27")] == TO_SETTLE
 
 
-def test_a_final_is_read_again_on_three_nights(season):
-    """So one correction read that fails is not the last."""
-    for nights_on, again in [(1, True), (2, True), (3, False)]:
-        games = [game_id for game_id, _ in game_plays.games_to_settle(NIGHT + timedelta(days=nights_on), "2026-27")]
+def test_a_final_is_read_again_after_three_nights_with_games(season):
+    """So one correction read that fails is not the last, also when days without games follow."""
+    for night, again in [(AFTER[0], True), (AFTER[1], True), (AFTER[2], False)]:
+        Game.update(status="final").where(Game.game_date == night).execute()
+        games = [game_id for game_id, _ in game_plays.games_to_settle(night, "2026-27")]
         assert ("0022600400" in games) is again
 
 
@@ -174,11 +189,11 @@ def test_a_run_corrects_the_night_and_fills_the_gaps(season, monkeypatch):
 
     result, asked = run(monkeypatch, files.get)
 
-    assert (result.status, result.records_processed) == (ApiStatus.SUCCESS, 4)
+    assert (result.status, result.records_processed) == (ApiStatus.SUCCESS, len(TO_SETTLE))
     assert sorted(asked)[-2:] == [("0022600400", AT), ("0022600401", None)]
     assert stored("0022600102") == [2, 7, 9, 747]
     assert (feed("0022600100").final, feed("0022600100").game_date) == (True, date(2026, 11, 1))
-    assert [game_id for game_id, _ in game_plays.games_to_settle(NIGHT, "2026-27")] == ["0022600400", "0022600401"]
+    assert [game_id for game_id, _ in game_plays.games_to_settle(NIGHT, "2026-27")] == TO_SETTLE[:4]
 
 
 def test_a_game_that_cannot_be_read_waits_for_the_next_night(season, monkeypatch):
@@ -189,7 +204,7 @@ def test_a_game_that_cannot_be_read_waits_for_the_next_night(season, monkeypatch
 
     result, _ = run(monkeypatch, read)
 
-    assert (result.status, result.records_processed) == (ApiStatus.SUCCESS, 3)
+    assert (result.status, result.records_processed) == (ApiStatus.SUCCESS, len(TO_SETTLE) - 1)
     assert "0022600100" in [game_id for game_id, _ in game_plays.games_to_settle(NIGHT, "2026-27")]
 
 
@@ -201,7 +216,7 @@ def test_a_run_that_could_read_nothing_fails(season, monkeypatch):
 
     assert result.status == ApiStatus.ERROR
     assert "HTTP 403" in (result.error or result.message)
-    assert len(asked) == 4
+    assert len(asked) == len(TO_SETTLE)
 
 
 def test_a_night_with_nothing_to_read_is_a_quiet_success(integration_db, monkeypatch):

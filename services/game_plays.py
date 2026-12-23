@@ -22,7 +22,7 @@ from __future__ import annotations
 import contextvars
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, Optional, Union
 
@@ -66,9 +66,10 @@ class Unread:
 # ---- which games ---------------------------------------------------------------------------
 
 
-# A final is read again on this many nights: a correction can come a day late, and a read that failed gets
-# another. An unchanged file costs a "not modified".
-_CORRECTED_FOR = timedelta(days=3)
+# A final is read again after its own night and the next ones, this many nights with games in all (a day without
+# games has no run): a correction can come a day late, and a read that failed gets another. An unchanged file
+# costs a "not modified".
+_CORRECTED_FOR = 3
 
 
 def plays_due(games: Iterable[LiveSheetGame]) -> list[str]:
@@ -85,15 +86,15 @@ def plays_due(games: Iterable[LiveSheetGame]) -> list[str]:
 
 def games_to_settle(night: date, season: str) -> list[tuple[str, date]]:
     """After a night: its finals and those of the nights just before, for what the NBA has corrected since, and
-    any earlier game of the season whose plays are missing or stop short. Newest first. Only games whose box scores are kept too: what a
-    preseason game had while it was on is all it gets."""
+    any earlier game of the season whose plays are missing or stop short. Newest first. Only games whose box
+    scores are kept too: what a preseason game had while it was on is all it gets."""
+    over = (Game.season == season) & (Game.status == "final") & (Game.game_date <= night)
+    nights = [day for (day,) in Game.select(Game.game_date).where(over).distinct()
+              .order_by(Game.game_date.desc()).limit(_CORRECTED_FOR).tuples()]
     rows = (
         Game.select(Game.game_id, Game.game_date)
         .left_outer_join(GamePlayFeed, on=(GamePlayFeed.game_id == Game.game_id))
-        .where(
-            (Game.season == season) & (Game.status == "final") & (Game.game_date <= night)
-            & ((Game.game_date > night - _CORRECTED_FOR) | GamePlayFeed.final.is_null() | ~GamePlayFeed.final)
-        )
+        .where(over & (Game.game_date.in_(nights) | GamePlayFeed.final.is_null() | ~GamePlayFeed.final))
         .order_by(Game.game_date.desc(), Game.game_id)
     )
     return [(game_id, day) for game_id, day in rows.tuples() if season_type_for(game_id) in LOADED_SEASON_TYPES]
@@ -160,7 +161,8 @@ def keep(game_id: str, game_date: date, file: PlaysFile) -> Optional[dict[str, A
             GamePlay.delete().where((GamePlay.game_id == game_id) & GamePlay.play_id.in_(gone)).execute()
         moved = bool(changed or gone or final != feed.final)
         feed.rev += moved
-        feed.final, feed.etag, feed.last_modified = final, file.etag, file.last_modified
+        # An answer without a date leaves the newest one known, or an older copy could follow it in.
+        feed.final, feed.etag, feed.last_modified = final, file.etag, file.last_modified or feed.last_modified
         feed.updated_at = datetime.now(timezone.utc)
         feed.save()
     if not moved:
@@ -169,17 +171,22 @@ def keep(game_id: str, game_date: date, file: PlaysFile) -> Optional[dict[str, A
             "plays": changed, "gone": gone}
 
 
-def keep_all(game_date: date, reads: Iterable[Union[Read, Unread]]) -> list[dict[str, Any]]:
-    """What the files changed, game by game. One game that can't be stored does not cost the others theirs."""
-    changes = []
+def keep_all(game_date: date, reads: Iterable[Union[Read, Unread]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """What the files changed, game by game, and the games whose plays could not be read or stored: one of those
+    does not cost the others theirs."""
+    changes, failed = [], []
     for read in reads:
-        if isinstance(read, Unread) or read.file is None:
+        if isinstance(read, Unread):
+            failed.append(read.game_id)
+            continue
+        if read.file is None:
             continue
         try:
             change = keep(read.game_id, game_date, read.file)
         except Exception as exc:
             log.error("plays_not_kept", game_id=read.game_id, error=f"{type(exc).__name__}: {str(exc)[:300]}")
+            failed.append(read.game_id)
             continue
         if change:
             changes.append(change)
-    return changes
+    return changes, failed

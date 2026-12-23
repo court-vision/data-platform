@@ -277,7 +277,7 @@ class Settings(BaseSettings):
         "availability": 3,        # two-minute cadence: three misses is six minutes
         "dime-checkins": 3,       # runs when a check-in falls due; a failed run's are retried a minute later
         "dime-asks": 5,           # runs when an ask falls due; a failed run's are retried a minute later
-        "live-plays": 18,         # beside live-stats, on its beat: a minute and a half without a play read, not a slow file
+        "live-plays": 18,         # beside live-stats, on its beat: a minute and a half or more without a play read, not a slow file
         "night-prices": 10,       # after each rerun of the engine; a miss costs the Model page one bar
     }
     alert_cron_streak_default_threshold: int = 2

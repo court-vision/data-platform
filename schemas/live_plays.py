@@ -89,7 +89,8 @@ class LivePlaysData(Message):
     changes: list[PlaysChange]
     """a game whose plays did not change is not here"""
     unread: list[NbaGameId]
-    """asked for, and the NBA's file could not be read. The next live-stats answer names them again"""
+    """asked for, and the NBA's file could not be read, or its plays could not be stored. The next live-stats
+    answer names them again"""
 
 
 class LivePlaysResponse(Message):

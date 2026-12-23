@@ -96,6 +96,17 @@ def test_a_game_that_cannot_be_kept_costs_the_others_nothing(client, files, monk
     body = ask(client, "g1", "g2").json()
 
     assert [c["game_id"] for c in body["data"]["changes"]] == ["g2"]
+    assert (body["status"], body["data"]["unread"]) == ("success", ["g1"])
+
+
+def test_storing_nothing_at_all_is_an_error(client, files, monkeypatch):
+    """Not the answer of a file that changed nothing."""
+    files.update(g1=PlaysFile([TIP]))
+    kept(monkeypatch, {"g1": RuntimeError("deadlock")})
+
+    body = ask(client, "g1").json()
+
+    assert (body["status"], body["data"]) == ("error", {"changes": [], "unread": ["g1"]})
 
 
 def test_reading_nothing_at_all_is_an_error(client, files):
