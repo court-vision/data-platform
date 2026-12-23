@@ -71,7 +71,8 @@ fails, and the next one reads the sources again and writes both. (Until step 2
 this run posted each change to the backend and sent the emails itself.)
 
 Each verdict row also says when it last moved for what prices are read from
-(`moved_at`) and when a change of it was last news on its own date (`news_at`,
+(`moved_at`; the first word on a game is one, though it repeats his last game's:
+`_moved`) and when a change of it was last news on its own date (`news_at`,
 migration 0083). The availability source's flow (services/source_flow.py) reads
 what changed from the two, whichever run wrote it, and passes it on.
 
@@ -97,7 +98,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Iterable, Iterator, Mapping, Optional, Sequence
+from typing import Collection, Iterable, Iterator, Mapping, Optional, Sequence
 
 from core.locks import NAMESPACE, lock_key
 from core.nba_calendar import DAY_ROLLOVER_HOUR_ET, nba_date_et
@@ -1037,6 +1038,7 @@ def write_observations(
     known = _known_players({o.player_id for o in observations})
     teams: dict[int, str] = dict(team_of or {})
     rows: list[dict] = []
+    named: set[int] = set()         # who the NBA's report names for the date for the first time
     for o in observations:
         if o.player_id not in known:
             result.unknown_players += 1
@@ -1045,6 +1047,8 @@ def write_observations(
             teams[o.player_id] = o.team
         if not (o.restates or should_record(latest.get(o.player_id, o.report.source), o.report)):
             continue
+        if o.report.source == "nba_report" and latest.get(o.player_id, "nba_report") is None:
+            named.add(o.player_id)
         latest.put(o.player_id, o.report)
         rows.append(_report_row(o, game_date, run_id))
     if rows:
@@ -1052,7 +1056,7 @@ def write_observations(
     result.reports = len(rows)
     touched = {row["player"] for row in rows} | set(also)
     if touched:
-        result.verdicts = _resolve_verdicts(game_date, touched, teams=teams, slate=slate, now=now)
+        result.verdicts = _resolve_verdicts(game_date, touched, teams=teams, slate=slate, now=now, named=named)
     return result
 
 
@@ -1088,6 +1092,7 @@ def _resolve_verdicts(
     teams: Mapping[int, str],
     slate: Slate,
     now: datetime,
+    named: Collection[int] = (),
 ) -> list[VerdictChange]:
     ids = sorted(player_ids)
     reports: dict[int, list[Report]] = {}
@@ -1142,7 +1147,7 @@ def _resolve_verdicts(
             # decided is left as it is when the report is switched off: that stops the
             # reading of a feed, not the trust in what it said.)
             verdict = Verdict("available", decided_by=None, game_id=game.game_id if game.has_game else None)
-        before, before_at, back_before = previous.get(pid, (None, None, None))
+        before, before_at = previous.get(pid, (None, None))
         row, changed = next_row(
             current.get(pid), verdict, now,
             verdict_at_previous_game=before, previous_game_changed_at=before_at,
@@ -1151,7 +1156,7 @@ def _resolve_verdicts(
         was = stored.get(pid)
         rows.append({
             "player": pid, "game_date": game_date, **row,
-            "moved_at": written_at if _moved(was, row, game_date, back_before) else was.moved_at if was else None,
+            "moved_at": written_at if _moved(was, row, pid in named) else was.moved_at if was else None,
             "news_at": written_at if changed and todays else was.news_at if was else None,
         })
         out.append(VerdictChange(pid, verdict.verdict, row["previous_verdict"], verdict.decided_by,
@@ -1167,17 +1172,23 @@ def _resolve_verdicts(
     return out
 
 
-def _moved(was: Optional[PlayerAvailability], row: Mapping, game_date: date, back_before: Optional[date]) -> bool:
-    """Whether what prices are read from a verdict has moved: the verdict, or when he is expected back. A date's
-    first row is held against his previous game's, whose return (`back_before`) says nothing once it has passed;
-    a return is read of a player who is out alone (services/live_projection_inputs.out_verdicts)."""
-    if was is not None:
-        return (row["verdict"], row["expected_return"]) != (was.verdict, was.expected_return)
-    if row["verdict"] != (row["previous_verdict"] or "available"):
+def _moved(was: Optional[PlayerAvailability], row: Mapping, named: bool) -> bool:
+    """Whether what prices are read from a verdict has moved, as the projection reads the feed
+    (services/live_projection_inputs.read_feed): each verdict for its own game.
+
+    A date's first row is the first word on that game, so it moves them whatever his last game's said, but
+    for an "available" that follows nothing else and ESPN fantasy's OUT after an "out", which is the last
+    game's still standing. After it they move with the verdict, with when he is expected back, and with
+    another source confirming ESPN fantasy's OUT. The NBA's report naming him for the first time (`named`)
+    always moves them: his team has filed, and that is read of everyone on it."""
+    if named:
         return True
-    ahead = [back if back is not None and back >= game_date else None
-             for back in (row["expected_return"], back_before)]
-    return row["verdict"] == "out" and ahead[0] != ahead[1]
+    floor = row["verdict"] == "out" and row["decided_by"] == "espn_fantasy"
+    if was is None:
+        before = row["previous_verdict"] or "available"
+        return before != "available" if row["verdict"] == "available" else not (floor and before == "out")
+    stood = was.verdict == "out" and was.decided_by == "espn_fantasy"
+    return (row["verdict"], row["expected_return"], floor) != (was.verdict, was.expected_return, stood)
 
 
 # Each team's last game date before `day`, within the lookback.
@@ -1196,9 +1207,9 @@ PREVIOUS_GAME_LOOKBACK = timedelta(days=365)
 
 def _previous_game_verdicts(
     game_date: date, player_ids: Sequence[int], teams: Mapping[int, str],
-) -> dict[int, tuple[str, Optional[datetime], Optional[date]]]:
-    """Each player's verdict at his team's previous game, when it last moved and when it had him back;
-    ("available", None, None) when he had no row there. Missing for a player whose team
+) -> dict[int, tuple[str, Optional[datetime]]]:
+    """Each player's verdict at his team's previous game and when it last moved;
+    ("available", None) when he had no row there. Missing for a player whose team
     is unknown or played no game in the lookback."""
     wanted = {pid: teams[pid] for pid in player_ids if teams.get(pid)}
     if not wanted:
@@ -1212,13 +1223,13 @@ def _previous_game_verdicts(
     if not on:
         return {}
     stored = {
-        (row.player_id, row.game_date): (row.verdict, _aware(row.changed_at), row.expected_return)
+        (row.player_id, row.game_date): (row.verdict, _aware(row.changed_at))
         for row in PlayerAvailability.select(
             PlayerAvailability.player, PlayerAvailability.game_date,
-            PlayerAvailability.verdict, PlayerAvailability.changed_at, PlayerAvailability.expected_return,
+            PlayerAvailability.verdict, PlayerAvailability.changed_at,
         ).where(PlayerAvailability.player.in_(sorted(on)) & PlayerAvailability.game_date.in_(sorted(set(on.values()))))
     }
-    return {pid: stored.get((pid, day), ("available", None, None)) for pid, day in on.items()}
+    return {pid: stored.get((pid, day), ("available", None)) for pid, day in on.items()}
 
 
 def reaction_events(verdicts: Iterable[VerdictChange], slate: Slate, now: datetime) -> list[VerdictChange]:

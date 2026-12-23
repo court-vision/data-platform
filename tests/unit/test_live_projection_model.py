@@ -37,6 +37,7 @@ from fits.live_projection_model import (
     outlooks,
     play_chances,
     play_lean,
+    play_share,
     position_overlap,
     prior_totals,
     prior_usage,
@@ -46,7 +47,7 @@ from fits.live_projection_model import (
     usage_of,
 )
 from fits.live_projection_rows import COEFFICIENTS_PATH, RATE_DECIMALS, row_of
-from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word
 
 pytestmark = pytest.mark.unit
 
@@ -123,6 +124,32 @@ class TestCoefficients:
         assert back == replace(coeffs, plays=back.plays, played_once_back=back.played_once_back)
         assert back.plays[0][1] == 0.9 and back.plays[3][5] == 0.5 and back.version == "t-1"
 
+    ROLE = {"minutes": [4.0, 12.0, 20.0], "shares": [0.5, 0.8, 1.0]}
+    WORDS = {"available": [0.9] * PRE_DEBUT, "cleared": [0.9] * PRE_DEBUT,
+             "carried": [None] + [0.1] * (PRE_DEBUT - 1), "quiet": [None] + [0.3] * (PRE_DEBUT - 1), "half_life": 2.0}
+
+    def _doc(self, **games) -> dict:
+        doc = json.loads(json.dumps(_coeffs().to_json()))
+        doc["games"].update(json.loads(json.dumps(games)))
+        return doc
+
+    def test_the_shares_and_the_words_survive_the_round_trip_too(self):
+        coeffs = Coefficients.from_json(self._doc(role=self.ROLE, words=self.WORDS))
+        assert coeffs.role_shares == (0.5, 0.8, 1.0) and coeffs.carried[:2] == (None, 0.1) and coeffs.word_half_life == 2.0
+        assert Coefficients.from_json(json.loads(json.dumps(coeffs.to_json()))) == coeffs
+
+    @pytest.mark.parametrize("games", [
+        {"role": {"minutes": [4.0, 12.0], "shares": [0.5, 0.8, 1.0]}},          # a share with no minutes
+        {"role": {"minutes": [12.0, 4.0, 20.0], "shares": [0.5, 0.8, 1.0]}},    # not rising
+        {"role": {"minutes": [4.0, 12.0, 20.0], "shares": [0.5, 0.8, 1.2]}},    # not a share
+        {"words": WORDS | {"quiet": [0.3]}},                                    # a bucket missing
+        {"words": WORDS | {"cleared": [1.5] * PRE_DEBUT}},                      # not a chance
+        {"words": WORDS | {"half_life": -1.0}},
+    ])
+    def test_shares_and_words_that_make_no_chances_are_refused(self, games):
+        with pytest.raises(ValueError):
+            Coefficients.from_json(self._doc(**games))
+
     def test_the_committed_file_has_a_curve_for_every_bucket(self):
         doc = json.loads(COEFFICIENTS_PATH.read_text())
         coeffs = Coefficients.from_json(doc)
@@ -133,6 +160,9 @@ class TestCoefficients:
         assert coeffs.plays[0][1] > 0.9 > coeffs.plays[0][40] > coeffs.plays[PRE_DEBUT][40]
         assert coeffs.plays[0][1] > coeffs.plays[1][1] > coeffs.plays[5][1]
         assert set(coeffs.prior_weights) == set(VOLUME_KEYS) | {"fg2", "fg3", "ft"}
+        # The deepest bench plays about half of a regular's games, and a cleared player far more than a carried one
+        assert coeffs.role_shares[0] < 0.7 and coeffs.role_shares[-1] == 1.0
+        assert coeffs.cleared[1] > coeffs.quiet[1] > coeffs.carried[1] and coeffs.carried[0] is None
         assert coeffs.version.startswith("live-") and doc["backtest"]["by_days_after_opening_night"]
 
 
@@ -299,6 +329,69 @@ class TestGames:
         assert play_lean(replace(state, prior=_prior(games=0.0)), coeffs) < play_lean(state, coeffs)
         # Its shooting is counted over a full season, not over one game
         assert prior_totals(_prior(games=None))["fga"] == pytest.approx(prior_totals(_prior(games=82.0))["fga"])
+
+
+class TestTheWordOnHisNextGame:
+    """What a player's own team's games say of his next one: how much he plays (`play_share`), and what the
+    injury reports have said of it (`word_chance`). The engine's `chance_tests` (features,
+    engine/src/model.rs) hold the same cases."""
+
+    DAYS = [_day(10 + i) for i in range(4)]
+    OUT = Word(was_out=True)
+
+    @staticmethod
+    def _coeffs() -> Coefficients:
+        """0.9 for a healthy player and 0.5 for one who has missed games, a bench that plays half as often,
+        and words that say nothing twice."""
+        return _coeffs(
+            plays=((0.9,) * (HORIZON + 1),) + ((0.5,) * (HORIZON + 1),) * (BUCKETS - 1),
+            role_minutes=(4.0, 12.0, 20.0), role_shares=(0.5, 0.8, 1.0),
+            available=(0.96,) * PRE_DEBUT, cleared=(0.98,) * PRE_DEBUT,
+            carried=(None,) + (0.1,) * (PRE_DEBUT - 1), quiet=(None,) + (0.3,) * (PRE_DEBUT - 1),
+            word_half_life=1.0,
+        )
+
+    def _chances(self, streak, known=None, status=None, word=None, share=1.0) -> list[float]:
+        return play_chances(
+            streak, False, self.DAYS, 1.0, self._coeffs(), known, self.DAYS[0], status, word=word, share=share)
+
+    def test_a_player_down_the_bench_has_a_share_of_a_regulars_chances(self):
+        coeffs = self._coeffs()
+        shares = [play_share(m, coeffs) for m in (2.0, 4.0, 8.0, 12.0, 16.0, 20.0, 34.0)]
+        assert shares == pytest.approx([0.5, 0.5, 0.65, 0.8, 0.9, 1.0, 1.0])
+        # No minutes to read, or coefficients that hold no shares: a regular's
+        assert play_share(None, coeffs) == play_share(2.0, _coeffs()) == 1.0
+        assert self._chances(0, share=0.5) == pytest.approx([0.45] * 4)
+
+    def test_out_of_the_last_game_his_next_is_what_the_reports_have_said_of_it_since(self):
+        # Nothing yet, his team's report without him, and the report that names him available
+        assert self._chances(1, word=self.OUT) == pytest.approx([0.1, 0.3, 0.4, 0.45])
+        assert self._chances(1, word=replace(self.OUT, filed=True)) == pytest.approx([0.98, 0.74, 0.62, 0.56])
+        assert self._chances(1, word=replace(self.OUT, available=True))[0] == pytest.approx(0.96)
+
+    def test_a_miss_no_report_explained_is_read_apart_from_one_it_did(self):
+        assert self._chances(1, word=Word(filed=True), share=0.5) == pytest.approx([0.15, 0.2, 0.225, 0.2375])
+
+    def test_a_healthy_players_report_says_something_of_his_next_game_alone(self):
+        assert self._chances(0, word=Word(filed=True)) == pytest.approx([0.98, 0.9, 0.9, 0.9])
+        assert self._chances(0, word=Word()) == [0.9] * 4
+
+    def test_a_status_goes_before_the_word_and_the_games_after_it_follow(self):
+        listed = ((self.DAYS[0], 0.6),)
+        # Taken as it stands whatever his share: it was counted on players of his role
+        assert self._chances(1, status=listed, word=self.OUT, share=0.5) == pytest.approx(
+            [0.6, 0.425, 0.3375, 0.29375])
+        assert self._chances(0, status=((self.DAYS[0], 0.5),)) == pytest.approx([0.5, 0.7, 0.8, 0.85])
+
+    def test_an_absence_that_is_known_goes_before_the_word(self):
+        ruled = Availability(out_next=True)
+        assert self._chances(1, ruled, word=self.OUT) == [0.0, 0.5, 0.5, 0.5]
+        # A note that has him out now is the reading, not the report
+        noted = Availability(out_now=True)
+        assert self._chances(1, noted, word=self.OUT) == [0.5] * 4
+        # With a return date: nothing before it, and his share of the games once back from it
+        back = replace(noted, return_date=self.DAYS[1])
+        assert self._chances(1, back, word=self.OUT, share=0.5) == pytest.approx([0.0, 0.4, 0.4, 0.4])
 
 
 class TestRole:

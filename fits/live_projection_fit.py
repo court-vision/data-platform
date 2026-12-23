@@ -80,6 +80,10 @@ the morning and ten after it:
    together, each error counted as a share of its own at the season's rates
    everywhere, among those the rest of the season cannot tell from them
    (`TOLERANCE`). The backtest runs without it.
+9. *How sure a chance may be,* on the seasons whose NBA injury reports are at
+   hand: a bench player's share of a regular's games, and what the reports say
+   of a next game without putting him in doubt. It has its own module,
+   fits/live_projection_chances.py. The backtest runs without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same

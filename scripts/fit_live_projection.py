@@ -12,6 +12,8 @@ static/live_projection_coefficients.json.
                                                            # refit the projection's near weight alone, the same
     python scripts/fit_live_projection.py --near-rates-only [--from-csv DIR]
                                                            # refit the near rates alone, the same
+    python scripts/fit_live_projection.py --chances-only --reports DIR [--from-csv DIR]
+                                                           # refit the bench's chances and the reports' word alone
 
 Run once each offseason, after the season just finished is whole in
 nba.player_game_stats. The file is committed: the projection is reproducible
@@ -56,10 +58,16 @@ way: on every usable season's mornings, bounded by the rest-of-season fantasy
 points a game of the published line (step 8). `--near-rates-only` does the
 same for them.
 
+The chances of a player down the bench, and of a next game the injury reports
+speak of without naming him, are fitted on the seasons whose NBA injury reports
+are in the `--reports` directory (step 9, fits/live_projection_chances.py). Its
+`reports_<season>.csv` files are kept outside this repository. A full fit
+without them keeps the committed ones. `--chances-only` fits them alone.
+
 The CSV directory holds one `pgs_<season>.csv` per season (player_id, team_id,
 game_id, game_date, min, the box score columns, oreb, dreb: regular season
 only), `player_history.csv` (player_id, season, age, from_year) and
-`players.csv` (player_id, position).
+`players.csv` (player_id, name, position).
 """
 
 from __future__ import annotations
@@ -79,6 +87,7 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from fits import live_projection_chances as chances  # noqa: E402
 from fits import live_projection_fit as fitting  # noqa: E402
 from fits.live_projection_model import Coefficients, Positions  # noqa: E402
 from services.live_projection_shapes import LINE_KEYS, BoxLine  # noqa: E402
@@ -154,6 +163,16 @@ def positions_from_db() -> dict[int, str]:
     return player_positions()
 
 
+def names_from_csv(directory: str) -> dict[int, str]:
+    with open(os.path.join(directory, "players.csv")) as f:
+        return {int(r["player_id"]): r["name"] for r in csv.DictReader(f) if r.get("name")}
+
+
+def names_from_db() -> dict[int, str]:
+    from db.models.nba import Player
+    return dict(Player.select(Player.id, Player.name).tuples())
+
+
 def usable(lines: dict[int, list[BoxLine]]) -> list[int]:
     out = []
     for season, rows in sorted(lines.items()):
@@ -227,6 +246,17 @@ def _season_rates_errors(job: tuple) -> list:
     sample = fitting.build_sample(season, days, lines, priors, ages, sat_out=sat_out,
                                   positions=Positions(positions, coeffs.position_lift)).attach(coeffs)
     return fitting.season_rates_errors(sample, coeffs)
+
+
+def _next_games(job: tuple) -> list:
+    season, days, coeffs = job
+    lines, priors, reports = _INPUTS[season]
+    return chances.next_games(season, days, lines, priors, reports, coeffs)
+
+
+def _chance_fold(season: int) -> dict:
+    by_season, coeffs = _INPUTS["rows"], _INPUTS["coeffs"]
+    return chances.hold_out(by_season, season, coeffs)
 
 
 def versioned(version: str, part: str) -> str:
@@ -354,6 +384,34 @@ def near_rates(lines: dict[int, list[BoxLine]], seasons: list[int], positions: d
     return (replace(near, near_rates_half_life=half) if half else coeffs), record
 
 
+def play_chances(lines: dict[int, list[BoxLine]], seasons: list[int], names: dict[int, str], directory: str,
+                 coeffs: Coefficients, history: dict, season_coeffs: SeasonCoefficients,
+                 jobs: int) -> tuple[Coefficients, dict]:
+    """`coeffs` with the bench's chances and the reports' word (fits.live_projection_chances, step 9)
+    fitted on the `seasons` with reports in `directory`, and their record."""
+    paths = {season: Path(directory) / f"reports_{season}.csv" for season in seasons}
+    covered = [season for season in seasons if paths[season].exists()]
+    if len(covered) < 2:
+        return coeffs, {}
+    inputs = {season: (lines[season], fitting.season_priors(history, season, season_coeffs),
+                       chances.Reports.read(paths[season], names, (l.player_id for l in lines[season])))
+              for season in covered}
+    days = {season: chances.game_days(lines[season]) for season in covered}
+    parts = [(season, days[season][i::jobs], coeffs) for season in covered for i in range(max(1, jobs))]
+    by_season: dict[int, list] = {season: [] for season in covered}
+    with Pool(max(1, jobs), initializer=_share_inputs, initargs=(inputs,)) as pool:
+        for (season, *_rest), rows in zip(parts, pool.map(_next_games, parts, chunksize=1)):
+            by_season[season] += rows
+    with Pool(max(1, jobs), initializer=_share_inputs, initargs=({"rows": by_season, "coeffs": coeffs},)) as pool:
+        folds = pool.map(_chance_fold, covered, chunksize=1)
+    fitted, half_lives = chances.fit_chances([r for season in covered for r in by_season[season]], coeffs)
+    return fitted, {
+        "seasons": [season_label(s) for s in covered], "mornings": sum(len(d) for d in days.values()),
+        "players": sum(len(rows) for rows in by_season.values()),
+        "held_out": chances.combine(folds), "half_lives": half_lives,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--from-csv", help="directory of box score CSVs")
@@ -368,10 +426,16 @@ def main() -> int:
                         help="refit the projection's near weight on minutes alone over the committed coefficients")
     parser.add_argument("--near-rates-only", action="store_true",
                         help="refit the near rates alone over the committed coefficients")
+    parser.add_argument("--chances-only", action="store_true",
+                        help="refit the bench's chances and the reports' word alone over the committed coefficients")
+    parser.add_argument("--reports", help="directory of past seasons' injury reports, reports_<season>.csv")
     args = parser.parse_args()
+    if args.chances_only and not args.reports:
+        parser.error("--chances-only reads the injury reports: --reports DIR")
 
     lines, bio = lines_from_csv(args.from_csv) if args.from_csv else lines_from_db()
     positions = positions_from_csv(args.from_csv) if args.from_csv else positions_from_db()
+    names = (names_from_csv(args.from_csv) if args.from_csv else names_from_db()) if args.reports else {}
     seasons = usable(lines)
     if len(seasons) < 3:
         print(f"need at least 3 usable seasons, have {seasons}", file=sys.stderr)
@@ -457,6 +521,22 @@ def main() -> int:
                          indent=1))
         return 0
 
+    if args.chances_only:
+        doc = json.loads(OUT.read_text())
+        committed = Coefficients.from_json(doc)
+        fitted, record = play_chances(lines, seasons, names, args.reports, committed, history, season_coeffs, args.jobs)
+        if not record:
+            print("nothing written: the committed chances stay", file=sys.stderr)
+            return 1
+        doc["version"] = versioned(committed.version, "chances")
+        found = {part: fitted.to_json()["games"][part] for part in ("role", "words")}
+        doc["games"].update(found)
+        doc["chance_fit"] = {"fitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             "source": "csv" if args.from_csv else "nba.player_game_stats", **record}
+        Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")
+        print(json.dumps({"version": doc["version"], **found, "chance_fit": doc["chance_fit"]}, indent=1))
+        return 0
+
     mornings = 0
     for season in seasons:
         priors = fitting.season_priors(history, season, season_coeffs)
@@ -495,6 +575,13 @@ def main() -> int:
     coeffs = replace(coeffs, near_prior_games=near_weight,
                      near_prior_half_life=weight_half if near_weight is not None else 0.0)
     coeffs, near_rates_fit = near_rates(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
+    committed = json.loads(OUT.read_text())
+    chance_fit = committed.get("chance_fit")
+    if args.reports:
+        coeffs, chance_fit = play_chances(lines, seasons, names, args.reports, coeffs, history, season_coeffs, args.jobs)
+    else:
+        coeffs = chances.carried_over(coeffs, Coefficients.from_json(committed))
+        print("no --reports: the bench's chances and the reports' word stay as committed", file=sys.stderr)
     version = f"live-{season_label(seasons[-1] + 1)}-{date.today().isoformat()}"
     doc = {
         "version": version,
@@ -510,6 +597,7 @@ def main() -> int:
         "near_fit": near_fit,
         "near_prior_fit": near_prior_fit,
         "near_rates_fit": near_rates_fit,
+        "chance_fit": chance_fit,
         "backtest": backtest,
     }
     Path(args.out).write_text(json.dumps(doc, indent=1) + "\n")

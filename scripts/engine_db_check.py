@@ -19,7 +19,8 @@ that is not its own. Then, in the features repo:
 
 What it writes exercises the reads: verdicts older than two days and newer ones that are not
 "out", other statuses read through an adopted status table (a newer one not adopted, verdicts a box
-score settled, verdicts for tomorrow), preseason adjustments, notes by hand and the analyst's in every state, profiles from an
+score settled, verdicts for tomorrow), each team's last game as the box score settled it and the
+injury reports of half the teams for their next one, preseason adjustments, notes by hand and the analyst's in every state, profiles from an
 older run, games with no start time, an ESPN snapshot under the Court Vision one, and the day
 half played (its first games final, their lines in, so they count as played, with tomorrow's
 verdicts written ahead for some of their players).
@@ -62,7 +63,8 @@ SEASON = "2026-27"
 SCHEDULE = "schedule_raw2026-2027.json"
 SEED = 11
 TABLES = (
-    "nba.status_chances", "nba.player_projections", "nba.projection_adjustments", "nba.player_availability", "nba.player_history",
+    "nba.status_chances", "nba.player_projections", "nba.projection_adjustments", "nba.player_availability",
+    "nba.availability_reports", "nba.player_history",
     "nba.player_profiles", "nba.player_game_stats", "nba.games", "nba.players", "nba.teams",
 )
 KINDS = ("injury_current", "role", "other", "injury_return")
@@ -169,7 +171,7 @@ def main(day_index: int) -> int:
             if on[pid] in done and r.random() < 0.5:
                 rows.append((pid, as_of + timedelta(days=1), "available", None))
         # a player with no current profile whose last line's team has finished for the day, out
-        # tomorrow: only his line's team says he reads tomorrow's verdict (`turned_players`, both sides).
+        # tomorrow: only his line's team says he reads tomorrow's verdict (`teams_now`, both sides).
         # Its own random stream, so the rest of the seed stays as it was.
         latest: dict[int, tuple[tuple[date, str], str]] = {}
         for l in season["lines"]:
@@ -217,6 +219,48 @@ def main(day_index: int) -> int:
                 rows.append((pid, day, st.choice(statuses), back < 0 and st.random() < 0.3))
         run("INSERT INTO nba.player_availability (player_id, game_date, verdict, final) VALUES (%s,%s,%s,%s)", rows)
 
+        # what each team's last game left behind: the box score's word on who sat it out, some of it still
+        # the report's, ESPN fantasy's OUT carried into the next game, and that game's own report from half
+        # the teams, a few of the players on it named available. Its own random stream too.
+        fd = random.Random(SEED * 7 + 9)
+        played: dict[str, date] = {}
+        for gid, day, home, away, _tip in games:
+            if day < as_of or gid in finished:
+                for team in (home, away):
+                    played[team] = max(day, played.get(team, day))
+        coming: dict[str, date] = {}
+        for _gid, day, home, away, _tip in games:
+            for team in (home, away):
+                if day >= as_of and day > played.get(team, date.min):
+                    coming[team] = min(day, coming.get(team, day))
+        there = {(l.player_id, l.game_date) for l in season["lines"]}
+        reasons = ("INACTIVE_INJURY", "DNP_INJURY", "INACTIVE_COACH", "INACTIVE_GLEAGUE_TWOWAY", None)
+        rows, reports = [], []
+        filing = {team for team in sorted(coming) if fd.random() < 0.5}
+        for pid, team in sorted(on.items()):
+            if team not in played or team not in coming:
+                continue
+            last, following = played[team], coming[team]
+            if (pid, last) in there:
+                if fd.random() < 0.1:
+                    rows.append((pid, last, fd.choice(("available", "questionable")), "nba_boxscore", None, True))
+            elif fd.random() < 0.8:
+                settled = fd.random() < 0.8
+                rows.append((pid, last, "out", "nba_boxscore" if settled else "nba_report",
+                             fd.choice(reasons) if settled else "Ankle", settled))
+                if fd.random() < 0.3:
+                    rows.append((pid, following, "out", fd.choice(("espn_fantasy", "espn_fantasy", "espn_injuries")), None, False))
+            if team in filing and fd.random() < 0.2:
+                status = fd.choice(("out", "questionable", "available"))
+                reports.append((pid, following, "nba_report", status, 90))
+                rows.append((pid, following, status, "nba_report", None, False))
+            elif fd.random() < 0.05:
+                reports.append((pid, following, "espn_injuries", "out", 80))     # not the team's own report
+        run("INSERT INTO nba.player_availability (player_id, game_date, verdict, decided_by, reason, final) "
+            "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (player_id, game_date) DO NOTHING", rows)
+        run("INSERT INTO nba.availability_reports (player_id, game_date, source, status, confidence) VALUES (%s,%s,%s,%s,%s)",
+            reports)
+
         # preseason adjustments, season notes by hand and the analyst's
         rows = []
         for pid, a in extra["known"].items():
@@ -255,7 +299,10 @@ def main(day_index: int) -> int:
     stored = build_rows(inputs, morning, coeffs, uuid.uuid4())
     store(stored, SEASON, as_of)
     print(f"{as_of}: {len(stored)} players stored, {len(inputs.lines)} box scores, {len(inputs.known)} known "
-          f"absences, {len(inputs.notes)} notes ({analyst} the analyst's), {len(inputs.teams)} placed", file=sys.stderr)
+          f"absences, {len(inputs.notes)} notes ({analyst} the analyst's), {len(inputs.teams)} placed, {len(inputs.words)} with a "
+          f"word on their next game ({sum(w.was_out for w in inputs.words.values())} out of the last, "
+          f"{sum(w.filed for w in inputs.words.values())} on a team that has filed), {len(inputs.statuses)} with a status",
+          file=sys.stderr)
     return 0
 
 
