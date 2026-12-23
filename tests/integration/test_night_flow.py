@@ -63,18 +63,19 @@ class Flow:
 
 
 @pytest.fixture
-def night(integration_db, monkeypatch):
+def night(integration_db, teams, monkeypatch):
     for model in (PipelineBatch, PipelineRun, Game):
         model.delete().execute()
     for game_id, day, tip in (("0022500901", NIGHT, time(19, 0)), ("0022500902", NIGHT, time(22, 0)),
                               ("0022500910", date(2026, 3, 6), time(19, 0))):
         Game.create(game_id=game_id, game_date=day, season="2025-26", home_team="BOS", away_team="NYK",
                     status="scheduled", start_time_et=tip)
-    state = {"ran": [], "fail": set(), "locked": set(), "final": True, "asked": 0, "alerts": []}
+    state = {"ran": [], "fail": set(), "locked": set(), "final": True, "asked": 0, "alerts": [], "stores": {}}
 
     async def run_pipeline(name, nba_date=None):
         assert nba_date == NIGHT
         state["ran"].append((name, datetime.now(timezone.utc)))
+        state["stores"].get(name, lambda: None)()
         if name in state["locked"]:
             return PipelineResult(status=ApiStatus.SKIPPED, message="locked", started_at="")
         with db.connection_context():
@@ -226,3 +227,29 @@ def test_a_day_without_games_has_no_night(night):
     answer = night.look(et(3))
     assert answer.due_at is None and answer.did == "closed: no games that night"
     assert _rows() == []
+
+
+def test_a_game_that_a_pipeline_moved_is_passed_on_once_by_the_look_that_ran_it(night, teams):
+    teams.dime(5)
+    teams.add(9, account={"daily_actions_level": "act"})
+    night.memory = NightMemory(final=True)
+    night.state["stores"]["game_schedule"] = lambda: Game.update(game_date=date(2026, 3, 5)).where(
+        Game.game_id == "0022500910").execute()               # the next game, a day earlier
+    night.run(et(0, 40), until=et(1, 30))
+    [told] = [answer for _, answer in night.told() if answer.did.startswith("game_schedule")]
+    assert told.reprice
+    timed = {(t.object, t.key): t.due_at for t in told.timed}
+    assert timed["Calendar", "pre-game"] == et(16, 30) and timed["Calendar", "day-turn"] == et(3, 5)
+    assert set(timed) == {("Calendar", "pre-game"), ("Calendar", "day-turn"), ("Team", "5")}
+    assert len(night.told()) == 2                              # that, and the box scores
+    assert night.memory.schedule == told.night.schedule
+
+
+def test_the_box_scores_and_a_moved_game_found_by_one_look_are_both_told(night, teams):
+    teams.dime(5)
+    night.memory = NightMemory(final=True)
+    night.state["stores"]["player_season_stats"] = lambda: Game.update(start_time_et=time(18)).where(
+        Game.game_id == "0022500910").execute()
+    night.run(et(0, 40), until=et(1, 30))
+    [(_, told)] = night.told()
+    assert told.night.game_logs and {t.object for t in told.timed} == {"Morning", "Calendar", "Team"}

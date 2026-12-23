@@ -54,7 +54,8 @@ export function rangeMs(range: TimelineRange): number {
  * the rest appear when they have fired inside the window. */
 export const LANES = [
   "pre-game", "live-stats", "post-game", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
-  "scheduled-pickups", "stream-lanes", "dime-asks", "schedule-sync", "playoffs", "preseason-market",
+  "availability", "late-scratch", "news", "news-claims", "scheduled-pickups", "stream-lanes", "dime-checkins", "dime-asks",
+  "player-profiles", "schedule-sync", "playoffs", "preseason-market",
 ] as const
 export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["pre-game", "live-stats", "post-game"])
 

@@ -131,6 +131,19 @@ def test_a_window_a_few_seconds_off_counts_as_open():
 
 
 @pytest.mark.unit
+def test_an_automation_held_back_waits_for_its_time_and_the_other_runs():
+    held = {DAILY_ACTIONS: et(DAY, 17, 45)}
+    look = look_at_team(team(), et(DAY, 17, 30), DAYS, set(), held=held)
+    assert look.run == (LINEUP_ALERTS,)
+    look = look_at_team(team(), et(DAY, 17, 35), DAYS, {(LINEUP_ALERTS, DAY)}, held=held)
+    assert not look.run and look.next_at == et(DAY, 17, 45)
+    assert look_at_team(team(), et(DAY, 17, 45), DAYS, {(LINEUP_ALERTS, DAY)}, held=held).run == (DAILY_ACTIONS,)
+    # Held past its window, it is the next day's
+    late = look_at_team(team(lineup_alerts=False), et(DAY, 18, 50), DAYS, set(), held={DAILY_ACTIONS: et(DAY, 19, 5)})
+    assert late.next_at == et(NEXT, 17)
+
+
+@pytest.mark.unit
 def test_nothing_switched_on_or_no_games_ahead_is_due_never():
     assert look_at_team(team(False, False), et(DAY, 9), DAYS, set()) == TeamLook(7)
     assert look_at_team(team(), et(DAY, 9), [], set()) == TeamLook(7)

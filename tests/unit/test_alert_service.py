@@ -208,8 +208,8 @@ def test_get_alert_service_is_a_process_singleton(monkeypatch):
 @pytest.mark.unit
 def test_cron_streak_thresholds():
     assert cron_streak_threshold("live-stats") == 9  # 45 s at the 5 s tick
-    assert cron_streak_threshold("pre-game") == 2
-    assert cron_streak_threshold("schedule-sync") == 1
+    assert cron_streak_threshold("pre-game") == 3    # a flow's look: tried again after 30 s, then a minute
+    assert cron_streak_threshold("schedule-sync") == 3
     assert cron_streak_threshold("deploy") == 1
     assert cron_streak_threshold("alert-test") == 2  # unknown jobs
 

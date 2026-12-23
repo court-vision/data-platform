@@ -236,6 +236,11 @@ def held(now: datetime) -> Optional[str]:
     return _hold.reason
 
 
+def held_until(now: datetime) -> Optional[datetime]:
+    """When the reader asks again after a refusal, or None when it is not holding off."""
+    return _hold.until if held(now) is not None else None
+
+
 def table_ready() -> bool:
     """Whether nba.news_claims exists yet. Blocking DB."""
     return bool(db.execute_sql(TABLE_SQL).fetchone()[0])

@@ -1,10 +1,12 @@
 """
-The steps of the durable flows on Restate that run game nights (Backboard row `restate-flows`), called by
-the flows service with the shared pipeline bearer token.
+The steps of the durable flows on Restate that run game nights and read the outside sources (Backboard row
+`restate-flows`), called by the flows service with the shared pipeline bearer token.
 
     POST /v1/internal/flows/nights/{night}/look      a game night: run the next post-game pipeline that is due
     POST /v1/internal/flows/mornings/{day}/look      a day's rankings: the projection and boards, the scores, the analyst
     POST /v1/internal/flows/calendar/{job}/look      a job of the calendar, whose day has come
+    POST /v1/internal/flows/sources/{source}/look    an outside source: read it, and pass on what has changed
+    POST /v1/internal/flows/news-reader/look         what the unread news says about a player's next game
     POST /v1/internal/flows/timers                   every time that is set, as the database has it
 
 What each step takes and answers is in schemas/flows.py. These routes and models are written out in this
@@ -24,8 +26,8 @@ from fastapi import APIRouter, Security
 
 from core.pipeline_auth import verify_pipeline_token
 from schemas.common import ApiStatus
-from schemas.flows import CalendarJob, Look, LookAnswer, LookStepResp, TimersStepResp
-from services import calendar_flow, flow_timers, morning_flow, night_flow
+from schemas.flows import CalendarJob, Look, LookAnswer, LookStepResp, SourceName, TimersStepResp
+from services import calendar_flow, flow_timers, morning_flow, news_reader_flow, night_flow, source_flow
 
 router = APIRouter(prefix="/flows", tags=["flows"], dependencies=[Security(verify_pipeline_token)])
 
@@ -52,6 +54,19 @@ async def look_at_morning(day: date, req: Look):
 async def look_at_calendar(job: CalendarJob, req: Look):
     """Run a job of the calendar whose time has come, and say when it comes round next."""
     return _resp(await calendar_flow.look(job, req))
+
+
+@router.post("/sources/{source}/look", response_model=LookStepResp)
+async def look_at_source(source: SourceName, req: Look):
+    """Read an outside source if one of its feeds is due, store it, and pass on everything stored since the
+    mark: what the engine reads, the late scratches, and what Dime hears."""
+    return _resp(await source_flow.look(source, req))
+
+
+@router.post("/news-reader/look", response_model=LookStepResp)
+async def look_at_unread_news(req: Look):
+    """Ask the model what the unread news says about each player's next game, and store what it is sure of."""
+    return _resp(await news_reader_flow.look(req))
 
 
 @router.post("/timers", response_model=TimersStepResp)

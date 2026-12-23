@@ -70,6 +70,11 @@ event: when the event cannot be recorded nothing of the write is kept, the run
 fails, and the next one reads the sources again and writes both. (Until step 2
 this run posted each change to the backend and sent the emails itself.)
 
+Each verdict row also says when it last moved for what prices are read from
+(`moved_at`) and when a change of it was last news on its own date (`news_at`,
+migration 0083). The availability source's flow (services/source_flow.py) reads
+what changed from the two, whichever run wrote it, and passes it on.
+
 nba.player_injuries keeps its readers: each run copies the date's verdicts
 there (`write_injuries_compat`, settings.availability_writes_injuries), which
 gives off days and the offseason a status. This run is that table's only
@@ -957,7 +962,7 @@ class WriteResult:
 
 _VERDICT_FIELDS = (
     "game_id", "verdict", "final", "decided_by", "reason", "detail", "expected_return",
-    "confidence", "previous_verdict", "changed_at", "updated_at",
+    "confidence", "previous_verdict", "changed_at", "updated_at", "moved_at", "news_at",
 )
 
 
@@ -1088,6 +1093,7 @@ def _resolve_verdicts(
     reports: dict[int, list[Report]] = {}
     for pid, report in map(_stored_report, db.execute_sql(REPORTS_FOR_SQL, (game_date, ids)).fetchall()):
         reports.setdefault(pid, []).append(report)
+    stored: dict[int, PlayerAvailability] = {}
     current: dict[int, StoredVerdict] = {}
     stands_on: dict[int, Optional[str]] = {}     # the source each current row was decided by
     # Rows written before their date began (the NBA's report names tomorrow's game),
@@ -1098,7 +1104,9 @@ def _resolve_verdicts(
     for row in PlayerAvailability.select(
         PlayerAvailability.player, PlayerAvailability.verdict, PlayerAvailability.previous_verdict,
         PlayerAvailability.changed_at, PlayerAvailability.updated_at, PlayerAvailability.decided_by,
+        PlayerAvailability.expected_return, PlayerAvailability.moved_at, PlayerAvailability.news_at,
     ).where((PlayerAvailability.game_date == game_date) & PlayerAvailability.player.in_(ids)):
+        stored[row.player_id] = row
         current[row.player_id] = StoredVerdict(row.verdict, row.previous_verdict, _aware(row.changed_at))
         stands_on[row.player_id] = row.decided_by
         if _aware(row.updated_at) < began <= now:
@@ -1106,6 +1114,11 @@ def _resolve_verdicts(
     previous = _previous_game_verdicts(
         game_date, [pid for pid in ids if pid not in current or pid in ahead], teams,
     )
+
+    # What the source's flow finds the changes by (services/source_flow.py): the database's clock, read while
+    # this transaction holds the write lock, so a later time is always a later commit.
+    (written_at,), = db.execute_sql("SELECT clock_timestamp()").fetchall()
+    todays = game_date == nba_date_et(now)
 
     rows: list[dict] = []
     out: list[VerdictChange] = []
@@ -1135,7 +1148,12 @@ def _resolve_verdicts(
             verdict_at_previous_game=before, previous_game_changed_at=before_at,
             written_ahead=pid in ahead,
         )
-        rows.append({"player": pid, "game_date": game_date, **row})
+        was = stored.get(pid)
+        rows.append({
+            "player": pid, "game_date": game_date, **row,
+            "moved_at": written_at if _moved(was, row) else was.moved_at if was else None,
+            "news_at": written_at if changed and todays else was.news_at if was else None,
+        })
         out.append(VerdictChange(pid, verdict.verdict, row["previous_verdict"], verdict.decided_by,
                                  verdict.game_id, changed, reason=row.get("reason"),
                                  changed_at=row.get("changed_at")))
@@ -1147,6 +1165,14 @@ def _resolve_verdicts(
          )
          .execute())
     return out
+
+
+def _moved(was: Optional[PlayerAvailability], row: Mapping) -> bool:
+    """Whether what prices are read from a verdict has moved: the verdict, or when he is expected back. A row's
+    first verdict counts when it isn't the one at his previous game (as migration 0066's trigger has it)."""
+    if was is None:
+        return row["verdict"] != (row["previous_verdict"] or "available")
+    return (row["verdict"], row["expected_return"]) != (was.verdict, was.expected_return)
 
 
 # Each team's last game date before `day`, within the lookback.

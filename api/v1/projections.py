@@ -81,6 +81,7 @@ from services import projection_editor as editor
 from services import projection_notes as notes
 from services.analyst_client import analyst_client_from_settings
 from services.engine_client import TriedNote, engine_client_from_settings
+from services.flows_client import poke_engine
 from services.valuation_client import Valuation, valuation_client_from_settings
 
 router = APIRouter(
@@ -190,6 +191,7 @@ async def _republish(player_id: int) -> AdjustmentSaved:
     published = result.status in (ApiStatus.SUCCESS, ApiStatus.SUCCESS.value)
     if not published:
         log.warning("projection_republish_failed", player_id=player_id, message=result.message, error=result.error)
+    await poke_engine("an adjustment was changed")       # it reads the adjustments too, whatever the run did
     return AdjustmentSaved(player_id=player_id, published=published, pipeline=result)
 
 
@@ -340,6 +342,7 @@ async def _rebuild_live(player_id: int) -> NoteSaved:
     rebuilt = ok and bool(result.records_processed)
     if not rebuilt:
         log.warning("live_projection_rebuild_skipped", player_id=player_id, message=result.message, error=result.error)
+    await poke_engine("a season note was changed")       # it reads the notes too, whatever the run did
     return NoteSaved(player_id=player_id, rebuilt=rebuilt, pipeline=result)
 
 

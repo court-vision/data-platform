@@ -1092,6 +1092,60 @@ def test_back_in_shadow_the_claims_leave_the_verdicts_and_the_report_answers_non
     assert (verdict(HART).verdict, verdict(HART).decided_by) == ("out", "news_claim")
 
 
+# ---- when a verdict moved, for its source's flow ------------------------------------------
+
+
+def moved(pid: int, day: date = GAME_DAY) -> tuple[Optional[datetime], Optional[datetime]]:
+    row = verdict(pid, day)
+    return row.moved_at, row.news_at
+
+
+def test_a_verdict_says_when_it_last_moved_by_the_databases_clock(night):
+    night.injuries = [listed(TATUM, reason="Ankle"), listed(HART, "day_to_day", reason="Hamstring")]
+    ((before,),) = db.execute_sql("SELECT clock_timestamp()").fetchall()
+    night.tick("2026-10-27T16:00:00", sources=("espn_injuries",))
+    went_out, news = moved(TATUM)
+    assert before < aware(went_out) and news == went_out                 # not the run's own clock, frozen here
+
+    # A new blurb writes the row again and moves nothing; a new date for his return moves prices, and is no news
+    night.injuries[0] = listed(TATUM, reason="Ankle", written="2026-10-27T17:00:00", detail="He was in a boot.")
+    night.tick("2026-10-27T17:00:00", sources=("espn_injuries",))
+    assert verdict(TATUM).detail == "He was in a boot." and moved(TATUM) == (went_out, news)
+    night.injuries[0] = listed(TATUM, reason="Ankle", written="2026-10-27T17:00:00", detail="He was in a boot.",
+                               returns=date(2026, 11, 20))
+    night.tick("2026-10-27T17:10:00", sources=("espn_injuries",))
+    back_later, news_then = moved(TATUM)
+    assert back_later > went_out and news_then == news
+
+    # Whoever writes the next change stamps it too
+    claim(TATUM, "available", "2026-10-27T18:00:00")
+    assert moved(TATUM)[0] > back_later and moved(TATUM)[0] == moved(TATUM)[1]
+
+
+def test_tomorrows_verdict_has_moved_today_and_is_news_tomorrow(night):
+    wednesday = GAME_DAY + timedelta(days=1)
+    _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    night.report = nba_report(
+        "2026-10-27T17:30",
+        filed("NYK", line(HART, "out"), game=("NYK", "LAL"), day=wednesday),
+        filed("LAL", submitted=False, game=("NYK", "LAL"), day=wednesday),
+    )
+    night.tick("2026-10-27T21:32:00", sources=REPORT)
+    reported, news = moved(HART, wednesday)
+    assert reported is not None and news is None
+    night.report = None
+    night.tick("2026-10-28T10:02:00", sources=REPORT)                    # Wednesday's first run
+    assert moved(HART, wednesday)[0] == reported and moved(HART, wednesday)[1] > reported
+
+
+def test_a_verdict_that_opens_as_his_last_one_stood_hasnt_moved(night):
+    _game("0022600090", GAME_DAY - timedelta(days=2), "BOS", "NYK", time(19, 0))
+    night.injuries = [listed(TATUM, reason="Ankle", written="2026-10-25T14:00:00")]
+    night.tick("2026-10-25T16:00:00", sources=("espn_injuries",))
+    night.tick("2026-10-27T16:00:00", sources=("espn_injuries",))
+    assert verdict(TATUM).previous_verdict == "out" and moved(TATUM) == (None, None)
+
+
 # ---- the write lock ---------------------------------------------------------------------
 
 

@@ -7,6 +7,7 @@ one look at a job does, by its name.
     data-quality      7:00 AM ET: the morning check, once last night's tables are due
     preseason-market  11:00 UTC each day of the draft-prep window: ESPN's draft market, then our projection
     playoffs          06:00 UTC each postseason morning: the bracket, then the postseason's box scores
+    pre-game          when the next team's daily actions or lineup alert is due (services/pre_game_flow.py)
 
 Each answers when it comes round next, which for a job with a season is the day that opens
 (services/calendar_looks.py), so no look finds that it has nothing to do. What a look runs is decided by the
@@ -16,6 +17,7 @@ time it was for, so one that comes late does the work of its own day.
 from __future__ import annotations
 
 from datetime import datetime, time, timezone
+from typing import Optional
 
 from core.eastern import at_et
 from core.logging import get_logger
@@ -25,7 +27,7 @@ from db.models.data_quality_run import DataQualityRun
 from pipelines import run_pipeline
 from pipelines.gates import preseason_market_window
 from schemas.flows import CalendarJob, Look, LookAnswer
-from services import calendar_looks, flow_timers
+from services import calendar_looks, flow_timers, pre_game_flow, schedule_change
 from services.data_quality_service import DataQualityService
 
 log = get_logger("calendar_flow")
@@ -36,16 +38,16 @@ TRIGGERED_BY = "gofer"              # the morning's own quality run: one a perso
 async def look(job: CalendarJob, req: Look) -> LookAnswer:
     """Run a job of the calendar whose time has come."""
     now = datetime.now(timezone.utc)
-    return await _JOBS[job](min(req.due_at or now, now), now)
+    return await _JOBS[job](min(req.due_at or now, now), now, req.mark)
 
 
-async def _day_turn(due: datetime, now: datetime) -> LookAnswer:
+async def _day_turn(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     day = fantasy_day(now)
     return LookAnswer(did=f"{day} has begun", due_at=await run_in_db_thread(flow_timers.next_day_turn, now),
                       reprice=True, timed=await run_in_db_thread(flow_timers.day_timers, day, now))
 
 
-async def _data_quality(due: datetime, now: datetime) -> LookAnswer:
+async def _data_quality(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     next_at = calendar_looks.next_quality_look(now)
     if await run_in_db_thread(_checked_since, at_et(due.astimezone(EASTERN).date(), time(0))):
         return LookAnswer(did="this morning's check has run", due_at=next_at, timed=[])
@@ -63,7 +65,7 @@ def _checked_since(since: datetime) -> bool:
             .exists())
 
 
-async def _preseason_market(due: datetime, now: datetime) -> LookAnswer:
+async def _preseason_market(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     next_at = calendar_looks.next_preseason_look(now)
     morning = nba_date_et(due)              # the pipelines check the window for themselves, by the day they are given
     if not preseason_market_window(morning).run:
@@ -75,14 +77,20 @@ async def _preseason_market(due: datetime, now: datetime) -> LookAnswer:
                       reprice=True, timed=[])
 
 
-async def _playoffs(due: datetime, now: datetime) -> LookAnswer:
+async def _playoffs(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     last_regular = await run_in_db_thread(flow_timers.last_regular_night)
     next_at = calendar_looks.next_playoffs_look(last_regular, now)
     if not calendar_looks.in_postseason(last_regular, due):
         return LookAnswer(did="not a postseason morning", due_at=next_at, timed=[])
+    before = mark or await run_in_db_thread(schedule_change.mark, now)
     bracket = await run_pipeline("playoff_bracket")
     history = await run_pipeline("game_history", nba_date=nba_date_et(due))    # it checks for itself too
-    return LookAnswer(did=f"playoff_bracket: {bracket.status}, game_history: {history.status}", due_at=next_at, timed=[])
+    did = f"playoff_bracket: {bracket.status}, game_history: {history.status}"
+    # The box scores bring the games they are of, where the schedule hadn't them
+    moved = await run_in_db_thread(schedule_change.moved, before)
+    return LookAnswer(did=did, due_at=next_at, reprice=moved,
+                      timed=await run_in_db_thread(schedule_change.follows, now) if moved else [],
+                      mark=await run_in_db_thread(schedule_change.mark, now))
 
 
 _JOBS = {
@@ -90,4 +98,5 @@ _JOBS = {
     "data-quality": _data_quality,
     "preseason-market": _preseason_market,
     "playoffs": _playoffs,
+    "pre-game": pre_game_flow.look,
 }

@@ -23,13 +23,12 @@ from typing import Annotated, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from .common import ApiStatus
-from .flows import NightState
+from .flows import NbaPlayerId, NightState
 
 # ------------------------------- ids ------------------------------- #
 # Named (`type`), so each stays a type of its own in the contract, in Go and in TypeScript, where one
 # can't be passed for another.
 
-type NbaPlayerId = Annotated[int, Field(description="a player in the NBA's numbering (nba.players.id)")]
 type EspnPlayerId = Annotated[int, Field(description="a player in ESPN's numbering, not the NBA's")]
 type NbaGameId = Annotated[str, Field(description="a game in the NBA's numbering (nba.games.game_id)")]
 

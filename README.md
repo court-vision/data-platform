@@ -376,13 +376,15 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 
 ### Durable flows
 
-What a game night, a morning and the calendar do is run by objects of gofer's `flows` service on Restate (Backboard row `restate-flows`). Each asks a step route here what there is to do now; a look does **one** thing (runs one pipeline, say) and answers when to look next, what it sets the time of, and whether the pricing engine should price again. The messages are in `schemas/flows.py`, part of this service's contract.
+What a game night, a morning and the calendar do is run by objects of gofer's `flows` service on Restate (Backboard row `restate-flows`). Each asks a step route here what there is to do now; a look does **one** thing (runs one pipeline, say) and answers when to look next, what it sets the time of, and whether the pricing engine should price again. A pipeline run from its own route is no flow's, so the route pokes the engine when it wrote what the engine reads (`services/flows_client.py`). The messages are in `schemas/flows.py`, part of this service's contract.
 
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/v1/internal/flows/nights/{night}/look` | A game night: the next `POST_GAME` pipeline that is due, or the time one is, or the night's close with its sweep (`services/night_flow.py`). First asked when live stats says the night is over, and at the window's estimated opening if it never does |
 | `POST` | `/v1/internal/flows/mornings/{day}/look` | A day's rankings: the projection and boards, then the scores of the nights since, then the analyst (`services/morning_flow.py`). First asked at the day turn, and again when the night's game logs are stored |
-| `POST` | `/v1/internal/flows/calendar/{job}/look` | `day-turn` (3:05 AM ET: the engine prices the new day, and the day's morning and night get their times), `data-quality` (7 AM ET), `preseason-market`, `playoffs` (`services/calendar_flow.py`) |
+| `POST` | `/v1/internal/flows/calendar/{job}/look` | `day-turn` (3:05 AM ET: the engine prices the new day, and the day's morning and night get their times), `data-quality` (7 AM ET), `preseason-market`, `playoffs` (`services/calendar_flow.py`), and `pre-game`: one automation (daily actions, then lineup alerts) on the teams it is due on, eight a look, and the time the next team is due (`services/pre_game_flow.py`) |
+| `POST` | `/v1/internal/flows/sources/{source}/look` | An outside source on gofer's beat (`availability`, `news`, `profiles`, `schedule`): its pipeline runs, and the answer is everything in the tables that changed since the last look, whoever wrote it (live stats, a news claim, a run by hand): whether the engine prices again, the late scratches, what Dime's teams hear, the news reader's time, and after a moved game all that a tip-off times. The answer's `mark` says how far it has passed on, and comes back with the next look (`services/source_flow.py`) |
+| `POST` | `/v1/internal/flows/news-reader/look` | One run of the news-claims reader, and its next look while it left work (`services/news_reader_flow.py`) |
 | `POST` | `/v1/internal/flows/timers` | Every time that is set, read from the database: the flows service asks when it starts and sets the ones it doesn't hold (`services/flow_timers.py`) |
 | `POST` | `/v1/internal/engine/reprice` | Have the pricing engine price again, for a change made by hand in the database: the Model page's Reprice now |
 

@@ -13,7 +13,8 @@ every look reads it again.
 
 Two things follow from a night, each once: the pricing engine is poked when its game log and season lines
 are in, and the morning after gets its time, 3:15 AM ET or now if that has gone by (a morning waiting for
-the box scores is brought forward by it).
+the box scores is brought forward by it). And when one of the night's pipelines has moved a game on the
+schedule, what is timed by it is told (services/schedule_change.py).
 
 Until the event bus goes, the post-game route (api/v1/pipelines.py) does all this for a `slate.final`
 event, and still is what a forced run or a backfill is.
@@ -34,7 +35,7 @@ from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.gates import POST_GAME_RETRY
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, NightMemory
-from services import morning_flow, post_game
+from services import morning_flow, post_game, schedule_change
 from services.alert_service import get_alert_service
 from services.espn_watermark import probe_espn_watermark
 
@@ -104,6 +105,9 @@ async def _run(night: date, times: post_game.NightTimes, found, memory: NightMem
     """Run the first pipeline that is due. The stretch of pipelines that run one after another is one
     record (nba.pipeline_batches), opened by its first with what every pipeline was decided."""
     name = found.run[0]
+    if memory.schedule is None:
+        before = await run_in_db_thread(schedule_change.mark, datetime.now(timezone.utc))
+        memory = memory.model_copy(update={"schedule": before})
     if memory.batch is None:
         batch = await _record(night, DISPATCHED, "dispatched", found.decisions)
         memory = memory.model_copy(update={"batch": batch})
@@ -120,7 +124,20 @@ async def _run(night: date, times: post_game.NightTimes, found, memory: NightMem
     if memory.batch is not None:
         await run_in_db_thread(PipelineBatch.close, memory.batch, {name: outcome})
     answer = LookAnswer(did=f"{name}: {outcome['status']}", due_at=due_at, timed=[], night=memory)
-    return await _box_scores(night, times, answer)
+    return await _schedule(await _box_scores(night, times, answer))
+
+
+async def _schedule(answer: LookAnswer) -> LookAnswer:
+    """Pass on a change to the schedule since the last look that ran a pipeline (the game log brings games
+    the schedule hadn't)."""
+    now = datetime.now(timezone.utc)
+    if not await run_in_db_thread(schedule_change.moved, answer.night.schedule):
+        return answer
+    return answer.model_copy(update={
+        "reprice": True,
+        "timed": [*answer.timed, *await run_in_db_thread(schedule_change.follows, now)],
+        "night": answer.night.model_copy(update={"schedule": await run_in_db_thread(schedule_change.mark, now)}),
+    })
 
 
 async def _box_scores(night: date, times: post_game.NightTimes, answer: LookAnswer) -> LookAnswer:

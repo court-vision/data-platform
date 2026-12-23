@@ -1,8 +1,8 @@
 """
-The messages of the durable flows on Restate (Backboard row `restate-flows`) that run game nights: what
-the flows service's Night, Morning and Calendar objects ask this service's step routes (api/v1/flows.py)
-and what they answer, and what an object is told from outside (live stats' state of the night, and a poke
-of the pricing engine).
+The messages of the durable flows on Restate (Backboard row `restate-flows`) that run game nights and read
+the outside sources: what the flows service's Night, Morning, Calendar, Source and NewsReader objects ask
+this service's step routes (api/v1/flows.py) and what they answer, and what an object is told from outside
+(live stats' state of the night, a beat of the clock for a source, and a poke of the pricing engine).
 
 These models are the only place a message is described. `api/contract.py` writes them out as this
 service's contract, the type registry (court-vision/typestry) generates the flows service's Go types from
@@ -26,20 +26,33 @@ from pydantic import AwareDatetime, Field
 from cv_core.flows import Command, Message, Words
 from schemas.common import BaseResponse
 
+# ------------------------------- ids ------------------------------- #
+# Named (`type`), so each stays a type of its own in the contract and in Go, where one can't be passed
+# for another.
+
+type NbaPlayerId = Annotated[int, Field(description="a player in the NBA's numbering (nba.players.id)")]
+type TeamId = Annotated[int, Field(gt=0, description="a team someone saved in Court Vision (usr.teams.team_id), "
+                                                     "not an NBA team")]
+type NewsItemId = Annotated[int, Field(gt=0, description="a stored news item (nba.news_items.id)")]
+
+
 # ------------------------------- objects and their times ------------------------------- #
 
 type TimedObject = Annotated[
-    Literal["Night", "Morning", "Calendar"],
+    Literal["Night", "Morning", "Calendar", "Source", "NewsReader", "Team"],
     Field(description="An object of the flows service that this service gives a time."),
     Words({
         "Night": "one game night, by its date: the post-game pipelines",
         "Morning": "one day's rankings, by its date: the projection, the boards, the scores and the analyst",
         "Calendar": "a job of the calendar, by its name",
+        "Source": "an outside source, by its name: read on the clock's beat",
+        "NewsReader": "what the stored news says about a player's next game, read by a model. The key is `nba`",
+        "Team": "a team Dime runs, by its id: its check-ins (the backend's steps)",
     }),
 ]
 
 type CalendarJob = Annotated[
-    Literal["day-turn", "data-quality", "preseason-market", "playoffs"],
+    Literal["day-turn", "data-quality", "preseason-market", "playoffs", "pre-game"],
     Field(description="A job that comes round on the calendar."),
     Words({
         "day-turn": "3:05 AM ET, once the fantasy day has turned: the engine prices the new day, and the day's "
@@ -47,6 +60,7 @@ type CalendarJob = Annotated[
         "data-quality": "7:00 AM ET: the morning check",
         "preseason-market": "11:00 UTC each day of the draft-prep window: ESPN's draft market, then our projection",
         "playoffs": "06:00 UTC each postseason morning: the bracket, then the postseason's box scores",
+        "pre-game": "when the next team's daily actions or lineup alert falls due: runs what is due on every team",
     }),
 ]
 
@@ -75,6 +89,81 @@ class TimersStepResp(BaseResponse):
     data: Optional[Timers] = None
 
 
+# ------------------------------- outside sources ------------------------------- #
+
+type SourceName = Annotated[
+    Literal["availability", "news", "profiles", "schedule"],
+    Field(description="An outside source that can't tell us when it changes, so gofer's clock has it read on a beat."),
+    Words({
+        "availability": "who is out: the NBA's injury report, ESPN's lists and the box scores before a tip. Every 2 "
+                        "minutes",
+        "news": "the news feeds. Every 5 minutes",
+        "profiles": "which NBA team each player is on. Daily",
+        "schedule": "the NBA's schedule: tip times, moved and postponed games. Weekly",
+    }),
+]
+
+type Verdict = Annotated[
+    Literal["out", "doubtful", "questionable", "day_to_day", "probable", "available", "unknown"],
+    Field(description="Whether a player plays, as every source together has it."),
+    Words({
+        "out": "he doesn't play",
+        "doubtful": "he most likely doesn't",
+        "questionable": "it is open",
+        "day_to_day": "he is hurt, and nobody has said more about the game",
+        "probable": "he most likely plays",
+        "available": "he plays, or nothing says he doesn't",
+        "unknown": "the sources don't settle it",
+    }),
+]
+
+
+class Tick(Message):
+    """The clock's beat for a source: read it now."""
+
+    at: AwareDatetime
+    """when the beat was"""
+
+
+class LateScratch(Message):
+    """A player's verdict for a game not yet tipped has changed, and teams that have him may want a swap."""
+
+    player_id: NbaPlayerId
+    """who"""
+    game_date: date
+    """the night of his game, an Eastern date"""
+    verdict: Verdict
+    """what it is now: out, doubtful or available"""
+    previous_verdict: Optional[Verdict] = None
+    """what it was; none: he had no verdict before"""
+    reason: Optional[str] = None
+    """the injury, as the source words it"""
+    source: Optional[str] = None
+    """which source decided it (nba.player_availability.decided_by)"""
+    changed_at: AwareDatetime
+    """when it changed: with the player and the night, which change this is"""
+
+
+class VerdictKey(Message):
+    """A player's verdict for one night, by its key: the reader reads the rest from the database."""
+
+    player_id: NbaPlayerId
+    """who"""
+    game_date: date
+    """the night, an Eastern date"""
+
+
+class Heard(Message):
+    """What has come in about the players on a team Dime listens for."""
+
+    team_id: TeamId
+    """which team"""
+    verdicts: list[VerdictKey]
+    """the players whose verdict changed"""
+    news: list[NewsItemId]
+    """the news items about its players"""
+
+
 # ------------------------------- looks ------------------------------- #
 
 
@@ -88,6 +177,8 @@ class NightMemory(Message):
     """the night's game log and season lines are stored, and what reads them has been told"""
     batch: Optional[str] = None
     """the record (nba.pipeline_batches) of the stretch of pipelines now running, while one is"""
+    schedule: Optional[str] = None
+    """what the games ahead read as when the last look answered (a fingerprint), so that a change is passed on"""
 
 
 class Look(Message):
@@ -97,6 +188,8 @@ class Look(Message):
     """when it was due: a look that comes late is for the moment it was set for"""
     night: Optional[NightMemory] = None
     """a Night's memory"""
+    mark: Optional[str] = None
+    """the object's mark, as its last answer gave it; none: it has none yet"""
 
 
 class LookAnswer(Message):
@@ -115,6 +208,14 @@ class LookAnswer(Message):
     """the times this sets for other objects"""
     night: Optional[NightMemory] = None
     """a Night's memory from here on"""
+    mark: Optional[str] = None
+    """what the next look has to know of this one, for the object to keep and send back, unread; none: what it
+    keeps stands. A Source's says how far it has passed on what it stored: an answer carries everything since
+    the mark it was sent, so one that is lost loses nothing"""
+    late_scratches: list[LateScratch] = []
+    """the verdict changes teams may want a swap for, oldest first: each goes to its LateScratch object"""
+    heard: list[Heard] = []
+    """what Dime hears, by team: each goes to its Team object"""
 
 
 class LookStepResp(BaseResponse):
@@ -155,9 +256,12 @@ class Taken(Message):
 NIGHT_STATE = Command("Night", "state", NightState, Taken,
                       "Where the night stands: once it is final its post-game pipelines start, and each new final box "
                       "score has the engine price again. Sent by gofer's clock from each live-stats answer.")
+SOURCE_TICK = Command("Source", "tick", Tick, Taken,
+                      "Read the source now, and pass on what has changed since it was last passed on. The key is the "
+                      "source's name. Sent by gofer's clock.")
 ENGINE_POKE = Command("Engine", "poke", Poke, Taken,
                       "Have the pricing engine read its tables again, two seconds from now: pokes that close together "
                       "are one run. The key is `nba`.")
 
 # Every message an object is sent from outside the flows service, for the contract.
-COMMANDS: tuple[Command, ...] = (NIGHT_STATE, ENGINE_POKE)
+COMMANDS: tuple[Command, ...] = (NIGHT_STATE, SOURCE_TICK, ENGINE_POKE)
