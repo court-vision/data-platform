@@ -693,6 +693,37 @@ def test_a_player_taken_off_the_report_is_available_once_his_team_has_filed(nigh
     assert verdict(TATUM).verdict == "doubtful" and verdict(HART).verdict == "out"
 
 
+def test_a_list_with_nobody_on_it_clears_who_missed_the_last_game(night):
+    """Tatum and Hart were out on Tuesday, Hart by his coach. Wednesday's report has the Lakers'
+    list and no row for the Celtics or the Knicks: both filed, with nobody to report."""
+    wednesday = GAME_DAY + timedelta(days=1)
+    _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
+    _game("0022600111", wednesday, "GSW", "BOS", time(22, 0))
+    for pid, reason in ((TATUM, "Right Achilles; Repair"), (HART, "INACTIVE_COACH")):
+        PlayerAvailability.create(player=pid, game_date=GAME_DAY, game_id=KNICKS_CELTICS, verdict="out", final=True,
+                                  decided_by="nba_boxscore", reason=reason)
+    lakers = filed("LAL", line(JAMES, "out"), game=("NYK", "LAL"), day=wednesday)
+    warriors = filed("GSW", line(CURRY, "probable"), game=("BOS", "GSW"), day=wednesday)
+
+    # Not filed yet, and then filed: the difference is one row, for the one it clears.
+    night.report = nba_report("2026-10-28T12:00", lakers, warriors,
+                              filed("BOS", submitted=False, game=("BOS", "GSW"), day=wednesday))
+    night.tick("2026-10-28T16:02:00", sources=REPORT)
+    assert verdict(TATUM, wednesday) is None
+    night.report = nba_report("2026-10-28T13:00", lakers, warriors)
+    night.tick("2026-10-28T17:02:00", sources=REPORT)
+
+    row = verdict(TATUM, wednesday)
+    assert (row.verdict, row.previous_verdict, row.decided_by, row.game_id) == (
+        "available", "out", "nba_report", "0022600111")
+    assert row.moved_at is not None and night.reactions[-1] == (TATUM, wednesday, "available")
+    assert verdict(HART, wednesday) is None and reports(HART) == []
+
+    # The same list a quarter hour later is not news.
+    night.report = nba_report("2026-10-28T13:15", lakers, warriors)
+    assert night.tick("2026-10-28T17:16:00", sources=REPORT).result.records_processed == 0
+
+
 def test_a_name_stored_with_its_accents_is_matched_by_the_reports_plain_spelling(night):
     """nba.players has "Nikola Jokić" and, as its writers store it, name_normalized
     "nikola jokić". The report prints "Jokic, Nikola"; ESPN's list, read here with an id we
@@ -1027,10 +1058,11 @@ def test_a_claim_days_ahead_stands_until_the_report_first_carries_his_teams_list
     assert night.reactions == [(HART, GAME_DAY, "out")]
 
     # Wednesday's first run: LeBron's out, known since Sunday, is the day's late scratch.
-    # Brunson, back to what he was at his last game, is not news.
+    # Brunson, back to what he was at his last game, is not news. Hart is: out on Tuesday, and
+    # not on the list the Knicks filed for Wednesday.
     night.report = None
     night.tick("2026-10-28T10:02:00", sources=REPORT)
-    assert night.reactions[1:] == [(JAMES, wednesday, "out")]
+    assert sorted(night.reactions[1:]) == [(JAMES, wednesday, "out"), (HART, wednesday, "available")]
     assert aware(verdict(JAMES, wednesday).changed_at) == _utc("2026-10-25T20:00:00")
 
 

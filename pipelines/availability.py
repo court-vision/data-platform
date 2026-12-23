@@ -29,7 +29,9 @@ skips the tick, with no run row, when none is:
                    rows and the verdicts they resolve to are written under each
                    game's own date: tomorrow's verdict exists from the evening
                    before. A player it named for a game and no longer does, on
-                   a team whose list it carries, gets an `available` row.
+                   a team whose list it carries, gets an `available` row. So
+                   does one listed for his team's last game when its list for
+                   this one names nobody at all.
 
     news_claim     not polled here: the news-claims pipeline hands over what a
                    stored news item says about a player's next game
@@ -147,6 +149,7 @@ from pipelines.transformers.availability import (
     should_record,
     team_day_words,
 )
+from services.live_projection_inputs import COACH, LAST_GAME_WITHIN, LISTED
 
 # ---- when each source is due ----------------------------------------------------------
 
@@ -632,11 +635,16 @@ def report_observations(
     now: datetime,
     skips: Counter,
     claims: Optional["StandingClaims"] = None,
+    last_game: Collection[int] = (),
 ) -> list[Observation]:
     """One date's part of the NBA's report (`InjuryReport.on`) as observations: one
     per listed player, an `available` one for each player the report named for
     this date earlier and no longer does, and one for each player a news claim
     named whom the team has since left off its list (`answered_claims`).
+
+    A list that names nobody leaves no row, so nothing would say the team filed
+    it. Each player listed for his team's last game (`last_game`,
+    `listed_last_game`) gets an `available` row then: his team has cleared him.
 
     A team is taken off the list only by a report that carries its list: one
     with a block of its own that is not NOT YET SUBMITTED, or, having no block,
@@ -657,6 +665,7 @@ def report_observations(
     sides: set[str] = set()
     unsettled: set[str] = set()      # teams whose list this report does not settle
     changed: set[str] = set()        # teams with a line this report reads differently
+    naming: set[str] = set()         # teams whose list names someone we know
     for block in teams:
         matchup = {block.away, block.home}
         sides |= matchup
@@ -681,6 +690,7 @@ def report_observations(
             if player_id in listed:
                 continue
             listed.add(player_id)
+            naming.add(block.team)
             if entry.status is None:
                 skips["nba_report_unknown_status"] += 1
                 continue
@@ -711,10 +721,19 @@ def report_observations(
             source="nba_report", status="available", observed_at=now, source_time=issued_at,
             game_id=report.game_id,
         ), team=team))
+    empty = carried - naming - {index.team_of.get(player_id) for player_id in latest}
+    cleared = {pid for pid in last_game if index.team_of.get(pid) in empty}
+    for player_id in sorted(cleared):
+        team = index.team_of[player_id]
+        game = slate.game_of(team)
+        observations.append(Observation(player_id, Report(
+            source="nba_report", status="available", observed_at=now, source_time=issued_at,
+            game_id=game.game_id if game else None,
+        ), team=team))
     if claims is not None:
         observations += answered_claims(
             claims, issued_at, latest, index, slate.game_date, now,
-            named=listed | dropped, carried=carried, changed=changed,
+            named=listed | dropped | cleared, carried=carried, changed=changed,
         )
     return observations
 
@@ -1203,6 +1222,26 @@ PREVIOUS_GAME_DATES_SQL = """
     GROUP BY team
 """
 PREVIOUS_GAME_LOOKBACK = timedelta(days=365)
+# Who was listed for his team's last game, as the prices read it (`read_feed`'s `was_out`)
+LISTED_LAST_GAME_SQL = f"""
+    SELECT a.player_id
+    FROM ({PREVIOUS_GAME_DATES_SQL}) last (team, game_date)
+    JOIN nba.player_profiles p ON p.team_id = last.team
+    JOIN nba.player_availability a ON a.player_id = p.player_id AND a.game_date = last.game_date
+    WHERE a.verdict = ANY(%(listed)s) AND a.reason IS DISTINCT FROM %(coach)s
+"""
+
+
+def listed_last_game(slate: Slate) -> set[int]:
+    """The players on the date's teams who were listed out, doubtful or questionable for their
+    team's last game before it. Blocking DB."""
+    teams = sorted({team for g in slate.games for team in (g.home, g.away)})
+    if not teams:
+        return set()
+    return {pid for (pid,) in db.execute_sql(LISTED_LAST_GAME_SQL, {
+        "day": slate.game_date, "since": slate.game_date - LAST_GAME_WITHIN, "teams": teams,
+        "listed": sorted(LISTED), "coach": COACH,
+    }).fetchall()}
 
 
 def _previous_game_verdicts(
@@ -1489,7 +1528,7 @@ class AvailabilityPipeline(BasePipeline):
                 skips["nba_report_unparsed"] += report.unparsed
                 from_report = report_observations(
                     report.on(game_date), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
-                    claims=standing_claims(game_date),
+                    claims=standing_claims(game_date), last_game=listed_last_game(slate),
                 )
                 observations += from_report
                 if first_read:
@@ -1610,7 +1649,7 @@ class AvailabilityPipeline(BasePipeline):
                 latest = LatestReports.load(day, ("nba_report",))
                 observations = report_observations(
                     report.on(day), report.issued_at, latest.of("nba_report"), index, slate, now, skips,
-                    claims=standing_claims(day),
+                    claims=standing_claims(day), last_game=listed_last_game(slate),
                 )
                 results.append(write_observations(
                     day, observations, latest=latest, slate=slate, now=now,

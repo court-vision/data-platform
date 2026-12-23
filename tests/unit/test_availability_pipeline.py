@@ -7,6 +7,7 @@ would reach the reactor. The writes are tests/integration/test_availability_writ
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
@@ -454,6 +455,35 @@ def test_a_player_the_report_drops_is_cleared_once_not_twice():
     observed = report_observations([_block("NYK")], STAMP, listed, REPORT_INDEX, NIGHT, NOW, Counter(),
                                    claims=StandingClaims({BRUNSON: _claim()}))
     assert [(o.player_id, o.report.status, o.report.source_time) for o in observed] == [(BRUNSON, "available", STAMP)]
+
+
+# ---- the NBA's report: a list with nobody on it ---------------------------------------------
+
+def _cleared(blocks, last_game, earlier=None) -> list[tuple]:
+    observed = report_observations(blocks, STAMP, earlier or {}, REPORT_INDEX, NIGHT, NOW, Counter(), last_game=last_game)
+    return [(o.player_id, o.report.status, o.team, o.report.game_id, o.report.source_time) for o in observed]
+
+
+def test_a_list_that_names_nobody_clears_who_was_listed_for_the_last_game():
+    """The Celtics filed; the Knicks have no row on the report: they filed with nobody to list."""
+    celtics = _block("BOS", _line("Tatum, Jayson"))
+    tatum = (TATUM, "out", "BOS", "0022600101", STAMP)
+    assert _cleared([celtics], {HART, TATUM}) == [tatum, (HART, "available", "NYK", "0022600101", STAMP)]
+    # NOT YET SUBMITTED is not a list, and neither side of a game the report does not have has one
+    assert _cleared([celtics, _block("NYK", submitted=False)], {HART}) == [tatum]
+    assert _cleared([], {HART}) == []
+
+
+def test_a_list_that_names_a_teammate_says_the_team_filed_without_clearing_the_rest():
+    celtics = _block("BOS", _line("Tatum, Jayson"))
+    robinson = Report("nba_report", "out", NOW, source_time=STAMP, game_id="0022600101")
+    named = _cleared([celtics, _block("NYK", _line("Robinson, Mitchell"))], {HART})
+    assert [(pid, status) for pid, status, *_ in named] == [(TATUM, "out"), (ROBINSON, "out")]
+    # Off the list since: the row that took him off says it too
+    named = _cleared([celtics], {HART}, {ROBINSON: robinson})
+    assert [(pid, status) for pid, status, *_ in named] == [(TATUM, "out"), (ROBINSON, "available")]
+    assert _cleared([celtics], {HART}, {HART: replace(robinson, status="available")}) == [
+        (TATUM, "out", "BOS", "0022600101", STAMP)]
 
 
 def test_with_no_claims_handed_over_the_report_reads_as_before():
