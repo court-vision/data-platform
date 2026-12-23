@@ -38,7 +38,7 @@ jobs:
 
       # Who reads which message is found in the readers' code, for the Messages page (dashboard/)
       - name: Say which of the features service's messages are used here
-        uses: court-vision/typestry/uses@c29e69b903bec3814b0284cab2bd31bd2b9eae83
+        uses: court-vision/typestry/uses@3c8577fb8677cdf47c2d91f06f528e8372203232
         with:
           reader: data-platform
 
@@ -64,14 +64,14 @@ jobs:
           name: contract
 
       - name: Publish it
-        uses: court-vision/typestry@c29e69b903bec3814b0284cab2bd31bd2b9eae83
+        uses: court-vision/typestry@3c8577fb8677cdf47c2d91f06f528e8372203232
         with:
           service: data-platform
           document: data-platform.json
           key: ${{ secrets.TYPESTRY_DEPLOY_KEY }}
 
       - name: Tell it which messages are used here
-        uses: court-vision/typestry/tell@c29e69b903bec3814b0284cab2bd31bd2b9eae83
+        uses: court-vision/typestry/tell@3c8577fb8677cdf47c2d91f06f528e8372203232
         with:
           reader: data-platform
           key: ${{ secrets.TYPESTRY_DEPLOY_KEY }}
