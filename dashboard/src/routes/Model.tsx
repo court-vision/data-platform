@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router"
+import { Link, useSearchParams } from "react-router"
 
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton } from "@/components/blocks"
 import { ChanceBlock, FindingsBlock, GroupsBlock, ModelTiles, NightBlock, NightsBlock, StatsBlock } from "@/components/ModelBlocks"
@@ -55,19 +55,25 @@ export function Model() {
         title="Model"
         sub="How far off the pricing model was: each morning's lines and chances to play against what happened, scored once the night's box scores are in. Points are Court Vision's standard fantasy points."
         meta={
-          data?.available && (
-            <>
-              <span>
-                {data.played.toLocaleString()} lines over {data.nights} {data.nights === 1 ? "night" : "nights"}
-              </span>
-              <Sep />
-              <span>
-                {formatDay(data.since)} to {formatDay(data.until)}
-              </span>
-              <Sep />
-              <span>scored {formatCentral(data.scored_at)}</span>
-            </>
-          )
+          <>
+            {data?.available && (
+              <>
+                <span>
+                  {data.played.toLocaleString()} lines over {data.nights} {data.nights === 1 ? "night" : "nights"}
+                </span>
+                <Sep />
+                <span>
+                  {formatDay(data.since)} to {formatDay(data.until)}
+                </span>
+                <Sep />
+                <span>scored {formatCentral(data.scored_at)}</span>
+                <Sep />
+              </>
+            )}
+            <Link to="/model/ideas" className={s.textLink}>
+              Ideas and how they scored
+            </Link>
+          </>
         }
         actions={
           <>

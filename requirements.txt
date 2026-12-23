@@ -68,7 +68,7 @@ sniffio==1.3.1
 urllib3==2.7.0
 yarl==1.22.0
 # What the features service takes and answers, as types generated from its own code (services/features_client.py)
-typestry @ https://github.com/court-vision/typestry/archive/a658d40986c3b59d29852c869c2826b1850ee51d.tar.gz
+typestry @ https://github.com/court-vision/typestry/archive/1b140ae1cab8e7e2128af1feba2c6891d728905f.tar.gz
 # Envelope encryption for stored provider credentials (core/crypto.py).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.

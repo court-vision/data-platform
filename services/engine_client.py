@@ -29,6 +29,9 @@ the tables itself, as it does for its own state, and works every number out.
   sends the rows, the box scores and what a stat is worth in points, and gets
   back sums (services.model_scores reads them).
 - `night` asks what the engine says now of some players' games on one day.
+- `experiments` asks what has been tried on the model: the ideas and every
+  run of one on past seasons, which the engine's build carries (the
+  dashboard's Ideas page).
 - `preseason` asks for the projection of the season ahead (step 6b). Unlike a
   morning the engine reads nothing for it: this platform sends what it read
   (services.projection_inputs: three seasons of history, ESPN's line, the
@@ -97,6 +100,8 @@ SCORE_READ_TIMEOUT_SECONDS = 20.0
 PRESEASON_READ_TIMEOUT_SECONDS = 20.0
 # One night of a few hundred players, from a state already built
 LINES_READ_TIMEOUT_SECONDS = 10.0
+# A list the engine's build carries, and a person is waiting on the page
+EXPERIMENTS_READ_TIMEOUT_SECONDS = 10.0
 
 
 def stored_rows(build: features.MorningBuild, source: str, run_id) -> list[dict[str, Any]]:
@@ -420,6 +425,20 @@ class PricedNight(Outcome):
         return cls(available=True, state=answer["state"]["version"], prices=tuple(prices), teamless=tuple(teamless))
 
 
+@dataclass(frozen=True)
+class TriedIdeas(Outcome):
+    """What has been tried on the model, as the engine's build has it: read whole, nothing to
+    check beyond the contract."""
+
+    model: str = ""                                         # the coefficients the engine prices on
+    ideas: tuple[features.ListedIdea, ...] = ()
+    earlier: tuple[features.EarlierIdea, ...] = ()          # measured before there was a scoreboard
+
+    @classmethod
+    def from_answer(cls, answer: features.ExperimentsAnswer) -> "TriedIdeas":
+        return cls(available=True, model=answer["model"], ideas=tuple(answer["ideas"]), earlier=tuple(answer["earlier"]))
+
+
 class EngineClient(FeaturesClient):
     """Asks the features service's engine to build a morning. Disabled when it isn't configured."""
 
@@ -517,6 +536,17 @@ class EngineClient(FeaturesClient):
         self._tell("engine_night_priced", priced, call, day=day.isoformat(), asked=len(players),
                    priced=len(priced.prices), teamless=list(priced.teamless) or None, state=priced.state or None)
         return priced
+
+    def experiments(self, correlation_id: Optional[str] = None) -> TriedIdeas:
+        """The ideas for the model and every run of each on past seasons."""
+        if not self.enabled:
+            return TriedIdeas.unavailable(NOT_CONFIGURED)
+        body: features.ExperimentsRequest = {}
+        found, call = self._put(TriedIdeas, features.EXPERIMENTS, lambda: body, TriedIdeas.from_answer,
+                                EXPERIMENTS_READ_TIMEOUT_SECONDS, correlation_id)
+        self._tell("engine_experiments", found, call, ideas=len(found.ideas),
+                   runs=sum(len(idea["runs"]) for idea in found.ideas), model=found.model or None)
+        return found
 
     def preseason(
         self,
