@@ -82,7 +82,7 @@ from services import post_game, pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
 from services.espn_watermark import probe_espn_watermark
 from services.events import date_keys
-from services.flows_client import poke_engine
+from services.flows_client import engine_told, poke_engine
 from services.game_plays import plays_due
 from services.live_sheet import live_sheet
 from services.night_state import night_state
@@ -118,6 +118,20 @@ DAILY_RANKINGS_AT_ET = time(3, 15)
 _SEASON_RE = re.compile(r"^\d{4}-\d{2}$")
 
 
+async def _tell_engine(what: str, *ran: Optional[PipelineResult]) -> None:
+    """Poke the pricing engine after pipelines that wrote what it reads were run from here. The flows poke it
+    after their own runs, and hear nothing of one a person starts or of a backfill. A run that another one's
+    lock kept out wrote nothing; one that failed may have written part."""
+    if any(result is not None and result.status != ApiStatus.SKIPPED for result in ran):
+        await poke_engine(what)
+
+
+async def _run_and_tell(name: str, what: str) -> PipelineResult:
+    result = await run_pipeline(name)
+    await _tell_engine(what, result)
+    return result
+
+
 @router.get("/")
 async def get_available_pipelines(
     _: str = Security(verify_pipeline_token),
@@ -143,6 +157,7 @@ async def trigger_daily_player_stats(
     Pass ?date=YYYY-MM-DD to backfill a specific date.
     """
     result = await run_pipeline("player_game_stats", date_override=date)
+    await _tell_engine("the game log was stored", result)
     return PipelineResponse(
         status=result.status,
         message=result.message,
@@ -165,6 +180,7 @@ async def trigger_cumulative_player_stats(
     Pass ?date=YYYY-MM-DD to backfill a specific date.
     """
     result = await run_pipeline("player_season_stats", date_override=date)
+    await _tell_engine("the season lines were stored", result)
     return PipelineResponse(
         status=result.status,
         message=result.message,
@@ -357,6 +373,7 @@ async def trigger_game_schedule(
     Pass ?date=YYYY-MM-DD to backfill a specific date.
     """
     result = await run_pipeline("game_schedule", date_override=date)
+    await _tell_engine("the schedule was read", result)
     return PipelineResponse(
         status=result.status,
         message=result.message,
@@ -390,6 +407,7 @@ async def trigger_game_start_times(
         date_override=date,
         options={"source": source, "include_preseason": include_preseason},
     )
+    await _tell_engine("the schedule was read", result)
     return PipelineResponse(
         status=result.status,
         message=result.message,
@@ -411,6 +429,7 @@ async def trigger_player_profiles(
     Pass ?date=YYYY-MM-DD to backfill a specific date.
     """
     result = await run_pipeline("player_profiles", date_override=date)
+    await _tell_engine("the players' teams were read", result)
     return PipelineResponse(
         status=result.status,
         message=result.message,
@@ -1597,6 +1616,13 @@ async def _night_state(night: date, final: bool) -> Optional[NightState]:
         return None
 
 
+async def _run_all(job_id: str, date_override: Optional[date], pipeline_names: list[str]) -> None:
+    """Every pipeline, then the engine is told, also when some failed: one may have written part."""
+    outcomes = await _run_pipelines_background(job_id, date_override=date_override, pipeline_names=pipeline_names)
+    if any(outcome["status"] != ApiStatus.SKIPPED for outcome in outcomes.values()):
+        await poke_engine("every pipeline was run")
+
+
 @router.post("/all", response_model=JobCreatedResponse)
 async def trigger_all_pipelines(
     _: str = Security(verify_pipeline_token),
@@ -1618,9 +1644,7 @@ async def trigger_all_pipelines(
 
     job_manager = get_job_manager()
     job = await job_manager.create_job(len(pipeline_names))
-    asyncio.create_task(
-        _run_pipelines_background(job.job_id, date_override=date, pipeline_names=pipeline_names)
-    )
+    asyncio.create_task(_run_all(job.job_id, date, pipeline_names))
 
     log.info(
         "pipeline_job_started",
@@ -1654,7 +1678,9 @@ async def trigger_all_pipelines_sync(
 
     Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
     """
-    results = await run_all_pipelines(date_override=date)
+    async with engine_told("every pipeline was run") as ran:
+        results = await run_all_pipelines(date_override=date)
+        ran += results.values()
 
     # Determine overall status
     all_success = all(r.status == ApiStatus.SUCCESS for r in results.values())
@@ -2179,7 +2205,7 @@ async def trigger_playoffs(
     # the morning it was for
     if body is None or calendar_looks.in_postseason(last_regular, _due_time(body, calendar_looks.PLAYOFFS_DUE, now)):
         result = await run_pipeline("playoff_bracket")
-        _start_in_background(run_pipeline("game_history"))
+        _start_in_background(_run_and_tell("game_history", "the postseason's box scores were stored"))
     if result is None:
         return PipelineResponse(status=ApiStatus.SKIPPED, message=f"Not a postseason morning; next look {_et(at)}")
     return PipelineResponse(
@@ -2244,6 +2270,7 @@ async def trigger_game_history(
         raise HTTPException(status_code=422, detail="season_types needs seasons")
     options = {"seasons": seasons, "season_types": season_types} if seasons else None
     result = await run_pipeline("game_history", options=options)
+    await _tell_engine("box scores were loaded", result)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
@@ -2296,9 +2323,11 @@ async def trigger_preseason_market(
     if body is not None and date is None and not preseason_market_window(nba_date_et(due)).run:
         result = None
     else:
-        profiles = await run_pipeline("player_profiles") if body is None else None
-        result = await run_pipeline("preseason_market", date_override=date, options=options)
-        projection = await run_pipeline("cv_projection", date_override=date)
+        async with engine_told("the projection was built") as ran:
+            profiles = await run_pipeline("player_profiles") if body is None else None
+            result = await run_pipeline("preseason_market", date_override=date, options=options)
+            projection = await run_pipeline("cv_projection", date_override=date)
+            ran += [run for run in (profiles, result, projection) if run is not None]
         log.info(
             "preseason_chain_complete",
             player_profiles=profiles.status if profiles is not None else "own_clock",
@@ -2353,6 +2382,7 @@ async def trigger_cv_projection(
     adjustment is saved.
     """
     result = await run_pipeline("cv_projection", date_override=date, options={"force": True} if force else None)
+    await _tell_engine("the projection was built", result)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
@@ -2376,6 +2406,7 @@ async def trigger_live_projection(
     replaces today's rows.
     """
     result = await run_pipeline("live_projection", options={"force": True} if force else None)
+    await _tell_engine("the live projection was built", result)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
@@ -2446,10 +2477,12 @@ async def trigger_daily_rankings(
         )
     if projection.status == ApiStatus.ERROR and not force and daily_rankings_now().hour < DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET:
         log.info("daily_rankings_wait_for_projection", live_projection=projection.message)
+        await _tell_engine("the live projection was built", projection)     # it may have stored part before it failed
         await _daily_rankings_again(projection)
         return PipelineResponse(status=projection.status, message=projection.message, data=projection)
     result = await run_pipeline("daily_rankings", options=options)
     log.info("daily_rankings_chain_complete", live_projection=projection.status, daily_rankings=result.status)
+    await _tell_engine("the live projection was built", projection)
     if result.status == ApiStatus.ERROR and not force:
         await _daily_rankings_again(result)
     if result.status == ApiStatus.SUCCESS:
@@ -2595,7 +2628,7 @@ async def trigger_analyst(
         if reason:
             return PipelineResponse(status=ApiStatus.SKIPPED, message=f"The analyst is not due ({reason})")
     if wait:
-        result = await run_pipeline("analyst")
+        result = await _run_and_tell("analyst", "the analyst's notes were stored")
         return PipelineResponse(status=result.status, message=result.message, data=result)
-    _start_in_background(run_pipeline("analyst"))
+    _start_in_background(_run_and_tell("analyst", "the analyst's notes were stored"))
     return PipelineResponse(status=ApiStatus.SUCCESS, message="The analyst's morning run was started")

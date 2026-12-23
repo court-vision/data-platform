@@ -8,8 +8,9 @@ Two automations run before a game day's first tip, each on its own team:
 - the lineup alert, or auto-lineup (a team whose lineup alerts are on): from the team's own
   minutes before the first tip (at most 150) until 15 minutes before it.
 
-Each such team holds its next pre-game time on the bus, `pre_game.due {"teams": [id]}`, and
-gofer calls the pre-game route then, naming it. A look at a team (`look_at_team`) says
+The calendar's `pre-game` job looks at every such team when the next of them is due
+(services/pre_game_flow.py). Until it does, each team holds its next pre-game time on the bus,
+`pre_game.due {"teams": [id]}`, and gofer calls the pre-game route then, naming it. A look at a team (`look_at_team`) says
 what to run now, or when the team is next due: a window opening, a retry 15 minutes after a
 failed run while its window lasts, else the next game day's first window. A team with
 neither automation on is due never, until its settings change (the backend's triggers set it
@@ -26,7 +27,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional
 
 import pytz
 
@@ -117,6 +118,7 @@ def look_at_team(
     game_days: Iterable[tuple[date, time]],
     settled: set[tuple[str, date]],
     ran: frozenset[str] = frozenset(),
+    held: Mapping[str, datetime] = {},
 ) -> TeamLook:
     """What is due on `team` at `now` (aware), over `game_days` (each day with games and its first tip, ET).
 
@@ -125,7 +127,8 @@ def look_at_team(
     and is due again 15 minutes on while its window lasts; one it did not run whose window
     opened meanwhile is due at once. The first game day with anything left decides: its
     automations due now, else its earliest window to open or retry. `settled` holds
-    (automation, day) pairs.
+    (automation, day) pairs. `held`: automations not to run before a time (the flow's
+    own way of a retry: services/pre_game_flow.py).
     """
     for day, first_tip in sorted(game_days):
         run: list[str] = []
@@ -138,6 +141,9 @@ def look_at_team(
             elif kind in ran:
                 if now + RETRY_AFTER_FAILURE <= window.closes:
                     ahead.append(now + RETRY_AFTER_FAILURE)
+            elif (until := held.get(kind)) is not None and now + CLOCK_SLACK < until:
+                if until <= window.closes:
+                    ahead.append(until)
             else:
                 run.append(kind)
         if run and not ran:
@@ -256,20 +262,22 @@ def settled_days(team_ids: Iterable[int], days: Iterable[date]) -> dict[int, set
 
 
 def look(
-    team_ids: Optional[Iterable[int]], now: datetime, ran: Optional[dict[int, Iterable[str]]] = None
+    team_ids: Optional[Iterable[int]], now: datetime, ran: Optional[dict[int, Iterable[str]]] = None,
+    held: Optional[Mapping[int, Mapping[str, datetime]]] = None,
 ) -> list[TeamLook]:
     """A look at each team named (every switched-on team when None) at `now` (aware).
 
     `ran`: what was just run on each team ({team: automations}), for the look after a run.
+    `held`: what isn't to run again before a time ({team: {automation: when}}).
     A team named but not switched on (or gone) comes back with nothing to run and no next time.
     """
     named = None if team_ids is None else sorted({int(t) for t in team_ids})
-    ran = ran or {}
+    ran, held = ran or {}, held or {}
     teams = load_teams(named)
     today = now.astimezone(EASTERN).date()
     days = game_days_from(today)
     settled = settled_days(teams, [d for d, _ in days])
-    looks = [look_at_team(team, now, days, settled.get(tid, set()), frozenset(ran.get(tid, ())))
+    looks = [look_at_team(team, now, days, settled.get(tid, set()), frozenset(ran.get(tid, ())), held.get(tid, {}))
              for tid, team in sorted(teams.items())]
     if named is not None:
         looks += [TeamLook(tid) for tid in named if tid not in teams]

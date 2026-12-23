@@ -63,18 +63,19 @@ class Flow:
 
 
 @pytest.fixture
-def night(integration_db, monkeypatch):
+def night(integration_db, teams, monkeypatch):
     for model in (PipelineBatch, PipelineRun, Game):
         model.delete().execute()
     for game_id, day, tip in (("0022500901", NIGHT, time(19, 0)), ("0022500902", NIGHT, time(22, 0)),
                               ("0022500910", date(2026, 3, 6), time(19, 0))):
         Game.create(game_id=game_id, game_date=day, season="2025-26", home_team="BOS", away_team="NYK",
                     status="scheduled", start_time_et=tip)
-    state = {"ran": [], "fail": set(), "locked": set(), "final": True, "asked": 0, "alerts": []}
+    state = {"ran": [], "fail": set(), "locked": set(), "final": True, "asked": 0, "alerts": [], "stores": {}}
 
     async def run_pipeline(name, nba_date=None):
         assert nba_date == NIGHT
         state["ran"].append((name, datetime.now(timezone.utc)))
+        state["stores"].get(name, lambda: None)()
         if name in state["locked"]:
             return PipelineResult(status=ApiStatus.SKIPPED, message="locked", started_at="")
         with db.connection_context():
@@ -148,8 +149,8 @@ def test_a_night_from_its_last_final_to_closed(night):
 
 
 def test_a_failed_pipeline_is_tried_again_in_15_minutes_and_holds_only_what_needs_it(night):
-    night.memory = NightMemory(final=True)
     night.state["fail"] = {"player_game_stats"}
+    _begun(night)
     waits = night.run(et(0, 40), until=et(0, 50))
     ran = [name for name, _ in night.state["ran"]]
     assert ran == ["player_game_stats", "player_ownership", "player_advanced_stats", "game_schedule"]
@@ -163,9 +164,17 @@ def test_a_failed_pipeline_is_tried_again_in_15_minutes_and_holds_only_what_need
     assert len(night.told()) == 1
 
 
+def _begun(night):
+    """A night whose games are over and that has noted the schedule, its first look."""
+    night.memory = NightMemory(final=True)
+    noted = night.look(et(0, 39))
+    assert noted.did == "noted the schedule" and noted.due_at == et(0, 39) and night.state["ran"] == []
+    night.memory = noted.night
+
+
 def test_a_look_taken_again_does_what_is_left(night):
     """The answer to a look was lost: the object asks again with the memory it had."""
-    night.memory = NightMemory(final=True)
+    _begun(night)
     first = night.look(et(0, 40))
     assert first.did == "player_game_stats: success"
     again = night.look(et(0, 41))                    # night.memory is still the one before the first look
@@ -174,7 +183,7 @@ def test_a_look_taken_again_does_what_is_left(night):
 
 
 def test_the_box_scores_are_told_of_even_when_the_look_that_stored_them_is_lost(night):
-    night.memory = NightMemory(final=True)
+    _begun(night)
     night.memory = night.look(et(0, 40)).night       # player_game_stats
     night.memory = night.look(et(0, 41)).night       # player_ownership
     assert night.look(et(0, 42)).reprice             # player_season_stats, whose answer never arrives
@@ -182,7 +191,7 @@ def test_the_box_scores_are_told_of_even_when_the_look_that_stored_them_is_lost(
 
 
 def test_a_pipeline_another_run_holds_is_left_a_moment(night):
-    night.memory = NightMemory(final=True)
+    _begun(night)
     night.state["locked"] = {"player_game_stats"}
     answer = night.look(et(0, 40))
     assert answer.did == "player_game_stats: skipped"
@@ -202,7 +211,7 @@ def test_a_night_live_stats_never_called_final_asks_the_scoreboard(night):
 
     night.state["final"] = True
     answer = night.look(et(2))
-    assert answer.did == "player_game_stats: success" and answer.night.final
+    assert answer.did == "noted the schedule" and answer.due_at == et(2) and answer.night.final
 
 
 def test_a_window_that_closes_on_a_pipeline_that_never_ran_says_so_once(night):
@@ -226,3 +235,63 @@ def test_a_day_without_games_has_no_night(night):
     answer = night.look(et(3))
     assert answer.due_at is None and answer.did == "closed: no games that night"
     assert _rows() == []
+
+
+def test_a_game_that_a_pipeline_moved_is_passed_on_once_by_the_look_that_ran_it(night, teams):
+    teams.dime(5)
+    teams.add(9, account={"daily_actions_level": "act"})
+    night.memory = NightMemory(final=True)
+    night.state["stores"]["game_schedule"] = lambda: Game.update(game_date=date(2026, 3, 5)).where(
+        Game.game_id == "0022500910").execute()               # the next game, a day earlier
+    night.run(et(0, 40), until=et(1, 30))
+    [told] = [answer for _, answer in night.told() if answer.did.startswith("game_schedule")]
+    assert told.reprice
+    timed = {(t.object, t.key): t.due_at for t in told.timed}
+    assert timed["Calendar", "pre-game"] == et(16, 30) and timed["Calendar", "day-turn"] == et(3, 5)
+    assert set(timed) == {("Calendar", "pre-game"), ("Calendar", "day-turn"), ("Team", "5")}
+    assert len(night.told()) == 2                              # that, and the box scores
+    assert night.memory.schedule == told.night.schedule
+
+
+def test_a_moved_game_is_passed_on_even_when_the_look_that_moved_it_is_lost(night, teams):
+    teams.dime(5)
+    _begun(night)
+    night.state["stores"]["player_game_stats"] = lambda: Game.update(start_time_et=time(18)).where(
+        Game.game_id == "0022500910").execute()
+    assert night.look(et(0, 40)).reprice             # its answer never arrives, so the memory is what it was
+    again = night.look(et(0, 41))
+    assert again.did == "player_ownership: success" and again.reprice and "Team" in {t.object for t in again.timed}
+
+
+def test_what_a_lost_answer_had_to_tell_is_told_by_the_look_that_closes_the_night_and_after(night, teams):
+    teams.dime(5)
+    night.memory = NightMemory(final=True)
+    night.state["fail"] = {"team_stats"}             # so the night is open until its window closes
+    waits = night.run(et(0, 40), until=et(4, 20))
+    assert waits.night.game_logs
+    Game.update(start_time_et=time(18)).where(Game.game_id == "0022500910").execute()    # by a run no answer came of
+    closed = night.look(et(4, 31))
+    assert closed.did.startswith("closed: its window has closed") and closed.due_at is None
+    after = night.look(et(4, 32))                    # and that one is lost too
+    assert after.did == "closed: the night is closed already"
+    for answer in (closed, after):
+        assert answer.reprice and {t.object for t in answer.timed} == {"Calendar", "Team"}
+    night.memory = after.night
+    assert not night.look(et(4, 33)).reprice
+
+
+def test_a_night_another_road_closed_has_nothing_to_tell(night):
+    PipelineBatch.open("post_game", NIGHT, WINDOW_CLOSED, "complete")
+    night.memory = NightMemory(final=True)
+    answer = night.look(et(5))
+    assert (answer.did, answer.reprice, answer.timed) == ("closed: the night is closed already", False, [])
+
+
+def test_the_box_scores_and_a_moved_game_found_by_one_look_are_both_told(night, teams):
+    teams.dime(5)
+    night.memory = NightMemory(final=True)
+    night.state["stores"]["player_season_stats"] = lambda: Game.update(start_time_et=time(18)).where(
+        Game.game_id == "0022500910").execute()
+    night.run(et(0, 40), until=et(1, 30))
+    [(_, told)] = night.told()
+    assert told.night.game_logs and {t.object for t in told.timed} == {"Morning", "Calendar", "Team"}

@@ -273,7 +273,6 @@ class Settings(BaseSettings):
     # threshold (JSON in the env var; unknown jobs use the default).
     alert_cron_streak_thresholds: dict[str, int] = {
         "live-stats": 9,          # five-second cadence while games are on: nine misses is 45 s, as three were at 15 s
-        "pre-game": 2,
         # The durable flows' looks (one run a look): one that isn't answered is tried again after 30 s,
         # then a minute, two, four and every five, so three in a row is a minute and a half.
         "post-game": 3,
@@ -283,7 +282,12 @@ class Settings(BaseSettings):
         "data-quality": 3,
         "preseason-market": 3,
         "playoffs": 3,
-        "schedule-sync": 1,
+        "pre-game": 3,
+        "news": 3,
+        "news-claims": 3,
+        "player-profiles": 3,
+        "schedule-sync": 3,
+        "late-scratch": 3,
         "deploy": 1,
         "scheduled-pickups": 5,   # one run per attempt at a pickup; a failed one is tried again within minutes
         "availability": 3,        # two-minute cadence: three misses is six minutes
