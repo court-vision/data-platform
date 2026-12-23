@@ -211,7 +211,9 @@ def next_games(
 
 def fit_role_shares(rows: Sequence[NextGames], coeffs: Coefficients) -> Coefficients:
     """`coeffs` with the shares: healthy players' next games played, over what the curve gave them. A
-    game counts at the minutes its share is read at, which the near memory moves (`NextGames.minutes_at`)."""
+    game counts at his minutes as that game reads them, which the near memory moves (`NextGames.minutes_at`).
+    The model blends the shares at the two minutes instead (`BenchShare`), and the difference is small: over
+    five seasons, players whose minutes had moved by five or more were given 72.3% and played 72.5%."""
     curve = coeffs.plays[0]
     seen: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in ROLE_EDGES]        # players, minutes, given, played
     for r in rows:

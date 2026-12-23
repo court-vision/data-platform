@@ -323,6 +323,17 @@ def test_the_lift_follows_whether_a_missing_guards_minutes_go_to_the_guard():
     assert even < lift
 
 
+def test_the_lift_is_scored_on_the_next_games_own_minutes():
+    # the bench guard's minutes doubled five games before the morning: the near memory has seen most of it
+    lines, priors, where = _lift_season(0.0, 0.0, random.Random(5))
+    lines = [replace(l, minutes=24.0) if l.player_id == 13 and int(l.game_id[1:]) >= 20 else l for l in lines]
+    sample = fitting.build_next_games(2025, 50, lines, priors)      # his team's game 25 is next
+    near = replace(_flat_coefficients(), minutes_half_life=6.0, near_memory=1.0, near_memory_half_life=20.0)
+    (_, _, season, scored), = fitting.next_game_errors(sample, replace(near, near_memory=None), where, [0.0])
+    (_, _, leaning, _), = fitting.next_game_errors(sample, near, where, [0.0])
+    assert scored >= 3 and leaning < season - 3.0
+
+
 def test_coverage_counts_minutes_by_players_with_a_position():
     lines = [_line(1, "AAA", "g0", OPENER, 30.0), _line(2, "AAA", "g0", OPENER, 10.0)]
     assert fitting.position_coverage(lines, {1: "G"}) == 0.75

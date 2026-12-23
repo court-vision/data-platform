@@ -819,7 +819,7 @@ def next_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping
                 look = looks.get(pid)
                 if look is None or not look.missing:
                     continue
-                minutes = minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs) * (1.0 - look.short[0])
+                minutes = minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs, game=0) * (1.0 - look.short[0])
                 error = abs(minutes - actual)
                 every += error
                 every_n += 1
