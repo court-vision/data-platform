@@ -199,6 +199,22 @@ def _cdn_get(url: str, proxy_url: str | None, kept: bool, timeout: float, endpoi
     return ask(left, fresh=True)
 
 
+def get_cdn_file(url: str, *, proxy_url: str | None, headers: dict[str, str], timeout: float):
+    """GET a cdn.nba.com file without nba_api, asked for the way its own calls are here: the same browser
+    shape, kept connections, and one more ask when nothing answers. `headers` go on top (If-None-Match
+    and the like), and the answer comes back as it is, whatever its status."""
+    return _cdn_get(
+        url,
+        proxy_url,
+        kept=settings.nba_cdn_keep_connections,
+        timeout=timeout,
+        endpoint=urlsplit(url).path.rsplit("/", 1)[-1],
+        headers={**nba_cdn_headers(CDN_HOST), **headers},
+        impersonate=IMPERSONATE,
+        proxies={"http": proxy_url, "https": proxy_url} if proxy_url else None,
+    )
+
+
 def close_kept_sessions() -> None:
     """Close every idle kept session (tests; a session in use closes itself if it fails)."""
     with _kept_lock:

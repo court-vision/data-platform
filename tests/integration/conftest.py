@@ -5,6 +5,7 @@ from peewee import OperationalError
 
 from db.base import db
 from db.models.nba.availability import AvailabilityReport, PlayerAvailability
+from db.models.nba.game_plays import GamePlay, GamePlayFeed
 from db.models.nba.games import Game
 from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 from db.models.nba.live_player_stats import LivePlayerStats
@@ -57,6 +58,9 @@ INTEGRATION_MODELS = [
     AvailabilityReport,
     PlayerAvailability,
     PlayerInjury,
+    # Every play of a game, and how far each game has been read (tests/integration/test_game_plays.py).
+    GamePlayFeed,
+    GamePlay,
 ]
 
 
@@ -168,6 +172,8 @@ def clean_integration_tables(integration_db):
           nba.team_stats,
           nba.live_player_stats,
           nba.live_game_score_snapshots,
+          nba.game_plays,
+          nba.game_play_feeds,
           nba.player_season_stats,
           nba.player_game_stats,
           nba.games,

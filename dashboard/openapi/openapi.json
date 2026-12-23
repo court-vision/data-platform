@@ -3920,6 +3920,21 @@
             "title": "Pipeline Name",
             "type": "string"
           },
+          "plays_due": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NbaGameId"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The games whose plays are to be read now: those in play, and those just over until their plays\nhave been read to the end or the night has settled (its box scores stored for good, 15 minutes after\nthe last final; the night's own run reads what is left). Only named beside a sheet. gofer asks POST /v1/internal/live-plays for them, beside this call's own\nbeat, so a slow read of the plays holds up no stat line. Null when there are none.",
+            "title": "Plays Due"
+          },
           "quiet": {
             "default": false,
             "description": "No game is on: no games today, more than 15 minutes before the first tip, or every game final and\nstored. Nothing was read, and gofer asks every 15 s instead of every 5 until an answer isn't quiet. A\nrun that read box scores, or lost the run lock to one that is reading them, is not quiet.",
@@ -11731,6 +11746,64 @@
         ]
       }
     },
+    "/v1/internal/pipelines/game-plays": {
+      "post": {
+        "description": "Trigger the game plays pipeline: every play of the night's games once more,\nfor what the NBA has corrected since they ended, and of any earlier game of\nthe season whose plays are missing or stop short (pipelines/game_plays.py).\nPart of the post-game batch; while a game is on, its plays are read by\nPOST /v1/internal/live-plays instead.\nPass ?date=YYYY-MM-DD to settle a specific night, and the season up to it.",
+        "operationId": "trigger_game_plays_v1_internal_pipelines_game_plays_post",
+        "parameters": [
+          {
+            "description": "Override game date (YYYY-MM-DD). Omit for automatic date.",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Override game date (YYYY-MM-DD). Omit for automatic date.",
+              "title": "Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trigger Game Plays",
+        "tags": [
+          "pipelines"
+        ]
+      }
+    },
     "/v1/internal/pipelines/game-schedule": {
       "post": {
         "description": "Trigger the game schedule pipeline.\n\nFetches NBA game schedule and results and upserts to nba.games.\nPass ?date=YYYY-MM-DD to backfill a specific date.",
@@ -12114,7 +12187,7 @@
     },
     "/v1/internal/pipelines/live-stats": {
       "post": {
-        "description": "Read the live box scores into nba.live_player_stats, and answer with the\nnight as the run left it.\n\nCalled every 5 seconds by gofer's live-stats job while a game is on.\nSelf-gates against the game schedule: returns at once, without a run, if no\ngames are scheduled today, if it is more than 15 minutes before tip-off, or\nonce every game is final and stored. Those answers say `quiet`, and gofer\nthen asks every 15 seconds until one isn't.\n\nAfter a run the answer carries the night's `sheet` (services/live_sheet.py),\nwhich gofer hands to the live wire for the open screens. The answer is part\nof this service's contract (schemas/live_stats.py).",
+        "description": "Read the live box scores into nba.live_player_stats, and answer with the\nnight as the run left it.\n\nCalled every 5 seconds by gofer's live-stats job while a game is on.\nSelf-gates against the game schedule: returns at once, without a run, if no\ngames are scheduled today, if it is more than 15 minutes before tip-off, or\nonce every game is final and stored. Those answers say `quiet`, and gofer\nthen asks every 15 seconds until one isn't.\n\nAfter a run the answer carries the night's `sheet` (services/live_sheet.py),\nwhich gofer hands to the live wire for the open screens, and names the games\nwhose plays are due (`plays_due`), which gofer then asks for on their own. The\nanswer is part of this service's contract (schemas/live_stats.py).",
         "operationId": "trigger_live_stats_v1_internal_pipelines_live_stats_post",
         "responses": {
           "200": {

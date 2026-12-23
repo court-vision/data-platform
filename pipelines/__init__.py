@@ -27,6 +27,7 @@ from pipelines.game_start_times import GameStartTimesPipeline
 from pipelines.daily_matchup_scores import DailyMatchupScoresPipeline
 from pipelines.lineup_snapshots import LineupSnapshotsPipeline
 from pipelines.move_ledger import MoveLedgerPipeline
+from pipelines.game_plays import GamePlaysPipeline
 from pipelines.playoff_bracket import PlayoffBracketPipeline
 from pipelines.preseason_market import PreseasonMarketPipeline
 from pipelines.season_history import SeasonHistoryPipeline
@@ -60,6 +61,8 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     "lineup_snapshots": LineupSnapshotsPipeline,
     # After the night's rosters and box scores: the backend rebuilds the move ledger.
     "move_ledger": MoveLedgerPipeline,
+    # Last of the night's: nothing waits for it, and a season to fill in takes a minute or two.
+    "game_plays": GamePlaysPipeline,
     # PRE_GAME — run before games start (timed relative to first tip-off)
     # Before lineup_alerts: on the tick both run, the pickups for open spots are on the roster
     # when auto-lineup fills the slots.
@@ -220,6 +223,7 @@ __all__ = [
     "PlayerProfilesPipeline",
     "GameStartTimesPipeline",
     "DailyMatchupScoresPipeline",
+    "GamePlaysPipeline",
     "PlayoffBracketPipeline",
     "PreseasonMarketPipeline",
     "SeasonHistoryPipeline",
