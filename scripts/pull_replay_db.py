@@ -1,0 +1,213 @@
+"""
+Fill a LOCAL database with what the pricing engine's replay reads (features `engine/src/replay/`),
+through the public query route: past seasons' box scores, games and player history, the NBA's old
+injury reports, and this season's stored mornings.
+
+    createdb cv_replay
+    (cd ../backend && yoyo apply --batch --database postgresql://localhost/cv_replay ./migrations)
+    DATABASE_URL=postgresql://localhost/cv_replay python scripts/pull_replay_db.py 2019 2026
+
+The production database answers nobody outside Railway, and the replay is run away from the service
+that prices players, so an idea for the model is tested on a copy. The two years are the first and
+last seasons to replay, by the year they start in; the three before the first come with their totals
+(a preseason projection is built from them).
+
+The route answers 30 calls a minute and 10,000 rows a call: eight seasons take about ten minutes.
+What is there already is kept, but for this season's, which is read again: run it as often as wanted.
+
+It refuses any database that is not on this machine: it deletes rows.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import date, timedelta
+from typing import Any, Iterator, Optional, Sequence
+from urllib.parse import urlparse
+
+import psycopg2
+from psycopg2.extras import Json, execute_values
+
+ROUTE = "https://api.courtvision.dev/v1/sqlmate/query"
+LIMIT = 10_000
+CALL_EVERY = 2.1            # seconds: the route's 30 a minute
+HISTORY_BEFORE = 3          # a preseason projection reads the three seasons before
+WINDOW_DAYS = 28            # of box scores in one call: some 6,000 rows
+
+Constraint = tuple[str, str, object]
+
+
+class Route:
+    """The public query route, no faster than it allows."""
+
+    def __init__(self) -> None:
+        self._last = 0.0
+
+    def rows(self, table: str, columns: Sequence[str], where: Sequence[Constraint] = (), *,
+             optional: bool = False, newest: str = "", oldest: str = "") -> Optional[list[list[Any]]]:
+        """The rows `where` leaves; with `newest` or `oldest`, the one row highest or lowest on that
+        column. None: the route does not know an `optional` table."""
+        options: dict[str, Any] = {"limit": LIMIT}
+        if newest or oldest:
+            options = {"limit": 1, "order_by": [
+                {"table_name": table, "attribute": newest or oldest, "sort": "DESC" if newest else "ASC"}]}
+        body = json.dumps({
+            "query_params": [{
+                "table": table,
+                "attributes": [{"attribute": c, "alias": ""} for c in columns],
+                "constraints": [{"attribute": a, "operator": op, "value": str(v)} for a, op, v in where],
+            }],
+            "options": options,
+        }).encode()
+        for attempt in range(6):
+            time.sleep(max(0.0, self._last + CALL_EVERY - time.monotonic()))
+            self._last = time.monotonic()
+            request = urllib.request.Request(ROUTE, data=body, headers={
+                "Content-Type": "application/json", "User-Agent": "replay-pull"})
+            try:
+                with urllib.request.urlopen(request, timeout=120) as answer:
+                    said = json.load(answer)
+            except urllib.error.HTTPError as e:
+                if e.code == 429 or e.code >= 500:
+                    time.sleep(5 * (attempt + 1))
+                    continue
+                if optional:
+                    return None
+                raise SystemExit(f"{table}: HTTP {e.code} {e.read()[:300]!r}")
+            if said["status"]["status"] != "success":
+                if optional:
+                    return None
+                raise SystemExit(f"{table}: {said['status']}")
+            rows = said["table"]["rows"]
+            if len(rows) >= LIMIT:
+                raise SystemExit(f"{table} {list(where)}: more than {LIMIT} rows in one call, ask for less")
+            return rows
+        raise SystemExit(f"{table}: the route did not answer")
+
+
+class Copy:
+    """The local copy: a table's columns, and rows put in place of what a filter names."""
+
+    def __init__(self, url: str) -> None:
+        self._db = psycopg2.connect(url)
+        with self._db, self._db.cursor() as cur:
+            # rows come table by table: no foreign key is checked and no trigger fires
+            cur.execute("SET session_replication_role = replica")
+
+    def columns(self, table: str) -> dict[str, str]:
+        with self._db, self._db.cursor() as cur:
+            cur.execute(
+                "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = %s "
+                "AND table_name = %s AND is_generated = 'NEVER' ORDER BY ordinal_position", table.split("."))
+            return dict(cur.fetchall())
+
+    def holds(self, table: str, where: Sequence[Constraint]) -> bool:
+        with self._db, self._db.cursor() as cur:
+            cur.execute(f"SELECT EXISTS (SELECT 1 FROM {table}{self._sql(where)})", [v for *_, v in where])
+            return cur.fetchone()[0]
+
+    def replace(self, table: str, where: Sequence[Constraint], columns: dict[str, str], rows: list[list[Any]]) -> None:
+        as_json = {i for i, kind in enumerate(columns.values()) if kind in ("json", "jsonb")}
+        values = [[Json(v) if i in as_json and v is not None else v for i, v in enumerate(row)] for row in rows]
+        with self._db, self._db.cursor() as cur:
+            cur.execute(f"DELETE FROM {table}{self._sql(where)}", [v for *_, v in where])
+            if values:
+                execute_values(cur, f"INSERT INTO {table} ({', '.join(columns)}) OVERRIDING SYSTEM VALUE VALUES %s",
+                               values, page_size=1000)
+
+    @staticmethod
+    def _sql(where: Sequence[Constraint]) -> str:
+        return " WHERE " + " AND ".join(f"{a} {op} %s" for a, op, _ in where) if where else ""
+
+
+def label(start: int) -> str:
+    return f"{start}-{(start + 1) % 100:02d}"
+
+
+def windows(start: int, today: date) -> Iterator[tuple[date, date]]:
+    """A season in calls of `WINDOW_DAYS`, October to the summer after (the bubble's ran into October)."""
+    day, last = date(start, 10, 12), min(date(start + 1, 10, 11), today)
+    while day <= last:
+        until = min(day + timedelta(days=WINDOW_DAYS - 1), last)
+        yield day, until
+        day = until + timedelta(days=1)
+
+
+def plan(first: int, last: int, today: date) -> Iterator[tuple[str, list[Constraint], bool]]:
+    """Every call to make: (table, filter, whether what is there already will do)."""
+    current = label(last)
+    yield "nba.players", [], False
+    yield "nba.teams", [], True
+    yield "nba.player_profiles", [], False
+    for start in range(first - HISTORY_BEFORE, last):
+        yield "nba.player_history", [("season", "=", label(start))], True
+    for start in range(first, last + 1):
+        done = start < last
+        yield "nba.games", [("season", "=", label(start))], done
+        for since, until in windows(start, today):
+            yield "nba.player_game_stats", [("game_date", ">=", since), ("game_date", "<=", until)], done
+            yield "nba.injury_reports", [("report_day", ">=", since), ("report_day", "<=", until)], done
+            yield "nba.injury_report_lines", [("report_day", ">=", since), ("report_day", "<=", until)], done
+    yield "nba.status_chances", [], False
+    yield "nba.projection_adjustments", [("season", "=", current)], False
+    for since, until in windows(last, today):
+        yield "nba.player_availability", [("game_date", ">=", since), ("game_date", "<=", until)], False
+
+
+# Not in every database yet: what a route that does not know the table can't give is left alone
+NEW = {"nba.injury_reports", "nba.injury_report_lines", "nba.morning_inputs"}
+
+
+def main() -> None:
+    url = os.environ.get("DATABASE_URL", "")
+    host = urlparse(url).hostname or ""
+    if not url or host not in ("localhost", "127.0.0.1", "::1", "") :
+        sys.exit("DATABASE_URL must name a database on this machine: this script deletes rows")
+    first, last = int(sys.argv[1]), int(sys.argv[2])
+    today = date.today()
+    route, copy = Route(), Copy(url)
+
+    def pull(table: str, where: list[Constraint], keep: bool) -> Optional[int]:
+        columns = copy.columns(table)
+        if not columns or (keep and copy.holds(table, where)):
+            return None
+        rows = route.rows(table, list(columns), where, optional=table in NEW)
+        if rows is None:
+            return None
+        copy.replace(table, where, columns, rows)
+        return len(rows)
+
+    total: dict[str, int] = {}
+    for table, where, keep in plan(first, last, today):
+        got = pull(table, where, keep)
+        if got is not None:
+            total[table] = total.get(table, 0) + got
+            print(table, *[f"{a} {op} {v}" for a, op, v in where], got, flush=True)
+
+    # This season: the preseason projection the mornings are built on, and each morning as it was
+    # stored. A day's is final once the day is over (a note saved replaces it)
+    season = ("season", "=", label(last))
+    newest = route.rows("nba.player_projections", ["as_of_date"], [season, ("source", "=", "cv")], newest="as_of_date")
+    if newest:
+        pull("nba.player_projections", [season, ("source", "=", "cv"), ("as_of_date", "=", newest[0][0])], False)
+    first_stored = route.rows("nba.player_projections", ["as_of_date"], [season, ("source", "=", "cv_live")],
+                              oldest="as_of_date")
+    day = date.fromisoformat(first_stored[0][0]) if first_stored else today + timedelta(days=1)
+    while day <= today:
+        keep = day < today - timedelta(days=1)
+        got = pull("nba.player_projections", [season, ("source", "=", "cv_live"), ("as_of_date", "=", day)], keep)
+        pull("nba.morning_inputs", [season, ("as_of_date", "=", day)], keep)
+        if got is not None:
+            print("stored morning", day, got, flush=True)
+        day += timedelta(days=1)
+    pull("nba.model_scores", [season], False)
+    print(total)
+
+
+if __name__ == "__main__":
+    main()

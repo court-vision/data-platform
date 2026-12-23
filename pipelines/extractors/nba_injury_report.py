@@ -37,7 +37,7 @@ from __future__ import annotations
 import io
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Optional, Sequence
 
 import requests
@@ -49,6 +49,7 @@ from pipelines.transformers.availability import ET, TEAM_WORDS
 
 REPORT_URL = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{stamp}.pdf"
 REPORT_EVERY = timedelta(minutes=15)
+EVENING = time(17, 30)               # the one report a day the league's archive has for every season
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -66,13 +67,17 @@ NOT_YET_SUBMITTED = "NOT YET SUBMITTED"
 # The league's label in front of an injury or illness: the reason is what follows it.
 _INJURY_PREFIX = re.compile(r"^Injury/Illness\s*-\s*", re.IGNORECASE)
 
-_COLUMNS: tuple[str, ...] = ("date", "time", "matchup", "team", "player", "status", "reason")
-# The header's labels with the spaces taken out, in column order.
-_HEADER_LABELS: tuple[str, ...] = (
-    "gamedate", "gametime", "matchup", "team", "playername", "currentstatus", "reason",
-)
+# The header's labels with the spaces taken out, with what each column holds. The order has been
+# date to team, player, status and reason since November 20, 2019. Before it the reason came ahead
+# of the status, with a column for the status before (`_OPTIONAL`), and in that season's first
+# weeks one for the kind of absence too.
+_COLUMNS: dict[str, str] = {
+    "gamedate": "date", "gametime": "time", "matchup": "matchup", "team": "team", "playername": "player",
+    "currentstatus": "status", "reason": "reason",
+}
+_OPTIONAL: dict[str, str] = {"category": "category", "previousstatus": "previous"}
 _TITLE = re.compile(r"Injury\s*Report:\s*(\d{2})/(\d{2})/(\d{2})\s*(\d{1,2}):(\d{2})\s*([AP]M)", re.IGNORECASE)
-_PAGE_FOOTER = re.compile(r"^Page\s*\d+\s*of\s*\d+$", re.IGNORECASE)
+_PAGE_FOOTER = re.compile(r"^Page\s*\d+\s*of(\s*\d+)?$", re.IGNORECASE)      # the count is a line of its own in some
 _GAME_DATE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})$")
 _MATCHUP = re.compile(r"^([A-Z]{2,3})@([A-Z]{2,3})$")
 
@@ -143,6 +148,15 @@ def report_stamp(now: datetime) -> datetime:
 def report_url(stamp: datetime) -> str:
     """Where the report stamped `stamp` is published (Injury-Report_2026-12-05_06_00PM.pdf)."""
     return REPORT_URL.format(stamp=stamp.astimezone(ET).strftime("%Y-%m-%d_%I_%M%p"))
+
+
+def evening_urls(day: date) -> tuple[str, str]:
+    """Where a day's 5:30 PM ET report may be, the likelier first. It was named by its hour alone
+    (Injury-Report_2024-11-06_05PM.pdf, stamped 5:30 inside) until there was one each quarter hour,
+    from December 2025."""
+    stamp = datetime.combine(day, EVENING, tzinfo=ET)
+    by_hour = REPORT_URL.format(stamp=stamp.strftime("%Y-%m-%d_%I%p"))
+    return (by_hour, report_url(stamp)) if day < date(2025, 12, 15) else (report_url(stamp), by_hour)
 
 
 # ---- the page, as words and rules --------------------------------------------------------
@@ -243,31 +257,39 @@ def _text(words: Iterable[_Word]) -> str:
 # ---- the table ---------------------------------------------------------------------------
 
 
-def _column_starts(header: Sequence[_Word]) -> Optional[list[float]]:
-    """Where each column starts, from the header line; None when `header` is not it.
+@dataclass(frozen=True)
+class _Table:
+    """The columns of a report, left to right, and where each starts."""
+
+    columns: tuple[str, ...]
+    starts: tuple[float, ...]
+
+    def column(self, word: _Word) -> str:
+        """The column a word is in: the last one starting at or left of it."""
+        found = 0
+        for i, start in enumerate(self.starts):
+            if word.x0 >= start - _COLUMN_SLACK:
+                found = i
+        return self.columns[found]
+
+    @property
+    def player(self) -> tuple[float, float]:
+        """Where the player column starts and ends."""
+        at = self.columns.index("player")
+        return self.starts[at], self.starts[at + 1]
+
+
+def _header(line: Sequence[_Word]) -> Optional[_Table]:
+    """The table a header line sets out; None when `line` is no header.
 
     The labels are found in the line's letters run together, so it does not
     matter whether "Game Date" came out as one word or two."""
-    letters = [(ch, w.x0 + (w.x1 - w.x0) * i / len(w.text)) for w in header for i, ch in enumerate(w.text)]
+    letters = [(ch, w.x0 + (w.x1 - w.x0) * i / len(w.text)) for w in line for i, ch in enumerate(w.text)]
     joined = "".join(ch for ch, _ in letters).lower()
-    starts: list[float] = []
-    at = 0
-    for label in _HEADER_LABELS:
-        at = joined.find(label, at)
-        if at < 0:
-            return None
-        starts.append(letters[at][1])
-        at += len(label)
-    return starts
-
-
-def _column(word: _Word, starts: Sequence[float]) -> int:
-    """The column a word is in: the last one starting at or left of it."""
-    found = 0
-    for i, start in enumerate(starts):
-        if word.x0 >= start - _COLUMN_SLACK:
-            found = i
-    return found
+    if not all(label in joined for label in _COLUMNS):
+        return None
+    found = sorted((joined.index(label), name) for label, name in {**_COLUMNS, **_OPTIONAL}.items() if label in joined)
+    return _Table(tuple(name for _at, name in found), tuple(letters[at][1] for at, _name in found))
 
 
 def _issued_at(first_page: Sequence[_Word]) -> datetime:
@@ -348,7 +370,7 @@ def _parse(pdf: bytes) -> InjuryReport:
         raise ReportLayoutError("the PDF has no pages")
     issued_at = _issued_at(pages[0][0])
 
-    starts: Optional[list[float]] = None
+    table: Optional[_Table] = None
     blocks: list[dict[str, Any]] = []       # team blocks in order, entries filled as rows come
     # The block the next player row belongs to. A row that starts a new game (a date
     # or a matchup of its own) without a team of its own ends it, so that game's
@@ -364,28 +386,25 @@ def _parse(pdf: bytes) -> InjuryReport:
             text = " ".join(w.text for w in line)
             if _TITLE.search(text):
                 body_from = max(body_from, max(w.bottom for w in line))
-            elif starts is None and (found := _column_starts(line)) is not None:
-                starts = found
+            elif (found := _header(line)) is not None:       # once, or at the top of every page
+                table = table or found
                 body_from = max(body_from, max(w.bottom for w in line))
-            elif starts is not None and _column_starts(line) is not None:
-                body_from = max(body_from, max(w.bottom for w in line))   # the header, repeated
-        if starts is None:
+        if table is None:
             raise ReportLayoutError("no header row (Game Date ... Reason)")
-        body = [
-            w for line in _lines(words) if not _PAGE_FOOTER.match(" ".join(x.text for x in line))
-            for w in line if w.top >= body_from
-        ]
+        footer = min((line[0].top for line in _lines(words) if _PAGE_FOOTER.match(" ".join(w.text for w in line))),
+                     default=float("inf"))
+        body = [w for w in words if body_from <= w.top < footer - _LINE_TOLERANCE]
         if not body:
             continue
         # Row rules: the ones drawn under the player cells.
-        player_from, player_to = starts[4], starts[5]
+        player_from, player_to = table.player
         edges = sorted({round(r.y, 1) for r in rules if r.x0 < player_to - 1 and r.x1 > player_from + 1})
         if not edges:
             raise ReportLayoutError("no row rules under the player column")
         rows: dict[int, dict[str, list[_Word]]] = {}
         for word in body:
             band = sum(1 for y in edges if y < word.middle)
-            rows.setdefault(band, {}).setdefault(_COLUMNS[_column(word, starts)], []).append(word)
+            rows.setdefault(band, {}).setdefault(table.column(word), []).append(word)
 
         for band in sorted(rows):
             cells = {name: _text(found) for name, found in rows[band].items()}
@@ -415,6 +434,8 @@ def _parse(pdf: bytes) -> InjuryReport:
                 }
                 blocks.append(active)
             player, status, reason = cells.get("player", ""), cells.get("status", ""), cells.get("reason", "")
+            if "category" in cells:                # "Injury/Illness", then "Left Knee; Sprain" or a dash
+                reason = " - ".join(part for part in (cells["category"], reason) if re.search(r"\w", part))
             if not (player or status or reason):
                 continue
             if active is None:
@@ -467,21 +488,32 @@ class NbaInjuryReportExtractor(BaseExtractor):
 
     def extract(self, stamp: Optional[datetime] = None, **kwargs: Any) -> Optional[InjuryReport]:
         """The report stamped `stamp` (default: the newest stamp), or None when it is not up yet."""
-        pdf = self.fetch(stamp or report_stamp(datetime.now(ET)))
+        pdf = self.fetch(report_url(stamp or report_stamp(datetime.now(ET))))
         return None if pdf is None else parse_injury_report(pdf)
+
+    def fetch_evening(self, day: date) -> Optional[bytes]:
+        """A past day's 5:30 PM ET report, or None when the league published none."""
+        for url in evening_urls(day):
+            pdf = self.fetch(url)
+            if pdf is not None:
+                return pdf
+        return None
+
+    @staticmethod
+    def read(pdf: bytes) -> InjuryReport:
+        return parse_injury_report(pdf)
 
     @with_retry(
         max_attempts=settings.retry_max_attempts,
         base_delay=settings.retry_base_delay,
         max_delay=settings.retry_max_delay,
     )
-    def fetch(self, stamp: datetime) -> Optional[bytes]:
-        """The PDF's bytes; None when that stamp has not been published (S3's AccessDenied).
+    def fetch(self, url: str) -> Optional[bytes]:
+        """The PDF's bytes; None when nothing is published there (S3's AccessDenied).
 
         Any other refusal raises: a 403 that is not S3's is the host turning the
         service away, and the pipeline counts that as the source being down.
         """
-        url = report_url(stamp)
         self.log.debug("request_start", endpoint=url)
         try:
             response = requests.get(
@@ -501,7 +533,7 @@ class NbaInjuryReportExtractor(BaseExtractor):
         if response.status_code >= 500:
             raise ServerError("NBA injury report server error", status_code=response.status_code)
         response.raise_for_status()
-        self.log.info("request_complete", stamp=stamp.isoformat(), bytes=len(response.content),
+        self.log.info("request_complete", endpoint=url, bytes=len(response.content),
                       via_proxy=report_proxies() is not None)
         return response.content
 

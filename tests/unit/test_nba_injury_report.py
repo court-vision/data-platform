@@ -1,7 +1,11 @@
 """
 The NBA injury report's parser and stamp rules (pipelines/extractors/nba_injury_report.py),
-against three real reports kept as they were published
+against real reports kept as they were published
 (tests/fixtures/nba_injury_report/):
+
+    2019-10-24 05:30 PM   the first weeks of the league's archive: the reason ahead of
+                          the status, and a column of its own for the kind of absence
+    2019-11-18 05:30 PM   the month after: the same without that column
 
     2026-12-03 07:30 PM   every team filed; Caleb Martin is Doubtful for the next
                           day's game, the line the lane of 2026-12-04 never saw
@@ -24,6 +28,7 @@ from pipelines.extractors.nba_injury_report import (
     NbaInjuryReportExtractor,
     ReportLayoutError,
     ReportTeam,
+    evening_urls,
     parse_injury_report,
     report_stamp,
     report_url,
@@ -173,6 +178,39 @@ def test_a_pdf_that_is_not_the_report_is_a_layout_error():
         parse_injury_report(blank)
 
 
+# ---- the archive's first layouts ----------------------------------------------------------
+
+
+def test_the_first_reports_name_the_kind_of_absence_in_a_column_of_its_own():
+    report = load("Injury-Report_2019-10-24_05PM.pdf")
+    assert report.issued_at == datetime(2019, 10, 24, 17, 30, tzinfo=ET) and report.unparsed == 0
+    pistons = team(report, date(2019, 10, 24), "DET")
+    assert [(e.name, e.status, e.reason, e.detail) for e in pistons.entries] == [
+        ("Sekou Doumbouya", "out", "Concussion Protocol", "Injury/Illness - Concussion Protocol"),
+        ("Blake Griffin", "out", "Left Hamstring/Posterior Knee Soreness",
+         "Injury/Illness - Left Hamstring/Posterior Knee Soreness"),
+        ("Reggie Jackson", "probable", "Low Back Tightness", "Injury/Illness - Low Back Tightness"),
+        ("Markieff Morris", "questionable", "Low Back Tightness/Right Hand Contusion",
+         "Injury/Illness - Low Back Tightness/Right Hand Contusion"),
+    ]
+    # a kind that says it all has a dash for its reason
+    assert team(report, date(2019, 10, 24), "ATL").entries[-1].detail == "Not With Team"
+    assert not team(report, date(2019, 10, 25), "MEM").submitted
+
+
+def test_the_reports_after_them_have_the_reason_ahead_of_the_status():
+    report = load("Injury-Report_2019-11-18_05PM.pdf")
+    assert report.issued_at == datetime(2019, 11, 18, 17, 30, tzinfo=ET) and report.unparsed == 0
+    cavaliers = team(report, date(2019, 11, 18), "CLE")
+    assert [(e.name, e.status, e.detail) for e in cavaliers.entries] == [
+        ("Tyler Cook", "out", "G League - Two-Way"),
+        ("John Henson", "out", "Injury/Illness - Right Hamstring; Strain"),
+        ("Kevin Love", "out", "Injury/Illness - Low Back; Contusion"),
+        ("Larry Nance Jr.", "out", "Injury/Illness - Left Thumb; Sprain"),
+        ("Dylan Windler", "out", "Injury/Illness - Left Lower Leg; Stress Reaction"),
+    ]
+
+
 # ---- a table that is not as the league draws it ------------------------------------------
 
 # Where each column starts on the made page, and the header that says so.
@@ -210,6 +248,17 @@ def test_a_made_page_reads_like_a_real_one(monkeypatch):
     [celtics] = report.teams
     assert (celtics.game_date, celtics.away, celtics.home, celtics.team) == (date(2026, 12, 5), "BOS", "NYK", "BOS")
     assert lines(celtics) == [("Jayson Tatum", "out"), ("Jaylen Brown", "probable")]
+
+
+def test_a_footer_whose_count_is_a_line_of_its_own_is_no_row(monkeypatch):
+    from pipelines.extractors import nba_injury_report as module
+
+    _made_page(monkeypatch, TATUM_ROW)
+    [(words, rules)] = module._pages(b"")
+    footer = [module._Word("Page1of", 300, 316, 560, 568), module._Word("5", 420, 424, 563, 571)]
+    monkeypatch.setattr(module, "_pages", lambda pdf: [(words + footer, rules)])
+    report = parse_injury_report(b"%PDF-made")
+    assert report.unparsed == 0 and lines(report.teams[0]) == [("Jayson Tatum", "out")]
 
 
 def test_a_new_game_without_its_team_is_not_filed_under_the_team_above(monkeypatch):
@@ -263,6 +312,12 @@ def test_a_report_is_stamped_with_its_quarter_hour_in_eastern(now, stamp):
     assert at - report_stamp(at) < timedelta(minutes=15)
 
 
+def test_an_evenings_report_was_named_by_its_hour_until_there_was_one_each_quarter():
+    by_hour, by_minute = "Injury-Report_2024-11-06_05PM.pdf", "Injury-Report_2024-11-06_05_30PM.pdf"
+    assert [url.rsplit("/", 1)[1] for url in evening_urls(date(2024, 11, 6))] == [by_hour, by_minute]
+    assert evening_urls(date(2026, 11, 6))[0].endswith("Injury-Report_2026-11-06_05_30PM.pdf")
+
+
 # ---- the fetch ---------------------------------------------------------------------------
 
 
@@ -289,13 +344,22 @@ def _fetch(monkeypatch, response: _Response, seen: list | None = None):
             seen.append((url, kwargs))
         return response
     monkeypatch.setattr("pipelines.extractors.nba_injury_report.requests.get", get)
-    return NbaInjuryReportExtractor().fetch.__wrapped__(NbaInjuryReportExtractor(), STAMP)
+    return NbaInjuryReportExtractor().fetch.__wrapped__(NbaInjuryReportExtractor(), report_url(STAMP))
 
 
 def test_a_stamp_not_published_yet_is_none(monkeypatch):
     """S3 answers a key that is not there with 403 AccessDenied, not 404."""
     assert _fetch(monkeypatch, S3_DENIED) is None
     assert _fetch(monkeypatch, _Response(404)) is None
+
+
+def test_an_evening_is_looked_for_under_both_names(monkeypatch):
+    asked: list[str] = []
+    monkeypatch.setattr(NbaInjuryReportExtractor, "fetch", lambda self, url: asked.append(url))
+    day = date(2025, 12, 14)
+    assert NbaInjuryReportExtractor().fetch_evening(day) is None and asked == list(evening_urls(day))
+    monkeypatch.setattr(NbaInjuryReportExtractor, "fetch", lambda self, url: url.encode())
+    assert NbaInjuryReportExtractor().fetch_evening(day) == evening_urls(day)[0].encode()
 
 
 def test_a_refusal_that_is_not_s3s_is_the_source_being_down(monkeypatch):

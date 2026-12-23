@@ -68,6 +68,8 @@ MIRRORED = [
     "db/models/nba/game_plays.py",     # dp writes (services/game_plays.py), backend reads
     "db/models/nba/model_scores.py",   # dp writes (model_score pipeline) and reads (the Model page)
     "db/models/nba/night_prices.py",   # dp writes (services/night_prices.py) and reads (the Model page)
+    "db/models/nba/morning_inputs.py",    # dp writes (pipelines/live_projection.py), the engine's replay reads
+    "db/models/nba/injury_reports.py",    # dp writes (pipelines/injury_report_history.py), the engine's replay reads
     "db/models/nba/news.py",           # dp writes (news pipeline), backend reads
     "db/models/nba/news_claims.py",    # dp writes (news-claims pipeline, in shadow)
     "db/models/nba/player_advanced_stats.py",

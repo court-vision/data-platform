@@ -10,8 +10,10 @@ from db.base import db
 from db.models.nba.availability import AvailabilityReport, PlayerAvailability
 from db.models.nba.game_plays import GamePlay, GamePlayFeed
 from db.models.nba.games import Game
+from db.models.nba.injury_reports import InjuryReport, InjuryReportLine
 from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 from db.models.nba.live_player_stats import LivePlayerStats
+from db.models.nba.morning_inputs import MorningInputs
 from db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
 from db.models.nba.news_claims import NewsClaim
 from db.models.nba.player_ownership import PlayerOwnership
@@ -68,6 +70,11 @@ INTEGRATION_MODELS = [
     # Every play of a game, and how far each game has been read (tests/integration/test_game_plays.py).
     GamePlayFeed,
     GamePlay,
+    # What the engine built a morning from, stored with its rows (tests/integration/test_live_projection_pipeline.py).
+    MorningInputs,
+    # The NBA's own reports, an evening at a time (tests/integration/test_injury_report_history_pipeline.py).
+    InjuryReport,
+    InjuryReportLine,
 ]
 
 
@@ -258,6 +265,9 @@ def clean_integration_tables(integration_db):
           nba.live_game_score_snapshots,
           nba.game_plays,
           nba.game_play_feeds,
+          nba.morning_inputs,
+          nba.injury_report_lines,
+          nba.injury_reports,
           nba.player_season_stats,
           nba.player_game_stats,
           nba.games,

@@ -268,6 +268,40 @@ def test_a_bug_on_the_way_out_is_a_reason_not_a_traceback():
         "features_RuntimeError")
 
 
+# ---- what a morning was built from -----------------------------------------------------------------
+
+SAVED = {"format": 1, "season": SEASON, "as_of": TODAY.isoformat(), "lines": [[WEMBY, "SAS", "0022600401"]]}
+
+
+@responses.activate
+def test_what_a_morning_was_built_from_is_asked_for_by_name_and_handed_on_whole():
+    """The document is the engine's own: whatever is in it is stored as it came."""
+    responses.add(responses.POST, MORNING, json=_morning(inputs=SAVED), status=200)
+
+    built = _client().morning(SEASON, TODAY, [HAND], inputs=True)
+
+    assert json.loads(responses.calls[0].request.body) == {
+        "season": SEASON, "as_of": "2026-12-21", "notes": ["hand"], "inputs": True}
+    assert built.available and built.inputs == SAVED
+
+
+@responses.activate
+def test_a_morning_asked_without_what_it_was_built_from_carries_none():
+    responses.add(responses.POST, MORNING, json=_morning(inputs=SAVED), status=200)
+    built = _client().morning(SEASON, TODAY)
+    assert "inputs" not in json.loads(responses.calls[0].request.body)
+    assert built.available and built.inputs is None
+
+
+@responses.activate
+@pytest.mark.parametrize("over", [{}, {"inputs": None}, {"inputs": {}}, {"inputs": [1]}],
+                         ids=["absent", "null", "empty", "a_list"])
+def test_a_morning_that_does_not_say_what_it_was_built_from_when_asked_is_no_answer(over):
+    responses.add(responses.POST, MORNING, json=_morning(**over), status=200)
+    built = _client().morning(SEASON, TODAY, [HAND], inputs=True)
+    assert built == BuiltMorning.unavailable("features_malformed_response")
+
+
 # ---- the season as the engine reads it ------------------------------------------------------------
 
 ROOKIE, UNSIGNED = 1650001, 1650002
