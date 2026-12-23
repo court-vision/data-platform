@@ -149,9 +149,10 @@ def test_streaks_are_per_job_and_a_success_resets_them(client, alerts):
     _report(client, "post-game", "failure", 1)
     _report(client, "pre-game", "success", 2)
     _report(client, "pre-game", "failure", 3)
-    assert alerts.events == []  # pre-game: 1 (reset) 1; post-game: 1 — nobody reached 2
-
     _report(client, "post-game", "failure", 4)
+    assert alerts.events == []  # pre-game: 1 (reset) 1 of 2; post-game: 2 of 3
+
+    _report(client, "post-game", "failure", 5)
     assert alerts.keys() == ["cron_failure_streak:post-game"]
 
 

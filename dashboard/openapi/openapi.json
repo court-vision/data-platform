@@ -2182,6 +2182,55 @@
         "title": "AvailabilitySummary",
         "type": "object"
       },
+      "BaseResponse": {
+        "description": "Base response model that all API responses should extend.\nProvides consistent structure across all endpoints.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiStatus"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "required": [
+          "status",
+          "message"
+        ],
+        "title": "BaseResponse",
+        "type": "object"
+      },
       "CronJobRunEntry": {
         "description": "A single cron job run record returned by the API.",
         "properties": {
@@ -3916,6 +3965,17 @@
             "title": "Games Total",
             "type": "integer"
           },
+          "night": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NightState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "where the night stands, for the flow that runs it; null before the games start, on a day without\nany, and when it could not be read"
+          },
           "pipeline_name": {
             "title": "Pipeline Name",
             "type": "string"
@@ -5557,6 +5617,41 @@
           "live"
         ],
         "title": "NewsClaimsSummary",
+        "type": "object"
+      },
+      "NightState": {
+        "description": "Where a game night stands, as live stats has it. It is a state and not a change: gofer's clock\nsends it on until it is taken, and again when it reads differently, and a repeat changes nothing.",
+        "properties": {
+          "final": {
+            "description": "every game of the night is final and its final box score is stored",
+            "title": "Final",
+            "type": "boolean"
+          },
+          "lines_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when a final box score's lines last went into the game log, which the pricing engine reads",
+            "title": "Lines At"
+          },
+          "night": {
+            "description": "which night, an Eastern date",
+            "format": "date",
+            "title": "Night",
+            "type": "string"
+          }
+        },
+        "required": [
+          "night",
+          "final"
+        ],
+        "title": "NightState",
         "type": "object"
       },
       "NoteChange": {
@@ -11002,6 +11097,33 @@
         ]
       }
     },
+    "/v1/internal/engine/reprice": {
+      "post": {
+        "description": "Have the pricing engine read its tables again. The answer says it was asked, not that it is done:\nit prices within a few seconds.",
+        "operationId": "reprice_v1_internal_engine_reprice_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reprice",
+        "tags": [
+          "engine"
+        ]
+      }
+    },
     "/v1/internal/pipelines/": {
       "get": {
         "description": "List all available pipelines.\n\nReturns pipeline names, descriptions, and target tables.",
@@ -12187,7 +12309,7 @@
     },
     "/v1/internal/pipelines/live-stats": {
       "post": {
-        "description": "Read the live box scores into nba.live_player_stats, and answer with the\nnight as the run left it.\n\nCalled every 5 seconds by gofer's live-stats job while a game is on.\nSelf-gates against the game schedule: returns at once, without a run, if no\ngames are scheduled today, if it is more than 15 minutes before tip-off, or\nonce every game is final and stored. Those answers say `quiet`, and gofer\nthen asks every 15 seconds until one isn't.\n\nAfter a run the answer carries the night's `sheet` (services/live_sheet.py),\nwhich gofer hands to the live wire for the open screens, and names the games\nwhose plays are due (`plays_due`), which gofer then asks for on their own. The\nanswer is part of this service's contract (schemas/live_stats.py).",
+        "description": "Read the live box scores into nba.live_player_stats, and answer with the\nnight as the run left it.\n\nCalled every 5 seconds by gofer's live-stats job while a game is on.\nSelf-gates against the game schedule: returns at once, without a run, if no\ngames are scheduled today, if it is more than 15 minutes before tip-off, or\nonce every game is final and stored. Those answers say `quiet`, and gofer\nthen asks every 15 seconds until one isn't.\n\nAfter a run the answer carries the night's `sheet` (services/live_sheet.py),\nwhich gofer hands to the live wire for the open screens, and names the games\nwhose plays are due (`plays_due`), which gofer then asks for on their own. It\nalso says where the night stands (`night`), once the games start and until the\nnext day: gofer hands that to the night's durable flow, whose post-game work\nstarts when every game is final and stored. The answer is part of this service's contract (schemas/live_stats.py).",
         "operationId": "trigger_live_stats_v1_internal_pipelines_live_stats_post",
         "responses": {
           "200": {

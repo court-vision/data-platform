@@ -398,8 +398,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 # carried. gofer reports about 7,000 a day on a game night (live-stats
 # every 5 seconds while a game is on and every 15 the rest of its 16 hours,
 # some 6,000 of them; then availability every two minutes and news every five;
-# scheduled-pickups and Dime's asks, every minute until the trigger runner's
-# step 4, now run only when a pickup or an ask falls due), and 11,000 on a day
+# the rest run only when there is something to do), and 11,000 on a day
 # of noon tips, so even one day is megabytes of JSON, while the timeline draws
 # one mark per column. Until live-stats went to 5 seconds a day came as rows,
 # capped at 8,000, which a day of noon tips still passes.

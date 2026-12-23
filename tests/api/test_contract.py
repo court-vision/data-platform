@@ -44,3 +44,29 @@ def test_the_sheets_fields_are_always_there(doc):
     for name in ("LiveSheet", "LiveSheetGame", "LiveSheetLine"):
         message = doc["components"]["schemas"][name]
         assert set(message["required"]) == set(message["properties"])
+
+
+@pytest.mark.api
+def test_a_look_answers_what_the_flows_service_goes_by(doc):
+    """What the Night, Morning and Calendar objects read of an answer is always in it, but for the times and the
+    memory a look may have nothing to say about."""
+    answer = doc["components"]["schemas"]["LookAnswer"]
+    assert set(answer["required"]) == {"did", "timed"}
+    assert set(answer["properties"]) == {"did", "due_at", "reprice", "timed", "night"}
+    steps = {path for path in doc["paths"] if path.startswith("/v1/internal/flows/")}
+    assert steps == {f"/v1/internal/flows/{step}" for step in
+                     ("nights/{night}/look", "mornings/{day}/look", "calendar/{job}/look", "timers")}
+
+
+@pytest.mark.api
+def test_the_commands_are_its_webhooks(doc):
+    """What the clock and this service tell the flows service's objects, by the name Restate addresses."""
+    takes = {name: hook["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
+             for name, hook in doc["webhooks"].items()}
+    assert takes == {"Night/state": "NightState", "Engine/poke": "Poke"}
+
+
+@pytest.mark.api
+def test_a_live_stats_answer_carries_the_state_the_clock_sends_on(doc):
+    schemas = doc["components"]["schemas"]
+    assert {"$ref": "#/components/schemas/NightState"} in schemas["LiveStatsData"]["properties"]["night"]["anyOf"]

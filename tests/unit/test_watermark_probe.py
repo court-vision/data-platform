@@ -14,7 +14,7 @@ from freezegun import freeze_time
 
 import pytest
 
-from api.v1 import pipelines
+from services import espn_watermark
 
 
 def _payload(period=135, matchup_period=22, home=1234.5, away=1200.0):
@@ -30,7 +30,7 @@ def _payload(period=135, matchup_period=22, home=1234.5, away=1200.0):
 @pytest.fixture
 def league(monkeypatch):
     monkeypatch.setattr(
-        pipelines, "_first_espn_league",
+        espn_watermark, "_first_espn_league",
         lambda: (SimpleNamespace(team_id=1), {"year": 2027, "league_id": 5, "espn_s2": "s", "swid": "w"}),
     )
 
@@ -38,16 +38,16 @@ def league(monkeypatch):
 @pytest.fixture
 def logged(monkeypatch):
     records = []
-    monkeypatch.setattr(pipelines.log, "info", lambda event, **kw: records.append((event, kw)))
-    monkeypatch.setattr(pipelines.log, "warning", lambda event, **kw: records.append((event, kw)))
+    monkeypatch.setattr(espn_watermark.log, "info", lambda event, **kw: records.append((event, kw)))
+    monkeypatch.setattr(espn_watermark.log, "warning", lambda event, **kw: records.append((event, kw)))
     return records
 
 
 @pytest.mark.unit
 class TestWatermarkProbe:
     def test_logs_the_period_beside_the_totals(self, league, logged, monkeypatch):
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", lambda li, views: _payload())
-        observed = pipelines.probe_espn_watermark()
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", lambda li, views: _payload())
+        observed = espn_watermark.probe_espn_watermark()
         assert observed.latest_scoring_period == 135
         # The gate needs the matchup period too — it scopes the stored
         # watermarks it compares against to the period ESPN is currently on.
@@ -64,14 +64,14 @@ class TestWatermarkProbe:
         def fake(li, views):
             seen["views"] = views
             return _payload()
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", fake)
-        pipelines.probe_espn_watermark()
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", fake)
+        espn_watermark.probe_espn_watermark()
         # mSettings alone carries no totalPoints, which is the whole measurement.
         assert "mMatchup" in seen["views"] and "mSettings" in seen["views"]
 
     def test_picks_the_current_matchup_period_not_the_first(self, league, logged, monkeypatch):
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", lambda li, views: _payload(home=99.0))
-        pipelines.probe_espn_watermark()
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", lambda li, views: _payload(home=99.0))
+        espn_watermark.probe_espn_watermark()
         _, fields = next(r for r in logged if r[0] == "espn_watermark_probe")
         assert fields["home_total_points"] == 99.0
 
@@ -82,28 +82,28 @@ class TestWatermarkProbe:
         {"status": {"latestScoringPeriod": 7}},        # no schedule block
     ])
     def test_degrades_on_thin_payloads(self, league, logged, monkeypatch, payload):
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", lambda li, views: payload)
-        pipelines.probe_espn_watermark()  # must not raise
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", lambda li, views: payload)
+        espn_watermark.probe_espn_watermark()  # must not raise
 
     def test_never_raises_when_espn_fails(self, league, logged, monkeypatch):
         def boom(li, views):
             raise RuntimeError("ESPN is down")
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", boom)
-        assert pipelines.probe_espn_watermark() is None
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", boom)
+        assert espn_watermark.probe_espn_watermark() is None
         assert any(r[0] == "espn_watermark_probe_failed" for r in logged)
 
     def test_no_espn_league_is_not_an_error(self, logged, monkeypatch):
-        monkeypatch.setattr(pipelines, "_first_espn_league", lambda: (None, None))
-        assert pipelines.probe_espn_watermark() is None
+        monkeypatch.setattr(espn_watermark, "_first_espn_league", lambda: (None, None))
+        assert espn_watermark.probe_espn_watermark() is None
 
 
 @pytest.fixture
 def stored(monkeypatch):
     """Stand in for the two DB reads the gate makes, so it stays a unit test."""
     def _install(baselines):
-        monkeypatch.setattr(pipelines, "_espn_team_ids", lambda: list(baselines))
+        monkeypatch.setattr(espn_watermark, "_espn_team_ids", lambda: list(baselines))
         monkeypatch.setattr(
-            pipelines, "_espn_baselines", lambda ids, period: dict(baselines)
+            espn_watermark, "_espn_baselines", lambda ids, period: dict(baselines)
         )
     return _install
 
@@ -114,17 +114,17 @@ class TestGateReusesTheProbe:
         """Instrumentation must not double the request rate against ESPN."""
         reached = []
         monkeypatch.setattr(
-            pipelines, "_first_espn_league",
+            espn_watermark, "_first_espn_league",
             lambda: reached.append("looked-up") or (SimpleNamespace(team_id=1), {"league_id": 5}),
         )
         fetches = []
-        monkeypatch.setattr(pipelines, "_fetch_espn_league",
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league",
                             lambda li, views: fetches.append(views) or _payload())
         stored({1: 134})
 
         with freeze_time("2026-03-05T07:00:00Z"):  # 01:00 CST, before the fallback
-            decision = pipelines._espn_scoring_period_advanced(
-                date(2026, 3, 4), pipelines.EspnObservation(135, 22)
+            decision = espn_watermark.scoring_period_advanced(
+                date(2026, 3, 4), espn_watermark.EspnObservation(135, 22)
             )
 
         assert reached, "gate short-circuited before the fetch path — the test proves nothing"
@@ -134,12 +134,12 @@ class TestGateReusesTheProbe:
     def test_gate_still_fetches_when_no_observation_is_supplied(self, league, stored, monkeypatch):
         """The reuse path must not have removed the gate's own ability to look."""
         fetches = []
-        monkeypatch.setattr(pipelines, "_fetch_espn_league",
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league",
                             lambda li, views: fetches.append(views) or _payload())
         stored({1: 134})
 
         with freeze_time("2026-03-05T07:00:00Z"):
-            decision = pipelines._espn_scoring_period_advanced(date(2026, 3, 4))
+            decision = espn_watermark.scoring_period_advanced(date(2026, 3, 4))
 
         assert fetches == ["mSettings"], f"expected one mSettings fetch, got {fetches}"
         assert decision.run
@@ -152,27 +152,27 @@ class TestGateReusesTheProbe:
         """
         def boom(li, views):
             raise RuntimeError("ESPN is down")
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", boom)
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", boom)
         stored({1: 134})
 
         with freeze_time("2026-03-05T07:00:00Z"):  # 01:00 CST
-            decision = pipelines._espn_scoring_period_advanced(date(2026, 3, 4))
+            decision = espn_watermark.scoring_period_advanced(date(2026, 3, 4))
 
         assert not decision.run
         assert decision.reason == "espn_unavailable_waiting"
 
     def test_matchup_period_scopes_the_stored_watermarks(self, league, monkeypatch):
         """The period ESPN reports is the period the baselines are read from."""
-        monkeypatch.setattr(pipelines, "_fetch_espn_league", lambda li, views: _payload())
-        monkeypatch.setattr(pipelines, "_espn_team_ids", lambda: [1])
+        monkeypatch.setattr(espn_watermark, "_fetch_espn_league", lambda li, views: _payload())
+        monkeypatch.setattr(espn_watermark, "_espn_team_ids", lambda: [1])
         seen = {}
         def baselines(ids, period):
             seen["period"] = period
             return {1: 134}
-        monkeypatch.setattr(pipelines, "_espn_baselines", baselines)
+        monkeypatch.setattr(espn_watermark, "_espn_baselines", baselines)
 
         with freeze_time("2026-03-05T07:00:00Z"):
-            pipelines._espn_scoring_period_advanced(date(2026, 3, 4))
+            espn_watermark.scoring_period_advanced(date(2026, 3, 4))
 
         assert seen["period"] == 22
 
@@ -218,7 +218,7 @@ class TestTheGateReadsThisSeason:
             (8, {"provider": "yahoo", "year": 2027}),
             (23, {"provider": "espn", "league_id": 2, "year": 2027}),
         ])
-        team, league_info = pipelines._first_espn_league()
+        team, league_info = espn_watermark._first_espn_league()
         assert team.team_id == 23
         assert league_info["league_id"] == 2
         assert league_info["hydrated"] is True
@@ -227,11 +227,11 @@ class TestTheGateReadsThisSeason:
         """The gate's "no ESPN league" branch runs once a night; a dead league
         would hold it open every poll instead."""
         saved_teams([(3, {"provider": "espn", "league_id": 1, "year": 2026})])
-        assert pipelines._first_espn_league() == (None, None)
+        assert espn_watermark._first_espn_league() == (None, None)
 
     def test_a_team_without_a_year_is_this_seasons(self, saved_teams):
         saved_teams([(5, {"league_id": 9})])  # provider and year both defaulted
-        team, _ = pipelines._first_espn_league()
+        team, _ = espn_watermark._first_espn_league()
         assert team.team_id == 5
 
     def test_the_baselines_cover_this_seasons_espn_teams_only(self, saved_teams):
@@ -242,4 +242,4 @@ class TestTheGateReadsThisSeason:
             (23, {"provider": "espn", "year": "2027"}),
             (40, {"provider": "espn", "year": "not a year"}),
         ])
-        assert pipelines._espn_team_ids() == [21, 23]
+        assert espn_watermark._espn_team_ids() == [21, 23]

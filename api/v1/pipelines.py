@@ -14,7 +14,7 @@ import asyncio
 import functools
 import re
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Literal, NamedTuple, Optional
+from typing import Literal, Optional
 
 import httpx
 import pytz
@@ -32,7 +32,6 @@ from db.base import run_in_db_thread
 from db.models.nba.pipeline_batch import (
     ALL_SKIPPED,
     DISPATCHED,
-    WINDOW_CLOSED,
     PipelineBatch,
 )
 from pipelines import (
@@ -55,13 +54,6 @@ from pipelines.game_logs import GAME_HISTORY_FIRST_YEAR, SEASON_TYPE_PARAMS
 from pipelines.gates import (
     POST_GAME_FALLBACK_AFTER_OPEN,
     POST_GAME_RETRY,
-    GateDecision,
-    NightLook,
-    NightPipeline,
-    earliest_run_at,
-    espn_batch_gate,
-    espn_fallback_at,
-    look_at_night,
     post_game_close_floor,
     post_game_window,
     pre_game_window,
@@ -81,15 +73,19 @@ from schemas.pipeline import (
     PipelineJobResult,
 )
 from schemas.common import ApiStatus
+from schemas.flows import NightState
 from schemas.job_events import JobEvents
 from schemas.live_stats import LiveSheet, LiveStatsData, LiveStatsResponse
 from services import calendar_looks
 from services import events as bus
-from services import pre_game_schedule
+from services import post_game, pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
+from services.espn_watermark import probe_espn_watermark
 from services.events import date_keys
+from services.flows_client import poke_engine
 from services.game_plays import plays_due
 from services.live_sheet import live_sheet
+from services.night_state import night_state
 from services.schedule_service import get_season_phase
 
 # The gate routes here (pre-game, post-game, live-stats) are `async def`, so
@@ -106,11 +102,6 @@ log = get_logger("pipeline_api")
 
 DEPLOY_DISPATCH_FAILED_CODE = "DEPLOY_DISPATCH_FAILED"
 DEPLOY_ALERT_DEDUPE = timedelta(hours=12)
-# Keyed per NBA date, so this is belt-and-braces over the durable
-# `PipelineBatch.swept` latch — long enough that a restart mid-sweep cannot
-# produce a second message for the same night.
-POST_GAME_INCOMPLETE_DEDUPE = timedelta(hours=12)
-
 # The trigger runner's bus (ops.events; services/events.py). gofer starts post-game on the
 # first two, the engine's rerun on the third, and the morning's boards on the fourth.
 SLATE_FINAL = "slate.final"              # every game of a night final and stored (live stats)
@@ -121,8 +112,6 @@ PRE_GAME_DUE = pre_game_schedule.PRE_GAME_DUE  # a team's next pre-game look (pr
 SCHEDULE_CHANGED = "schedule.changed"    # nba.games moved (backend migration 0066): every team's times again
 # A team due while a by-hand run of its pipeline is still going looks again this much later.
 PRE_GAME_BUSY_WAIT = timedelta(minutes=2)
-# What the engine and the morning's boards read of a night: its game log and its season lines.
-GAME_LOG_PIPELINES = ("player_game_stats", "player_season_stats")
 # gofer builds the morning's boards on a clock at this Eastern time, after the backend's day
 # turns at 3 AM ET (its daily-rankings job). Keep the two the same.
 DAILY_RANKINGS_AT_ET = time(3, 15)
@@ -268,256 +257,6 @@ async def trigger_game_plays(
     """
     result = await run_pipeline("game_plays", date_override=date)
     return PipelineResponse(status=result.status, message=result.message, data=result)
-
-
-_ESPN_ENDPOINT = (
-    "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{}/segments/0/leagues/{}"
-)
-
-
-def _is_current_espn_season(league_info: dict) -> bool:
-    """An ESPN team in this season's league (`settings.espn_year`).
-
-    Saved teams from earlier seasons stay in `usr.teams`. Their leagues are
-    over: ESPN answers with the last day of that season (day 175 in the
-    2026-11-17 logs) and a matchup period no current snapshot is in, so they
-    say nothing about tonight's batch. Lineup snapshots skip them the same way
-    (`season_mismatch`).
-    """
-    from core.settings import settings
-
-    if league_info.get("provider", "espn") != "espn":
-        return False
-    try:
-        return int(league_info.get("year") or settings.espn_year) == settings.espn_year
-    except (TypeError, ValueError):
-        return False
-
-
-def _first_espn_league():
-    """(team, league_info) for the first ESPN team in this season, or (None, None).
-
-    A single league is enough for both the gate and the watermark probe:
-    `latestScoringPeriod` is ESPN's league-level day index, and every NBA league
-    shares the same calendar. It has to be this season's league, though: the
-    first team found used to be an earlier season's, so the gate compared day 175
-    against this season's snapshots, never waited for ESPN, and spent its retry
-    budget in the evening.
-    """
-    import json
-    from db.models.teams import Team
-    from services import credential_service
-
-    for team in Team.select():
-        try:
-            stored = json.loads(team.league_info)
-            if not _is_current_espn_season(stored):
-                continue
-            return team, credential_service.hydrate(team, stored)
-        except Exception:
-            continue
-    return None, None
-
-
-def _fetch_espn_league(league_info, views):
-    """One GET against a league. Returns the parsed payload, or None on any failure."""
-    import requests
-    from core.settings import settings
-
-    endpoint = _ESPN_ENDPOINT.format(
-        league_info.get("year", settings.espn_year), league_info.get("league_id")
-    )
-    resp = requests.get(
-        endpoint,
-        params={"view": views},
-        cookies={
-            "espn_s2": league_info.get("espn_s2", ""),
-            "SWID": league_info.get("swid", ""),
-        },
-        timeout=10,
-    )
-    resp.raise_for_status()
-    return resp.json()
-
-
-def _espn_team_ids() -> list[int]:
-    """Team ids of every saved ESPN team in this season's leagues.
-
-    The gate compares ESPN's day index against what we stored **for each of
-    them**: one team's newest row is not evidence about another's, and reading
-    it as if it were is why a partial run could never retry the teams it
-    missed. `league_info` is read unhydrated — the provider tag is not a secret
-    and decrypting five credential blobs to read it would be silly. A team from
-    an earlier season is scored against its own finished league, so its rows
-    say nothing about tonight's batch and can hold the gate open every poll.
-    """
-    import json
-    from db.models.teams import Team
-
-    ids = []
-    for team in Team.select():
-        try:
-            if _is_current_espn_season(json.loads(team.league_info)):
-                ids.append(team.team_id)
-        except Exception:
-            continue
-    return ids
-
-
-def _espn_baselines(team_ids: list[int], matchup_period) -> dict[int, Optional[int]]:
-    """team_id -> newest stored watermark in `matchup_period` (None if no row yet).
-
-    Scoped to ESPN's *current* matchup period, so the first day of a new period
-    reads as "not seeded" rather than inheriting the last period's watermark —
-    which is how a period's day-0 row goes missing (PENDING_PROD_CHECKS #3).
-    Falls back to the team's highest watermark overall when ESPN did not report
-    a current period; that still answers "has ESPN moved past us", just without
-    the seeding signal.
-    """
-    from peewee import fn
-    from db.models.stats.daily_matchup_score import DailyMatchupScore
-
-    baselines: dict[int, Optional[int]] = {team_id: None for team_id in team_ids}
-    if not team_ids:
-        return baselines
-
-    query = (
-        DailyMatchupScore
-        .select(
-            DailyMatchupScore.team_id,
-            fn.MAX(DailyMatchupScore.scoring_period_id).alias("watermark"),
-        )
-        .where(DailyMatchupScore.team_id.in_(team_ids))
-        .group_by(DailyMatchupScore.team_id)
-    )
-    if matchup_period is not None:
-        query = query.where(DailyMatchupScore.matchup_period == matchup_period)
-
-    for row in query.dicts():
-        baselines[row["team_id"]] = row["watermark"]
-    return baselines
-
-
-class EspnObservation(NamedTuple):
-    """One look at ESPN's league status, shared by the probe and the gate."""
-
-    latest_scoring_period: Optional[int]
-    current_matchup_period: Optional[int]
-
-
-def probe_espn_watermark() -> Optional[EspnObservation]:
-    """Record one observation of ESPN's day watermark beside its materialized totals.
-
-    Answers the one assumption the live-score watermark design rests on: that ESPN
-    advances `status.latestScoringPeriod` at or *after* the moment matchup
-    `totalPoints` absorbs the previous day. If it advances first, a snapshot taken
-    in between records a watermark that overstates what its score covers, and the
-    read path drops a day.
-
-    The measurement is Δ = t(totalPoints changes) − t(latestScoringPeriod changes),
-    taken across a night of these log lines. **Δ ≤ 0 means the assumption holds**
-    and `live_window_from_watermark` is safe to enable. See
-    docs/PENDING_PROD_CHECKS.md #4.
-
-    `latestScoringPeriod` is undefined or 0 before opening night, so this produces
-    nothing useful until 2026-10-20 — which is why it has to be deployed first.
-
-    Instrumentation only: never raises, never affects whether a pipeline runs.
-    Returns the observation so the gate can reuse this request instead of
-    making a second one.
-    """
-    try:
-        _, league_info = _first_espn_league()
-        if not league_info:
-            return None
-
-        payload = _fetch_espn_league(league_info, ["mSettings", "mMatchup"])
-        status = payload.get("status", {}) or {}
-        latest_scoring_period = status.get("latestScoringPeriod")
-        current_matchup_period = status.get("currentMatchupPeriod")
-
-        # totalPoints for the current matchup period. Both sides are logged: they
-        # move together in ESPN's batch, so either changing marks the same instant.
-        home_total = away_total = None
-        for matchup in payload.get("schedule") or []:
-            if matchup.get("matchupPeriodId") == current_matchup_period:
-                home_total = (matchup.get("home") or {}).get("totalPoints")
-                away_total = (matchup.get("away") or {}).get("totalPoints")
-                break
-
-        log.info(
-            "espn_watermark_probe",
-            latest_scoring_period=latest_scoring_period,
-            current_matchup_period=current_matchup_period,
-            home_total_points=home_total,
-            away_total_points=away_total,
-        )
-        return EspnObservation(latest_scoring_period, current_matchup_period)
-    except Exception as exc:
-        log.warning("espn_watermark_probe_failed", error=type(exc).__name__)
-        return None
-
-
-def _espn_scoring_period_advanced(
-    nba_date: date,
-    observed: Optional[EspnObservation] = None,
-    succeeded_tonight: bool = False,
-    attempts_tonight: int = 0,
-) -> GateDecision:
-    """Should an ESPN-gated pipeline run on this poll?
-
-    The I/O half of `gates.espn_batch_gate`: reads ESPN's league status (reusing
-    `probe_espn_watermark`'s response when this poll already made one) and the
-    stored watermarks, then hands both to the pure decision.
-
-    Args:
-        nba_date: the game date this batch covers — the 02:30 CST fallback is
-            anchored to the morning after it, not to a bare hour-of-day.
-        observed: `latestScoringPeriod` / `currentMatchupPeriod` already fetched
-            this poll; passing it avoids a second identical request.
-        succeeded_tonight: the pipeline already completed since the window opened.
-        attempts_tonight: runs started since the window opened (the retry budget).
-    """
-    from core.settings import settings
-
-    now_cst = datetime.now(pytz.timezone("US/Central"))
-    espn_team, espn_league_info = _first_espn_league()
-
-    if not espn_team or not espn_league_info:
-        return espn_batch_gate(
-            now_cst=now_cst,
-            nba_date=nba_date,
-            league_present=False,
-            espn_period=None,
-            baselines={},
-            succeeded_tonight=succeeded_tonight,
-            attempts_tonight=attempts_tonight,
-            max_attempts=settings.espn_gate_max_attempts,
-        )
-
-    if observed is None:
-        try:
-            payload = _fetch_espn_league(espn_league_info, "mSettings")
-            status = payload.get("status", {}) or {}
-            observed = EspnObservation(
-                status.get("latestScoringPeriod"), status.get("currentMatchupPeriod")
-            )
-        except Exception as e:
-            log.warning("espn_peek_failed", error=str(e))
-            observed = EspnObservation(None, None)
-
-    baselines = _espn_baselines(_espn_team_ids(), observed.current_matchup_period)
-
-    return espn_batch_gate(
-        now_cst=now_cst,
-        nba_date=nba_date,
-        league_present=True,
-        espn_period=observed.latest_scoring_period,
-        baselines=baselines,
-        succeeded_tonight=succeeded_tonight,
-        attempts_tonight=attempts_tonight,
-        max_attempts=settings.espn_gate_max_attempts,
-    )
 
 
 @router.post("/player-advanced-stats", response_model=PipelineResponse)
@@ -1143,7 +882,7 @@ async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
                 message=f"Games still in progress; looks again at {_et(retry_at)}",
             )
 
-    look = await run_in_db_thread(_look_at_post_game_night, night, since, observed, now)
+    look = await run_in_db_thread(post_game.look_at, night, since, lambda: observed, now)
     for name, decision in look.decisions.items():
         log.info("post_game_pipeline_decision", pipeline=name, nba_date=str(night), **decision)
 
@@ -1209,64 +948,6 @@ async def _post_game_due(keys: dict, at: datetime) -> None:
         )
 
 
-def _look_at_post_game_night(
-    night: date, since: datetime, observed: Optional["EspnObservation"], now: datetime
-) -> NightLook:
-    """What one look knows of each post-game pipeline, and what it decides. Blocking (DB, ESPN)."""
-    from db.models.pipeline_run import PipelineRun
-
-    pipelines = []
-    for cls in get_pipelines_by_category(PipelineCategory.POST_GAME):
-        name = cls.config.name
-        running = PipelineRun.is_running(name)
-        not_before = (
-            earliest_run_at(night, cls.config.earliest_run_time_cst)
-            if cls.config.earliest_run_time_cst is not None
-            else None
-        )
-        succeeded = PipelineRun.was_successful_on_date(name, night, after=since)
-        last = PipelineRun.last_run_since(name, since)
-        last_started = _as_utc(last[0]) if last is not None else None
-        gate = None
-        if cls.config.espn_gated and not running and (not_before is None or now >= not_before):
-            # The ESPN gate subsumes dedup for these pipelines: "every team's
-            # stored watermark already covers ESPN's current period" is a
-            # stronger statement than "a run succeeded", because a run that
-            # succeeded before ESPN's batch landed wrote stale totals. It is
-            # handed the success and attempt counts so it can stop retrying.
-            gate = _espn_scoring_period_advanced(
-                night, observed, succeeded, PipelineRun.count_since(name, since)
-            )
-        pipelines.append(NightPipeline(
-            name=name,
-            depends_on=tuple(cls.config.depends_on or ()),
-            running=running,
-            succeeded=succeeded,
-            failed_at=last_started if last is not None and last[1] == "failed" else None,
-            last_started_at=last_started,
-            not_before=not_before,
-            espn_gate=gate,
-        ))
-    return look_at_night(pipelines, now, espn_fallback_at(night), _night_period(night))
-
-
-def _as_utc(at: datetime) -> datetime:
-    """A stored time as aware UTC. nba.pipeline_runs.started_at is timestamptz,
-    so Postgres hands back an aware time; a naive one is read as UTC."""
-    return pytz.utc.localize(at) if at.tzinfo is None else at.astimezone(pytz.utc)
-
-
-def _night_period(night: date) -> Optional[int]:
-    """ESPN's scoring period for the night (its batch moves ESPN one past it), or None outside the season."""
-    from services import schedule_service
-
-    try:
-        return schedule_service.season_day(night)
-    except Exception as e:
-        log.warning("post_game_night_period_unknown", nba_date=str(night), error=str(e)[:200])
-        return None
-
-
 async def _dispatch_post_game(
     nba_date: date,
     names: list[str],
@@ -1317,7 +998,7 @@ async def _after_post_game_batch(
     """The end of a post-game batch: record the night's game logs once, and look at the night again.
 
     `game_logs.stored {dates}` is recorded once a night, by the first batch
-    that ends with every one of GAME_LOG_PIPELINES run for the night (in this
+    that ends with every one of post_game.GAME_LOG_PIPELINES run for the night (in this
     batch, or earlier tonight), and only if no event for the night is on the
     bus yet: a batch whose process restarted before it got here leaves the
     event to the next batch's end, or to the look that closes the night.
@@ -1331,11 +1012,13 @@ async def _after_post_game_batch(
     starts it), or set the next due time, or close the night.
     """
     try:
-        stored = await run_in_db_thread(_game_logs_stored, night, since, frozenset(succeeded))
+        stored = await run_in_db_thread(post_game.game_logs_stored, night, since, frozenset(succeeded))
         if stored and look_again:
             await run_in_db_thread(_record_game_logs, night)
-        elif stored and succeeded & set(GAME_LOG_PIPELINES):
+        elif stored and succeeded & set(post_game.GAME_LOG_PIPELINES):
             await run_in_db_thread(bus.emit, GAME_LOGS_STORED, date_keys([night]))
+            # Nothing listens for that once game nights run on Restate: the engine is told directly.
+            await poke_engine(f"the game logs of {night} were stored again")
         if look_again:
             await run_in_db_thread(
                 bus.emit_due, POST_GAME_DUE, date_keys([night]), datetime.now(pytz.utc)
@@ -1346,37 +1029,10 @@ async def _after_post_game_batch(
         log.error("post_game_after_batch_failed", nba_date=str(night), error=str(e)[:300])
 
 
-def _next_night_since(night: date) -> Optional[datetime]:
-    """Where the next game night's runs start (its last tip, naive UTC), or None. Blocking DB.
-
-    The end of `night`'s runs, as `tonight_since` is their start.
-    """
-    from db.models.nba.games import Game
-
-    following = Game.next_game_date_after(night)
-    if following is None:
-        return None
-    latest_game_time = Game.get_latest_game_time_on_date(following)
-    if latest_game_time is None:
-        return None
-    return tonight_since(following, latest_game_time)
-
-
 def _record_game_logs(night: date) -> None:
     """`game_logs.stored` for the night, unless it is on the bus already; then the morning's boards. Blocking DB."""
     if bus.emit_once(GAME_LOGS_STORED, date_keys([night])):
         _morning_boards_due_after_game_logs(night)
-
-
-def _game_logs_stored(night: date, since: Optional[datetime], in_batch: frozenset) -> bool:
-    """Has every game-log pipeline run for `night` (in this batch, or since the last tip)? Blocking DB."""
-    from db.models.pipeline_run import PipelineRun
-
-    return all(
-        name in in_batch
-        or (since is not None and PipelineRun.was_successful_on_date(name, night, after=since))
-        for name in GAME_LOG_PIPELINES
-    )
 
 
 def _morning_boards_due_after_game_logs(night: date) -> None:
@@ -1442,24 +1098,8 @@ async def _close_post_game_night(
     correctly decided there was nothing to do, and nothing ever asked whether
     the night as a whole had come up empty.
     """
-    from db.models.pipeline_run import PipelineRun
-
     def _survey() -> Optional[dict[str, dict]]:
-        if PipelineBatch.swept("post_game", nba_date):
-            return None
-        before = _next_night_since(nba_date)
-        return {
-            cls.config.name: {
-                "status": (
-                    "success"
-                    if PipelineRun.was_successful_on_date(
-                        cls.config.name, nba_date, after=since, before=before
-                    )
-                    else "never_ran"
-                )
-            }
-            for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)
-        }
+        return None if PipelineBatch.swept("post_game", nba_date) else post_game.survey(nba_date, since)
 
     survey = await run_in_db_thread(_survey)
     if survey is None:
@@ -1468,7 +1108,7 @@ async def _close_post_game_night(
             message=f"Post-game window closed for {nba_date}; already swept",
         )
 
-    missing = sorted(name for name, row in survey.items() if row["status"] != "success")
+    missing = post_game.missing_of(survey)
     if missing:
         log.error(
             "post_game_incomplete",
@@ -1481,7 +1121,7 @@ async def _close_post_game_night(
 
     # Before the latch: a look that dies between the two surveys again, and
     # the event is recorded once whichever look records it.
-    if not set(missing) & set(GAME_LOG_PIPELINES):
+    if not set(missing) & set(post_game.GAME_LOG_PIPELINES):
         await run_in_db_thread(_record_game_logs, nba_date)
     else:
         eastern = pytz.timezone("US/Eastern")
@@ -1493,39 +1133,9 @@ async def _close_post_game_night(
             bus.emit_due, DAILY_RANKINGS_DUE, date_keys([morning]), max(at, datetime.now(pytz.utc))
         )
 
-    await run_in_db_thread(
-        PipelineBatch.open,
-        "post_game",
-        nba_date,
-        WINDOW_CLOSED,
-        "incomplete" if missing else "complete",
-        survey,
-        None,
-        False,
-        bool(missing),
-    )
-
+    await run_in_db_thread(post_game.record_close, nba_date, survey)
     if missing:
-        await get_alert_service().notify_async(AlertEvent(
-            key=f"post_game_incomplete:{nba_date}",
-            severity="critical",
-            title=f"Post-game pipelines never ran for {nba_date}",
-            body=(
-                f"The post-game window has closed and {len(missing)} of {len(survey)} "
-                f"pipelines have no successful run for this NBA date: {', '.join(missing)}. "
-                "That data is not coming back on its own — a manual "
-                "`?force=true&date=` trigger is the only way to fill it. "
-                "Run it before the next slate tips off: season totals have no "
-                "as-of date, so a backfill during the games writes tonight's "
-                "under the old date."
-            ),
-            fields={
-                "nba_date": str(nba_date),
-                "missing": ", ".join(missing),
-                "ran": len(survey) - len(missing),
-            },
-            dedupe=POST_GAME_INCOMPLETE_DEDUPE,
-        ))
+        await get_alert_service().notify_async(post_game.incomplete_alert(nba_date, survey))
 
     if not window_closed:
         return PipelineResponse(
@@ -1736,8 +1346,10 @@ async def trigger_live_stats(
 
     After a run the answer carries the night's `sheet` (services/live_sheet.py),
     which gofer hands to the live wire for the open screens, and names the games
-    whose plays are due (`plays_due`), which gofer then asks for on their own. The
-    answer is part of this service's contract (schemas/live_stats.py).
+    whose plays are due (`plays_due`), which gofer then asks for on their own. It
+    also says where the night stands (`night`), once the games start and until the
+    next day: gofer hands that to the night's durable flow, whose post-game work
+    starts when every game is final and stored. The answer is part of this service's contract (schemas/live_stats.py).
     """
     import time
     from datetime import datetime, timedelta
@@ -1878,6 +1490,7 @@ async def trigger_live_stats(
                 games_total=len(stored.seen),
                 all_games_complete=True,
                 duration_seconds=round(time.monotonic() - start_time, 3),
+                night=await _night_state(game_date, final=True),
             ),
         )
 
@@ -1928,12 +1541,12 @@ async def trigger_live_stats(
     # final is stored), so the polls while games are on read nothing more. Not
     # when the check could not be read either: the night may have been complete
     # already, and the post-game route's own fallback look still finds it.
+    now_stored = None
     if stored is not None:
         try:
             now_stored = await run_in_db_thread(stored_final_night, game_date, slate)
         except Exception as e:
             log.warning("live_stats_stored_final_check_failed", error=str(e))
-            now_stored = None
         if now_stored is not None and now_stored.complete:
             log.info("live_stats_slate_final", game_date=str(game_date), games=len(now_stored.seen))
             await run_in_db_thread(bus.emit, SLATE_FINAL, date_keys([game_date]))
@@ -1969,8 +1582,19 @@ async def trigger_live_stats(
             duration_seconds=result.duration_seconds,
             sheet=sheet,
             plays_due=due or None,
+            night=await _night_state(game_date, final=now_stored is not None and now_stored.complete),
         ),
     )
+
+
+async def _night_state(night: date, final: bool) -> Optional[NightState]:
+    """Where the night stands, for the durable flow that runs it; None when it can't be read (the next answer
+    has it)."""
+    try:
+        return await run_in_db_thread(night_state, night, final)
+    except Exception as e:
+        log.warning("night_state_failed", game_date=str(night), error=str(e)[:300])
+        return None
 
 
 @router.post("/all", response_model=JobCreatedResponse)
@@ -2880,7 +2504,7 @@ async def _daily_rankings_again(result, *, lock_held: bool = False) -> None:
         at = eastern.localize(datetime.combine(today, time(DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET)))
         await run_in_db_thread(bus.emit_due, DAILY_RANKINGS_DUE, keys, at)
         try:
-            stored = await run_in_db_thread(_last_nights_game_logs_stored, today)
+            stored = await run_in_db_thread(post_game.last_nights_game_logs_stored, today)
         except Exception as e:
             # 10 AM stands; the call's own answer is what it was.
             log.error("daily_rankings_game_logs_read_failed", today=str(today), error=str(e)[:300])
@@ -2896,17 +2520,6 @@ async def _daily_rankings_again(result, *, lock_held: bool = False) -> None:
         log.info("daily_rankings_no_retry_today", today=str(today))
         return
     await run_in_db_thread(bus.emit_due, DAILY_RANKINGS_DUE, keys, at)
-
-
-def _last_nights_game_logs_stored(today: date) -> bool:
-    """Has the night before `today` stored its game log and season lines? True with no games. Blocking DB."""
-    from db.models.nba.games import Game
-
-    night = today - timedelta(days=1)
-    latest_game_time = Game.get_latest_game_time_on_date(night)
-    if latest_game_time is None:
-        return True
-    return _game_logs_stored(night, tonight_since(night, latest_game_time), frozenset())
 
 
 def _daily_rankings_idle_reason(today: date) -> Optional[str]:
