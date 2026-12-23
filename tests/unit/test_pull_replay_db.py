@@ -30,6 +30,8 @@ def test_a_database_on_this_machine_may_be_written(url):
     "postgresql:///cv_replay?host=db.example.com",                  # no host before the path
     "postgresql://localhost/cv_replay?hostaddr=203.0.113.7",        # the address wins over the name
     "postgresql://localhost,db.example.com/cv_replay",              # the second is tried when the first is down
+    "postgresql:///cv_replay?host=/var/run/postgresql,db.example.com",
+    "postgresql://localhost/cv_replay?hostaddr=127.0.0.1,203.0.113.7",
 ))
 def test_a_database_elsewhere_is_refused_however_it_is_named(url):
     assert not on_this_machine(parse_dsn(url))

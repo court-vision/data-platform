@@ -47,9 +47,10 @@ Constraint = tuple[str, str, object]
 
 def on_this_machine(dsn: Mapping[str, str]) -> bool:
     """Whether a connection's server is this machine, by what the driver made of it: an address can
-    name another host behind its first part (`?host=`, `?hostaddr=`), and so can the PG* variables."""
-    host, address = dsn.get("host") or "", dsn.get("hostaddr") or ""
-    return (host in LOCAL_HOSTS or host.startswith("/")) and address in LOCAL_HOSTS
+    name another host behind its first part (`?host=`, `?hostaddr=`), and so can the PG* variables.
+    Either can be a list, tried in turn, so every one of them must be here."""
+    hosts, addresses = ((dsn.get(key) or "").split(",") for key in ("host", "hostaddr"))
+    return all(h in LOCAL_HOSTS or h.startswith("/") for h in hosts) and all(a in LOCAL_HOSTS for a in addresses)
 
 
 class Route:
