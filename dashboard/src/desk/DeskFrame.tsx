@@ -2,11 +2,12 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, XCircle } from "lucide-reac
 import { createContext, useContext, useEffect, useState } from "react"
 import { Toaster } from "sonner"
 
+import { LeafFall } from "@/from-frontend/components/desk/FallLeaves"
+import { Tooltip } from "@/from-frontend/components/desk/Tooltip"
+import { themeChristmas, themeLeaves, themeScheme } from "@/from-frontend/components/desk/themes"
 import { Snowfall } from "./Christmas"
-import { LeafFall } from "./FallLeaves"
-import { themeChristmas, themeLeaves, themeScheme } from "./themes"
 import { useDeskTheme } from "./useDeskTheme"
-import dk from "./desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 
 const PortalContext = createContext<HTMLElement | null>(null)
 
@@ -17,7 +18,7 @@ export function useDeskPortal(): HTMLElement | null {
 
 /**
  * The one element every page renders inside, as in the frontend: tokens,
- * theme and the console's own toasts.
+ * theme, the tooltip every `title` shows in, and the console's own toasts.
  */
 export function DeskFrame({ children }: { children: React.ReactNode }) {
   const theme = useDeskTheme()
@@ -38,6 +39,7 @@ export function DeskFrame({ children }: { children: React.ReactNode }) {
       {/* Keyed by theme, so switching to a theme with leaves plays its fall again. */}
       {themeLeaves(theme) ? <LeafFall key={theme} /> : null}
       {themeChristmas(theme) ? <Snowfall /> : null}
+      <Tooltip className={dk.tip} />
       <Toaster
         theme={themeScheme(theme)}
         position="bottom-right"

@@ -2,9 +2,9 @@ import * as Popover from "@radix-ui/react-popover"
 import { Check, Palette } from "lucide-react"
 
 import { useDeskPortal } from "./DeskFrame"
-import { DESK_THEMES } from "./themes"
+import { DESK_THEMES } from "@/from-frontend/components/desk/themes"
 import { setDeskTheme, useDeskTheme } from "./useDeskTheme"
-import dk from "./desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 
 /**
  * The bar's theme button, as in the frontend: every theme as a small desk drawn

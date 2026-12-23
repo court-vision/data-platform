@@ -10,7 +10,7 @@ import { useQualityRun } from "@/hooks/useQuality"
 import { ApiError } from "@/lib/api"
 import { countOutcomes, extraDetails, sampleCell, sampleRows, type QualityOutcome, type QualityRunDetail, type Sample } from "@/lib/quality"
 import { formatCentralLong, formatDuration, relativeTime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
 import q from "@/components/quality.module.css"
 

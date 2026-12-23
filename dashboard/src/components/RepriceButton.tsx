@@ -1,7 +1,7 @@
 import { Loader2, RefreshCw } from "lucide-react"
 
 import { useReprice } from "@/hooks/useReprice"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 
 /**
  * Have the pricing engine price the league again. It does so by itself after

@@ -1,15 +1,15 @@
 import { ArrowUpRight, LogOut, RotateCw } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
-import { LogoMark, Wordmark } from "@/brand/Logo"
+import { LogoMark, Wordmark } from "@/from-frontend/components/brand/Logo"
 import { PAGES, type Page, pageFor } from "@/components/shell/nav"
 import { BarTrim, SnowYard, StringLights, useChristmas } from "@/desk/Christmas"
-import { CrustLeaves } from "@/desk/FallLeaves"
+import { CrustLeaves } from "@/from-frontend/components/desk/FallLeaves"
 import { ThemePicker } from "@/desk/ThemePicker"
-import { themeLeaves } from "@/desk/themes"
+import { themeLeaves } from "@/from-frontend/components/desk/themes"
 import { useDeskTheme } from "@/desk/useDeskTheme"
 import { clearToken } from "@/lib/token"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
 /** The app this console runs the data for: the mark's way out. */

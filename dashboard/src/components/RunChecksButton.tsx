@@ -1,7 +1,7 @@
 import { FlaskConical, Loader2 } from "lucide-react"
 
 import { useRunQualityChecks } from "@/hooks/useRunQualityChecks"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 
 /** Run every data-quality check now. A run takes about a minute; its toast says how it went. */
 export function RunChecksButton() {

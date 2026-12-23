@@ -136,7 +136,7 @@ jobs:
 
       - name: Unit tests
         working-directory: dashboard
-        run: bun test src
+        run: bun run test
 
       # tsc, vite build, then scripts/check-build.ts
       - name: Typecheck and build

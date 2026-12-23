@@ -1,15 +1,15 @@
 /*
  * Document-wide styles, as in the frontend's globals.css. Tailwind's preflight
  * is the reset the desk shell builds on; nothing uses Tailwind utilities.
- * Everything else is styled by CSS modules in the desk tokens
- * (desk/desk.module.css, a copy of the frontend's), which live on the desk
- * frame, so the rules here that use them only apply inside it.
+ * Everything else is styled by CSS modules in the desk tokens (the frontend's
+ * desk.module.css, scripts/take-look.ts), which live on the desk frame, so the
+ * rules here that use them only apply inside it.
  */
 @tailwind base;
 
 @layer base {
   /* The frontend sets these with next/font (fonts.ts, layout.tsx); desk.module.css
-     and brand/logo.module.css read them by name, the --face-* ones as a theme's
+     and logo.module.css read them by name, the --face-* ones as a theme's
      --desk-sans or, for --face-swash and --face-chakra, its --display-face, and
      --font-wordmark as COURTVISION's. Families come from @fontsource (imported in
      main.tsx). */
