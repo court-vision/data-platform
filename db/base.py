@@ -2,7 +2,7 @@ import asyncio
 import os
 from typing import Any, Callable, TypeVar
 
-from peewee import Model
+from cv_core.db import BaseModel, use_database  # noqa: F401 (this service's own tables sit on BaseModel)
 from playhouse.db_url import parse
 from playhouse.pool import PooledPostgresqlExtDatabase
 
@@ -25,14 +25,12 @@ db = PooledPostgresqlExtDatabase(
     **parsed_url
 )
 
+# The tables both services share (cv_core.db.models) and this service's own are on this connection
+use_database(db)
+
 log = get_logger("db")
 
 T = TypeVar("T")
-
-
-class BaseModel(Model):
-    class Meta:
-        database = db
 
 
 def init_db():
