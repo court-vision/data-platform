@@ -54,13 +54,16 @@ def day_timers(day: date, now: datetime) -> list[Timer]:
 
 def on_the_schedule(now: datetime) -> list[Timer]:
     """The times that a change to the NBA's schedule can move. A night whose looks have begun has its own."""
-    ahead = [timer for timer in _night(fantasy_day(now), now) if timer.due_at > now]
-    return [_calendar("day-turn", next_day_turn(now)), *ahead, *_pre_game(now)]
+    day = fantasy_day(now)
+    tonight = [] if PipelineBatch.started("post_game", day) else _night(day, now)
+    return [_calendar("day-turn", next_day_turn(now)), *tonight, *_pre_game(now)]
 
 
 def news_to_read(now: datetime) -> list[Timer]:
-    """The news reader's time, while there is anything for it to ask or to write."""
-    return [Timer(object="NewsReader", key=NEWS_READER, due_at=now)] if news_claims.idle_reason(now) is None else []
+    """The news reader's time, if there is anything for it to ask or to write by then: now, or when it is done
+    holding off after a refusal."""
+    at = news_claims.held_until(now) or now
+    return [Timer(object="NewsReader", key=NEWS_READER, due_at=at)] if news_claims.idle_reason(at) is None else []
 
 
 def _pre_game(now: datetime) -> list[Timer]:

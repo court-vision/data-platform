@@ -263,6 +263,30 @@ def test_a_moved_game_is_passed_on_even_when_the_look_that_moved_it_is_lost(nigh
     assert again.did == "player_ownership: success" and again.reprice and "Team" in {t.object for t in again.timed}
 
 
+def test_what_a_lost_answer_had_to_tell_is_told_by_the_look_that_closes_the_night_and_after(night, teams):
+    teams.dime(5)
+    night.memory = NightMemory(final=True)
+    night.state["fail"] = {"team_stats"}             # so the night is open until its window closes
+    waits = night.run(et(0, 40), until=et(4, 20))
+    assert waits.night.game_logs
+    Game.update(start_time_et=time(18)).where(Game.game_id == "0022500910").execute()    # by a run no answer came of
+    closed = night.look(et(4, 31))
+    assert closed.did.startswith("closed: its window has closed") and closed.due_at is None
+    after = night.look(et(4, 32))                    # and that one is lost too
+    assert after.did == "closed: the night is closed already"
+    for answer in (closed, after):
+        assert answer.reprice and {t.object for t in answer.timed} == {"Calendar", "Team"}
+    night.memory = after.night
+    assert not night.look(et(4, 33)).reprice
+
+
+def test_a_night_another_road_closed_has_nothing_to_tell(night):
+    PipelineBatch.open("post_game", NIGHT, WINDOW_CLOSED, "complete")
+    night.memory = NightMemory(final=True)
+    answer = night.look(et(5))
+    assert (answer.did, answer.reprice, answer.timed) == ("closed: the night is closed already", False, [])
+
+
 def test_the_box_scores_and_a_moved_game_found_by_one_look_are_both_told(night, teams):
     teams.dime(5)
     night.memory = NightMemory(final=True)

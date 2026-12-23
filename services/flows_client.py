@@ -17,6 +17,8 @@ at each day's turn.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
 from uuid import uuid4
 
 import httpx
@@ -24,7 +26,9 @@ import httpx
 from core.logging import get_logger
 from core.settings import settings
 from cv_core import flows
+from schemas.common import ApiStatus
 from schemas.flows import ENGINE_POKE, Poke
+from schemas.pipeline import PipelineResult
 
 log = get_logger("flows_client")
 
@@ -61,3 +65,17 @@ async def poke_engine(why: str) -> bool:
                 break
     log.warning("engine_poke_failed", why=why, error=last)
     return False
+
+
+@asynccontextmanager
+async def engine_told(why: str) -> AsyncIterator[list[PipelineResult]]:
+    """Poke the engine when the block ends, also when it raises: what was written before that stands. The block
+    can list the runs it made, and when another run's lock kept every one of them out, nothing was written."""
+    ran: list[PipelineResult] = []
+    wrote = True
+    try:
+        yield ran
+        wrote = not ran or any(result.status != ApiStatus.SKIPPED for result in ran)
+    finally:
+        if wrote:
+            await poke_engine(why)

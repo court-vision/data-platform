@@ -82,7 +82,7 @@ from services import post_game, pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
 from services.espn_watermark import probe_espn_watermark
 from services.events import date_keys
-from services.flows_client import poke_engine
+from services.flows_client import engine_told, poke_engine
 from services.game_plays import plays_due
 from services.live_sheet import live_sheet
 from services.night_state import night_state
@@ -1616,8 +1616,10 @@ async def _night_state(night: date, final: bool) -> Optional[NightState]:
         return None
 
 
-async def _all_ran(succeeded: set[str]) -> None:
-    if succeeded:
+async def _run_all(job_id: str, date_override: Optional[date], pipeline_names: list[str]) -> None:
+    """Every pipeline, then the engine is told, also when some failed: one may have written part."""
+    outcomes = await _run_pipelines_background(job_id, date_override=date_override, pipeline_names=pipeline_names)
+    if any(outcome["status"] != ApiStatus.SKIPPED for outcome in outcomes.values()):
         await poke_engine("every pipeline was run")
 
 
@@ -1642,9 +1644,7 @@ async def trigger_all_pipelines(
 
     job_manager = get_job_manager()
     job = await job_manager.create_job(len(pipeline_names))
-    asyncio.create_task(
-        _run_pipelines_background(job.job_id, date_override=date, pipeline_names=pipeline_names, after=_all_ran)
-    )
+    asyncio.create_task(_run_all(job.job_id, date, pipeline_names))
 
     log.info(
         "pipeline_job_started",
@@ -1678,8 +1678,9 @@ async def trigger_all_pipelines_sync(
 
     Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
     """
-    results = await run_all_pipelines(date_override=date)
-    await _tell_engine("every pipeline was run", *results.values())
+    async with engine_told("every pipeline was run") as ran:
+        results = await run_all_pipelines(date_override=date)
+        ran += results.values()
 
     # Determine overall status
     all_success = all(r.status == ApiStatus.SUCCESS for r in results.values())
@@ -2322,10 +2323,11 @@ async def trigger_preseason_market(
     if body is not None and date is None and not preseason_market_window(nba_date_et(due)).run:
         result = None
     else:
-        profiles = await run_pipeline("player_profiles") if body is None else None
-        result = await run_pipeline("preseason_market", date_override=date, options=options)
-        projection = await run_pipeline("cv_projection", date_override=date)
-        await _tell_engine("the projection was built", profiles, result, projection)
+        async with engine_told("the projection was built") as ran:
+            profiles = await run_pipeline("player_profiles") if body is None else None
+            result = await run_pipeline("preseason_market", date_override=date, options=options)
+            projection = await run_pipeline("cv_projection", date_override=date)
+            ran += [run for run in (profiles, result, projection) if run is not None]
         log.info(
             "preseason_chain_complete",
             player_profiles=profiles.status if profiles is not None else "own_clock",
@@ -2475,6 +2477,7 @@ async def trigger_daily_rankings(
         )
     if projection.status == ApiStatus.ERROR and not force and daily_rankings_now().hour < DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET:
         log.info("daily_rankings_wait_for_projection", live_projection=projection.message)
+        await _tell_engine("the live projection was built", projection)     # it may have stored part before it failed
         await _daily_rankings_again(projection)
         return PipelineResponse(status=projection.status, message=projection.message, data=projection)
     result = await run_pipeline("daily_rankings", options=options)

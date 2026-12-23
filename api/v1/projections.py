@@ -81,7 +81,7 @@ from services import projection_editor as editor
 from services import projection_notes as notes
 from services.analyst_client import analyst_client_from_settings
 from services.engine_client import TriedNote, engine_client_from_settings
-from services.flows_client import poke_engine
+from services.flows_client import engine_told
 from services.valuation_client import Valuation, valuation_client_from_settings
 
 router = APIRouter(
@@ -187,11 +187,11 @@ async def _republish(player_id: int) -> AdjustmentSaved:
     page says the snapshot is behind, and the next run (or the Republish
     button) catches it up.
     """
-    result = await run_pipeline("cv_projection", options={"force": True})
+    async with engine_told("an adjustment was changed"):     # it reads the adjustments too, whatever the run does
+        result = await run_pipeline("cv_projection", options={"force": True})
     published = result.status in (ApiStatus.SUCCESS, ApiStatus.SUCCESS.value)
     if not published:
         log.warning("projection_republish_failed", player_id=player_id, message=result.message, error=result.error)
-    await poke_engine("an adjustment was changed")       # it reads the adjustments too, whatever the run did
     return AdjustmentSaved(player_id=player_id, published=published, pipeline=result)
 
 
@@ -332,17 +332,17 @@ async def _rebuild_live(player_id: int) -> NoteSaved:
     another save) is skipped, and that run may have read the notes before this
     write and stored a snapshot the morning would then keep. It is tried again
     once that run is done, a few times."""
-    for attempt in range(REBUILD_ATTEMPTS):
-        if attempt:
-            await asyncio.sleep(REBUILD_RETRY_SECONDS)
-        result = await run_pipeline("live_projection", options={"rebuild": True})
-        if result.status not in (ApiStatus.SKIPPED, ApiStatus.SKIPPED.value):
-            break
+    async with engine_told("a season note was changed"):     # it reads the notes too, whatever the run does
+        for attempt in range(REBUILD_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(REBUILD_RETRY_SECONDS)
+            result = await run_pipeline("live_projection", options={"rebuild": True})
+            if result.status not in (ApiStatus.SKIPPED, ApiStatus.SKIPPED.value):
+                break
     ok = result.status in (ApiStatus.SUCCESS, ApiStatus.SUCCESS.value)
     rebuilt = ok and bool(result.records_processed)
     if not rebuilt:
         log.warning("live_projection_rebuild_skipped", player_id=player_id, message=result.message, error=result.error)
-    await poke_engine("a season note was changed")       # it reads the notes too, whatever the run did
     return NoteSaved(player_id=player_id, rebuilt=rebuilt, pipeline=result)
 
 

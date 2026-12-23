@@ -1146,6 +1146,20 @@ def test_a_verdict_that_opens_as_his_last_one_stood_hasnt_moved(night):
     assert verdict(TATUM).previous_verdict == "out" and moved(TATUM) == (None, None)
 
 
+def test_a_verdict_that_opens_with_another_return_has_moved_and_is_no_news(night):
+    sunday = GAME_DAY - timedelta(days=2)
+    _game("0022600090", sunday, "BOS", "NYK", time(19, 0))
+    same = listed(BRUNSON, returns=date(2026, 11, 20))
+    night.injuries = [listed(TATUM, returns=date(2026, 11, 20)), listed(HART, returns=GAME_DAY - timedelta(days=1)), same]
+    night.tick("2026-10-25T16:00:00", sources=("espn_injuries",))
+    night.injuries = [listed(TATUM, returns=date(2026, 12, 1)), listed(HART), same]
+    night.tick("2026-10-27T16:00:00", sources=("espn_injuries",))
+    back_later, news = moved(TATUM)
+    assert back_later is not None and news is None and verdict(TATUM).previous_verdict == "out"
+    assert moved(HART) == (None, None)                                   # his return had gone by: it said nothing either
+    assert moved(BRUNSON) == (None, None)
+
+
 # ---- the write lock ---------------------------------------------------------------------
 
 

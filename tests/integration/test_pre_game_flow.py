@@ -111,6 +111,23 @@ def test_a_team_that_failed_is_tried_again_in_15_minutes_and_holds_up_nobody(pre
     assert pre_game.ran[1:] == [("daily_actions", [1])] and done.due_at == et(17, 30, day=4)
 
 
+def test_teams_that_keep_failing_slowly_hold_up_nobody(pre_game, teams):
+    """A look at eight teams can take longer than a retry waits, so the ones that failed are due again after it."""
+    for team in range(1, 18):
+        teams.add(team, account=ACTIONS)
+    teams.add(20, account={"lineup_alerts_enabled": True, "alert_minutes_before": 150})
+    teams.add(21, account={**ACTIONS, "lineup_alerts_enabled": True, "alert_minutes_before": 150})
+    pre_game.fails = {*range(1, 18), 21}
+    for n in range(6):
+        pre_game.look(et(16, 30 + 16 * n))
+    assert pre_game.ran == [
+        ("daily_actions", [1, 2, 3, 4, 5, 6, 7, 8]), ("daily_actions", [9, 10, 11, 12, 13, 14, 15, 16]),
+        ("daily_actions", [1, 2, 3, 4, 5, 6, 17, 21]),                  # what hasn't run, then what failed first
+        ("lineup_alerts", [20, 21]),
+        ("daily_actions", [7, 8, 9, 10, 11, 12, 13, 14]), ("daily_actions", [1, 2, 3, 4, 5, 6, 15, 16]),
+    ]
+
+
 def test_tries_end_with_the_window(pre_game, teams):
     teams.add(1, account=ACTIONS)
     pre_game.fails = {1}

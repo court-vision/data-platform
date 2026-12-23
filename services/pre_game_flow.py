@@ -3,12 +3,14 @@ Pre-game as a job of the calendar (services/calendar_flow.py, Backboard row `res
 actions and lineup alert, at the team's own times.
 
 One job for every team. A look runs one automation on the teams it is due on now (at most eight: each is a
-backend call or two that reads ESPN), daily actions before the lineup alerts, and answers when the next team
-is due: now while there is more. When each automation's window is, and which days it is done for, is
-services/pre_game_schedule.py's to say from the database, so a look taken again runs nothing twice.
+backend call or two that reads ESPN), and answers when the next team is due: now while there is more. When
+each automation's window is, and which days it is done for, is services/pre_game_schedule.py's to say from
+the database, so a look taken again runs nothing twice.
 
 What the database doesn't say is that a run has just failed, or found the pipeline's lock taken: the answer's
-mark carries those, by team and automation, with the time each is tried again.
+mark carries those, by team and automation, with the time each is tried again. What hasn't been tried goes
+first (daily actions before the lineup alerts), then what has waited longest since that time came, so teams
+that keep failing slowly don't keep the others waiting.
 
 Told from outside when a time may have moved earlier: the backend, when a team or its settings change, and a
 change to the schedule (services/schedule_change.py). With no team switched on, or no game to come, nothing
@@ -37,6 +39,9 @@ TEAMS_A_LOOK = 8
 # A pipeline whose lock another run holds (one started by hand) is left that long
 LOCK_WAIT = timedelta(minutes=2)
 
+# A time that came longer ago than that was another day's
+FORGOTTEN_AFTER = timedelta(hours=12)
+
 # {team: {automation: not before}}
 Held = dict[int, dict[str, datetime]]
 
@@ -45,12 +50,12 @@ async def look(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     """Run the next automation that is due on any team, or say when one is."""
     held = _read(mark, now)
     looks = await run_in_db_thread(pre_game_schedule.look, None, now, None, held)
-    name = next((kind for kind in AUTOMATIONS if any(kind in team.run for team in looks)), None)
-    if name is None:
+    line = sorted(((team, kind) for team in looks for kind in team.run), key=lambda due: _turn(*due, held))
+    if not line:
         return _answer("no team is due", looks, now, held)
 
-    chosen = [team for team in looks if name in team.run][:TEAMS_A_LOOK]
-    teams, day = [team.team_id for team in chosen], chosen[0].day
+    day, name = line[0][0].day, line[0][1]
+    teams = sorted([team.team_id for team, kind in line if kind == name][:TEAMS_A_LOOK])
     batch = await run_in_db_thread(PipelineBatch.open, "pre_game", day, DISPATCHED, "dispatched",
                                    {name: {"decision": "run", "reason": "due", "teams": teams}})
     wait = RETRY_AFTER_FAILURE
@@ -78,6 +83,12 @@ def next_due(now: datetime) -> Optional[datetime]:
     return _next(pre_game_schedule.look(None, now), now)
 
 
+def _turn(team: TeamLook, kind: str, held: Held) -> tuple:
+    """Where an automation that is due on a team stands in line."""
+    again = held.get(team.team_id, {}).get(kind)
+    return again is not None, again or 0, AUTOMATIONS.index(kind), team.team_id
+
+
 def _next(looks: Iterable[TeamLook], now: datetime) -> Optional[datetime]:
     return min((now if team.run else team.next_at for team in looks if team.run or team.next_at is not None),
                default=None)
@@ -96,7 +107,7 @@ def _mark(held: Held) -> str:
 
 
 def _read(mark: Optional[str], now: datetime) -> Held:
-    """What an earlier look left to try again, but for the times that have come."""
+    """What the looks before this one left to try again, and since when each could be."""
     if not mark:
         return {}
     try:
@@ -105,5 +116,5 @@ def _read(mark: Optional[str], now: datetime) -> Held:
     except (ValueError, TypeError, AttributeError) as e:
         log.error("pre_game_mark_unreadable", mark=mark[:200], error=str(e)[:200])
         return {}       # what failed is tried again now
-    ahead = {team: {kind: at for kind, at in kinds.items() if at > now} for team, kinds in held.items()}
-    return {team: kinds for team, kinds in ahead.items() if kinds}
+    kept = {team: {kind: at for kind, at in kinds.items() if at > now - FORGOTTEN_AFTER} for team, kinds in held.items()}
+    return {team: kinds for team, kinds in kept.items() if kinds}

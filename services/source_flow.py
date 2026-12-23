@@ -72,9 +72,11 @@ NEW_ITEMS_SQL = """
     WHERE {since}
     ORDER BY i.id, p.player_id
 """
+# Who plays where, and at what position: what prices are read from of a profile
 TEAMS_SQL = """
-    SELECT md5(COALESCE(string_agg(player_id || '|' || team_id, ',' ORDER BY player_id), ''))
-    FROM nba.player_profiles WHERE team_id IS NOT NULL
+    SELECT md5(COALESCE(string_agg(concat_ws('|', f.player_id, f.team_id, p.position), ',' ORDER BY f.player_id), ''))
+    FROM nba.player_profiles f JOIN nba.players p ON p.id = f.player_id
+    WHERE f.team_id IS NOT NULL
 """
 # The teams Dime listens on, by a player on their roster and by a news item about one (backend migration 0083)
 HEAR_PLAYERS_SQL = "SELECT team_id, player_id FROM usr.dime_teams_of_players(%s::integer[])"
@@ -173,7 +175,7 @@ async def _profiles(req: Look, now: datetime) -> LookAnswer:
 
 
 def _teams() -> str:
-    """Which NBA team each player is on, as a digest. Blocking DB."""
+    """Which NBA team each player is on, and his position, as a digest. Blocking DB."""
     return db.execute_sql(TEAMS_SQL).fetchone()[0]
 
 

@@ -1142,7 +1142,7 @@ def _resolve_verdicts(
             # decided is left as it is when the report is switched off: that stops the
             # reading of a feed, not the trust in what it said.)
             verdict = Verdict("available", decided_by=None, game_id=game.game_id if game.has_game else None)
-        before, before_at = previous.get(pid, (None, None))
+        before, before_at, back_before = previous.get(pid, (None, None, None))
         row, changed = next_row(
             current.get(pid), verdict, now,
             verdict_at_previous_game=before, previous_game_changed_at=before_at,
@@ -1151,7 +1151,7 @@ def _resolve_verdicts(
         was = stored.get(pid)
         rows.append({
             "player": pid, "game_date": game_date, **row,
-            "moved_at": written_at if _moved(was, row) else was.moved_at if was else None,
+            "moved_at": written_at if _moved(was, row, game_date, back_before) else was.moved_at if was else None,
             "news_at": written_at if changed and todays else was.news_at if was else None,
         })
         out.append(VerdictChange(pid, verdict.verdict, row["previous_verdict"], verdict.decided_by,
@@ -1167,12 +1167,17 @@ def _resolve_verdicts(
     return out
 
 
-def _moved(was: Optional[PlayerAvailability], row: Mapping) -> bool:
-    """Whether what prices are read from a verdict has moved: the verdict, or when he is expected back. A row's
-    first verdict counts when it isn't the one at his previous game (as migration 0066's trigger has it)."""
-    if was is None:
-        return row["verdict"] != (row["previous_verdict"] or "available")
-    return (row["verdict"], row["expected_return"]) != (was.verdict, was.expected_return)
+def _moved(was: Optional[PlayerAvailability], row: Mapping, game_date: date, back_before: Optional[date]) -> bool:
+    """Whether what prices are read from a verdict has moved: the verdict, or when he is expected back. A date's
+    first row is held against his previous game's, whose return (`back_before`) says nothing once it has passed;
+    a return is read of a player who is out alone (services/live_projection_inputs.out_verdicts)."""
+    if was is not None:
+        return (row["verdict"], row["expected_return"]) != (was.verdict, was.expected_return)
+    if row["verdict"] != (row["previous_verdict"] or "available"):
+        return True
+    ahead = [back if back is not None and back >= game_date else None
+             for back in (row["expected_return"], back_before)]
+    return row["verdict"] == "out" and ahead[0] != ahead[1]
 
 
 # Each team's last game date before `day`, within the lookback.
@@ -1191,9 +1196,9 @@ PREVIOUS_GAME_LOOKBACK = timedelta(days=365)
 
 def _previous_game_verdicts(
     game_date: date, player_ids: Sequence[int], teams: Mapping[int, str],
-) -> dict[int, tuple[str, Optional[datetime]]]:
-    """Each player's verdict at his team's previous game and when it last moved;
-    ("available", None) when he had no row there. Missing for a player whose team
+) -> dict[int, tuple[str, Optional[datetime], Optional[date]]]:
+    """Each player's verdict at his team's previous game, when it last moved and when it had him back;
+    ("available", None, None) when he had no row there. Missing for a player whose team
     is unknown or played no game in the lookback."""
     wanted = {pid: teams[pid] for pid in player_ids if teams.get(pid)}
     if not wanted:
@@ -1207,13 +1212,13 @@ def _previous_game_verdicts(
     if not on:
         return {}
     stored = {
-        (row.player_id, row.game_date): (row.verdict, _aware(row.changed_at))
+        (row.player_id, row.game_date): (row.verdict, _aware(row.changed_at), row.expected_return)
         for row in PlayerAvailability.select(
             PlayerAvailability.player, PlayerAvailability.game_date,
-            PlayerAvailability.verdict, PlayerAvailability.changed_at,
+            PlayerAvailability.verdict, PlayerAvailability.changed_at, PlayerAvailability.expected_return,
         ).where(PlayerAvailability.player.in_(sorted(on)) & PlayerAvailability.game_date.in_(sorted(set(on.values()))))
     }
-    return {pid: stored.get((pid, day), ("available", None)) for pid, day in on.items()}
+    return {pid: stored.get((pid, day), ("available", None, None)) for pid, day in on.items()}
 
 
 def reaction_events(verdicts: Iterable[VerdictChange], slate: Slate, now: datetime) -> list[VerdictChange]:

@@ -13,8 +13,9 @@ from db.base import db
 from db.models.data_quality_run import DataQualityRun
 from db.models.nba.games import Game
 from db.models.nba.pipeline_batch import ALL_SKIPPED, WINDOW_CLOSED, PipelineBatch
+from pipelines import news_claims
 from schemas.common import ApiStatus
-from schemas.flows import Look
+from schemas.flows import Look, Timer
 from schemas.pipeline import PipelineResult
 from services import calendar_flow, flow_timers, morning_flow
 
@@ -186,3 +187,19 @@ def test_a_team_with_something_on_and_news_to_read_are_read_back_too(calendar, t
     with freeze_time(et(12)):
         timers = _times(asyncio.run(flow_timers.timers()).timers)
     assert timers["Calendar", "pre-game"] == et(17) and timers["NewsReader", "nba"] == et(12)
+
+
+def test_a_reader_that_holds_off_is_read_back_for_when_it_asks_again(calendar, monkeypatch):
+    left = [None]
+
+    def idle_reason(now=None):
+        return "held_after_http_402" if news_claims.held(now) else left[0]
+
+    monkeypatch.setattr(news_claims, "idle_reason", idle_reason)
+    until = news_claims.hold("http_402", et(12))
+    try:
+        assert flow_timers.news_to_read(et(12)) == [Timer(object="NewsReader", key="nba", due_at=until)]
+        left[0] = "nothing_unread"
+        assert flow_timers.news_to_read(et(12)) == []
+    finally:
+        news_claims.release()

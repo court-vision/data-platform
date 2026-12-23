@@ -16,6 +16,7 @@ from core.settings import settings
 from db.models.nba.availability import PlayerAvailability
 from db.models.nba.games import Game
 from db.models.nba.news import NewsItem, NewsItemPlayer
+from db.models.nba.pipeline_batch import ALL_SKIPPED, PipelineBatch
 from db.models.nba.player_profiles import PlayerProfile
 from db.models.nba.players import Player
 from db.models.pipeline_run import PipelineRun
@@ -248,6 +249,14 @@ def test_the_engine_hears_when_a_player_changes_team_and_not_of_a_day_like_the_l
     assert signed.reprice and signed.mark != same.mark and signed.timed == []
 
 
+def test_the_engine_hears_when_a_position_changes(source):
+    first = _look("profiles", et(6))
+    source.stores["player_profiles"] = lambda: Player.update(position="F-C").where(Player.id == WEMBANYAMA).execute()
+    moved = _look("profiles", et(6, day=4), mark=first.mark)
+    assert moved.reprice and moved.mark != first.mark
+    assert not _look("profiles", et(6, day=5), mark=moved.mark).reprice
+
+
 def test_the_daily_source_comes_back_after_a_failure_for_half_a_day(source):
     at, source.status = et(6), ApiStatus.ERROR
     tries = 0
@@ -280,6 +289,16 @@ def test_a_moved_game_is_followed_by_everything_timed_by_a_tip(source, teams):
         ("Calendar", "pre-game"): et(15, 30),                     # 150 minutes before the first tip, now 6 PM
         ("Team", "5"): et(12),
     }
+
+
+def test_a_night_whose_fallback_has_gone_by_is_looked_at_now_unless_its_looks_have_begun(source):
+    """The last tip is found to have been hours earlier than the schedule had it."""
+    mark = _look("schedule", et(22)).mark
+    source.stores["game_start_times"] = lambda: Game.update(start_time_et=time(17)).where(Game.game_date == NIGHT).execute()
+    moved = _look("schedule", et(22), mark=mark)
+    assert [t.due_at for t in moved.timed if t.object == "Night"] == [et(22)]
+    PipelineBatch.open("post_game", NIGHT, ALL_SKIPPED, "waiting")
+    assert "Night" not in {t.object for t in _look("schedule", et(22), mark=mark).timed}
 
 
 def test_a_game_moved_beside_a_look_is_in_the_comparison_or_left_for_the_next(source):

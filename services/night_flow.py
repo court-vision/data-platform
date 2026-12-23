@@ -14,7 +14,8 @@ every look reads it again.
 Two things follow from a night, each once: the pricing engine is poked when its game log and season lines
 are in, and the morning after gets its time, 3:15 AM ET or now if that has gone by (a morning waiting for
 the box scores is brought forward by it). And when one of the night's pipelines has moved a game on the
-schedule, what is timed by it is told (services/schedule_change.py).
+schedule, what is timed by it is told (services/schedule_change.py). An answer can be lost, so each look
+tells what no answer has yet, the one that closes the night and any after it included.
 
 Until the event bus goes, the post-game route (api/v1/pipelines.py) does all this for a `slate.final`
 event, and still is what a forced run or a backfill is.
@@ -46,12 +47,20 @@ LOCK_WAIT = timedelta(minutes=2)
 
 
 async def look(night: date, req: Look) -> LookAnswer:
-    """One look at one night: run the next pipeline that is due, or say when one is, or close the night."""
+    """One look at one night, and what its pipelines have changed that hasn't been told."""
     now = datetime.now(timezone.utc)
     memory = req.night or NightMemory()
     times = await run_in_db_thread(post_game.times, night, now)
     if times is None:
         return _closed(memory, "no games that night")
+    answer = await _look(night, times, memory, now)
+    if memory.schedule is None:
+        return answer       # none has run yet: the first is run by a look that has the schedule's mark
+    return await _schedule(await _box_scores(night, times, answer))
+
+
+async def _look(night: date, times: post_game.NightTimes, memory: NightMemory, now: datetime) -> LookAnswer:
+    """Run the next pipeline that is due, or say when one is, or close the night."""
     if await run_in_db_thread(PipelineBatch.closed, "post_game", night):
         return _closed(memory, "the night is closed already")
     if times.state == "closed":
@@ -74,7 +83,7 @@ async def look(night: date, req: Look) -> LookAnswer:
         return LookAnswer(did="noted the schedule", due_at=now, timed=[],
                           night=memory.model_copy(update={"schedule": noted}))
     if found.run:
-        return await _run(night, times, found, memory)
+        return await _run(night, found, memory)
     if found.complete:
         return await _close(night, times, memory, "every pipeline ran")
     reason = "time_gated" if found.time_gated else "waiting"
@@ -106,7 +115,7 @@ async def _not_final(night: date, times: post_game.NightTimes, now: datetime) ->
     return LookAnswer(did=did, due_at=at, timed=[], night=NightMemory())
 
 
-async def _run(night: date, times: post_game.NightTimes, found, memory: NightMemory) -> LookAnswer:
+async def _run(night: date, found, memory: NightMemory) -> LookAnswer:
     """Run the first pipeline that is due. The stretch of pipelines that run one after another is one
     record (nba.pipeline_batches), opened by its first with what every pipeline was decided."""
     name = found.run[0]
@@ -125,13 +134,12 @@ async def _run(night: date, times: post_game.NightTimes, found, memory: NightMem
         due_at += LOCK_WAIT    # it may have no run row, which is what paces a retry
     if memory.batch is not None:
         await run_in_db_thread(PipelineBatch.close, memory.batch, {name: outcome})
-    answer = LookAnswer(did=f"{name}: {outcome['status']}", due_at=due_at, timed=[], night=memory)
-    return await _schedule(await _box_scores(night, times, answer))
+    return LookAnswer(did=f"{name}: {outcome['status']}", due_at=due_at, timed=[], night=memory)
 
 
 async def _schedule(answer: LookAnswer) -> LookAnswer:
-    """Pass on a change to the schedule since the last look that ran a pipeline (the game log brings games
-    the schedule hadn't)."""
+    """Pass on a change to the schedule since the night's mark (the game log brings games the schedule
+    hadn't)."""
     now = datetime.now(timezone.utc)
     found = await run_in_db_thread(schedule_change.read, answer.night.schedule, now)
     if not found.moved:
