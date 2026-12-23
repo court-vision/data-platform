@@ -472,6 +472,7 @@ def flat_coefficients(doc: dict) -> dict:
     out.pop("near_rates", None)
     out["games"].pop("role", None)
     out["games"].pop("words", None)
+    out["games"].pop("second_nights", None)
     return out
 
 

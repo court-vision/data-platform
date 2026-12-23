@@ -25,6 +25,17 @@ The games after the next follow it part of the way (`play_chances`):
 `word_half_life` is the one, of `HALF_LIVES`, with the smallest error over a
 missed player's next games.
 
+A third shows on the second night of a back-to-back (`fit_second_nights`), when
+regulars are rested and the bench plays for them. `second_shares` is what the
+players who played their team's last game went on to play of the second nights
+among its next ten, over what everything above gave them, by minutes.
+`second_age` and `second_out` are how much lower it is for a regular ten years
+older and for one who is still out, by least squares. `second_own` is how many
+of his own second nights it takes to count as much as all that, the one of
+`OWN_NIGHTS` with the smallest error. Only games no report has spoken for count:
+once his team has filed, it has said whether he rests. The first night of a
+back-to-back needs nothing: regulars play it as they play any other.
+
 **The reports** are the NBA's own injury reports of past seasons, the one of
 half past five in the afternoon, as CSVs (`Reports.read`). Each game day is read
 twice, off the report of the evening before and off the one of the day: a
@@ -47,13 +58,14 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Iterable, Mapping, Optional, Sequence
+from typing import Iterable, Iterator, Mapping, Optional, Sequence
 
 from cv_core.transformers.names import normalize_name
 from fits.live_projection_model import (
     MAX_PLAY_CHANCE,
     PRE_DEBUT,
     REGULAR_MINUTES,
+    SECOND_NIGHT_AGE,
     WORDS,
     Coefficients,
     bucket,
@@ -62,6 +74,9 @@ from fits.live_projection_model import (
     play_lean,
     play_share,
     role_of,
+    second_night_share,
+    second_nights,
+    word_chance,
 )
 from services.live_projection_shapes import BoxLine, Prior, Word
 
@@ -70,6 +85,8 @@ START_DAYS, EVERY_DAYS = 14, 2              # mornings: every other game day fro
 MIN_TEAM_GAMES = 5
 ROLE_EDGES: tuple[float, ...] = (6.0, 9.0, 12.0, 15.0, 18.0)       # minutes a game; a knot between each two
 HALF_LIVES: tuple[float, ...] = (1.0, 2.0, 3.0, 5.0)
+NIGHT_EDGES: tuple[float, ...] = (8.0, 14.0, 20.0, 26.0, 32.0)     # minutes a game; a second night's knots, the same way
+OWN_NIGHTS: tuple[float, ...] = (4.0, 6.0, 8.0, 10.0, 13.0, 17.0, 25.0)
 LISTED = ("out", "doubtful", "questionable")    # a place on the last game's report that explains an absence
 MIN_PLAYERS = 30                            # a share measured on fewer is the bucket's before it
 
@@ -126,6 +143,9 @@ class NextGames:
     lean: float
     played: tuple[bool, ...]
     words: tuple[Word, ...]                     # the evening before's and the day's, where they put him in no doubt
+    second: tuple[bool, ...] = ()               # which of those games are the second night of a back-to-back
+    age: Optional[float] = None
+    nights: tuple[int, int] = (0, 0)            # `PlayerState.nights`
 
 
 def game_days(lines: Sequence[BoxLine]) -> list[date]:
@@ -135,7 +155,7 @@ def game_days(lines: Sequence[BoxLine]) -> list[date]:
 
 def next_games(
     season: int, days: Sequence[date], lines: Sequence[BoxLine], priors: Mapping[int, Prior], reports: Reports,
-    coeffs: Coefficients,
+    coeffs: Coefficients, ages: Optional[Mapping[int, float]] = None,
 ) -> list[NextGames]:
     """Every player on a team that plays on one of `days`, as he stood that morning."""
     lines = sorted(lines, key=lambda l: (l.game_date, l.game_id, l.player_id))
@@ -150,7 +170,7 @@ def next_games(
     schedule = {team: sorted(ds) for team, ds in by_team.items()}
     out: list[NextGames] = []
     for day in days:
-        morning = build_morning(lines[:bisect_left(dates, day)], priors, {}, day)
+        morning = build_morning(lines[:bisect_left(dates, day)], priors, {}, day, ages=ages)
         for pid, state in morning.players.items():
             played = schedule.get(state.team or "", [])
             i = bisect_left(played, day)
@@ -172,7 +192,8 @@ def next_games(
                 before = upto
             role = role_of(state, coeffs)
             out.append(NextGames(season=season, streak=state.streak, minutes=role.base, lean=play_lean(state, coeffs),
-                                 played=tuple(did), words=words))
+                                 played=tuple(did), words=words, age=state.age, nights=state.nights,
+                                 second=tuple(second_nights(played[i:i + AHEAD], last))))
     return out
 
 
@@ -255,8 +276,10 @@ def errors(rows: Iterable[NextGames], coeffs: Coefficients) -> tuple[Error, Erro
     first, after = Error(), Error()
     for r in rows:
         share = play_share(r.minutes, coeffs)
+        night = second_night_share(r.minutes, r.lean, r.age, r.streak > 0, r.nights, coeffs)
         for w in r.words:
-            chances = play_chances(r.streak, False, _DAYS[:len(r.played)], r.lean, coeffs, word=w, share=share)
+            chances = play_chances(r.streak, False, _DAYS[:len(r.played)], r.lean, coeffs, word=w, share=share,
+                                   second=r.second, night=night)
             for i, (chance, did) in enumerate(zip(chances, r.played)):
                 (after if i else first).add(chance, did)
     return first, after
@@ -270,32 +293,108 @@ def fit_half_life(rows: Sequence[NextGames], coeffs: Coefficients) -> tuple[Coef
     return replace(coeffs, word_half_life=min(table, key=lambda t: t[1])[0]), table
 
 
+def _second_games(rows: Iterable[NextGames], coeffs: Coefficients) -> Iterator[tuple[NextGames, float, bool]]:
+    """Each second night among the players' next games that no report has spoken for: whose it is, the
+    chance he has on any other night, and whether he played."""
+    for r in rows:
+        if True not in r.second:
+            continue
+        share = play_share(r.minutes, coeffs)
+        for w in r.words:
+            said = word_chance(bucket(r.streak), w, coeffs) is not None
+            chances = play_chances(r.streak, False, _DAYS[:len(r.played)], r.lean, coeffs, word=w, share=share)
+            for i, (chance, did, second) in enumerate(zip(chances, r.played, r.second)):
+                if second and not (said and i == 0):
+                    yield r, chance, did
+
+
+def fit_second_nights(rows: Sequence[NextGames], coeffs: Coefficients) -> tuple[Coefficients, list[list[float]]]:
+    """`coeffs` with a second night's share, at the other numbers already in them, and each weight of his
+    own nights with its error."""
+    games = [(r, chance, did) for r, chance, did in _second_games(rows, coeffs) if chance > 0.0]
+    seen = [[0.0, 0.0, 0.0, 0.0] for _ in range(len(NIGHT_EDGES) + 1)]     # games, minutes, given, played
+    for r, chance, did in games:
+        if r.streak:
+            continue
+        at = seen[bisect_right(NIGHT_EDGES, r.minutes)]
+        at[0] += 1
+        at[1] += r.minutes
+        at[2] += chance
+        at[3] += did
+    knots = [(round(m / n, 1), round(played / given, 3)) for n, m, given, played in seen if n >= MIN_PLAYERS and played]
+    if not knots:
+        return coeffs, []
+    level = replace(coeffs, second_minutes=tuple(m for m, _s in knots), second_shares=tuple(s for _m, s in knots),
+                    second_age=0.0, second_out=0.0, second_own=1.0)
+
+    # what is left over against age and against being out, together (two unknowns, least squares)
+    aa = ao = oo = ay = oy = 0.0
+    for r, chance, did in games:
+        regular = min(r.minutes / REGULAR_MINUTES, 1.0) * chance
+        a = regular * (r.age - SECOND_NIGHT_AGE) / 10.0 if r.age is not None else 0.0
+        o = regular if r.streak else 0.0
+        over = chance * second_night_share(r.minutes, r.lean, None, False, (0, 0), level) - did
+        aa, ao, oo, ay, oy = aa + a * a, ao + a * o, oo + o * o, ay + a * over, oy + o * over
+    det = aa * oo - ao * ao
+    if det > 0.0:
+        level = replace(level, second_age=round((ay * oo - oy * ao) / det, 3), second_out=round((oy * aa - ay * ao) / det, 3))
+
+    table = []
+    for own in OWN_NIGHTS:
+        tried = replace(level, second_own=own)
+        squared = sum((min(chance * second_night_share(r.minutes, r.lean, r.age, r.streak > 0, r.nights, tried),
+                           MAX_PLAY_CHANCE) - did) ** 2 for r, chance, did in games)
+        table.append([own, round(squared / len(games), 5)])
+    return replace(level, second_own=min(table, key=lambda t: t[1])[0]), table
+
+
 def carried_over(coeffs: Coefficients, committed: Coefficients) -> Coefficients:
     """`coeffs` with this step's numbers as `committed` has them."""
     return replace(coeffs, role_minutes=committed.role_minutes, role_shares=committed.role_shares,
                    available=committed.available, cleared=committed.cleared, carried=committed.carried, quiet=committed.quiet,
-                   word_half_life=committed.word_half_life)
+                   word_half_life=committed.word_half_life, second_minutes=committed.second_minutes,
+                   second_shares=committed.second_shares, second_age=committed.second_age, second_out=committed.second_out,
+                   second_own=committed.second_own)
 
 
 def without(coeffs: Coefficients) -> Coefficients:
-    """The return curves alone: every player a regular, and no word heard."""
-    return replace(coeffs, role_minutes=(), role_shares=(), available=(), cleared=(), carried=(), quiet=(), word_half_life=0.0)
+    """The return curves alone: every player a regular, every night the same, and no word heard."""
+    return replace(coeffs, role_minutes=(), role_shares=(), available=(), cleared=(), carried=(), quiet=(), word_half_life=0.0,
+                   second_minutes=(), second_shares=(), second_age=0.0, second_out=0.0, second_own=0.0)
 
 
-def fit_chances(rows: Sequence[NextGames], coeffs: Coefficients) -> tuple[Coefficients, list[list[float]]]:
-    """`coeffs` with everything of this step fitted on `rows`, and the half-lives tried."""
-    return fit_half_life(rows, fit_words(rows, fit_role_shares(rows, without(coeffs))))
+def fit_chances(rows: Sequence[NextGames], coeffs: Coefficients) -> tuple[Coefficients, dict]:
+    """`coeffs` with everything of this step fitted on `rows`, and what was tried for the two numbers
+    picked off a list."""
+    fitted, half_lives = fit_half_life(rows, fit_words(rows, fit_role_shares(rows, without(coeffs))))
+    fitted, own_nights = fit_second_nights(rows, fitted)
+    return fitted, {"half_lives": half_lives, "own_nights": own_nights}
+
+
+def second_night_errors(rows: Iterable[NextGames], coeffs: Coefficients) -> tuple[Error, Error]:
+    """The chances on second nights no report has spoken for, read as any other night and as second nights."""
+    same, second = Error(), Error()
+    for r, chance, did in _second_games(rows, coeffs):
+        night = second_night_share(r.minutes, r.lean, r.age, r.streak > 0, r.nights, coeffs)
+        same.add(chance, did)
+        second.add(min(chance * night, MAX_PLAY_CHANCE), did)
+    return same, second
 
 
 def hold_out(by_season: Mapping[int, Sequence[NextGames]], season: int, coeffs: Coefficients) -> dict:
-    """`season` scored by a fit on the others, and by the curves alone."""
-    fitted, _table = fit_chances([r for s, rows in by_season.items() if s != season for r in rows], coeffs)
-    return {"season": season, "curve": errors(by_season[season], without(coeffs)), "fitted": errors(by_season[season], fitted)}
+    """`season` scored by a fit on the others, and by the curves alone. Its regulars' second nights once more,
+    by that fit and by the same one with every night alike."""
+    fitted, _tried = fit_chances([r for s, rows in by_season.items() if s != season for r in rows], coeffs)
+    rows = by_season[season]
+    return {"season": season, "curve": errors(rows, without(coeffs)), "fitted": errors(rows, fitted),
+            "second_nights": second_night_errors([r for r in rows if r.minutes >= REGULAR_MINUTES], fitted)}
 
 
 def combine(folds: Sequence[Mapping]) -> dict:
     """The folds of `hold_out` as one record."""
     return {
-        name: {which: sum((f[which][i] for f in folds), Error()).record() for which in ("curve", "fitted")}
-        for i, name in enumerate(("next_game", "games_after"))
+        **{name: {which: sum((f[which][i] for f in folds), Error()).record() for which in ("curve", "fitted")}
+           for i, name in enumerate(("next_game", "games_after"))},
+        "regulars_second_nights": {which: sum((f["second_nights"][i] for f in folds), Error()).record()
+                                   for i, which in enumerate(("as_any_night", "fitted"))},
     }
