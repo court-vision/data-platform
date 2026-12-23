@@ -388,7 +388,9 @@ def play_chances(lines: dict[int, list[BoxLine]], seasons: list[int], names: dic
                  coeffs: Coefficients, history: dict, season_coeffs: SeasonCoefficients,
                  jobs: int) -> tuple[Coefficients, dict]:
     """`coeffs` with the bench's chances and the reports' word (fits.live_projection_chances, step 9)
-    fitted on the `seasons` with reports in `directory`, and their record."""
+    fitted on the `seasons` with reports in `directory`, and their record. `coeffs` as they are and no
+    record when the reports are too few: under two seasons, or a word the model needs without the players
+    to measure it (such a file would not load)."""
     paths = {season: Path(directory) / f"reports_{season}.csv" for season in seasons}
     covered = [season for season in seasons if paths[season].exists()]
     if len(covered) < 2:
@@ -405,6 +407,11 @@ def play_chances(lines: dict[int, list[BoxLine]], seasons: list[int], names: dic
     with Pool(max(1, jobs), initializer=_share_inputs, initargs=({"rows": by_season, "coeffs": coeffs},)) as pool:
         folds = pool.map(_chance_fold, covered, chunksize=1)
     fitted, half_lives = chances.fit_chances([r for season in covered for r in by_season[season]], coeffs)
+    try:
+        Coefficients.from_json(fitted.to_json())
+    except ValueError as exc:
+        print(f"the reports do not cover the chances: {exc}", file=sys.stderr)
+        return coeffs, {}
     return fitted, {
         "seasons": [season_label(s) for s in covered], "mornings": sum(len(d) for d in days.values()),
         "players": sum(len(rows) for rows in by_season.values()),
@@ -415,13 +422,13 @@ def play_chances(lines: dict[int, list[BoxLine]], seasons: list[int], names: dic
 def chances_or_committed(doc: dict, lines: dict[int, list[BoxLine]], seasons: list[int], names: dict[int, str],
                          directory: Optional[str], coeffs: Coefficients, history: dict,
                          season_coeffs: SeasonCoefficients, jobs: int) -> tuple[Coefficients, Optional[dict]]:
-    """`play_chances` for a full fit. With no reports to fit them on, or too few seasons of them, the
+    """`play_chances` for a full fit. With no reports to fit them on, or too few of them, the
     chances of `doc` (the committed file) and their record are carried over, never dropped."""
     if directory:
         fitted, record = play_chances(lines, seasons, names, directory, coeffs, history, season_coeffs, jobs)
         if record:
             return fitted, record
-    print("no reports to fit on: the bench's chances and the reports' word stay as committed", file=sys.stderr)
+    print("no reports, or too few, to fit on: the bench's chances and the reports' word stay as committed", file=sys.stderr)
     return chances.carried_over(coeffs, Coefficients.from_json(doc)), doc.get("chance_fit")
 
 

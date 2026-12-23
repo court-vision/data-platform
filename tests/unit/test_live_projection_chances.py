@@ -179,16 +179,21 @@ def test_a_fit_without_the_reports_carries_the_committed_numbers_over():
     assert without(fitted) == _coeffs()
 
 
-@pytest.mark.parametrize("reports", [None, "one season"])
-def test_a_full_fit_with_too_few_reports_keeps_the_committed_chances(tmp_path, reports):
+@pytest.mark.parametrize("seasons", [0, 1, 2])
+def test_a_full_fit_with_too_few_reports_keeps_the_committed_chances(tmp_path, seasons):
+    """No reports, one season of them, or two that never saw some of the words: with those the
+    fitted file would not load."""
     from scripts.fit_live_projection import OUT, chances_or_committed
 
-    if reports:
-        (tmp_path / "reports_2026.csv").write_text(HEADER)
+    for season in (2025, 2026)[:seasons]:
+        opening = date(season, 10, 22)
+        (tmp_path / f"reports_{season}.csv").write_text(HEADER + "".join(
+            f"{opening + timedelta(days=n)},{opening + timedelta(days=n)},SAS,1,,\n" for n in range(0, 40, 2)))
     doc = json.loads(OUT.read_text())
     committed = Coefficients.from_json(doc)
-    lines = {2025: [], 2026: []}
+    lines = {season: [replace(_line(pid, "SAS", 2 * i, 30), game_date=date(season, 10, 22) + timedelta(days=2 * i))
+                      for i in range(20) for pid in range(1, 9)] for season in (2025, 2026)}
     fitted, record = chances_or_committed(
-        doc, lines, [2025, 2026], {}, str(tmp_path) if reports else None, _coeffs(version="t-1"), {}, None, 1)
+        doc, lines, [2025, 2026], {}, str(tmp_path) if seasons else None, _coeffs(version="t-1"), {}, None, 1)
     assert fitted == carried_over(_coeffs(version="t-1"), committed)
     assert fitted.role_shares and fitted.carried == committed.carried and record == doc["chance_fit"]
