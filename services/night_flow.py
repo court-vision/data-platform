@@ -68,6 +68,11 @@ async def look(night: date, req: Look) -> LookAnswer:
     for name, decision in found.decisions.items():
         log.info("post_game_pipeline_decision", pipeline=name, nba_date=str(night), **decision)
 
+    if found.run and memory.schedule is None:
+        # Kept before a pipeline that may move a game writes, so a lost answer loses no change
+        noted = await run_in_db_thread(schedule_change.mark, now)
+        return LookAnswer(did="noted the schedule", due_at=now, timed=[],
+                          night=memory.model_copy(update={"schedule": noted}))
     if found.run:
         return await _run(night, times, found, memory)
     if found.complete:
@@ -105,9 +110,6 @@ async def _run(night: date, times: post_game.NightTimes, found, memory: NightMem
     """Run the first pipeline that is due. The stretch of pipelines that run one after another is one
     record (nba.pipeline_batches), opened by its first with what every pipeline was decided."""
     name = found.run[0]
-    if memory.schedule is None:
-        before = await run_in_db_thread(schedule_change.mark, datetime.now(timezone.utc))
-        memory = memory.model_copy(update={"schedule": before})
     if memory.batch is None:
         batch = await _record(night, DISPATCHED, "dispatched", found.decisions)
         memory = memory.model_copy(update={"batch": batch})
@@ -131,12 +133,13 @@ async def _schedule(answer: LookAnswer) -> LookAnswer:
     """Pass on a change to the schedule since the last look that ran a pipeline (the game log brings games
     the schedule hadn't)."""
     now = datetime.now(timezone.utc)
-    if not await run_in_db_thread(schedule_change.moved, answer.night.schedule):
+    found = await run_in_db_thread(schedule_change.read, answer.night.schedule, now)
+    if not found.moved:
         return answer
     return answer.model_copy(update={
         "reprice": True,
         "timed": [*answer.timed, *await run_in_db_thread(schedule_change.follows, now)],
-        "night": answer.night.model_copy(update={"schedule": await run_in_db_thread(schedule_change.mark, now)}),
+        "night": answer.night.model_copy(update={"schedule": found.mark}),
     })
 
 

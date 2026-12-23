@@ -123,7 +123,9 @@ def test_a_look_that_comes_late_is_for_the_morning_it_was_due(calendar):
 
 def test_the_playoffs_run_the_bracket_and_then_the_box_scores(calendar):
     at = datetime(2026, 4, 20, 6, tzinfo=timezone.utc)
-    answer = _look("playoffs", at)
+    noted = _look("playoffs", at)                 # the season's first
+    assert (noted.did, noted.due_at) == ("noted the schedule", at) and calendar == []
+    answer = _look("playoffs", at, due_at=noted.due_at, mark=noted.mark)
     # 2 AM ET is still the night before's, whose box scores these are
     assert calendar == [("playoff_bracket", None), ("game_history", date(2026, 4, 19))] and answer.due_at == at + timedelta(days=1)
 
@@ -132,7 +134,7 @@ def test_a_playoff_game_the_schedule_hadnt_is_followed_by_what_is_timed_by_it(ca
     teams.dime(5)
     teams.add(9, account={"lineup_alerts_enabled": True, "alert_minutes_before": 60})
     at = datetime(2026, 4, 20, 6, tzinfo=timezone.utc)             # 2 AM ET on the 20th, EDT
-    quiet = _look("playoffs", at)
+    quiet = _look("playoffs", at, mark=_look("playoffs", at).mark)
     assert not quiet.reprice and quiet.timed == [] and quiet.mark
 
     calendar.stores["game_history"] = lambda: Game.create(

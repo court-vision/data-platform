@@ -82,15 +82,16 @@ async def _playoffs(due: datetime, now: datetime, mark: Optional[str]) -> LookAn
     next_at = calendar_looks.next_playoffs_look(last_regular, now)
     if not calendar_looks.in_postseason(last_regular, due):
         return LookAnswer(did="not a postseason morning", due_at=next_at, timed=[])
-    before = mark or await run_in_db_thread(schedule_change.mark, now)
+    if mark is None:        # the season's first: kept before anything is written, so a lost answer loses nothing
+        return LookAnswer(did="noted the schedule", due_at=due, timed=[],
+                          mark=await run_in_db_thread(schedule_change.mark, now))
     bracket = await run_pipeline("playoff_bracket")
     history = await run_pipeline("game_history", nba_date=nba_date_et(due))    # it checks for itself too
     did = f"playoff_bracket: {bracket.status}, game_history: {history.status}"
     # The box scores bring the games they are of, where the schedule hadn't them
-    moved = await run_in_db_thread(schedule_change.moved, before)
-    return LookAnswer(did=did, due_at=next_at, reprice=moved,
-                      timed=await run_in_db_thread(schedule_change.follows, now) if moved else [],
-                      mark=await run_in_db_thread(schedule_change.mark, now))
+    found = await run_in_db_thread(schedule_change.read, mark, now)
+    return LookAnswer(did=did, due_at=next_at, reprice=found.moved,
+                      timed=await run_in_db_thread(schedule_change.follows, now) if found.moved else [], mark=found.mark)
 
 
 _JOBS = {

@@ -179,11 +179,10 @@ def _teams() -> str:
 
 async def _schedule(req: Look, now: datetime) -> LookAnswer:
     did, again = await _run("game_start_times", options={"source": "cdn", "include_preseason": False})
-    moved = await run_in_db_thread(schedule_change.moved, req.mark)
-    return LookAnswer(did=f"{did}; {'the schedule has moved' if moved else 'the schedule stands'}",
-                      due_at=await _again("game_start_times", again, now), reprice=moved,
-                      timed=await run_in_db_thread(schedule_change.follows, now) if moved else [],
-                      mark=await run_in_db_thread(schedule_change.mark, now))
+    found = await run_in_db_thread(schedule_change.read, req.mark, now)
+    return LookAnswer(did=f"{did}; {'the schedule has moved' if found.moved else 'the schedule stands'}",
+                      due_at=await _again("game_start_times", again, now), reprice=found.moved,
+                      timed=await run_in_db_thread(schedule_change.follows, now) if found.moved else [], mark=found.mark)
 
 
 # ---- shared ----------------------------------------------------------------------------

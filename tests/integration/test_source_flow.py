@@ -23,7 +23,7 @@ from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import Look
 from schemas.pipeline import PipelineResult
-from services import source_flow
+from services import schedule_change, source_flow
 
 pytestmark = pytest.mark.integration
 
@@ -280,6 +280,18 @@ def test_a_moved_game_is_followed_by_everything_timed_by_a_tip(source, teams):
         ("Calendar", "pre-game"): et(15, 30),                     # 150 minutes before the first tip, now 6 PM
         ("Team", "5"): et(12),
     }
+
+
+def test_a_game_moved_beside_a_look_is_in_the_comparison_or_left_for_the_next(source):
+    """The mark a look answers with never holds a change the look didn't pass on."""
+    before = schedule_change.read(None, et(12))
+    Game.update(start_time_et=time(20)).where(Game.game_id == LATE).execute()
+    read = schedule_change.read(before.mark, et(12))
+    assert read.moved and read.mark != before.mark
+    assert schedule_change.read(read.mark, et(12)) == schedule_change.Reading(False, read.mark)
+    # Another day's mark: compared from its own day on, and answered with today's
+    tomorrow = schedule_change.read(read.mark, et(12, day=4))
+    assert not tomorrow.moved and tomorrow.mark.startswith("2026-03-04 ")
 
 
 def test_a_night_going_by_is_no_change_to_the_schedule(source):
