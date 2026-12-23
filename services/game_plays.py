@@ -15,11 +15,17 @@ that stand. And a file with no plays in it never empties a game that has some.
 Reading the files is kept away from the database (`start_reads`), and from the thread
 pool the rest of the service runs on: ten slow reads would otherwise hold the threads
 the live stat lines need.
+
+The live box scores come from the same server, and they matter more. It seems to
+turn a caller away for a while when it is asked too much (2026-12-23, reading a season's
+files at eight a second), so plays are asked for sparingly: a few games a look, and none
+for a while after a refusal (`plays_due`).
 """
 
 from __future__ import annotations
 
 import contextvars
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -31,7 +37,7 @@ from core.settings import settings
 from db.base import db
 from db.models.nba.game_plays import GamePlay, GamePlayFeed
 from db.models.nba.games import Game, season_type_for
-from pipelines.extractors.nba_plays import PlaysFile, PlaysUnread, read_plays_file
+from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread, read_plays_file
 from pipelines.game_logs import LOADED_SEASON_TYPES
 from pipelines.transformers.plays import PLAY_FIELDS, game_over, plays_from_actions
 from schemas.live_stats import LiveSheetGame
@@ -61,6 +67,7 @@ class Read:
 class Unread:
     game_id: str
     why: str
+    refused: bool = False
 
 
 # ---- which games ---------------------------------------------------------------------------
@@ -72,16 +79,58 @@ class Unread:
 _CORRECTED_FOR = 3
 
 
+# At most this many games' plays a look (a look is gofer's 5 s beat), the longest unasked first: with twelve games
+# on, each is read every other look, and the box scores keep most of what the server allows.
+_GAMES_A_LOOK = 6
+
+# How long to leave the plays alone after a look with a refusal in it, twice as long after each one more in a row.
+_REST_SECONDS, _LONGEST_REST = 15.0, 600.0
+
+
+class _Pace:
+    """When each game was last asked for, and until when none is. In memory: gofer's calls all reach one process,
+    and a new one starting afresh costs a look."""
+
+    def __init__(self) -> None:
+        self.asked: dict[str, float] = {}
+        self.refusals = 0
+        self.rest_until = 0.0
+
+    def next(self, due: Iterable[str]) -> list[str]:
+        if time.monotonic() < self.rest_until:
+            return []
+        return sorted(sorted(due, key=lambda game_id: (self.asked.get(game_id, 0.0), game_id))[:_GAMES_A_LOOK])
+
+    def looked(self, reads: Iterable[Union[Read, Unread]]) -> None:
+        """What a live look came back with."""
+        now, refused = time.monotonic(), 0
+        self.asked = {game_id: at for game_id, at in self.asked.items() if now - at < 3600}
+        for read in reads:
+            self.asked[read.game_id] = now
+            refused += isinstance(read, Unread) and read.refused
+        if not refused:
+            self.refusals = 0
+            return
+        rest = min(_REST_SECONDS * 2 ** self.refusals, _LONGEST_REST)
+        self.refusals = min(self.refusals + 1, 10)
+        self.rest_until = now + rest
+        log.warning("plays_refused", games=refused, rest_seconds=rest)
+
+
+pace = _Pace()
+
+
 def plays_due(games: Iterable[LiveSheetGame]) -> list[str]:
-    """The night's games whose plays are to be read now: in play, or over and not yet read to the end."""
+    """The night's games whose plays are to be read now: in play, or over and not yet read to the end. Not all at
+    once on a full night, and none while the NBA is left alone after a refusal."""
     status = {game.game_id: game.game_status for game in games}
     over = [game_id for game_id, state in status.items() if state == _FINAL]
     done = set()
     if over:
         done = {game_id for (game_id,) in GamePlayFeed.select(GamePlayFeed.game_id).where(
             GamePlayFeed.game_id.in_(over) & GamePlayFeed.final).tuples()}
-    return sorted(game_id for game_id, state in status.items()
-                  if state == _IN_PLAY or (state == _FINAL and game_id not in done))
+    return pace.next(game_id for game_id, state in status.items()
+                     if state == _IN_PLAY or (state == _FINAL and game_id not in done))
 
 
 def games_to_settle(night: date, season: str) -> list[tuple[str, date]]:
@@ -128,7 +177,7 @@ def _read(game_id: str, have: Have) -> Union[Read, Unread]:
         return Read(game_id, read_plays_file(game_id, have.etag, have.last_modified))
     except PlaysUnread as exc:
         log.warning("plays_unread", game_id=game_id, why=str(exc))
-        return Unread(game_id, str(exc))
+        return Unread(game_id, str(exc), refused=isinstance(exc, PlaysRefused))
 
 
 # ---- keeping them --------------------------------------------------------------------------
