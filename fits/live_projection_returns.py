@@ -45,6 +45,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Iterable, Mapping, Optional, Sequence
 
+from fits.live_projection_fit import TOLERANCE
 from fits.live_projection_model import (
     Coefficients,
     PlayerState,
@@ -279,3 +280,9 @@ def combine(folds: Sequence[Mapping]) -> dict:
     """The folds of `hold_out` as one record."""
     return {name: {which: sum((f[name][which] for f in folds), Error()).record() for which in ("none", "ramp")}
             for name in (folds[0] if folds else ())}
+
+
+def keeps(none: float, ramp: float, scored: int) -> bool:
+    """Whether the ramp stays: its rest-of-season error over `scored` players is no worse than taking
+    nothing off, within the fit's tolerance. With no one scored it was never put to the test."""
+    return scored > 0 and ramp <= none * (1.0 + TOLERANCE)

@@ -666,7 +666,9 @@ class TestComingBack:
     def test_a_player_who_is_back_has_what_is_left_of_his_absence(self):
         # three missed, 0.2 off his first game, and he has played it
         state = self._state(gap=3, back=1)
-        assert self._ramp(state, [0.9] * 3, None) == pytest.approx([0.1, 0.05, 0.025])
+        assert self._ramp(state, [1.0] * 3, None) == pytest.approx([0.1, 0.05, 0.025])
+        # as sure as not to sit tonight: half the time he is as short in the next one
+        assert self._ramp(state, [0.5, 1.0], None) == pytest.approx([0.1, 0.075])
         assert self._ramp(self._state(), [0.9] * 3, None) == [0.0] * 3
 
     def test_out_until_a_known_day_the_ramp_starts_on_it(self):
@@ -689,9 +691,12 @@ class TestComingBack:
         first = self._ramp(self._state(streak=1), [1.0], 1)[0]
         assert self._ramp(self._state(streak=1), [1.0, 0.0, 1.0], 1) == pytest.approx([first, 0.0, first * 0.5])
         # and one who came back before today
-        back = self._state(gap=3, back=1)
-        left = self._ramp(back, [0.9, 0.9], None)
-        assert self._ramp(back, [0.9, 0.0, 0.9], None) == [left[0], 0.0, left[1]]
+        assert self._ramp(self._state(gap=3, back=1), [1.0, 0.0, 1.0], None) == pytest.approx([0.1, 0.0, 0.05])
+
+    def test_a_game_a_status_makes_unlikely_wears_off_that_much_less(self):
+        # back tonight for certain and then even money for a game a player who is back would play
+        first = self._ramp(self._state(streak=1), [1.0], 1)[0]
+        assert self._ramp(self._state(streak=1), [1.0, 0.5, 1.0], 1) == pytest.approx([first, first * 0.5, first * 0.375])
 
     def test_a_season_not_begun_has_a_ramp_of_its_own(self):
         waiting = PlayerState(player_id=LATE, team="AAA", prior=_prior(28.0), pre=True, streak=4)

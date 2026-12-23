@@ -11,6 +11,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from fits.live_projection_fit import TOLERANCE
 from fits.live_projection_model import (
     BUCKETS,
     HORIZON,
@@ -34,6 +35,7 @@ from fits.live_projection_returns import (
     fit_returns,
     groups,
     hold_out,
+    keeps,
     mornings,
     returns,
     without,
@@ -198,3 +200,9 @@ def test_an_error_adds_up():
     error.add(20.0, 24.0)
     assert (error + error).record() == {"games": 4, "rms": 3.5355, "mae": 3.5, "too_high": -0.5}
     assert errors([_return(34.0, 1)], TRUE).squared == pytest.approx(0.0)
+
+
+def test_the_ramp_stays_only_when_the_rest_of_the_season_was_scored_and_no_worse():
+    assert keeps(100.0, 99.0, 40) and keeps(100.0, 100.0 * (1.0 + TOLERANCE), 40)
+    assert not keeps(100.0, 100.5, 40)
+    assert not keeps(0.0, 0.0, 0)

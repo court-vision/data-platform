@@ -477,8 +477,8 @@ def first_games_back(lines: dict[int, list[BoxLine]], seasons: list[int], positi
     with Pool(max(1, jobs), initializer=_share_inputs, initargs=({"rows": by_season, "coeffs": bare},)) as pool:
         folds = pool.map(_returns_fold, seasons, chunksize=1)
     none, ramp = (sum(e[i][0] for e in season_errors) for i in (0, 1))
-    players = max(sum(e[0][1] for e in season_errors), 1)
-    kept = ramp <= none * (1.0 + fitting.TOLERANCE)
+    scored = sum(e[0][1] for e in season_errors)
+    kept = coming_back.keeps(none, ramp, scored)
     return (fitted if kept else bare), {
         "seasons": [season_label(s) for s in seasons], "mornings": sum(len(r) for r in read.values()),
         "minutes_held_out": coming_back.combine(folds),
@@ -487,8 +487,9 @@ def first_games_back(lines: dict[int, list[BoxLine]], seasons: list[int], positi
             for season, fold in zip(seasons, folds)
         },
         **tried,
-        "season_players_scored": players, "rest_of_season_tolerance": fitting.TOLERANCE,
-        "fpts_mae_rest_of_season": {"none": round(none / players, 4), "ramp": round(ramp / players, 4)}, "kept": kept,
+        "season_players_scored": scored, "rest_of_season_tolerance": fitting.TOLERANCE,
+        "fpts_mae_rest_of_season": {name: round(e / max(scored, 1), 4) for name, e in (("none", none), ("ramp", ramp))},
+        "kept": kept,
     }
 
 
@@ -512,6 +513,7 @@ def main() -> int:
                         help="refit the minutes of a player's first games back alone over the committed coefficients")
     parser.add_argument("--reports", help="directory of past seasons' injury reports, reports_<season>.csv")
     args = parser.parse_args()
+    args.jobs = max(1, args.jobs)
     if args.chances_only and not args.reports:
         parser.error("--chances-only reads the injury reports: --reports DIR")
 
