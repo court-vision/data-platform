@@ -30,7 +30,7 @@ import {
 } from "@/lib/analyst"
 import { describeNote, kindLabel, readableReason, standingLabel, type AdjustmentEntry } from "@/lib/projections"
 import { formatCentral, formatDay } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 import p from "./projections.module.css"
 import a from "./analyst.module.css"

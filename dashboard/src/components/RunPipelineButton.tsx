@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react"
 import { Pop } from "@/components/blocks"
 import { useTriggerPipeline } from "@/hooks/useTriggerPipeline"
 import type { Runnable } from "@/lib/pipelines"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 
 /** Run one pipeline: a popover to confirm, with a date box where a backfill can go. */

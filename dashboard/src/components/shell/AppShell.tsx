@@ -8,7 +8,7 @@ import { PageContextSetter } from "@/components/shell/pageContext"
 import { toggleDeskTheme } from "@/desk/useDeskTheme"
 import { useServices } from "@/hooks/useServices"
 import { formatUptime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
 const KEYS: Array<[string, string]> = [

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 
-import { DEFAULT_DARK, isDeskTheme, themePair, themeScheme, type DeskScheme, type DeskThemeId } from "./themes"
+import { DEFAULT_DARK, isDeskTheme, themePair, themeScheme, type DeskScheme, type DeskThemeId } from "@/from-frontend/components/desk/themes"
 
 // The frontend's key. This is another origin, so the two never share a choice:
 // a theme is remembered per browser, per site.

@@ -1,12 +1,12 @@
 import { KeyRound, Loader2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
-import { Logo } from "@/brand/Logo"
+import { Logo } from "@/from-frontend/components/brand/Logo"
 import { usePageContext } from "@/components/shell/pageContext"
 import { ThemePicker } from "@/desk/ThemePicker"
 import { ApiError, tokenIsValid } from "@/lib/api"
 import { setToken } from "@/lib/token"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
 /** Shown instead of the app until a pipeline token is saved. */

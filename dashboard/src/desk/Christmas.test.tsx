@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router"
 
 import { DeskBar, DeskStatus } from "@/components/shell/DeskBar"
 import { BarTrim, Snowfall, SnowYard, StringLights } from "@/desk/Christmas"
-import { DESK_THEMES, themeChristmas, themePair } from "@/desk/themes"
+import { DESK_THEMES, themeChristmas, themePair } from "@/from-frontend/components/desk/themes"
 
 const source = (path: string) => readFileSync(join(import.meta.dir, "..", path), "utf8")
 
@@ -41,7 +41,7 @@ describe("Christmas trim", () => {
 
 describe("theme faces", () => {
   test("a face a theme draws with is one index.css names and main.tsx loads", () => {
-    const faces = [...new Set(source("desk/desk.module.css").match(/var\(--face-[a-z0-9-]+/g)!.map((use) => use.slice(4)))]
+    const faces = [...new Set(source("from-frontend/components/desk/desk.module.css").match(/var\(--face-[a-z0-9-]+/g)!.map((use) => use.slice(4)))]
     expect(faces).toContain("--face-rounded")
     expect(faces).toContain("--face-swash")
     const css = source("index.css")
