@@ -28,7 +28,7 @@ from typestry import features
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
+from db.models.nba import MorningInputs, PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
 from db.models.nba.availability import PlayerAvailability
 from db.models.nba.games import Game
 from db.models.nba.player_game_stats import PlayerGameStats
@@ -304,7 +304,8 @@ def test_box_scores_read_while_their_batch_was_writing_are_not_projected_from(mo
 def test_the_engine_is_asked_for_the_morning_everybody_is_shown(monkeypatch, engine):
     assert _run().status == ApiStatus.SUCCESS
     # live, the analyst's notes are read under the ones written by hand
-    assert engine.asked == [(features.MORNING.path, {"season": SEASON, "as_of": TODAY.isoformat(), "notes": ["analyst"]})]
+    assert engine.asked == [(features.MORNING.path, {
+        "season": SEASON, "as_of": TODAY.isoformat(), "notes": ["analyst"], "inputs": True})]
     run_ids = {row.pipeline_run_id for row in _rows().values()}
     assert len(run_ids) == 1 and None not in run_ids
 
@@ -332,6 +333,40 @@ def test_a_morning_the_engine_cannot_build_fails_the_run_and_the_next_tick_build
     assert _run().status == ApiStatus.SUCCESS and stored_on(SEASON, TODAY) == 7
 
 
+def test_what_the_morning_was_built_from_is_stored_with_its_rows(monkeypatch, engine):
+    sent = []
+    engine.edit = lambda answer: sent.append(answer["inputs"]) or answer
+    assert _run().status == ApiStatus.SUCCESS
+
+    kept = MorningInputs.get()
+    assert (kept.season, kept.as_of_date, kept.notes) == (SEASON, TODAY, "analyst")
+    # the engine's own document, whole, under the run that stored the rows built from it
+    assert kept.inputs == sent[0] and len(kept.inputs["lines"]) == 18
+    assert {row.pipeline_run_id for row in _rows().values()} == {kept.pipeline_run_id}
+
+    # one a day, replaced with the rows it goes with, and saying whose notes they read
+    monkeypatch.setattr(settings, "analyst_live", False)
+    ProjectionAdjustment.record(STARTER, SEASON, kind="role", minutes=20, note="bench", author="test", scope="season",
+                                review_date=TODAY + timedelta(days=7))
+    assert _run(force=True).status == ApiStatus.SUCCESS
+    again = MorningInputs.get()
+    assert MorningInputs.select().count() == 1 and again.notes == "hand"
+    assert again.inputs == sent[1] != kept.inputs and again.created_at > kept.created_at
+    assert {row.pipeline_run_id for row in _rows().values()} == {again.pipeline_run_id} != {kept.pipeline_run_id}
+
+
+def test_rows_and_what_they_were_built_from_are_stored_together_or_not_at_all(monkeypatch):
+    assert _run().status == ApiStatus.SUCCESS
+    before = {pid: row.pipeline_run_id for pid, row in _rows().items()}
+
+    def lost(*_args, **_kwargs):
+        raise RuntimeError("the connection went away")
+
+    monkeypatch.setattr(MorningInputs, "insert", lost)
+    assert _run(force=True).status == ApiStatus.ERROR
+    assert {pid: row.pipeline_run_id for pid, row in _rows().items()} == before
+
+
 def _wrong_day(answer: dict) -> dict:
     return {**answer, "as_of": LAST_NIGHT.isoformat()}
 
@@ -351,12 +386,18 @@ def _nobody(answer: dict) -> dict:
     return answer
 
 
+def _without_what_it_read(answer: dict) -> dict:
+    del answer["inputs"]
+    return answer
+
+
 @pytest.mark.parametrize("edit, why", [
     (_wrong_day, "features_wrong_morning"),
     (_a_row_of_another_season, "features_malformed_response"),
     (_a_build_not_asked_for, "features_malformed_response"),
     (_nobody, "features_empty_build"),
-], ids=["another day", "a row of another season", "another build", "no rows"])
+    (_without_what_it_read, "features_malformed_response"),
+], ids=["another day", "a row of another season", "another build", "no rows", "nothing of what it read"])
 def test_an_answer_that_is_not_the_morning_asked_for_replaces_nothing(engine, edit, why):
     assert _run().status == ApiStatus.SUCCESS
     stored = {pid: (row.id, row.pipeline_run_id) for pid, row in _rows().items()}

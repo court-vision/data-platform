@@ -31,6 +31,7 @@ from db.base import db
 from db.models.nba import (
     AnalystRead,
     DailyRanking,
+    MorningInputs,
     NewsItem,
     NewsItemPlayer,
     PlayerHistory,
@@ -814,11 +815,17 @@ def test_the_engine_builds_the_morning_the_screen_reads_and_the_pair_stored_afte
     # The season as the engine reads it is asked for with the first alone: the screen and the
     # reads' packets are made from it (step 6c), and what is stored afterwards needs none
     assert [body.get("reading", False) for _, body in asked] == [True, False]
+    # What it was built from is asked for only where it is stored, with the rows everybody reads
+    assert [body.get("inputs", False) for _, body in asked] == [False, live]
     # Each stored row carries this run's id, and the source it is stored under, not the engine's
     stored = PlayerProjection.select().where(PlayerProjection.as_of_date == TODAY)
     assert {r.source for r in stored} == {SOURCE, SHADOW_SOURCE}
     runs = {r.source: r.pipeline_run_id for r in stored}
     assert runs[SHADOW_SOURCE] is not None and (runs[SOURCE] == runs[SHADOW_SOURCE]) is live
+    # one document for the day, and always that of the projection everybody reads
+    kept = MorningInputs.get()
+    assert MorningInputs.select().count() == 1
+    assert (kept.as_of_date, kept.notes, kept.pipeline_run_id) == (TODAY, "analyst" if live else "hand", runs[SOURCE])
 
 
 def test_a_morning_the_engine_cannot_build_costs_no_read_and_the_next_tick_makes_them(refs, engine):

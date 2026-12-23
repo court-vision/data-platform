@@ -15,7 +15,7 @@ of the service reach into it.
 
 - A morning and a note tried on: the same reads (`load_inputs`), the same build
   (`fits.live_projection_rows`), written out as the engine's answer. Asked to, a morning also carries the season as the model reads it
-  (`reading_answer`), which is what the analyst's screen is made from.
+  (`reading_answer`), which is what the analyst's screen is made from, and what it read (`inputs_answer`).
 - The preseason projection: that question carries every fact with it, so it is answered from the
   request alone (`fits.projection_model`).
 
@@ -75,6 +75,16 @@ def reading_answer(morning: Morning) -> dict:
     }
 
 
+def inputs_answer(inputs: LiveInputs) -> dict:
+    """What the builds read, as the engine hands it over to be stored. The document is the
+    engine's own and nothing here reads inside it, so a few of its fields stand for it all."""
+    return {
+        "format": 1, "season": inputs.season, "as_of": inputs.as_of.isoformat(),
+        "lines": [[l.player_id, l.team, l.game_id, l.game_date.isoformat(), l.minutes] for l in inputs.lines],
+        "notes": [{"player_id": pid, "minutes": note.minutes} for pid, note in sorted(inputs.notes.items())],
+    }
+
+
 def morning_answer(body: dict) -> dict:
     """`POST /v1/morning` as the engine answers it, built by the Python model."""
     season, as_of = body["season"], date.fromisoformat(body["as_of"])
@@ -117,6 +127,8 @@ def morning_answer(body: dict) -> dict:
     # as the engine does: only when asked, so an answer nobody asked it of is the one it was
     if body.get("reading"):
         answer["reading"] = reading_answer(morning)
+    if body.get("inputs"):
+        answer["inputs"] = inputs_answer(inputs)
     return answer
 
 

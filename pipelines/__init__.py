@@ -31,6 +31,7 @@ from pipelines.game_plays import GamePlaysPipeline
 from pipelines.playoff_bracket import PlayoffBracketPipeline
 from pipelines.preseason_market import PreseasonMarketPipeline
 from pipelines.season_history import SeasonHistoryPipeline
+from pipelines.injury_report_history import InjuryReportHistoryPipeline
 from pipelines.game_history import GameHistoryPipeline
 from pipelines.cv_projection import CVProjectionPipeline
 from pipelines.availability import AvailabilityPipeline
@@ -79,6 +80,8 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     "game_history": GameHistoryPipeline,
     "preseason_market": PreseasonMarketPipeline,
     "season_history": SeasonHistoryPipeline,
+    # The NBA's injury report of every past day, for replaying past seasons (by hand, once a season).
+    "injury_report_history": InjuryReportHistoryPipeline,
     # After preseason_market: it reads the day's ESPN projection.
     "cv_projection": CVProjectionPipeline,
     # Injury lists and pre-tip box scores into per-game verdicts (every 2 minutes;
@@ -227,6 +230,7 @@ __all__ = [
     "PlayoffBracketPipeline",
     "PreseasonMarketPipeline",
     "SeasonHistoryPipeline",
+    "InjuryReportHistoryPipeline",
     "CVProjectionPipeline",
     "LiveProjectionPipeline",
     "DailyRankingsPipeline",

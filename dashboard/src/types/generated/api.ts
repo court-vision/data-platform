@@ -2882,6 +2882,26 @@ export interface routes {
     takes: undefined;
     answers: PipelineResponse;
   };
+  /**
+   * Trigger the injury-report-history pipeline. Stores the NBA's 5:30 PM ET injury report of every day
+   * a season's teams played, and of the day before, in nba.injury_reports and nba.injury_report_lines:
+   * what a replay of the pricing model reads to know who was listed as what. Manual: once for the
+   * history (some ten minutes for every season; a run that stopped is finished by the next), then once
+   * after each season. Days stored already are not read again.
+   */
+  "POST /v1/internal/pipelines/injury-report-history": {
+    query: {
+      /**
+       * Seasons to load, e.g. `seasons=2023-24&seasons=2024-25`. Omit for every season since 2019-20.
+       * Left out, it reads as [].
+       */
+      seasons?: string[];
+      /** Read the days that are stored already again */
+      force?: boolean;
+    };
+    takes: undefined;
+    answers: PipelineResponse;
+  };
   /** List recent pipeline jobs. Returns most recent jobs first. */
   "GET /v1/internal/pipelines/jobs": {
     query: {
