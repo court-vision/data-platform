@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from services import model_scores as ms
-from services.model_scores import Miss, Night, Odds, Score
+from services.model_scores import Miss, Night, Score
 
 pytestmark = pytest.mark.unit
 
@@ -96,20 +96,6 @@ def test_a_window_is_days_not_nights():
     assert [n.game_date for n in ms.window(nights, START + timedelta(days=6), 2)] == [
         START + timedelta(days=5), START + timedelta(days=6)]
     assert len(ms.window(nights, START + timedelta(days=5), None)) == 3
-
-
-@pytest.mark.parametrize("broken", [
-    {"points": {"n": 1, "said": 1.0, "had": 1.0, "off": 0.0}},                      # a sum short
-    {"points": _miss(1.5)},
-    {"points": _miss(True)},
-    {"chance": _odds(1, float("nan"), 1)},
-    {"minutes": _miss(1, None)},
-    {"chance_bins": [_odds()]},
-    {"groups": [{"by": "age"}]},
-])
-def test_sums_that_are_not_whole_are_not_read(broken):
-    with pytest.raises((KeyError, TypeError, ValueError)):
-        Score.of(_sums() | broken)
 
 
 # ---- what has lasted ------------------------------------------------------------------

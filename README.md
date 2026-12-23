@@ -153,6 +153,20 @@ the copy bit for bit, which is what makes a fit on the copy a fit of the model i
 this service reach the copy in one place, the stand-in that answers for the engine
 (`tests/engine_standin.py`).
 
+### What features takes and answers: `typestry.features`
+
+Every question this service asks the features service goes through one door,
+`services/features_client.py`, with a `Route` from [typestry](https://github.com/court-vision/typestry):
+the types there are generated from the service's own code, so nothing here describes a message by
+hand. `Route.read` holds an answer to its type, strictly, and the clients on top of it
+(`engine_client.py`, `valuation_client.py`, `ledger_rebuild.py`) check only what a type can't say,
+such as an answer that is not about every player asked for. Pyright holds the code to the same types,
+over the modules named in `pyrightconfig.json`, and CI runs it. The tests' fakes of the service
+answer through `tests/features_fakes.py`, which reads them the same way.
+
+When a message changes in features: bump typestry's commit in `requirements.txt`, run `pyright`, and
+fix what it names.
+
 ## Shared code: cv-core and the mirror guard
 
 The modules this repo used to hand-copy from the backend (calendar, season,
@@ -321,6 +335,7 @@ source .venv/bin/activate
 pytest                        # Run all tests
 pytest tests/pipelines/       # Run pipeline tests only
 pytest --cov=pipelines        # With coverage
+pyright                       # What is sent to the features service and read from it
 ./run_tests.sh                # If the script exists
 ```
 

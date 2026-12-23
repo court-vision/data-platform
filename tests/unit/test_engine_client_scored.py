@@ -10,8 +10,9 @@ from datetime import date
 
 import pytest
 import responses
+from typestry import features
 
-from services.engine_client import SCORE_PATH, EngineClient, ScoredNight
+from services.engine_client import EngineClient, ScoredNight
 
 pytestmark = pytest.mark.unit
 
@@ -46,7 +47,7 @@ def _answer() -> dict:
 
 def _scored(answer, status: int = 200) -> ScoredNight:
     with responses.RequestsMock() as rsps:
-        rsps.post(f"{FEATURES}{SCORE_PATH}", json=answer, status=status)
+        rsps.post(f"{FEATURES}{features.MORNING_SCORE.path}", json=answer, status=status)
         scored = EngineClient(FEATURES, "token").scored(MORNING, NIGHT, WEIGHTS, PLAYERS)
         sent = json.loads(rsps.calls[0].request.body)
     assert sent == {"as_of": "2026-12-13", "game_date": "2026-12-20", "weights": WEIGHTS, "players": PLAYERS}
@@ -77,18 +78,14 @@ def _change(path: tuple, value):
     (_change(("score", "points", "n"), 2), "features_partial_answer"),
     (_change(("score", "chance", "n"), 1), "features_partial_answer"),
     (_change(("score", "minutes"), None), "features_malformed_response"),
-    (_change(("score", "points", "said"), "40"), "features_malformed_response"),
     (_change(("nights", 0, "had_minutes"), None), "features_malformed_response"),
-    (_change(("nights", 0, "chance"), None), "features_malformed_response"),
     (_change(("versions",), []), "features_malformed_response"),
-    (_change(("versions",), "v1"), "features_malformed_response"),
-    (_change(("versions",), ["v1", None]), "features_malformed_response"),
 ])
 def test_an_answer_that_is_not_the_whole_night_asked_about_is_none(change, reason):
     answer = copy.deepcopy(_answer())
     change(answer)
     scored = _scored(answer)
-    assert (scored.available, scored.reason, scored.score) == (False, reason, {})
+    assert (scored.available, scored.reason, scored.score) == (False, reason, None)
 
 
 def test_a_refusal_and_a_service_not_set_up_say_so():

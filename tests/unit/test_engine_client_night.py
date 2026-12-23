@@ -10,8 +10,10 @@ from datetime import date
 
 import pytest
 import responses
+from structlog.testing import capture_logs
+from typestry import features
 
-from services.engine_client import LINES_PATH, EngineClient, PricedNight
+from services.engine_client import EngineClient, PricedNight
 from services.live_projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.unit
@@ -29,18 +31,19 @@ def _night(chance: float) -> dict:
 
 def _answer() -> dict:
     return {
-        "state": {"version": 1766400000123, "as_of": "2026-12-22", "basis": "now"},
+        "state": {"version": 1766400000123, "as_of": "2026-12-22", "built_at": "2026-12-22T11:20:00Z",
+                  "stored_run": None, "basis": "rerun", "morning": None},
         "players": [
-            {"player_id": WEMBY, "team": "SAS", "nights": [_night(0.9)]},
-            {"player_id": CASTLE, "team": "SAS", "nights": [_night(0.6)]},
-            {"player_id": WAIVED, "absent": "no projection", "team": None, "nights": []},
+            {"player_id": WEMBY, "team": "SAS", "nights": [_night(0.9)], "window": None},
+            {"player_id": CASTLE, "team": "SAS", "nights": [_night(0.6)], "window": None},
+            {"player_id": WAIVED, "absent": "no projection", "team": None, "nights": [], "window": None},
         ],
     }
 
 
 def _priced(answer, status: int = 200) -> PricedNight:
     with responses.RequestsMock() as rsps:
-        rsps.post(f"{FEATURES}{LINES_PATH}", json=answer, status=status)
+        rsps.post(f"{FEATURES}{features.LINES.path}", json=answer, status=status)
         priced = EngineClient(FEATURES, "token").night(NIGHT, (WEMBY, CASTLE, WAIVED))
         assert json.loads(rsps.calls[0].request.body) == {
             "players": [WEMBY, CASTLE, WAIVED], "start": "2026-12-22", "end": "2026-12-22"}
@@ -55,6 +58,12 @@ def test_each_player_with_a_game_that_night_has_a_price():
     assert priced.prices[0].line == LINE
 
 
+def test_a_game_on_another_night_is_no_price_of_this_one():
+    answer = _answer()
+    answer["players"][0]["nights"].insert(0, {**_night(0.2), "date": "2026-12-21"})
+    assert [p.chance for p in _priced(answer).prices] == [0.9, 0.6]
+
+
 def _change(path: tuple, value):
     def change(answer):
         for key in path[:-1]:
@@ -67,15 +76,24 @@ def _change(path: tuple, value):
     (_change(("players", 0, "player_id"), CASTLE), "features_partial_answer"),
     (lambda answer: answer["players"].pop(), "features_partial_answer"),
     (_change(("players", 0, "nights", 0, "chance"), None), "features_malformed_response"),
-    (_change(("players", 0, "nights", 0, "line"), {"pts": 20.0}), "features_malformed_response"),
-    (_change(("state",), {}), "features_malformed_response"),
-    (_change(("players",), None), "features_malformed_response"),
+    # what the contract leaves open, and this question does not
+    (_change(("players", 0, "nights", 0, "line"), None), "features_malformed_response"),
 ])
 def test_an_answer_that_is_not_the_whole_night_is_no_price(change, reason):
     answer = copy.deepcopy(_answer())
     change(answer)
     priced = _priced(answer)
     assert (priced.available, priced.reason, priced.prices) == (False, reason, ())
+
+
+def test_a_game_with_no_team_loses_its_own_price_and_nobody_elses():
+    """The engine keeps few states, so the prices of the others could not be asked for again."""
+    answer = _answer()
+    _change(("players", 0, "team"), None)(answer)
+    with capture_logs() as logs:
+        priced = _priced(answer)
+    assert (priced.available, [p.player_id for p in priced.prices], priced.teamless) == (True, [CASTLE], (WEMBY,))
+    assert [(log["event"], log["priced"], log["teamless"]) for log in logs] == [("engine_night_priced", 1, [WEMBY])]
 
 
 def test_a_refusal_and_a_client_that_is_not_set_up_say_why():

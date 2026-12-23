@@ -38,9 +38,10 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence, Union
 
 from peewee import fn
+from typestry import features
 
 from core.settings import settings
 from db.models.nba import ModelScore, NightPrice, Player
@@ -79,18 +80,6 @@ CLEAR = 2.0
 # ------------------------------- the sums, as the engine answers them ------------------------------- #
 
 
-def _whole(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError("not a count")
-    return value
-
-
-def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError("not a number")
-    return float(value)
-
-
 @dataclass(frozen=True)
 class Miss:
     """A measure summed over `n` lines: what was said, what happened, how far off each was, and
@@ -103,9 +92,8 @@ class Miss:
     squared: float = 0.0
 
     @classmethod
-    def of(cls, data: Mapping[str, Any]) -> "Miss":
-        return cls(_whole(data["n"]), _number(data["said"]), _number(data["had"]), _number(data["off"]),
-                   _number(data["squared"]))
+    def of(cls, data: features.Misses) -> "Miss":
+        return cls(data["n"], data["said"], data["had"], data["off"], data["squared"])
 
 
 @dataclass(frozen=True)
@@ -118,8 +106,8 @@ class Odds:
     squared: float = 0.0
 
     @classmethod
-    def of(cls, data: Mapping[str, Any]) -> "Odds":
-        return cls(_whole(data["n"]), _number(data["said"]), _whole(data["played"]), _number(data["squared"]))
+    def of(cls, data: Union[features.ChanceTotals, features.ChanceBin]) -> "Odds":
+        return cls(data["n"], data["said"], data["played"], data["squared"])
 
 
 @dataclass(frozen=True)
@@ -136,8 +124,8 @@ class Score:
     groups: dict[tuple[str, str], tuple[Miss, Miss, Odds]]      # (by, key) -> points, minutes, chance
 
     @classmethod
-    def of(cls, data: Mapping[str, Any]) -> "Score":
-        """Raises on anything that is not a night's sums."""
+    def of(cls, data: features.NightScore) -> "Score":
+        """From the answer as it was stored: read against the contract before it was."""
         return cls(
             points=Miss.of(data["points"]),
             minutes=Miss.of(data["minutes"]),
@@ -146,7 +134,7 @@ class Score:
             against={key: (Miss.of(both["said"]), Miss.of(both["average"]))
                      for key, both in data["against_average"].items()},
             chance=Odds.of(data["chance"]),
-            bins=tuple((_number(b["from"]), Odds.of(b)) for b in data["chance_bins"]),
+            bins=tuple((b["from"], Odds.of(b)) for b in data["chance_bins"]),
             groups={(g["by"], g["key"]): (Miss.of(g["points"]), Miss.of(g["minutes"]), Odds.of(g["chance"]))
                     for g in data["groups"]},
         )
@@ -491,9 +479,8 @@ def build_night(game_date: date) -> Optional[ModelNightDetail]:
     ]
 
     def order(player: ModelNightPlayer) -> tuple:
-        last = player.prices[-1]
-        sat = player.had_points is None
-        return sat, -last.chance if sat else -abs(last.points - player.had_points), player.name
+        last, had = player.prices[-1], player.had_points
+        return had is None, -last.chance if had is None else -abs(last.points - had), player.name
 
     players.sort(key=order)
     return ModelNightDetail(game_date=game_date, version=night.version, previous=before, next=after, players=players)

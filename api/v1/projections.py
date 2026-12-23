@@ -45,6 +45,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Path, Query, Security
+from typestry import features
 
 from core.logging import get_correlation_id, get_logger
 from core.pipeline_auth import verify_pipeline_token
@@ -92,7 +93,7 @@ log = get_logger("projections_api")
 _PLAYER_ID = Path(..., ge=1, description="NBA player id (nba.players.id)")
 
 
-def _valuation(players: list[dict]) -> Valuation:
+def _valuation(players: list[features.StandardIn]) -> Valuation:
     """Ask the features service to rank a pool. Blocking: call it off the event loop."""
     return valuation_client_from_settings(settings).standard(players)
 
@@ -268,7 +269,8 @@ def _eastern_now() -> datetime:
     return live_inputs.eastern(datetime.utcnow())
 
 
-def _tried(season: str, today: date, player_id: int, note: Optional[dict], correlation_id: Optional[str]) -> TriedNote:
+def _tried(season: str, today: date, player_id: int, note: Optional[features.TriedNote],
+           correlation_id: Optional[str]) -> TriedNote:
     """Ask the pricing engine about one player under a note. "As he stands" reads the notes
     written here, and under them the analyst's once it is live, so it is what the board
     shows; the note tried replaces whichever of the two he has, as a saved one would.
@@ -400,25 +402,17 @@ async def save_note(body: NoteSave, player_id: int = _PLAYER_ID) -> NoteSavedRes
     if body.review_date is not None and body.review_date < today:
         raise HTTPException(status_code=422, detail="The review date has already passed")
 
-    def write():
+    def write() -> ProjectionAdjustment:
         if not editor.player_exists(player_id):
-            return "player", None
+            raise HTTPException(status_code=404, detail=f"No player {player_id}")
         if body.depends_on_player_id is not None and not editor.player_exists(body.depends_on_player_id):
-            return "teammate", None
+            raise HTTPException(status_code=422, detail=f"No player {body.depends_on_player_id} to depend on")
         evidence, missing = notes.evidence_for(body.evidence_news_ids)
         if missing:
-            return "evidence", missing
-        record = ProjectionAdjustment.record(player_id, season, **notes.note_fields(body, today, evidence))
-        return "saved", record
+            raise HTTPException(status_code=422, detail=f"No stored news item {', '.join(str(i) for i in missing)}")
+        return ProjectionAdjustment.record(player_id, season, **notes.note_fields(body, today, evidence))
 
-    outcome, value = await run_in_db_thread(write)
-    if outcome == "player":
-        raise HTTPException(status_code=404, detail=f"No player {player_id}")
-    if outcome == "teammate":
-        raise HTTPException(status_code=422, detail=f"No player {body.depends_on_player_id} to depend on")
-    if outcome == "evidence":
-        raise HTTPException(status_code=422, detail=f"No stored news item {', '.join(str(i) for i in value)}")
-    record = value
+    record = await run_in_db_thread(write)
     log.info("projection_note_saved", player_id=player_id, adjustment_id=record.id, kind=body.kind,
              author=body.author, review_date=str(record.review_date))
 

@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytz
+from typestry import features
 
 from core.locks import pipeline_lock
 from core.settings import settings
@@ -51,9 +52,9 @@ from pipelines.live_projection import SOURCE, LiveProjectionPipeline
 from schemas.common import ApiStatus
 from services import analyst_digest, analyst_inputs
 from services.analyst_client import Month, ReadResult
-from services.engine_client import MORNING_PATH
 from services.projection_shapes import season_label, season_start
-from services.valuation_client import BoardPlace, DailyBoards, DailyRank
+from services.valuation_client import DailyBoards
+from tests.features_fakes import day_boards, place
 
 pytestmark = pytest.mark.integration
 
@@ -251,14 +252,12 @@ def _month(*, enabled: bool = True, spent: int = 0) -> Month:
 
 
 def _boards(order=SHADOW_ORDER, *, as_of: date = TODAY, live_as_of: date | None = TODAY) -> DailyBoards:
-    players = tuple(
-        DailyRank(player_id=pid, line_source="live", season_gp=4, injury_status=None,
-                  points=BoardPlace(rank=rank, value=40.0 - rank, score=900.0 - rank, games=60.0),
-                  categories=BoardPlace(rank=rank, value=1.0, score=9.0 - rank, games=60.0))
+    players = [
+        {"player_id": pid, "line_source": "live", "season_gp": 4,
+         "points": place(rank, 40.0 - rank, 900.0 - rank, 60.0), "categories": place(rank, 1.0, 9.0 - rank, 60.0)}
         for rank, pid in enumerate(order, start=1)
-    )
-    return DailyBoards(available=True, season=SEASON, as_of=as_of, in_season=True, model="cv_live_shadow",
-                       live_as_of=live_as_of, players=players)
+    ]
+    return day_boards(players, season=SEASON, as_of=as_of, model="cv_live_shadow", live_as_of=live_as_of)
 
 
 def _run(answers: dict | None = None, *, month: Month | None = None, boards: DailyBoards | None = None,
@@ -807,7 +806,7 @@ def test_the_engine_builds_the_morning_the_screen_reads_and_the_pair_stored_afte
 
     assert result.status == ApiStatus.SUCCESS
     asked = engine.asked[asked_before:]
-    assert {path for path, _ in asked} == {MORNING_PATH}
+    assert {path for path, _ in asked} == {features.MORNING.path}
     assert {(body["season"], body["as_of"]) for _, body in asked} == {(SEASON, TODAY.isoformat())}
     # Before the reads, the morning on the notes written by hand, for the screen. After them: live,
     # the pair from one read of the tables; in shadow only the one with the analyst's notes is stored

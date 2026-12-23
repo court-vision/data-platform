@@ -90,7 +90,7 @@ from pipelines.daily_rankings import (
     today_et,
 )
 from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.engine_client import ANALYST, HAND, engine_client_from_settings
+from services.engine_client import ANALYST, HAND, engine_client_from_settings, stored_rows
 from services.live_projection_inputs import LiveInputs, load_inputs
 
 if TYPE_CHECKING:
@@ -242,26 +242,26 @@ class LiveProjectionPipeline(BasePipeline):
 
         kind = ANALYST if settings.analyst_live else HAND
         built = self.engine.morning(season, day, [kind], correlation_id=get_correlation_id())
-        if not built.available:
+        if not built.available or built.read is None:
             ctx.increment_failed(1, f"engine:{built.reason}")
             raise LiveProjectionFailed(f"the engine could not build the morning ({built.reason})")
         # Never empty: a morning with box scores and games left always projects someone, and the
         # client hands on no build without rows (it would replace the day's snapshot with nothing)
-        build = built.builds[kind]
+        build, read = built.builds[kind], built.read
         # The engine read after this run did: the batch must not have written under its read either
         moved = waiting_on([], last_night, now_et, batch_unsettled(BOX_SCORES_PIPELINE, "box-score", box_scores))
         if moved and waits:
             return self._not_ready(ctx, day, moved, rebuild)
 
-        rows = build.stored_as(SOURCE, ctx.run_id)
+        rows = stored_rows(build, SOURCE, ctx.run_id)
         ctx.log.info(
             "live_projection_built",
-            as_of=str(day), players=len(rows), lines=built.lines, projected=built.projected,
-            prior=built.prior, prior_as_of=str(inputs.prior_as_of) if inputs.prior_as_of else None,
-            known_absences=build.known_absences, newest_line=str(built.newest_line),
+            as_of=str(day), players=len(rows), lines=read["lines"], projected=read["projected"],
+            prior=read["prior"], prior_as_of=str(inputs.prior_as_of) if inputs.prior_as_of else None,
+            known_absences=build["known_absences"], newest_line=str(read["newest_line"]),
             coefficients=built.coefficients, version=built.version,
-            notes=build.notes, notes_in_force=build.notes_in_force,
-            analyst_notes=build.analyst_notes, status_table=built.status_table, statuses=built.statuses,
+            notes=build["notes"], notes_in_force=build["notes_in_force"],
+            analyst_notes=build["analyst_notes"], status_table=read["status_table"], statuses=read["statuses"],
         )
 
         store(rows, season, day)

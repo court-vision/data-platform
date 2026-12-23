@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Mapping, Optional
 
+from typestry import features
+
 from db.models.nba import DraftMarket, Player, PlayerProjection, ProjectionAdjustment
 from db.models.nba.projection_adjustments import ADJUSTMENT_KINDS
 from schemas.projections import (
@@ -173,7 +175,7 @@ def breakdowns(
     return list(built.breakdowns)
 
 
-def valuation_players(lines: list[Breakdown], current: Mapping[int, str]) -> list[dict]:
+def valuation_players(lines: list[Breakdown], current: Mapping[int, str]) -> list[features.StandardIn]:
     """The pool as the backend is asked to rank it: each final line rounded the
     way cv-projection stores it, so a saved state ranks as the board ranks it."""
     return [
@@ -213,7 +215,7 @@ def _ranks(valuation: Valuation, player_id: int) -> StandardRanks:
     rank = valuation.ranks.get(player_id) if valuation.available else None
     if rank is None:
         return StandardRanks()
-    return StandardRanks(points=rank.points_rank, categories=rank.category_rank)
+    return StandardRanks(points=rank["points_rank"], categories=rank["category_rank"])
 
 
 def unpublished_count(state: EditorState, lines: list[Breakdown]) -> int:

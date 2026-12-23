@@ -226,8 +226,8 @@ def cv_rows(boards: DailyBoards, board: str) -> list[dict]:
     for player in boards.players:
         place = player.points if board == BOARD_POINTS else player.categories
         rows.append({
-            "player_id": player.player_id, "rank": place.rank, "value": place.value, "score": place.score,
-            "games": place.games, "season_gp": player.season_gp, "injury_status": player.injury_status,
+            "player_id": player.player_id, "rank": place["rank"], "value": place["value"], "score": place["score"],
+            "games": place["games"], "season_gp": player.season_gp, "injury_status": player.injury_status,
             "line_source": player.line_source, "model": boards.model,
         })
     return rows

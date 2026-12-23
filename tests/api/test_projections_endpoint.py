@@ -38,8 +38,8 @@ from services.analyst_client import Month
 from services.live_projection_shapes import BoxLine, Prior
 from services.projection_inputs import ProjectionInputs
 from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
-from services.valuation_client import StandardRank, Valuation
 from tests import engine_standin
+from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.api
 
@@ -78,15 +78,6 @@ def _record(**fields) -> ProjectionAdjustment:
     return ProjectionAdjustment(**base)
 
 
-def _ranked(players: list[dict]) -> Valuation:
-    """A stand-in backend: more minutes is a better rank, in both formats."""
-    order = sorted(players, key=lambda p: -p["line"]["min"])
-    return Valuation(
-        available=True, league_size=12, rounds=13, playoff_weight=2.0, playoff_weeks=(20, 21, 22, 23),
-        ranks={p["player_id"]: StandardRank(p["player_id"], i, 30.0, i, 28.0) for i, p in enumerate(order, start=1)},
-    )
-
-
 @pytest.fixture
 def client(monkeypatch):
     app = FastAPI()
@@ -96,7 +87,7 @@ def client(monkeypatch):
 
     def valuation(players):
         seen.valued.append(players)
-        return _ranked(players)
+        return ranked_by_minutes(players)
 
     async def run_pipeline(name, **kwargs):
         seen.runs.append((name, kwargs))

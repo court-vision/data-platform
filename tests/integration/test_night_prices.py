@@ -23,8 +23,8 @@ from db.models.nba import ModelScore, NightPrice, PlayerProjection
 from db.models.nba.games import Game
 from db.models.nba.players import Player
 from services import model_scores, night_prices
-from services.engine_client import Price, PricedNight
 from services.projection_shapes import LINE_KEYS, season_start
+from tests.features_fakes import StandIn
 
 pytestmark = pytest.mark.integration
 
@@ -67,20 +67,30 @@ def _project(day: date = NIGHT) -> None:
                                 **dict.fromkeys(LINE_KEYS, 1.0), raw={"team": team})
 
 
-class Engine:
-    """Prices everyone asked for at `pts` points and `chance`, and notes who was asked for."""
+class Engine(StandIn):
+    """Prices everyone asked for at `pts` points and `chance`."""
 
     def __init__(self):
-        self.asked, self.pts, self.chance, self.down = [], {}, {}, None
+        super().__init__()
+        self.pts, self.chance = {}, {}
 
-    def night(self, day, players, correlation_id=None):
-        self.asked.append((day, players))
-        if self.down:
-            return PricedNight.unavailable(self.down)
+    def answer(self, route, body):
         line = dict.fromkeys(LINE_KEYS, 0.0)
-        return PricedNight(available=True, state=len(self.asked), prices=tuple(
-            Price(player_id=pid, team=TEAMS[pid], chance=self.chance.get(pid, 0.9), minutes=30.0,
-                  line={**line, "pts": self.pts.get(pid, 40.0)}) for pid in players))
+        return {
+            "state": {"version": len(self.asked), "as_of": body["start"], "built_at": f"{body['start']}T12:00:00Z",
+                      "stored_run": None, "basis": "rerun", "morning": None},
+            "players": [
+                {"player_id": pid, "team": TEAMS[pid], "window": None, "nights": [
+                    {"date": body["start"], "opponent": None, "status": None, "chance": self.chance.get(pid, 0.9),
+                     "minutes": 30.0, "line": {**line, "pts": self.pts.get(pid, 40.0)}}]}
+                for pid in body["players"]
+            ],
+        }
+
+    def players(self) -> list[list[int]]:
+        """Who each question was about, and that it was about the night."""
+        assert all(body["start"] == body["end"] == NIGHT.isoformat() for _path, body in self.asked)
+        return [body["players"] for _path, body in self.asked]
 
 
 @pytest.fixture
@@ -129,7 +139,7 @@ def test_nothing_is_priced_before_the_mornings_projection_is_stored(signal, engi
 def test_a_price_is_kept_first_and_then_only_when_it_has_moved(signal, engine):
     _project()
     assert signal(MORNING)["kept"] == 3
-    assert engine.asked == [(NIGHT, (JOKIC, LUKA, WEMBY))]         # in id order, and nobody without a game
+    assert engine.players() == [[JOKIC, LUKA, WEMBY]]         # in id order, and nobody without a game
 
     engine.pts = {WEMBY: 40.6, JOKIC: 41.0}
     engine.chance = {LUKA: 0.86}
@@ -179,7 +189,7 @@ def test_a_player_is_priced_until_his_own_game_tips_off(signal, engine):
     signal(MORNING)
     engine.pts = dict.fromkeys(TEAMS, 20.0)
     assert signal(BETWEEN)["kept"] == 1
-    assert engine.asked[-1] == (NIGHT, (LUKA,))
+    assert engine.players()[-1] == [LUKA]
     assert len(_stored(WEMBY)) == 1 and len(_stored(LUKA)) == 2
 
     # Every game has begun: the engine is left alone, and gofer until 3 AM ET

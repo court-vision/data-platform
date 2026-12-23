@@ -12,7 +12,8 @@ import pytest
 from db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS
 from pipelines.daily_rankings import WAIT_UNTIL_HOUR_ET, cv_rows, espn_rows, today_et, waiting_on
 from pipelines.extractors.espn import parse_draft_market_players
-from services.valuation_client import BoardPlace, DailyBoards, DailyRank
+from services.valuation_client import DailyBoards
+from tests.features_fakes import day_boards, place
 
 pytestmark = pytest.mark.unit
 
@@ -70,15 +71,12 @@ def test_the_gate_reads_the_eastern_calendar_date():
 
 
 def test_the_days_boards_become_one_row_per_player_per_board():
-    boards = DailyBoards(
-        available=True, season="2026-27", as_of=date(2026, 11, 16), in_season=True, model="season-blend-1",
-        players=(
-            DailyRank(player_id=1, line_source="projection", season_gp=12, injury_status=None,
-                      points=BoardPlace(1, 50.5, 3100.2, 61.4), categories=BoardPlace(2, 31.2, 1.234, 61.4)),
-            DailyRank(player_id=2, line_source="season", season_gp=11, injury_status="OUT",
-                      points=BoardPlace(2, 40.0, 2400.0, 60.0), categories=BoardPlace(1, 33.0, 1.6, 60.0)),
-        ),
-    )
+    boards = day_boards([
+        {"player_id": 1, "line_source": "projection", "season_gp": 12,
+         "points": place(1, 50.5, 3100.2, 61.4), "categories": place(2, 31.2, 1.234, 61.4)},
+        {"player_id": 2, "line_source": "season", "season_gp": 11,
+         "points": place(2, 40.0, 2400.0, 60.0), "categories": place(1, 33.0, 1.6, 60.0)},
+    ], season="2026-27", as_of=date(2026, 11, 16), model="season-blend-1", injuries={2: "OUT"})
 
     points, categories = cv_rows(boards, BOARD_POINTS), cv_rows(boards, BOARD_CATEGORIES)
 
