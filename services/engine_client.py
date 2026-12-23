@@ -130,6 +130,8 @@ class Reading:
                 raise malformed("a player read twice")
             if len(read["last_minutes"]) != min(read["games_played"], RECENT_GAMES):
                 raise malformed("his last minutes are not those of his last games")
+            if read["missed_in_a_row"] < 0:     # the contract has any whole number here
+                raise malformed("he missed fewer games than none")
             players[read["player_id"]] = read
         listed: set[int] = set()
         for team, members in reading["regulars"].items():
@@ -386,23 +388,29 @@ class PricedNight(Outcome):
 
     state: int = 0                              # the version of the state it answered from
     prices: tuple[Price, ...] = ()
+    teamless: tuple[int, ...] = ()              # a game and no team: no price of his can be stored
 
     @classmethod
     def from_answer(cls, answer: features.LinesResponse, request: features.LinesRequest) -> "PricedNight":
-        """Refuses an answer that is not about every player asked for, in the order asked."""
+        """Refuses an answer that is not about every player asked for, in the order asked. The one
+        who has a game and no team is passed over alone: the engine keeps few states, so the
+        others' prices could not be asked for again."""
         if [player["player_id"] for player in answer["players"]] != request["players"]:
             raise NoAnswer("features_partial_answer")
-        prices = []
+        prices, teamless = [], []
         for player in answer["players"]:
             for night in player["nights"]:
                 if night["date"] != request["start"]:
                     continue
                 # the contract has both optional: a line goes with a question without weights, a team with a game
                 team, line = player["team"], night.get("line")
-                if team is None or line is None:
-                    raise malformed("a game with no team or no line")
+                if line is None:
+                    raise malformed("a game with no line")
+                if team is None:
+                    teamless.append(player["player_id"])
+                    continue
                 prices.append(Price(player["player_id"], team, night["chance"], night["minutes"], line))
-        return cls(available=True, state=answer["state"]["version"], prices=tuple(prices))
+        return cls(available=True, state=answer["state"]["version"], prices=tuple(prices), teamless=tuple(teamless))
 
 
 class EngineClient(FeaturesClient):
@@ -496,7 +504,7 @@ class EngineClient(FeaturesClient):
             LINES_READ_TIMEOUT_SECONDS, correlation_id,
         )
         self._tell("engine_night_priced", priced, call, day=day.isoformat(), asked=len(players),
-                   priced=len(priced.prices), state=priced.state or None)
+                   priced=len(priced.prices), teamless=list(priced.teamless) or None, state=priced.state or None)
         return priced
 
     def preseason(

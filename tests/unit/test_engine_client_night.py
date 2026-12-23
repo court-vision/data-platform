@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 import responses
+from structlog.testing import capture_logs
 from typestry import features
 
 from services.engine_client import EngineClient, PricedNight
@@ -75,8 +76,7 @@ def _change(path: tuple, value):
     (_change(("players", 0, "player_id"), CASTLE), "features_partial_answer"),
     (lambda answer: answer["players"].pop(), "features_partial_answer"),
     (_change(("players", 0, "nights", 0, "chance"), None), "features_malformed_response"),
-    # what the contract leaves open, and this question does not: a game's team, and its line
-    (_change(("players", 0, "team"), None), "features_malformed_response"),
+    # what the contract leaves open, and this question does not
     (_change(("players", 0, "nights", 0, "line"), None), "features_malformed_response"),
 ])
 def test_an_answer_that_is_not_the_whole_night_is_no_price(change, reason):
@@ -84,6 +84,16 @@ def test_an_answer_that_is_not_the_whole_night_is_no_price(change, reason):
     change(answer)
     priced = _priced(answer)
     assert (priced.available, priced.reason, priced.prices) == (False, reason, ())
+
+
+def test_a_game_with_no_team_loses_its_own_price_and_nobody_elses():
+    """The engine keeps few states, so the prices of the others could not be asked for again."""
+    answer = _answer()
+    _change(("players", 0, "team"), None)(answer)
+    with capture_logs() as logs:
+        priced = _priced(answer)
+    assert (priced.available, [p.player_id for p in priced.prices], priced.teamless) == (True, [CASTLE], (WEMBY,))
+    assert [(log["event"], log["priced"], log["teamless"]) for log in logs] == [("engine_night_priced", 1, [WEMBY])]
 
 
 def test_a_refusal_and_a_client_that_is_not_set_up_say_why():

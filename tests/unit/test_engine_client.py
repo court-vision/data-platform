@@ -359,6 +359,12 @@ def _six_last_games(a):
     _read(a, last_minutes=[30.0, 34.0, 32.0, 36.0, 28.0, 33.0])
 
 
+def _fewer_than_no_games_missed(a):
+    # in both of his records, so that they agree
+    a["reading"]["players"][0]["missed_in_a_row"] = -1
+    a["reading"]["regulars"]["SAS"][0]["missed_in_a_row"] = -1
+
+
 def _a_regular_without_his_minutes(a):
     del a["reading"]["regulars"]["SAS"][0]["usual_minutes"]
 
@@ -422,7 +428,8 @@ def _expected_to_play_under_no_team(a):
 @responses.activate
 @pytest.mark.parametrize("spoil", [
     _no_reading, _a_player_read_twice, _a_projected_player_left_out, _more_last_games_than_games,
-    _fewer_last_games_than_he_has, _six_last_games, _a_regular_without_his_minutes, _a_regular_listed_twice,
+    _fewer_last_games_than_he_has, _six_last_games, _fewer_than_no_games_missed, _a_regular_without_his_minutes,
+    _a_regular_listed_twice,
     _a_regular_of_two_teams, _a_regular_nobody_read, _a_regular_of_another_team_than_his_own,
     _a_regular_read_under_no_team, _a_regular_sitting_who_played_by_his_own_record,
     _a_regular_playing_who_sat_by_his_own_record, _a_regular_yet_to_play_in_one_record_only,

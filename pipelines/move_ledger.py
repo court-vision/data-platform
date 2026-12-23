@@ -11,10 +11,11 @@ this pipeline reads each league's stored days, writes and box scores, and the
 features service scores the moves (POST /v1/ledger/score). The backend's own
 rebuild, the fallback until the plan's step 7, is gone: with the features
 service not configured (FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN) the run
-fails, and the first league it could not score (unreachable, an error status, a
-refusal) stops and fails the run, since the rest would wait out the same
-failure. Each league's rows are replaced whole, so a rerun (a forced Run, the
-next poll) is always safe, and the first run back-fills the season from opening
+fails, and the first league it did not answer for (unreachable, an error status,
+a refusal) stops and fails the run, since the rest would wait out the same
+failure; an answer that is not the league's moves scored fails that league
+alone. Each league's rows are replaced whole, so a rerun (a forced Run, the next
+poll) is always safe, and the first run back-fills the season from opening
 night.
 
 Timing: POST_GAME after `lineup_snapshots` (the night's rosters) and
@@ -69,9 +70,9 @@ class MoveLedgerPipeline(BasePipeline):
 
     def _rebuild(self, ctx: PipelineContext) -> None:
         """Every active league rebuilt here, one at a time. A league that fails (a read, the
-        write) is a failed record and the others go on; the first league the features service
-        could not score stops the run, since the rest would wait out the same failure, and the
-        next poll rebuilds every league again."""
+        write, an answer that isn't its own) is a failed record and the others go on; the first
+        league the features service did not answer for stops the run, since the rest would wait
+        out the same failure, and the next poll rebuilds every league again."""
         keys = ledger_rebuild.active_leagues(fantasy_day())
         failed: list[str] = []
         for key in keys:

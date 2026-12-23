@@ -141,13 +141,18 @@ class League:
 
 
 class LedgerScoringFailed(RuntimeError):
-    """The features service did not score a league's moves (unreachable, an error status, a
-    refusal, an answer that doesn't read): the pipeline's run stops there and fails, and the
-    next poll tries every league again."""
+    """The features service did not answer for a league's moves (unreachable, an error status, a
+    refusal): the pipeline's run stops there and fails, and the next poll tries every league
+    again."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason.split(":", 1)[0]
+
+
+class LedgerAnswerRefused(ValueError):
+    """The features service answered, and what came back is not this league's moves scored. That
+    league fails, as it does when a read or its write does, and the others are still rebuilt."""
 
 
 # ------------------------------- reading moves ------------------------------- #
@@ -310,7 +315,7 @@ def build_rows(league: League, moves: list[Move], windows: list[features.LedgerW
         net = scored["two_weeks"].get("net")
         if net is None and not scoring.is_categories:
             # the contract has it optional: a category league's windows have none
-            raise LedgerScoringFailed(f"{MALFORMED}: a points league's move with no net")
+            raise LedgerAnswerRefused("a points league's move with no net")
         write = move.write
         rows.append({
             "provider": league.key.provider,
@@ -361,10 +366,11 @@ class LedgerScorer(FeaturesClient):
         try:
             answer = self.ask(features.LEDGER_SCORE, body, READ_TIMEOUT_SECONDS, correlation_id)
         except NoAnswer as none:
-            raise LedgerScoringFailed(f"{none.reason}: {none.error}" if none.error else none.reason) from none
+            failed = LedgerAnswerRefused if none.reason == MALFORMED else LedgerScoringFailed
+            raise failed(f"{none.reason}: {none.error}" if none.error else none.reason) from none
         moves = answer["moves"]
         if len(moves) != len(body["moves"]):
-            raise LedgerScoringFailed(MALFORMED)
+            raise LedgerAnswerRefused(f"{len(moves)} moves scored of {len(body['moves'])}")
         log.info("features_ledger_scored", moves=len(moves), games=len(body.get("games", ())),
                  service_ms=answer["ms"], ms=round((time.monotonic() - started) * 1000, 1))
         return moves
