@@ -144,8 +144,8 @@ class Settings(BaseSettings):
     backend_timeout_seconds: float = 45.0
     # Daily actions at Act (POST /v1/internal/jobs/daily-actions/run): board and
     # free-agent reads and writes, each verified, so its read timeout is its own.
-    # (The name is the scheduled-pickups tick's, which went to gofer at the
-    # trigger runner's step 3.)
+    # (The name is the scheduled-pickups pipeline's, which went to the backend's
+    # own jobs.)
     pickups_backend_timeout_seconds: float = 120.0
 
     # Pre-game pipeline scheduling

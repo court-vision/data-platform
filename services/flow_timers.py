@@ -3,8 +3,7 @@ Every time this service's flows hold, as the database has it: what the flows ser
 once a day after that, to set the ones it doesn't hold (Restate's storage lost, a job that is new, a word that
 never arrived). Nothing is listed that has nothing to come back for. Blocking DB, but for `timers`.
 
-The sources aren't here: gofer's clock is what has them read. Whether the pre-game job and the news reader are
-the flows' yet is the flows service's to say: it leaves alone a time for one that isn't.
+The sources aren't here: gofer's clock is what has them read.
 """
 
 from __future__ import annotations

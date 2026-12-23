@@ -1,28 +1,20 @@
 """
-The jobs that run in one stretch of the calendar set their own next look (backend migration 0075).
+When each job of the calendar (services/calendar_flow.py) comes round next. A job that runs in one stretch of
+the year sleeps until that opens, so no look finds that it has nothing to do (James, 2026-12-13: "there should
+be no concept of a no-op event").
 
-Until 2026-12-18 gofer called preseason-market and playoffs on daily clocks all year, and each
-did nothing outside its stretch (James, 2026-12-13: "there should be no concept of a no-op event").
-Now each route answers a due event of its own and, whatever it ran, writes when it is next due:
+    day-turn          3:05 AM ET, five minutes after the fantasy day turns, while a game is still to come; with
+                      none on the schedule, again in 30 days.
+    data-quality      7:00 AM ET every day.
+    preseason-market  11:00 UTC (7 AM EDT) each day of the Aug 15 - Oct 31 draft-prep window
+                      (pipelines/gates.preseason_market_window); after Oct 31, the next Aug 15.
+    playoffs          06:00 UTC (2 AM EDT, after the night's last game) each morning whose NBA night is in the
+                      postseason that follows this season's last regular-season night
+                      (pipelines/game_history.postseason_window); before it, its first morning; with no regular
+                      season stored, or past the postseason, again in 30 days (the next season's schedule is
+                      read over the summer, and the season setting moves with it).
 
-    preseason_market.due {}  11:00 UTC (7 AM EDT) each day of the Aug 15 - Oct 31 draft-prep
-                             window (pipelines/gates.preseason_market_window); after Oct 31,
-                             the next Aug 15.
-    playoffs.due {}          06:00 UTC (2 AM EDT, after the night's last game) each morning whose
-                             NBA night is in the postseason that follows this season's last
-                             regular-season night (pipelines/game_history.postseason_window);
-                             before it, its first morning; with no regular season stored, or past
-                             the postseason, again in 30 days (the next season's schedule is read
-                             over the summer, and the season setting moves with it).
-
-ops.emit_due keeps one unhandled due time per kind and keys, the newest, so a look written twice
-(a by-hand run, a redeploy) is one look. The backend's migration set both due once, at its deploy.
-
-The other two jobs of the durable flows' calendar (services/calendar_flow.py) come round in New York time:
-
-    day-turn                 3:05 AM ET, five minutes after the fantasy day turns, while a game is still to
-                             come; with none on the schedule, again in 30 days.
-    data-quality             7:00 AM ET every day.
+When `pre-game` is due is the teams' to say (services/pre_game_schedule.py).
 """
 
 from __future__ import annotations
@@ -34,9 +26,6 @@ from core.eastern import next_et
 from cv_core.nba_calendar import nba_date_et
 from pipelines.game_history import postseason_window
 from pipelines.gates import PRESEASON_MARKET_OPENS, preseason_market_window
-
-PRESEASON_MARKET_DUE = "preseason_market.due"
-PLAYOFFS_DUE = "playoffs.due"
 
 # The preseason snapshot's time, after player-profiles' own clock (10:55 UTC) has read the day's rosters
 PRESEASON_LOOK_AT = time(11, 0)

@@ -19,10 +19,9 @@ under that game's date, timed by when the item was written. The resolver
 weighs it by that time against the NBA's report and ESPN's dated notes: news
 moves the verdict first, and the report takes over when it speaks
 (pipelines/transformers/availability.py; pipelines/availability.py for what
-the report does about a claim it never repeats). A verdict a claim moves for a
-game of today's that has not tipped is a late scratch like any other, and is
-recorded as one (`verdict.reaction`) in the transaction that writes the claim,
-so the two are kept or lost together. `NEWS_CLAIMS_LIVE=false` puts the reader
+the report does about a claim it never repeats). A verdict a claim moves is
+passed on like any other, by the availability source's next look
+(services/source_flow.py). `NEWS_CLAIMS_LIVE=false` puts the reader
 back in shadow: it keeps asking and storing, writes no claim to the log, and
 the availability job takes the claims already there out of the verdicts on its
 next tick.
@@ -42,11 +41,10 @@ once the calendar month's requests have cost `news_claims_monthly_cap_usd`
 comes without its cost is counted as `UNKNOWN_COST_USD`, several times a usual
 request, so a change in the API's shape cannot quietly switch the cap off.
 
-It has no clock: the news feed records a news.to_read event with the items it
-stores that this reads (`reads`; backend migration 0075), and gofer's
-news-claims job calls the route on it, which still starts no run when nothing
-is unread (`idle_reason`). An item is read within the tick that stored it, and
-a run that failed is sent its events again.
+It has no clock: the news source's look tells the reader's flow when it stored an
+item that this reads (`reads`; services/source_flow.py), and the flow runs it
+(services/news_reader_flow.py) unless nothing is unread (`idle_reason`). So an item
+is read within the tick that stored it, and a run that failed is looked at again.
 
 One run:
 
@@ -65,7 +63,7 @@ One run:
    fail the rest the same way, and the next run asks again. Nothing is stored
    for a request that failed. When the provider refused the account itself (a
    key it does not know, nothing left to spend, a key not allowed the model),
-   the news trigger starts no run for `HOLD_AFTER_REFUSAL`: see `hold`.
+   the reader's flow starts no run for `HOLD_AFTER_REFUSAL`: see `hold`.
 4. The row, written as soon as its answer is in: the answers as given, the
    resolver's own reading of the text, the model that answered and what the
    request cost.
@@ -73,13 +71,12 @@ One run:
    about a game still ahead and is not in the report log yet (`unwritten`),
    written there a date at a time (`record_claims`). Read from the table, not
    from this run's answers, so a run that died after step 4 loses nothing: the
-   next one writes what it left, and the trigger starts one for that alone.
+   next one writes what it left, and the flow starts one for that alone.
 
 Counters: records = rows written to nba.news_claims. Skipped = a pair not asked
 this run (the run ended on a failed request, ran out of time, or the month's
 cap was reached). Failed = the request that could not be made, or a date whose
-claims could not be written to the log (a late scratch among them that could
-not be recorded is one way: nothing of that date is written then).
+claims could not be written to the log.
 """
 
 from __future__ import annotations
@@ -118,9 +115,6 @@ NAME = "news_claims"
 
 # An item naming more players than this is a roundup, not a note about one of them.
 MAX_PLAYERS = 4
-# The event that starts the reader (backend migration 0075): the news feed records it for the
-# items `reads` says the reader reads, with the items, in the same transaction.
-NEWS_TO_READ = "news.to_read"
 # Seconds a run may spend asking (its timeout is 180); what is left waits for the next run.
 ASK_BUDGET_SECONDS = 120
 # Unread pairs read from the table at a time. A pair whose team has no game in the days
@@ -351,15 +345,15 @@ def _clip(text: Optional[str]) -> Optional[str]:
 def reads(kind: str, player_ids: Iterable[int], team_of: Mapping[int, str]) -> bool:
     """Whether a stored item is one the reader reads (UNREAD_SQL's rule, at the time it is stored):
     a kind that can say whether a player plays, about one to MAX_PLAYERS players, one of them on a
-    team (a player with no team has no game to be asked about). The news feed records news.to_read
-    for these items only, so the reader is never started for an item it would pass over."""
+    team (a player with no team has no game to be asked about). The news source's look starts the
+    reader for these items only, so it is never started for an item it would pass over."""
     players = set(player_ids)
     return kind in CLAIM_KINDS and 0 < len(players) <= MAX_PLAYERS and any(p in team_of for p in players)
 
 
 def idle_reason(now: Optional[datetime] = None) -> Optional[str]:
     """Why a run now would have nothing to do, or None when there is something to ask
-    or a claim to write: what the news trigger checks before it starts one. Blocking DB."""
+    or a claim to write: what the route and the reader's flow check before they start one. Blocking DB."""
     if not settings.news_claims_enabled:
         return "switched_off"
     if settings.openrouter_api_key is None or not settings.openrouter_api_key.get_secret_value().strip():
@@ -414,7 +408,7 @@ class NewsClaimsPipeline(BasePipeline):
         target_table="nba.news_claims",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="news-claims",
-        cron_job="news-claims",         # gofer's news-claims job, on news.to_read
+        cron_job="news-claims",         # the reader's flow (services/news_reader_flow.py)
         # Its route skips while nothing is unread; the dashboard's Run runs anyway.
         force_on_run=True,
         timeout_seconds=180,
@@ -528,8 +522,8 @@ class NewsClaimsPipeline(BasePipeline):
 
     @staticmethod
     def _write_claims(ctx: PipelineContext) -> None:
-        """Step 5: the stored claims the report log does not have, written a date at a time,
-        each date's late scratches recorded with it (`record_claims`). Never raises: the
+        """Step 5: the stored claims the report log does not have, written a date at a time
+        (`record_claims`). Never raises: the
         answers are stored, so a date that could not be written is counted and logged, and
         the next run writes it."""
         now = datetime.now(timezone.utc)
@@ -541,10 +535,10 @@ class NewsClaimsPipeline(BasePipeline):
             return
         if not waiting:
             return
-        written = changed = reactions = 0
+        written = changed = 0
         for game_date, claims in sorted(waiting.items()):
             try:
-                result, held = record_claims(game_date, claims, now=now, run_id=ctx.run_id)
+                result = record_claims(game_date, claims, now=now, run_id=ctx.run_id)
             except Exception as exc:
                 ctx.increment_failed(len(claims), "claims_not_written")
                 ctx.log.error("news_claims_not_written", game_date=game_date.isoformat(), claims=len(claims),
@@ -558,7 +552,6 @@ class NewsClaimsPipeline(BasePipeline):
                     verdict=change.verdict, previous_verdict=change.previous_verdict,
                     decided_by=change.decided_by, game_id=change.game_id,
                 )
-            reactions += len(held)
         ctx.log.info(
             "news_claims_written",
             run_date=nba_date_et(now).isoformat(),
@@ -566,5 +559,4 @@ class NewsClaimsPipeline(BasePipeline):
             claims=sum(len(claims) for claims in waiting.values()),
             reports_written=written,
             verdicts_changed=changed,
-            reactions=reactions,
         )

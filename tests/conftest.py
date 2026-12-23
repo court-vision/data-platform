@@ -102,17 +102,6 @@ def freeze_post_game_window():
 
 
 @pytest.fixture
-def freeze_pre_game_window():
-    """
-    Freeze time to a pre-game window: 5:30 PM ET on March 4, 2026.
-    NBA date = March 4 (after 6 AM ET).
-    First game at 7:30 PM ET → 150 min window opens at 5:00 PM.
-    """
-    with freeze_time("2026-03-04T22:30:00Z"):  # 5:30 PM ET (UTC-5)
-        yield date(2026, 3, 4)
-
-
-@pytest.fixture
 def freeze_live_game_time():
     """
     Freeze time to during games: 9:00 PM ET on March 4, 2026.

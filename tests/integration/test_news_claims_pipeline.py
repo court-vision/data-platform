@@ -1,7 +1,7 @@
 """
 The news-claims reader against Postgres (pipelines/news_claims.py): which stored items
 it asks about and against which game, what it stores of each answer, what a second run
-leaves alone, how a failed request and the month's cap stop it, how long the trigger holds
+leaves alone, how a failed request and the month's cap stop it, how long the reader holds
 off after the provider refuses the account, and which answers it writes to the report log
 as claims, where they move a verdict (what the NBA's report then does about a claim is
 tests/integration/test_availability_writes.py).
@@ -21,14 +21,13 @@ from freezegun import freeze_time
 from pydantic import SecretStr
 
 from core.settings import settings
-from db.base import db
 from cv_core.db.models.nba.availability import AvailabilityReport, PlayerAvailability
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer
 from cv_core.db.models.nba.news_claims import NewsClaim
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
-from pipelines import availability, news_claims
+from pipelines import news_claims
 from pipelines.news_claims import UNKNOWN_COST_USD, NewsClaimsPipeline, idle_reason, month_spend, unread
 from pipelines.transformers.news_claims import QUESTIONS, STATUSES
 from schemas.common import ApiStatus
@@ -111,7 +110,7 @@ def ruled_out_note(**kwargs) -> NewsItem:
 
 
 @pytest.fixture
-def night(integration_db, emit_event, monkeypatch):
+def night(integration_db, late_scratches, monkeypatch):
     for pid, (name, team) in PLAYERS.items():
         Player.create(id=pid, name=name, name_normalized=name.lower().strip())
         if team:
@@ -129,20 +128,13 @@ def night(integration_db, emit_event, monkeypatch):
     monkeypatch.setattr(settings, "news_claims_monthly_cap_usd", 2.0)
     monkeypatch.setattr(settings, "news_claims_live", True)
     monkeypatch.setattr(news_claims, "_hold", news_claims._Hold())               # none left by another test
-    return Reader()
+    return Reader(late_scratches)
 
 
 class Reader:
-    def __init__(self):
+    def __init__(self, late_scratches):
         self.jev = FakeJev()
-        (self._events_before,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
-
-    def scratches(self) -> list[dict]:
-        """The verdict.reaction events recorded since the night began: what the late-scratch swap hears."""
-        return [keys for (keys,) in db.execute_sql(
-            "SELECT keys FROM ops.events WHERE kind = 'verdict.reaction' AND id > %s ORDER BY id",
-            (self._events_before,),
-        ).fetchall()]
+        self.scratches = late_scratches         # what the availability source's next look passes on, by its time
 
     def run(self, at: str = NOW):
         pipeline = NewsClaimsPipeline()
@@ -224,13 +216,13 @@ def test_a_claim_about_a_game_ahead_is_written_to_the_report_log_and_moves_his_v
     assert friday.detail == "Caleb Martin: Doubtful for Friday"
     # It is Thursday: Friday's verdict is written ahead, as the report's are, and is a late
     # scratch to Friday's first availability run, not now.
-    assert night.scratches() == [] and (skips, failures) == ({}, {})
+    assert night.scratches(NOW) == [] and (skips, failures) == ({}, {})
 
     night.run("2026-12-04T00:45:00")                                 # nothing is written twice
     assert len(logged()) == 1 and len(claims()) == 1
 
 
-def test_a_claim_about_tonights_game_is_recorded_as_a_late_scratch(night):
+def test_a_claim_about_tonights_game_is_a_late_scratch(night):
     ruled_out_note()
     item("Nikola Jokic: Questionable Friday", "Jokic (wrist) is questionable for Friday's game against Utah.",
          players=(JOKIC,), published="2026-12-04T21:51:00", fetched="2026-12-04T21:55:00")
@@ -242,15 +234,13 @@ def test_a_claim_about_tonights_game_is_recorded_as_a_late_scratch(night):
     martin, jokic = verdict(MARTIN, FRIDAY), verdict(JOKIC, FRIDAY)
     assert (martin.verdict, martin.decided_by, jokic.verdict) == ("out", "news_claim", "questionable")
     assert aware(martin.changed_at) == _utc(FRIDAY_5PM)
-    (event,) = night.scratches()                                     # one event a run, as the availability job's
-    assert (event["players"], event["dates"]) == ([MARTIN], ["2026-12-04"])       # questionable is no scratch
-    (change,) = event["changes"]
-    assert (change["player_id"], change["verdict"], change["previous_verdict"], change["source"]) == (
-        MARTIN, "out", None, "news_claim")
+    (scratch,) = night.scratches(FRIDAY_5PM)                          # questionable is no scratch
+    assert (scratch.player_id, scratch.game_date, scratch.verdict, scratch.previous_verdict, scratch.source) == (
+        MARTIN, FRIDAY, "out", None, "news_claim")
     assert failures == {}
 
     night.run("2026-12-04T22:05:00")
-    assert len(night.scratches()) == 1 and len(logged()) == 2
+    assert night.scratches("2026-12-04T22:06:00") == [] and len(logged()) == 2
 
 
 def test_a_second_note_is_written_too_and_the_one_written_last_decides(night):
@@ -327,7 +317,7 @@ def test_in_shadow_nothing_is_written_and_going_live_writes_what_is_still_ahead(
     (row,) = logged()
     assert (row.player_id, row.status, aware(row.source_time)) == (MARTIN, "doubtful", _utc("2026-12-04T00:32:00"))
     assert verdict(MARTIN, FRIDAY).verdict == "doubtful" and verdict(JOKIC, FRIDAY) is None
-    assert [e["players"] for e in night.scratches()] == [[MARTIN]]    # doubtful for tonight: a scratch
+    assert [s.player_id for s in night.scratches("2026-12-04T15:00:00")] == [MARTIN]      # doubtful for tonight
     with freeze_time("2026-12-04T15:05:00"):
         assert idle_reason() == "nothing_unread"
 
@@ -366,39 +356,13 @@ def test_a_date_whose_claims_cannot_be_written_is_counted_and_written_by_the_nex
 
     # The answer is stored (and paid for) whatever happens to the write.
     assert (result.records_processed, failures) == (1, {"claims_not_written": 1})
-    assert len(claims()) == 1 and logged() == [] and night.scratches() == []
+    assert len(claims()) == 1 and logged() == [] and night.scratches(FRIDAY_5PM) == []
     with freeze_time("2026-12-04T22:05:00"):
         assert idle_reason() is None
 
     again, _, failures = night.run("2026-12-04T22:05:00")
     assert (again.records_processed, failures, len(night.jev.states)) == (0, {}, 1)
-    assert verdict(MARTIN, FRIDAY).verdict == "out" and len(night.scratches()) == 1
-
-
-def test_a_late_scratch_that_cannot_be_recorded_is_not_written_and_the_next_run_writes_both(night, monkeypatch):
-    """The verdict and its event are one write. A claim kept without the event would never be
-    handed over again (the log has it) and the verdict would never change again, so the swap the
-    scratch calls for would never be made."""
-    ruled_out_note()
-    night.jev.script["Caleb Martin"] = answered("out")
-
-    def no_bus(*args, **kwargs):
-        raise ConnectionError("server closed the connection unexpectedly")
-
-    with monkeypatch.context() as broken:
-        broken.setattr(availability, "record_reactions", no_bus)
-        result, _, failures = night.run(FRIDAY_5PM)
-
-    assert (result.records_processed, failures) == (1, {"claims_not_written": 1})
-    assert logged() == [] and verdict(MARTIN, FRIDAY) is None and night.scratches() == []
-    with freeze_time("2026-12-04T22:05:00"):
-        assert idle_reason() is None
-
-    again, _, failures = night.run("2026-12-04T22:05:00")
-    assert (again.records_processed, failures, len(night.jev.states)) == (0, {}, 1)
-    assert verdict(MARTIN, FRIDAY).verdict == "out"
-    [scratch] = night.scratches()
-    assert [(c["player_id"], c["verdict"], c["source"]) for c in scratch["changes"]] == [(MARTIN, "out", "news_claim")]
+    assert verdict(MARTIN, FRIDAY).verdict == "out" and len(night.scratches("2026-12-04T22:06:00")) == 1
 
 
 def test_only_notes_that_can_say_whether_a_player_plays_are_asked_about(night):

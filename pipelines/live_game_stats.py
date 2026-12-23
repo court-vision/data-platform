@@ -24,7 +24,6 @@ endpoint (POST /v1/internal/pipelines/live-stats).
 """
 
 import contextvars
-import json
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -368,9 +367,8 @@ def store_game(game_id: str, game_date: date, state: Mapping, lines: list[dict],
 # The game log gets a game's lines the moment its box score is final, not the next morning, so
 # what reads the game log (the pricing engine first) moves on as each game ends. The night's
 # box-score batch still stores the NBA's game log over them (PlayerGameLogs, with its corrections),
-# and a line that batch wrote is never written over from here. Each write is recorded as one event
-# (ops.emit_event), the kind the pricing engine reruns on: gofer is what acts on it.
-FINAL_LINES_EVENT = "box_scores.stored"
+# and a line that batch wrote is never written over from here. The endpoint's answer says when a
+# line was last written (`night.lines_at`), which is what gofer's clock pokes the pricing engine on.
 LIVE_STATS_PIPELINE = "live_game_stats"
 # What a game-log line holds that a final box score says
 FINAL_LINE_KEYS = ("min", "fpts", *STAT_COLUMNS)
@@ -416,11 +414,11 @@ def box_score_teams(box: Mapping) -> dict[int, str]:
 
 
 def store_final_lines(game_id: str, game_date: date, lines: list[dict], teams: Mapping[int, str], run_id) -> int:
-    """Write a final box score's lines into the game log (nba.player_game_stats) and record the
-    event; returns the lines written. Blocking DB.
+    """Write a final box score's lines into the game log (nba.player_game_stats); returns the
+    lines written. Blocking DB.
 
     Only a line that is new or that moved since this run last wrote it: a final box score is read
-    again on every run until its game settles, and an unchanged read writes and records nothing. A
+    again on every run until its game settles, and an unchanged read writes nothing. A
     line the night's batch (or any other writer) stored stays as it is, the game's or one of its
     date with no game, and the check holds to the write (the rows are locked, and a new line gives
     way to one written first). A game the season does not load (preseason, the All-Star game) or
@@ -436,7 +434,7 @@ def store_final_lines(game_id: str, game_date: date, lines: list[dict], teams: M
     ensure_players({line["player_id"]: line["name"] for line in placed})
     season, season_type = season_for(game_id), season_type_for(game_id)
     now = datetime.utcnow()
-    written: list[tuple[int, str]] = []
+    written = 0
     with db.atomic():
         have: dict[int, list[tuple]] = {}
         for row in db.execute_sql(FINAL_LINES_SQL, ([line["player_id"] for line in placed], game_id, game_date)):
@@ -456,16 +454,8 @@ def store_final_lines(game_id: str, game_date: date, lines: list[dict], teams: M
                     pid, team, game_id, game_date, season, season_type, *stats, run_id, now, now))
                 if cursor.rowcount == 0:
                     continue                    # another writer's line landed first: it stands
-            written.append((pid, team))
-        if written:
-            keys = {
-                "games": [game_id],
-                "dates": [game_date.isoformat()],
-                "teams": sorted({team for _, team in written}),
-                "players": sorted(pid for pid, _ in written),
-            }
-            db.execute_sql("SELECT ops.emit_event(%s, %s::jsonb)", (FINAL_LINES_EVENT, json.dumps(keys)))
-    return len(written)
+            written += 1
+    return written
 
 
 class LiveGameStatsPipeline(BasePipeline):
@@ -478,7 +468,7 @@ class LiveGameStatsPipeline(BasePipeline):
     3. For each game, appends a score snapshot and upserts the line of each
        player who has played into nba.live_player_stats
     4. For a final game, writes its lines into the game log too
-       (`store_final_lines`), with one box_scores.stored event
+       (`store_final_lines`)
 
     Records are continuously overwritten on each poll — this table is a
     snapshot of current game state, not a historical record. A game whose

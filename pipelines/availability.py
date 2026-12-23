@@ -3,9 +3,9 @@ Availability pipeline: who is out, doubtful or available for each game, from
 every free source, as one verdict per player and date
 (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 2).
 
-gofer's `availability` job asks every 2 minutes. The route decides from
-the clock and the date's nba.games which sources are due (`due_sources`) and
-skips the tick, with no run row, when none is:
+The availability source is looked at every 2 minutes (services/source_flow.py). The
+look decides from the clock and the date's nba.games which sources are due
+(`due_sources`) and starts no run when none is:
 
     espn_injuries  ESPN's league-wide injury list (extractors/espn_injuries.py):
                    every 10 minutes, and every tick from 90 minutes before any
@@ -55,28 +55,15 @@ nba.player_availability row. The writes run under one transaction-scoped
 advisory lock, so this pipeline and live-stats never interleave a read of the
 latest reports with the writes that depend on it.
 
-A verdict change the late-scratch swap answers (out, doubtful or available, for
-a game of the run's own date that has not tipped; build step 3b) is recorded once
-as one verdict.reaction event per run (ops.emit_event; the "One trigger runner:
-cron-runner" plan, step 2). A verdict the report wrote for tomorrow's game is
-recorded by the first run of that game's own date, if it differs from his last
-game's (`written_ahead`). gofer sends the event to the backend's
-late-scratch job, which plans the one swap the change calls for on every team
-whose Late scratches level is notify or act, makes it at act, and emails the
-owner of each team it swapped or suggested a swap on; and to Dime's events
-job, which records the change on the teams Dime runs that roster the player and
-starts a check-in about them. Which changes count is this run's decision, so it
-records the event itself rather than through a table trigger. It records it in
-the transaction that writes the verdicts, so a verdict never moves without its
-event: when the event cannot be recorded nothing of the write is kept, the run
-fails, and the next one reads the sources again and writes both. (Until step 2
-this run posted each change to the backend and sent the emails itself.)
-
 Each verdict row also says when it last moved for what prices are read from
 (`moved_at`; the first word on a game is one, though it repeats his last game's:
 `_moved`) and when a change of it was last news on its own date (`news_at`,
-migration 0083). The availability source's flow (services/source_flow.py) reads
-what changed from the two, whichever run wrote it, and passes it on.
+migration 0083). A verdict the report wrote for tomorrow's game is news to the
+first run of that game's own date, if it differs from his last game's
+(`written_ahead`). Nothing here tells anyone: the availability source's flow
+(services/source_flow.py) reads what changed from the two, whichever run wrote
+it, and passes it on to the pricing engine, the late-scratch swap (out, doubtful
+or available, for a game that has not tipped) and the teams Dime runs.
 
 nba.player_injuries keeps its readers: each run copies the date's verdicts
 there (`write_injuries_compat`, settings.availability_writes_injuries), which
@@ -89,13 +76,11 @@ pipeline's cadence (services/freshness_service.py, `SIDE_TABLES`).
 Counters: records = report rows written. Skipped = an entry matched to no NBA
 player, a box score or a report not up yet, a report row that made no sense.
 Failed = a source that could not be read (or a report laid out in a way the
-parser does not know), or late scratches that could not be recorded; the run
-goes on with the others.
+parser does not know); the run goes on with the others.
 """
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -143,7 +128,6 @@ from pipelines.transformers.availability import (
     boxscore_players,
     boxscore_tipped,
     fantasy_status,
-    is_reaction_event,
     next_row,
     resolve,
     should_record,
@@ -153,7 +137,7 @@ from services.live_projection_inputs import COACH, LAST_GAME_WITHIN, LISTED
 
 # ---- when each source is due ----------------------------------------------------------
 
-# gofer fires `availability` at every even minute (*/2 * * * *). The slot
+# gofer's clock has the source read at every even minute (*/2 * * * *). The slot
 # rule below assumes it: change both together.
 TICK_MINUTES = 2
 INJURIES_EVERY = 10
@@ -965,8 +949,6 @@ class VerdictChange:
     decided_by: Optional[str]                # None: a claim's word withdrawn, with no other source (`_resolve_verdicts`)
     game_id: Optional[str]
     changed: bool
-    reason: Optional[str] = None             # "Left Ankle; Sprain"
-    changed_at: Optional[datetime] = None
 
 
 @dataclass
@@ -1179,8 +1161,7 @@ def _resolve_verdicts(
             "news_at": written_at if changed and todays else was.news_at if was else None,
         })
         out.append(VerdictChange(pid, verdict.verdict, row["previous_verdict"], verdict.decided_by,
-                                 verdict.game_id, changed, reason=row.get("reason"),
-                                 changed_at=row.get("changed_at")))
+                                 verdict.game_id, changed))
     if rows:
         (PlayerAvailability.insert_many(rows)
          .on_conflict(
@@ -1271,52 +1252,6 @@ def _previous_game_verdicts(
     return {pid: stored.get((pid, day), ("available", None)) for pid, day in on.items()}
 
 
-def reaction_events(verdicts: Iterable[VerdictChange], slate: Slate, now: datetime) -> list[VerdictChange]:
-    """The verdict changes the late-scratch reactor would hear about: out, doubtful
-    or available, for a game that has not tipped (plan § 2, Events)."""
-    return [
-        v for v in verdicts
-        if is_reaction_event(v.changed, v.verdict) and v.game_id and not slate.tipped(v.game_id, now)
-    ]
-
-
-REACTION_EVENT = "verdict.reaction"
-
-
-def reaction_event(game_date: date, held: Sequence[VerdictChange]) -> dict:
-    """The verdict.reaction event's keys: the changes the late-scratch swap and Dime answer, as the
-    backend's event jobs read them (services/event_jobs.py), in the order they changed."""
-    ordered = sorted(held, key=lambda v: (v.changed_at is None, v.changed_at.isoformat() if v.changed_at else ""))
-    return {
-        "players": sorted({v.player_id for v in held}),
-        "dates": [game_date.isoformat()],
-        "changes": [
-            {
-                "player_id": v.player_id,
-                "game_date": game_date.isoformat(),
-                "verdict": v.verdict,
-                "previous_verdict": v.previous_verdict,
-                "reason": v.reason,
-                "source": v.decided_by,
-                "changed_at": v.changed_at.isoformat() if v.changed_at else None,
-            }
-            for v in ordered
-        ],
-    }
-
-
-def record_reactions(game_date: date, held: Sequence[VerdictChange]) -> Optional[int]:
-    """Record this run's late scratches as one event (its id), or None when there are none.
-    Call inside the `write_transaction()` that wrote their verdicts: the two are kept or
-    lost together, so a failure here leaves the change for the next run to find again."""
-    if not held:
-        return None
-    row = db.execute_sql(
-        "SELECT ops.emit_event(%s, %s::jsonb)", (REACTION_EVENT, json.dumps(reaction_event(game_date, held))),
-    ).fetchone()
-    return row[0] if row else None
-
-
 def record_boxscore(
     game_date: date,
     games: Sequence[tuple[str, Mapping, bool]],
@@ -1344,7 +1279,7 @@ def record_claims(
     *,
     now: datetime,
     run_id,
-) -> tuple[WriteResult, list[VerdictChange]]:
+) -> WriteResult:
     """The news-claims pipeline's hand-off: what stored news items say about games on
     `game_date`, as news_claim reports, each with the team its player is on. Every
     one is written (a claim is one item's word, not a poll of a list), so hand over
@@ -1356,12 +1291,8 @@ def record_claims(
     list changed after the note without him on it, that answer is written with the
     claim (`answered_claims`), so no verdict stands on it until the next report.
 
-    Returns the write and the late scratches among it: verdict changes for a game of
-    the run's own date that has not tipped, recorded here with the write
-    (`record_reactions`). When their event cannot be recorded this raises with
-    nothing written, so the claims are still the log's to get and the next run hands
-    them over again. A claim about a later date is written ahead, as the report's
-    rows are, and is news to the first run of that date. Blocking DB."""
+    A claim about a later date is written ahead, as the report's rows are, and is news
+    to the first run of that date. Blocking DB."""
     slate = Slate.load(game_date)
     with write_transaction():
         latest = LatestReports.load(game_date, ("news_claim", "nba_report"))
@@ -1373,13 +1304,10 @@ def record_claims(
             named={pid for pid, line in on_report.items() if line.status != "available"},
             carried=set(standing.lists_changed), changed=set(),
         )
-        result = write_observations(
+        return write_observations(
             game_date, [*(replace(o, restates=True) for o in claims), *answers],
             latest=latest, slate=slate, now=now, run_id=run_id,
         )
-        held = reaction_events(result.verdicts, slate, now) if game_date == nba_date_et(now) else []
-        record_reactions(game_date, held)
-    return result, held
 
 
 # ---- nba.player_injuries ---------------------------------------------------------------
@@ -1450,8 +1378,7 @@ def write_injuries_compat(game_date: date, run_id) -> int:
 class AvailabilityPipeline(BasePipeline):
     """
     One availability tick: read the due sources, log what changed, re-resolve
-    the verdicts it touched, record the late scratches as an event, refresh
-    player_injuries.
+    the verdicts it touched, refresh player_injuries.
     """
 
     config = PipelineConfig(
@@ -1543,18 +1470,13 @@ class AvailabilityPipeline(BasePipeline):
                 game_date, observations, latest=latest, slate=slate, now=now,
                 run_id=ctx.run_id, team_of=index.team_of, also=unseen,
             )
-            # With the verdicts, or not at all: a late scratch whose event is lost is never
-            # news again, so a run that cannot record it keeps nothing and the next one
-            # finds the same change.
-            held = reaction_events(result.verdicts, slate, now)
-            event_id = record_reactions(game_date, held)
 
         ahead: list[WriteResult] = []
         if report is not None:
             try:
                 ahead = self._write_report_ahead(ctx, report, game_date, index, now, skips, everyone=first_read)
             except Exception as exc:
-                # Today's rows are committed and their changes are posted below. The stamp
+                # Today's rows are committed. The stamp
                 # stays unread, so the next tick reads this report again: today's part
                 # writes nothing twice, and the games ahead are written then.
                 ctx.increment_failed(1, "nba_report_ahead_failed")
@@ -1574,15 +1496,6 @@ class AvailabilityPipeline(BasePipeline):
             if count:
                 ctx.increment_skipped(count, reason)
 
-        for event in held:
-            ctx.log.info(
-                "availability_reaction",
-                player_id=event.player_id,
-                verdict=event.verdict,
-                previous_verdict=event.previous_verdict,
-                decided_by=event.decided_by,
-                game_id=event.game_id,
-            )
         injuries_written = self._write_injuries(ctx, game_date)
         if not settings.news_claims_live:
             self._withdraw_claims_ahead(ctx, game_date, index, now)
@@ -1596,8 +1509,6 @@ class AvailabilityPipeline(BasePipeline):
             report_stamp=report.issued_at.isoformat() if report is not None else None,
             reports_written_ahead=sum(r.reports for r in ahead),
             verdicts_changed_ahead=sum(len(r.changes) for r in ahead),
-            reactions=len(held),
-            reaction_event=event_id,
             injuries_written=injuries_written,
         )
 
@@ -1682,7 +1593,7 @@ class AvailabilityPipeline(BasePipeline):
     @staticmethod
     def _write_injuries(ctx: PipelineContext, game_date: date) -> int:
         """The nba.player_injuries copy of today's verdicts. A failure is counted and the run goes
-        on: the verdicts are committed, so the swaps they call for must still be posted."""
+        on: the verdicts are committed."""
         if not settings.availability_writes_injuries:
             return 0
         try:

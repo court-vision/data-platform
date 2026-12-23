@@ -367,7 +367,7 @@ def test_the_email_for_a_first_move_espn_refused():
     assert "PROVIDER_AUTH_EXPIRED" not in body
 
 
-# ---- teams named by the pre-game route (their pre_game.due came) -------------------------
+# ---- teams named by the pre-game job (their own time came) -------------------------------
 
 
 @pytest.mark.unit

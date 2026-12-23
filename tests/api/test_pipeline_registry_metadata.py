@@ -16,7 +16,7 @@ from api.v1.dashboard import PIPELINE_ROUTE_PREFIX, trigger_accepts_date, trigge
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
 from pipelines.config import CATEGORY_CRON_JOBS
 
-# gofer's job names (internal/jobs/registry.go on its main). A separate
+# The job names gofer reports runs under (its clock's jobs and its flows'). A separate
 # repo, so this list is a copy: a typo in `cron_job=` fails nothing at runtime,
 # the dashboard just never finds that pipeline's cron runs.
 GOFER_JOBS = {
@@ -29,13 +29,10 @@ GOFER_JOBS = {
     "availability",
     "news",
     "daily-rankings",
-    # trigger runner step 2 (gofer#12): the event jobs that start these two pipelines
     "news-claims",
-    "analyst",
-    # the last no-op triggers retired (backend migration 0075): player-profiles' own daily clock
     "player-profiles",
-    # scheduled-pickups, dime-checkins, dime-asks and question-retention call the backend since step 3
-    # (gofer#15), like dime-events and late-scratch: no pipeline here is theirs.
+    # scheduled-pickups, stream-lanes, dime-checkins, dime-asks, late-scratch and question-retention
+    # call the backend: no pipeline here is theirs.
 }
 
 # SCHEDULED pipelines that no gofer job fires (manual trigger only).
@@ -120,17 +117,19 @@ class TestCronJobs:
         assert config.cron_job_name == "preseason-market"
         assert trigger_endpoint(config) == "/v1/internal/pipelines/preseason-market"
 
-    def test_the_backend_clock_jobs_have_no_pipeline(self):
-        """The trigger runner's step 3: gofer calls the backend for the scheduled pickups and
-        Dime's asks and check-ins, so no pipeline here picks up those jobs' runs."""
+    def test_the_backends_jobs_have_no_pipeline(self):
+        """gofer calls the backend for the scheduled pickups and Dime's asks and check-ins, so no
+        pipeline here picks up those jobs' runs."""
         jobs = {cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()}
         assert not jobs & {"scheduled-pickups", "dime-checkins", "dime-asks", "question-retention"}
 
-    def test_the_event_started_pipelines_pick_up_their_own_jobs_runs(self):
-        """gofer starts these on events now (news.to_read, boards.stored), not the feed jobs:
-        their health is their own jobs' runs, never a feed tick's."""
+    def test_the_news_reader_picks_up_its_own_runs_not_a_feed_ticks(self):
         assert PIPELINE_REGISTRY["news_claims"].config.cron_job_name == "news-claims"
-        assert PIPELINE_REGISTRY["analyst"].config.cron_job_name == "analyst"
+
+    @pytest.mark.parametrize("name", ["live_projection", "daily_rankings", "analyst", "model_score"])
+    def test_a_mornings_pipelines_pick_up_the_mornings_runs(self, name):
+        """One flow runs them all, and reports as one job."""
+        assert PIPELINE_REGISTRY[name].config.cron_job_name == "daily-rankings"
 
     def test_player_profiles_picks_up_its_own_clock_s_runs(self):
         """Its own daily clock since the preseason chain runs only in its window: the only daily
@@ -192,7 +191,7 @@ class TestForceOnRun:
         assert any(p["name"] == "force" and p["in"] == "query" for p in params), name
 
     def test_only_the_gated_ticks_are_forced(self):
-        # Their routes skip a cron tick with nothing due (no source, no unread item),
+        # Their routes start no run when nothing is due (no source, no unread item),
         # which made the Run button a no-op. cv-projection's route takes `force`
         # too, but there it means "outside the preseason window" - not what a
         # Run click means.

@@ -12,11 +12,11 @@ switched its own on runs while the account's is off.
 
 Each team's window runs from its own alert minutes before the first tip-off (at
 most LINEUP_ALERT_WINDOW_MINUTES, default 150) to 15 minutes before it
-(`services.pre_game_schedule.windows`). The pre-game route runs it on the teams
-whose time has come (`team_ids`, from each team's pre_game.due event), and those
-are taken as due: only the window's end is checked. Run without `team_ids` (by
-hand) it gates itself in two stages, as it did on the 15-minute tick: the broad
-window before the first tip, then each team's own.
+(`services.pre_game_schedule.windows`). The calendar's pre-game job runs it on the
+teams whose time has come (`team_ids`; services/pre_game_flow.py), and those are
+taken as due: only the window's end is checked. Run without `team_ids` (by hand)
+it gates itself in two stages: the broad window before the first tip, then each
+team's own.
 
 Each email or push goes the way the owner picked for its kind of alert
 (cv_core.alert_channels): the suggestions as `lineup_alert`, what auto-lineup did or
@@ -26,7 +26,7 @@ lineup set, silently. A muted alert is logged `skipped`.
 
 One `usr.notification_log` row per (user, team, type, day) dedups the sent and
 skipped outcomes, while a `failed` row (backend unreachable, email bounced) is
-retried (the route sets the team due again 15 minutes on) and updated in place.
+retried (the pre-game job comes back to the team 15 minutes on) and updated in place.
 Three or more `unavailable` answers in one run raise the
 `lineup_alerts_backend_unavailable` ops alert.
 """
@@ -67,7 +67,7 @@ SETTLED_STATUSES = ("sent", "skipped")
 _PROVIDER_AUTH_PREFIX = "PROVIDER_AUTH_EXPIRED: "
 # Any other rejected/failed reason that mentions one of these gets the hint.
 _AUTH_REASON_MARKERS = ("auth", "expired")
-_AUTH_HINT = "ESPN may no longer accept this league's credentials — check espn_s2, SWID and the season in Manage Teams."
+_AUTH_HINT = "ESPN may no longer accept this league's credentials — check espn_s2, SWID and the season in Account."
 
 
 class LineupAlertsPipeline(BasePipeline):
@@ -93,7 +93,6 @@ class LineupAlertsPipeline(BasePipeline):
         target_table="usr.notification_log",
         category=PipelineCategory.PRE_GAME,
         trigger_slug="lineup-alerts",
-        skip_batch_dedup=True,
     )
 
     def __init__(self):
@@ -116,7 +115,7 @@ class LineupAlertsPipeline(BasePipeline):
             return
 
         # Step 2: Check if we're in the notification window. Teams named by the
-        # pre-game route are due (their own time came): no broad gate for them.
+        # pre-game job are due (their own time came): no broad gate for them.
         named = ctx.options.get("team_ids")
         named = None if named is None else {int(t) for t in named}
         now_et_time = now_et.time()
@@ -201,7 +200,7 @@ class LineupAlertsPipeline(BasePipeline):
 
         Order: provider check -> effective prefs -> team alerts disabled ->
         per-team window -> dedup -> backend evaluate -> outcome branch. A team
-        that is `due` (named by the pre-game route) checks only the window's end.
+        that is `due` (named by the pre-game job) checks only the window's end.
         """
         # Provider comes from the stored JSON only; the backend does the ESPN
         # read, so no credentials are decrypted here.

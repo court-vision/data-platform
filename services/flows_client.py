@@ -5,8 +5,8 @@ pricing engine reads was changed outside a flow, so the engine should price agai
     POST {RESTATE_INGRESS_URL}/Engine/nba/poke/send     idempotency-key: <one per poke>
                                                         x-cv-command: v1=<signature>  (cv_core.flows)
 
-A flow pokes the engine as a step of its own (the Night and Morning objects, once what they ran is stored),
-and gofer's clock does for the outside sources it polls. Neither sees a change somebody makes by hand: a
+A flow pokes the engine as a step of its own (a night, a morning, a source's look, once what they ran is
+stored), and gofer's clock does for live stats. Neither sees a change somebody makes by hand: a
 forced post-game run, a backfill, a row fixed in the database. The first two poke it here when they end;
 for the rest there is a button on the dashboard's Model page.
 
@@ -47,6 +47,14 @@ async def poke_engine(why: str) -> bool:
     if not configured():
         log.info("engine_poke_not_configured", why=why)
         return False
+    try:
+        return await _poke(why)
+    except Exception:       # an address that can't be read, say: the caller's own error must stay the one seen
+        log.exception("engine_poke_failed", why=why)
+        return False
+
+
+async def _poke(why: str) -> bool:
     sent = flows.request(settings.restate_ingress_url or "", settings.pipeline_api_token.get_secret_value(),
                          ENGINE_POKE, ENGINE_KEY, Poke(why=why), idempotency_key=str(uuid4()), wait=False)
     last = ""

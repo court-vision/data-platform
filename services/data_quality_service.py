@@ -14,8 +14,8 @@ in `details`, beside the count.
 
 Alerting (`quality_critical`): once a run is recorded, every critical check that
 failed (or could not execute) posts one critical alert (services.alert_service:
-a push to the owners), deduped per check for 24 h. The morning run gofer
-starts (`triggered_by=gofer`, the data-quality job) also sends one
+a push to the owners), deduped per check for 24 h. The morning run
+(`triggered_by=gofer`, the calendar's data-quality job) also sends one
 `quality_warnings` alert, a warning (an email to the owners), listing every
 warning-severity check that failed; a run started by hand or from the
 dashboard doesn't.
@@ -37,9 +37,9 @@ from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.quality_check import SQLQualityCheck
 
 QUALITY_ALERT_DEDUPE = timedelta(hours=24)
-# Who starts the morning run (gofer's data-quality job): only its runs send
-# the morning's list of failed warning checks. The GitHub workflow said "schedule";
-# gofer sends "cron-runner", its old name, until its rename deploys.
+# Who the morning run says started it (services/calendar_flow.py: "gofer"): only its
+# runs send the morning's list of failed warning checks. Older runs say "schedule"
+# (the GitHub workflow) or "cron-runner" (gofer's old name).
 SCHEDULED_TRIGGERS = frozenset({"gofer", "cron-runner", "schedule"})
 # The morning list: once a day, whatever reruns the morning brings.
 QUALITY_WARNINGS_DEDUPE = timedelta(hours=20)
@@ -234,8 +234,8 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 # ---------------------------------------------------------------------------
 
 # Scheduled, but with no run to expect on a given day.
-#   game_start_times   weekly (gofer's schedule-sync job, Mondays)
-#   news_claims        only when the news feed stores an item it reads (news.to_read),
+#   game_start_times   weekly (the schedule source, Mondays)
+#   news_claims        only when the news feed stores an item it reads,
 #                      and never without an OpenRouter key
 #   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (the
 #   cv_projection      calendar's preseason-market job)

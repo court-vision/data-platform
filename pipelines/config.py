@@ -13,10 +13,10 @@ from typing import Optional
 class PipelineCategory(str, Enum):
     """Which trigger group a pipeline belongs to.
 
-    PRE_GAME  — runs before today's games (POST /pipelines/pre-game)
+    PRE_GAME  — runs before today's games (the calendar's flow, services/pre_game_flow.py)
     LIVE      — runs every 5 s while games are on (POST /pipelines/live-stats)
-    POST_GAME — runs after last night's games complete (POST /pipelines/post-game)
-    SCHEDULED — runs on a fixed, hardcoded cron schedule (own Railway service)
+    POST_GAME — runs once the night's games are final (the night's flow, services/night_flow.py)
+    SCHEDULED — runs at times of its own: a source's beat, the morning, a calendar day
     """
 
     PRE_GAME = "pre_game"
@@ -25,9 +25,9 @@ class PipelineCategory(str, Enum):
     SCHEDULED = "scheduled"
 
 
-# gofer job that fires each category's batch endpoint (names are
-# gofer's, internal/jobs/registry.go). SCHEDULED has no batch: those
-# pipelines name their own job with `PipelineConfig.cron_job`.
+# The job each category's runs are reported under (nba.cron_job_runs; the names are
+# gofer's, internal/jobs/registry.go). SCHEDULED has no job of its own: those
+# pipelines name theirs with `PipelineConfig.cron_job`.
 CATEGORY_CRON_JOBS: dict[PipelineCategory, str] = {
     PipelineCategory.PRE_GAME: "pre-game",
     PipelineCategory.LIVE: "live-stats",
@@ -56,10 +56,10 @@ class PipelineConfig:
         allow_concurrent: Whether multiple instances can run simultaneously
         depends_on: Pipeline names that must complete first
         trigger_slug: Last segment of this pipeline's own trigger route
-        cron_job: gofer job that fires this pipeline, when it is not the
-            category's batch job
+        cron_job: the job this pipeline's runs are reported under, when it is
+            not the category's
         force_on_run: The dashboard's Run button posts ?force=true to the
-            trigger route (one that skips a cron tick with nothing to do)
+            trigger route (one that starts no run when there is nothing to do)
     """
 
     name: str
@@ -85,23 +85,17 @@ class PipelineConfig:
     depends_on: tuple[str, ...] = field(default_factory=tuple)
 
     # ESPN batch gate (only meaningful for POST_GAME pipelines).
-    # When True, the post-game endpoint delays this pipeline until ESPN's
+    # When True, the night's looks delay this pipeline until ESPN's
     # latestScoringPeriod has advanced beyond the last stored baseline,
     # with a 2:30 AM ET time fallback for no-game days.
     espn_gated: bool = False
 
     # Wall-clock earliest run time gate (CST). Only meaningful for POST_GAME pipelines.
-    # When set, the post-game endpoint will not trigger this pipeline until the current
+    # When set, a night's look will not run this pipeline until the current
     # CST time is at or after this value. Use to prevent premature execution when an
     # external data source (e.g. ESPN) is known to publish on a fixed schedule.
     # If None, no time gate is applied.
     earliest_run_time_cst: Optional[time] = None
-
-    # Skip the batch-level dedup gate in the pre-game endpoint.
-    # Set True for pipelines that manage their own internal dedup (e.g. lineup_alerts
-    # uses NotificationLog). Without this, a "success with 0 records" early in the day
-    # (outside the notification window) would block all subsequent invocations.
-    skip_batch_dedup: bool = False
 
     # Last path segment of this pipeline's own trigger route,
     # POST /v1/internal/pipelines/{trigger_slug}. Every registered pipeline sets
@@ -109,15 +103,14 @@ class PipelineConfig:
     # button posts to it.
     trigger_slug: Optional[str] = None
 
-    # gofer job that fires this pipeline, when it is not the category's
-    # batch job. SCHEDULED pipelines set it, or leave it None when nothing
+    # The job this pipeline's runs are reported under, when it is not the
+    # category's. SCHEDULED pipelines set it, or leave it None when nothing
     # schedules them. Read it through `cron_job_name`.
     cron_job: Optional[str] = None
 
     # The dashboard's Run button posts ?force=true to the trigger route. For a
-    # route that gates on whether there is work and skips an idle cron tick
-    # without a run row (availability, news_claims), so an operator's Run still runs;
-    # gofer posts the bare route and stays gated. Not for a route whose
+    # route that starts no run when there is no work (availability, news_claims),
+    # so an operator's Run still runs. Not for a route whose
     # `force` means something else (cv-projection: outside the preseason window).
     force_on_run: bool = False
 
@@ -130,5 +123,5 @@ class PipelineConfig:
 
     @property
     def cron_job_name(self) -> Optional[str]:
-        """gofer job whose runs cover this pipeline, or None."""
+        """The job whose runs cover this pipeline, or None."""
         return self.cron_job or CATEGORY_CRON_JOBS.get(self.category)

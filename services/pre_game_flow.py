@@ -49,7 +49,7 @@ Held = dict[int, dict[str, datetime]]
 async def look(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     """Run the next automation that is due on any team, or say when one is."""
     held = _read(mark, now)
-    looks = await run_in_db_thread(pre_game_schedule.look, None, now, None, held)
+    looks = await run_in_db_thread(pre_game_schedule.look, now, held)
     line = sorted(((team, kind) for team in looks for kind in team.run), key=lambda due: _turn(*due, held))
     if not line:
         return _answer("no team is due", looks, now, held)
@@ -74,13 +74,13 @@ async def look(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
     later = datetime.now(timezone.utc)
     for team in teams:
         held.setdefault(team, {})[name] = later + wait
-    looks = await run_in_db_thread(pre_game_schedule.look, None, later, None, held)
+    looks = await run_in_db_thread(pre_game_schedule.look, later, held)
     return _answer(f"{name}: {outcome['status']} on teams {', '.join(map(str, teams))}", looks, later, held)
 
 
 def next_due(now: datetime) -> Optional[datetime]:
     """When the next team is due, now if one is, or None when none ever is. Blocking DB."""
-    return _next(pre_game_schedule.look(None, now), now)
+    return _next(pre_game_schedule.look(now), now)
 
 
 def _turn(team: TeamLook, kind: str, held: Held) -> tuple:

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import pytest
+from freezegun import freeze_time
 from peewee import OperationalError
 
 from db.base import db
@@ -142,29 +143,23 @@ def engine(monkeypatch):
 
 
 @pytest.fixture
-def emit_event(integration_db):
-    """ops.emit_event as the backend's migration 0066 leaves it, or, on a database those migrations
-    never ran on, a stand-in with its signature that writes what it is given to ops.events (the real
-    body, its dedupe and its NOTIFY are tested in the backend). Only what the test made is removed."""
-    (real,), = db.execute_sql("SELECT to_regprocedure('ops.emit_event(text,jsonb)') IS NOT NULL").fetchall()
-    if real:
-        (last,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
-        yield
-        db.execute_sql("DELETE FROM ops.events WHERE id > %s AND kind = 'verdict.reaction'", (last,))
-        return
-    (had_schema,), = db.execute_sql("SELECT to_regnamespace('ops') IS NOT NULL").fetchall()
-    db.execute_sql("""
-        CREATE SCHEMA IF NOT EXISTS ops;
-        CREATE TABLE ops.events (
-            id bigserial PRIMARY KEY, kind text NOT NULL, keys jsonb NOT NULL, at timestamptz DEFAULT now());
-        CREATE FUNCTION ops.emit_event(p_kind text, p_keys jsonb) RETURNS bigint
-        LANGUAGE sql AS $$ INSERT INTO ops.events (kind, keys) VALUES (p_kind, p_keys) RETURNING id $$;
-    """)
-    yield
-    if had_schema:
-        db.execute_sql("DROP FUNCTION ops.emit_event(text, jsonb); DROP TABLE ops.events")
-    else:
-        db.execute_sql("DROP SCHEMA ops CASCADE")
+def late_scratches(integration_db, monkeypatch):
+    """What the availability source's look passes on to the late-scratch swap (services/source_flow.py), whoever
+    wrote it: ask it with the time of the look (UTC), and it answers with what is new since it was last asked."""
+    from services import source_flow
+
+    monkeypatch.setattr(source_flow, "_heard_verdicts", lambda scratches: [])       # Dime's teams: test_source_flow.py
+    (began,), = db.execute_sql("SELECT clock_timestamp()").fetchall()
+    mark = began.isoformat()                                    # the database's clock is never frozen
+
+    def look(at: str) -> list:
+        nonlocal mark
+        with freeze_time(at):
+            answer = source_flow._verdicts("", mark, datetime.fromisoformat(at).replace(tzinfo=timezone.utc))
+        mark = answer.mark or mark
+        return answer.late_scratches
+
+    return look
 
 
 class Teams:

@@ -1,7 +1,7 @@
 """
 A game night's post-game work, read from the database: when its window is, what each pipeline has done
 and what one look at the night decides, and what the night comes to in the end. What acts on it is
-services/night_flow.py (and, until the event bus goes, the post-game route).
+services/night_flow.py.
 
 Blocking (database and ESPN): call through `run_in_db_thread` from a route.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Callable, Iterable, Optional
+from typing import Callable, Optional
 
 import pytz
 
@@ -43,7 +43,7 @@ EASTERN = pytz.timezone("US/Eastern")
 
 # What the engine and the morning's boards read of a night: its game log and its season lines.
 GAME_LOG_PIPELINES = ("player_game_stats", "player_season_stats")
-# Keyed per NBA date, so this is belt-and-braces over the durable `PipelineBatch.swept` latch: long
+# Keyed per NBA date, so this is belt-and-braces over the night's closing row (`PipelineBatch.closed`): long
 # enough that a restart mid-sweep cannot produce a second message for the same night.
 INCOMPLETE_DEDUPE = timedelta(hours=12)
 
@@ -154,13 +154,9 @@ def night_period(night: date) -> Optional[int]:
 # ------------------------------- the night's box scores ------------------------------- #
 
 
-def game_logs_stored(night: date, since: Optional[datetime], in_batch: Iterable[str] = ()) -> bool:
-    """Has every game-log pipeline run for `night` (in this batch, or since the last tip)?"""
-    return all(
-        name in in_batch
-        or (since is not None and PipelineRun.was_successful_on_date(name, night, after=since))
-        for name in GAME_LOG_PIPELINES
-    )
+def game_logs_stored(night: date, since: datetime) -> bool:
+    """Has every game-log pipeline run for `night` since its last tip?"""
+    return all(PipelineRun.was_successful_on_date(name, night, after=since) for name in GAME_LOG_PIPELINES)
 
 
 def last_nights_game_logs_stored(today: date) -> bool:
@@ -212,7 +208,7 @@ def missing_of(surveyed: dict[str, dict]) -> list[str]:
 
 
 def record_close(night: date, surveyed: dict[str, dict]) -> None:
-    """The night's closing row, which `PipelineBatch.swept` reads."""
+    """The night's closing row, which `PipelineBatch.closed` reads."""
     missing = missing_of(surveyed)
     PipelineBatch.open("post_game", night, WINDOW_CLOSED, "incomplete" if missing else "complete", surveyed,
                        alerted=bool(missing))

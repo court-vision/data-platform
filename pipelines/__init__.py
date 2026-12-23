@@ -84,26 +84,26 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     "injury_report_history": InjuryReportHistoryPipeline,
     # After preseason_market: it reads the day's ESPN projection.
     "cv_projection": CVProjectionPipeline,
-    # Injury lists and pre-tip box scores into per-game verdicts (every 2 minutes;
-    # its route gates on a source being due).
+    # Injury lists and pre-tip box scores into per-game verdicts (every 2 minutes,
+    # when a source is due).
     "availability": AvailabilityPipeline,
     # Player news from ESPN, Rotowire and RealGM (every 5 minutes; no gate).
     "news_feed": NewsFeedPipeline,
     # What a decision model reads each new item as saying about a player's next game; a claim
-    # it is sure of goes into the report log (gofer's news-claims job, on news.to_read).
+    # it is sure of goes into the report log (run by the reader's flow when an item it reads is stored).
     "news_claims": NewsClaimsPipeline,
     # Every player's line for each game left, repriced each morning of the season:
     # the first link of the daily-rankings trigger, so the day's boards are built on it.
     "live_projection": LiveProjectionPipeline,
     # Court Vision's two standard boards and ESPN's ranks, stored each morning of the
-    # season (hourly through the morning; its route gates on the day being stored).
+    # season (by the morning's flow, until the day is stored).
     "daily_rankings": DailyRankingsPipeline,
-    # How the stored lines did on the nights since (started in the background by the
-    # daily-rankings trigger once the day's boards are stored).
+    # How the stored lines did on the nights since (run by the morning's flow once
+    # the day's boards are stored).
     "model_score": ModelScorePipeline,
     # The live rankings' analyst: the morning's reads, then the day's projection and
-    # boards again with its notes applied, and a second pair without them (started in
-    # the background by the daily-rankings trigger once the day's boards are stored).
+    # boards again with its notes applied, and a second pair without them (run by
+    # the morning's flow once the day's boards are stored).
     "analyst": AnalystPipeline,
 }
 

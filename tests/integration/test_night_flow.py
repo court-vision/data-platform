@@ -230,6 +230,24 @@ def test_a_window_that_closes_on_a_pipeline_that_never_ran_says_so_once(night):
     assert len(night.state["ran"]) == ran and len(night.state["alerts"]) == 1
 
 
+def test_a_late_look_counts_only_the_nights_own_runs(night):
+    """Asked days late, when the next game night has run: its runs are not this night's."""
+    for name in NAMES:
+        PipelineRun.create(pipeline_name=name, started_at=et(1, day=7), status="success")
+    night.memory = NightMemory(final=True)
+    assert night.look(et(7, day=7)).did == f"closed: its window has closed; never ran: {', '.join(sorted(NAMES))}"
+    assert night.state["ran"] == [] and len(night.state["alerts"]) == 1
+
+
+def test_an_early_last_tip_still_leaves_the_night_its_snapshot(night):
+    """The last tip of 2026-11-16 was at 9 PM ET. Counted from it, the window closed at 2 AM CST, the minute the
+    matchup scores may first run: the next day's snapshot was never written, and the live scores read 0."""
+    Game.update(start_time_et=time(21, 0)).where(Game.game_id == "0022500902").execute()
+    night.memory = NightMemory(final=True)
+    assert night.run(et(23, 45, day=4)).did == "closed: every pipeline ran"
+    assert dict(night.state["ran"])["daily_matchup_scores"] >= et(3, 20)
+
+
 def test_a_day_without_games_has_no_night(night):
     Game.delete().where(Game.game_date == NIGHT).execute()
     answer = night.look(et(3))

@@ -49,8 +49,8 @@ latest board" never finds half of one.
 
 Counters: a row written is a processed record; an ESPN-ranked player with no
 nba.players row is a skip; boards the features service could not value, or an
-ESPN that could not be read, is one failed record with its reason, and then fails the run, so gofer's next
-tick retries it.
+ESPN that could not be read, is one failed record with its reason, and then fails the run, so the
+morning's next look retries it.
 """
 
 from __future__ import annotations

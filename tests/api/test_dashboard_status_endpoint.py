@@ -136,11 +136,9 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
 @pytest.mark.api
 def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks() -> None:
     # The Overview's Run button posts what its row says. The availability route
-    # skips a tick with no source due, the news-claims route one with no item
+    # skips a call with no source due, the news-claims route one with no item
     # unread, and the daily-rankings route one whose day is stored, so without
-    # ?force=true Run did nothing. (The scheduled pickups and Dime's asks and
-    # check-ins were here until the trigger runner's step 3; gofer calls
-    # the backend for them now.)
+    # ?force=true Run did nothing.
     # The run tables are bound to in-memory SQLite (schema stripped), empty.
     models = [PipelineRun, CronJobRun]
     saved = {model: model._meta.schema for model in models}

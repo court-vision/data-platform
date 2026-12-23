@@ -1,7 +1,7 @@
 """
-The cron gate routes keep their blocking work off the event loop.
+The pipeline routes keep their blocking work off the event loop.
 
-pre-game, post-game, live-stats, availability and daily-rankings are `async def`, so they run
+post-game, live-stats, availability and daily-rankings are `async def`, so they run
 on the private process's one event loop, next to /health and cron-run ingestion. Until 2026-10 live-stats called the NBA scoreboard (a sync
 retry that sleeps 2-30 s between attempts) and Peewee inline, and the post-game
 gate did the same plus an ESPN request: on game nights the loop stalled 0.3-8 s
@@ -36,14 +36,11 @@ from db.models.nba.pipeline_batch import PipelineBatch
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import live_game_stats
 from pipelines.availability import Slate
-from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.extractors.nba_api import NBAApiExtractor
-from pipelines.gates import GateDecision
 from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
 from schemas.common import ApiStatus
 from schemas.flows import NightState
 from schemas.pipeline import PipelineResult
-from services import espn_watermark
 
 GAME_DATE = date(2026, 3, 4)
 # The real batch runner; the fixture swaps the module's copy for a no-op.
@@ -147,82 +144,15 @@ def _assert_off_the_loop(blocking: Blocking, expected: set[str]) -> None:
     assert not {n for n in blocking.names() if n.startswith("unfaked")}
 
 
-class OnceADay:
-    """A pre-game pipeline the trigger runs once a date, so it reads whether it already
-    has. None is registered since espn_injury_status was retired (lineup_alerts and
-    daily_actions keep their own count, `skip_batch_dedup`); the gate stays for the next."""
-
-    config = PipelineConfig(
-        name="once_a_day", display_name="Once a day", description="Runs once a game day",
-        target_table="nba.once_a_day", category=PipelineCategory.PRE_GAME,
-    )
-
-
 @pytest.mark.api
-def test_pre_game_reads_the_schedule_and_run_table_off_the_loop(client, blocking):
-    registered = pipelines_api.get_pipelines_by_category
-    blocking.monkeypatch.setattr(
-        pipelines_api, "get_pipelines_by_category", lambda category: [*registered(category), OnceADay],
-    )
-    blocking.fake(Game, "get_games_on_date", [object()], kind="classmethod")
-    blocking.fake(Game, "get_earliest_game_time_on_date", time(19, 30), kind="classmethod")
-    blocking.fake(PipelineRun, "was_successful_on_date", False, kind="classmethod")
-    blocking.fake(PipelineRun, "is_running", False, kind="classmethod")
-
-    # 19:20 ET: inside every pre-game pipeline's window.
-    with freeze_time("2026-03-05T00:20:00Z"):
-        body = _post(client, "pre-game")
-
-    assert "triggered" in body["message"]
-    _assert_off_the_loop(
-        blocking,
-        {
-            "Game.get_games_on_date",
-            "Game.get_earliest_game_time_on_date",
-            "PipelineRun.was_successful_on_date",
-            "PipelineRun.is_running",
-            "PipelineBatch.open",
-        },
-    )
-
-
-@pytest.mark.api
-def test_post_game_gates_run_off_the_loop(client, blocking):
-    """Inside the window, past 02:00 CST, so the ESPN gate and the attempt count are read too."""
+def test_a_post_game_run_by_hand_reads_the_last_tip_and_records_its_batch_off_the_loop(client, blocking):
     blocking.fake(Game, "get_latest_game_time_on_date", time(22, 0), kind="classmethod")
-    blocking.fake(pipelines_api, "probe_espn_watermark", None)
-    blocking.fake(NBAApiExtractor, "check_all_games_final", True, kind="method")
-    blocking.fake(PipelineRun, "is_running", False, kind="classmethod")
-    blocking.fake(PipelineRun, "was_successful_on_date", False, kind="classmethod")
-    blocking.fake(PipelineRun, "count_since", 0, kind="classmethod")
-    blocking.fake(PipelineRun, "last_run_since", None, kind="classmethod")
-    blocking.fake(PipelineBatch, "started", False, kind="classmethod")
-    blocking.fake(
-        espn_watermark,
-        "scoring_period_advanced",
-        GateDecision(True, "period_advanced", {}),
-    )
 
-    # 03:30 ET / 02:30 CST: the window for a 22:00 ET last tip is 00:30-04:00 ET.
     with freeze_time("2026-03-05T08:30:00Z"):
-        body = _post(client, "post-game")
+        body = _post(client, "post-game?force=true")
 
     assert "triggered" in body["message"]
-    _assert_off_the_loop(
-        blocking,
-        {
-            "Game.get_latest_game_time_on_date",
-            "api.v1.pipelines.probe_espn_watermark",
-            "NBAApiExtractor.check_all_games_final",
-            "PipelineRun.is_running",
-            "PipelineRun.was_successful_on_date",
-            "PipelineRun.count_since",
-            "PipelineRun.last_run_since",
-            "PipelineBatch.started",
-            "services.espn_watermark.scoring_period_advanced",
-            "PipelineBatch.open",
-        },
-    )
+    _assert_off_the_loop(blocking, {"Game.get_latest_game_time_on_date", "PipelineBatch.open"})
 
 
 @pytest.mark.api
@@ -339,7 +269,7 @@ def test_live_stats_scoreboard_fallback_runs_off_the_loop(client, blocking):
 
 @pytest.mark.api
 def test_availability_reads_the_slate_off_the_loop(client, blocking, monkeypatch):
-    """The 2-minute tick reads nba.games to decide what is due, on a worker thread."""
+    """A call that names no sources reads nba.games to decide what is due, on a worker thread."""
     blocking.fake(Slate, "load", lambda day: Slate(day), kind="classmethod")
     runs: list[dict] = []
 
@@ -360,7 +290,7 @@ def test_availability_reads_the_slate_off_the_loop(client, blocking, monkeypatch
 
 @pytest.mark.api
 def test_daily_rankings_reads_the_day_off_the_loop(client, blocking, monkeypatch):
-    """The hourly tick asks whether today's boards are stored, on a worker thread."""
+    """Whether today's boards are stored is asked on a worker thread."""
     from pipelines.daily_rankings import Stored
 
     blocking.fake(pipelines_api, "daily_rankings_stored_on", Stored(cv=0, espn=0))
@@ -380,16 +310,3 @@ def test_daily_rankings_reads_the_day_off_the_loop(client, blocking, monkeypatch
     # what follows them, the model's score, is started behind the answer
     assert body["status"] == "success" and runs[:2] == ["live_projection", "daily_rankings"]
     _assert_off_the_loop(blocking, {"api.v1.pipelines.daily_rankings_stored_on"})
-
-
-@pytest.mark.api
-def test_the_analyst_asks_whether_it_is_due_off_the_loop(client, blocking, monkeypatch):
-    """gofer's analyst job (on boards.stored): whether it is due is three reads of the database."""
-    blocking.fake(pipelines_api, "analyst_due_reason", "the analyst has run this morning")
-    monkeypatch.setattr(pipelines_api, "get_season_phase", lambda today: "regular")
-
-    with freeze_time("2026-11-16T11:00:00Z"):
-        body = _post(client, "analyst?if_due=true")
-
-    assert body["status"] == "skipped"
-    _assert_off_the_loop(blocking, {"api.v1.pipelines.analyst_due_reason"})

@@ -1,9 +1,8 @@
 """
 The news feed against Postgres (pipelines/news_feed.py): what a tick stores in
 nba.news_items and its link tables, what a second tick leaves alone, the cross-source
-dedup, the watch set and the `raw` prune, and the news reader's event (news.to_read) the
-tick records with the items. (Dime's dime.news is the backend's trigger on the player links,
-migration 0075, tested there.)
+dedup, the watch set and the `raw` prune. (Who hears of a stored item is the news source's
+look: test_source_flow.py.)
 
 The sources are the fixtures in tests/fixtures/news/ (fetched 2026-11-05) and two injury
 notes; the HTTP calls are faked, everything under them runs for real under freeze_time.
@@ -86,7 +85,7 @@ class FakeFetcher:
 
 
 @pytest.fixture
-def feeds(integration_db, emit_event, monkeypatch):
+def feeds(integration_db, monkeypatch):
     for pid, (name, espn_id, team) in PLAYERS.items():
         # name_normalized as the writers of nba.players store it: lowercased, accents kept.
         Player.create(id=pid, name=name, name_normalized=name.lower().strip(), espn_id=espn_id)
@@ -155,34 +154,6 @@ def test_a_tick_stores_each_sources_items_linked_to_their_players(feeds):
     assert skips["name_unmatched"] == 3
     assert skips["unlinked"] >= 3 + 4
     assert result.records_processed == len(stored)
-
-
-
-def _to_read(since: int) -> list[list[int]]:
-    from db.base import db
-    rows = db.execute_sql("SELECT keys FROM ops.events WHERE id > %s AND kind = 'news.to_read' ORDER BY id",
-                          (since,)).fetchall()
-    return [(k if isinstance(k, dict) else json.loads(k))["items"] for (k,) in rows]
-
-
-def test_a_tick_records_the_readers_event_with_the_items_it_reads(feeds):
-    """news.to_read names the items the news reader reads (an injury, availability or lineup item about
-    a player on a team), once a tick: Ball's box score recap is not one, so it starts nothing."""
-    from db.base import db
-    (last,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
-    feeds.injuries = [note(GILBERT, "Gilbert (knee) has been ruled out for Thursday's game against the Hornets.",
-                           "2026-11-05T06:30:00")]
-    try:
-        feeds.tick(RG_TICK)
-        stored = items()
-        read = sorted(i.id for i in stored.values() if i.kind in ("injury", "availability", "lineup"))
-        assert read and _to_read(last) == [read]
-        assert stored[("espn_player_news", "53762846")].id not in read
-        # A tick that stores nothing records nothing
-        feeds.tick(PLAIN_TICK)
-        assert len(_to_read(last)) == 1
-    finally:
-        db.execute_sql("DELETE FROM ops.events WHERE id > %s AND kind = 'news.to_read'", (last,))
 
 
 def test_a_second_tick_stores_nothing(feeds):

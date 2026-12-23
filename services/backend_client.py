@@ -1,9 +1,8 @@
 """
 Backend internal API client — the lineup-alerts and daily-actions pipelines' one call per team.
-(Until the trigger runner's step 3 the scheduled-pickups, dime-checkins and dime-asks pipelines
-called the backend through here too; gofer's services call it for those now. Until the
-Rust plan's step 7 the move-ledger pipeline asked the backend to rebuild when the features service
-couldn't score; that rebuild is deleted.)
+(What waits for a time of its own, scheduled pickups and the rest, the flows service calls the backend
+for. Until the Rust plan's step 7 the move-ledger pipeline asked the backend to rebuild when the features
+service couldn't score; that rebuild is deleted.)
 
     POST {BACKEND_INTERNAL_URL}/v1/internal/jobs/lineup/evaluate
     Authorization: Bearer <PIPELINE_API_TOKEN>      (the token both services share)

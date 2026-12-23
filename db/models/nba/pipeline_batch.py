@@ -142,37 +142,12 @@ class PipelineBatch(BaseModel):
     # -- reads -------------------------------------------------------------
 
     @classmethod
-    def swept(cls, category: str, nba_date: date_type) -> bool:
-        """Has the end-of-window completeness check already run for this date?
-
-        Durable rather than in-memory, because the post-game endpoint keeps
-        being polled for hours after the window closes and the check must run
-        exactly once — including across a redeploy mid-night.
-        """
-        try:
-            return (
-                cls.select()
-                .where(
-                    (cls.category == category)
-                    & (cls.nba_date == nba_date)
-                    & (cls.decision == WINDOW_CLOSED)
-                )
-                .exists()
-            )
-        except Exception as exc:
-            # Unreadable audit table: claim the sweep already happened rather
-            # than alerting on incomplete information.
-            log.warning(
-                "pipeline_batch_swept_check_failed",
-                category=category,
-                nba_date=str(nba_date),
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            return True
-
-    @classmethod
     def closed(cls, category: str, nba_date: date_type) -> bool:
-        """`swept`, for a caller that asks again later: it raises when the table can't be read."""
+        """Has the night's end been recorded for this date: its look at what never ran, which happens once?
+
+        It raises when the table can't be read: a look asks again later, where a guess either way would
+        close the night twice or never.
+        """
         return (
             cls.select()
             .where((cls.category == category) & (cls.nba_date == nba_date) & (cls.decision == WINDOW_CLOSED))

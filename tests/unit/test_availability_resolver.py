@@ -11,7 +11,6 @@ from pipelines.transformers.availability import (
     GameContext,
     Report,
     StoredVerdict,
-    is_reaction_event,
     names_game_day,
     next_row,
     resolve,
@@ -479,12 +478,3 @@ def test_a_row_written_ahead_before_his_last_games_verdict_moved_changes_now():
                             verdict_at_previous_game="available", previous_game_changed_at=cleared_at,
                             written_ahead=True)
     assert changed and (row["previous_verdict"], row["changed_at"]) == ("available", T0)
-
-
-@pytest.mark.parametrize("verdict,expected", [
-    ("out", True), ("doubtful", True), ("available", True),
-    ("questionable", False), ("probable", False), ("unknown", False),
-])
-def test_reaction_events(verdict, expected):
-    assert is_reaction_event(True, verdict) is expected
-    assert is_reaction_event(False, verdict) is False

@@ -34,7 +34,7 @@ One run, in order:
    comes from one read of the tables, and the one everybody sees is written
    under the live projection's own lock (`_publish`), so a note saved in the
    editor while the reads were out is never written over. When the engine
-   can't answer, the run fails and the next tick takes it up.
+   can't answer, the run fails and the next one takes it up.
 5. **The boards**: the two standard boards built on each (the features service
    values them).
 
@@ -57,13 +57,11 @@ So `cv_live_shadow` is the projection nobody is shown, whichever that is that
 day, and the board source stored beside `cv` says which it was. The
 projections editor shows the morning as a digest either way.
 
-gofer's analyst job starts it (`if_due`) when the day's boards are
-stored (boards.stored), and its two fallback ticks that morning start it again
-until a run has succeeded. Its own boards are written as the analyst's
-(`BOARD_WRITER`), so they record no boards.stored and start nothing. A run that
-could not ask for its reads, or could not store its boards, fails, and the next
-tick picks up where it stopped: the reads that came to an answer are not asked
-again.
+The morning's flow starts it (services/morning_flow.py) once the day's boards are
+stored, and again after an hour, up to three times that morning, until a run has
+succeeded. A run that could not ask for its reads, or could not store its boards,
+fails, and the next one picks up where it stopped: the reads that came to an answer
+are not asked again.
 
 Counters: a read logged and a projection or board row written are processed
 records; a candidate left unread (unchanged, over the cap, out of budget) is a skip; a
@@ -110,10 +108,6 @@ SHADOW_SOURCE = "cv_live_shadow"
 # nba.daily_rankings: the boards built on it, named for what they are that day
 SHADOW_BOARDS = "cv_shadow"                 # with the analyst's notes, while it is in shadow
 PLAIN_BOARDS = "cv_plain"                   # without them, once it is live
-# Who stores the boards, for the database's boards.stored trigger (backend migration 0071): a
-# transaction that says it is the analyst's records no event, so the analyst's own boards don't
-# start gofer's analyst job again. `cv` alone can't tell: the morning build writes it too.
-BOARD_WRITER = "analyst"
 # The second projection is read once, by the boards built on it and the digest beside
 # them; the boards are what is graded and are kept for good
 SHADOW_KEEP_DAYS = 7
@@ -134,7 +128,7 @@ def utc_now() -> datetime:
 
 
 class AnalystFailed(RuntimeError):
-    """The run could not finish: it is recorded as failed, so the next tick takes it up again."""
+    """The run could not finish: it is recorded as failed, so the next run takes it up again."""
 
 
 @dataclass
@@ -190,7 +184,7 @@ class AnalystPipeline(BasePipeline):
         target_table="nba.analyst_reads",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="analyst",
-        cron_job="analyst",             # gofer's analyst job: on boards.stored, and its morning clock
+        cron_job="daily-rankings",      # the morning's flow runs it once the day's boards are stored
         timeout_seconds=900,
     )
 
@@ -488,7 +482,6 @@ class AnalystPipeline(BasePipeline):
             ctx.increment_failed(1, "boards:empty_board")
             raise AnalystFailed(f"the {which} boards ranked no players")
         with db.atomic():
-            db.execute_sql("SELECT set_config('cv.board_writer', %s, true)", (BOARD_WRITER,))  # SET LOCAL
             written = sum(
                 DailyRanking.replace_day(day, boards.season or season, source, board, cv_rows(boards, board),
                                          ctx.run_id)

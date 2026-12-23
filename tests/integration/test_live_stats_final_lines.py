@@ -3,10 +3,10 @@ The live-stats run writing a final game's lines into the game log (pipelines/liv
 `store_final_lines`), so the pricing engine prices a game as played the moment it ends instead of
 the next morning.
 
-What must hold: a final box score lands once under the live run, with one box_scores.stored event
-(gofer reruns the engine on it); a re-read that changes nothing writes and records nothing; a
-line the night's batch stored is never written over; and the morning build still waits for the
-batch (`live_written_games`, `games_missing`), because its boards build on the NBA's game log.
+What must hold: a final box score lands once under the live run, and the night's state says when
+(`night.lines_at`, which the engine is poked on); a re-read that changes nothing writes nothing and
+moves no time; a line the night's batch stored is never written over; and the morning build still
+waits for the batch (`live_written_games`, `games_missing`), because its boards build on the NBA's game log.
 
 These run the real pipeline against Postgres, one poll at a time under freeze_time, with the NBA
 extractor faked.
@@ -14,7 +14,7 @@ extractor faked.
 
 from __future__ import annotations
 
-from datetime import date, time
+from datetime import date, datetime, time, timezone
 
 import pytest
 from freezegun import freeze_time
@@ -24,10 +24,11 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
-from pipelines.live_game_stats import FINAL_LINES_EVENT, LiveGameStatsPipeline
+from pipelines.live_game_stats import LiveGameStatsPipeline
 from pipelines.live_projection import games_missing
 from schemas.common import ApiStatus
 from services.live_projection_inputs import LiveInputs, box_lines, live_written_games
+from services.night_state import night_state
 
 pytestmark = pytest.mark.integration
 
@@ -72,48 +73,28 @@ class Night:
 
 
 @pytest.fixture
-def emit_event(integration_db):
-    """ops.emit_event as the backend's migration 0066 leaves it, or, on a database those migrations
-    never ran on, a stand-in with its signature (as in test_availability_writes.py)."""
-    (real,), = db.execute_sql("SELECT to_regprocedure('ops.emit_event(text,jsonb)') IS NOT NULL").fetchall()
-    if real:
-        (last,), = db.execute_sql("SELECT COALESCE(max(id), 0) FROM ops.events").fetchall()
-        yield last
-        db.execute_sql("DELETE FROM ops.events WHERE id > %s AND kind = %s", (last, FINAL_LINES_EVENT))
-        return
-    (had_schema,), = db.execute_sql("SELECT to_regnamespace('ops') IS NOT NULL").fetchall()
-    db.execute_sql("""
-        CREATE SCHEMA IF NOT EXISTS ops;
-        CREATE TABLE ops.events (
-            id bigserial PRIMARY KEY, kind text NOT NULL, keys jsonb NOT NULL, at timestamptz DEFAULT now());
-        CREATE FUNCTION ops.emit_event(p_kind text, p_keys jsonb) RETURNS bigint
-        LANGUAGE sql AS $$ INSERT INTO ops.events (kind, keys) VALUES (p_kind, p_keys) RETURNING id $$;
-    """)
-    yield 0
-    if had_schema:
-        db.execute_sql("DROP FUNCTION ops.emit_event(text, jsonb); DROP TABLE ops.events")
-    else:
-        db.execute_sql("DROP SCHEMA ops CASCADE")
-
-
-@pytest.fixture
-def game(integration_db, emit_event):
+def game(integration_db):
     Game.create(game_id=SPURS_SUNS, game_date=GAME_DATE, season=SEASON, home_team="SAS", away_team="PHX",
                 start_time_et=time(19, 0))
     for pid in (WEMBY, FOX, BOOKER):
         Player.create(id=pid, name=f"P {pid}", name_normalized=f"p {pid}")
-    return emit_event
 
 
-def _events(since: int) -> list[dict]:
-    return [keys for (keys,) in db.execute_sql(
-        "SELECT keys FROM ops.events WHERE id > %s AND kind = %s ORDER BY id", (since, FINAL_LINES_EVENT)).fetchall()]
+def _told() -> datetime | None:
+    """What a live-stats answer tells of it (`night.lines_at`): when a line of the night was last written,
+    which is what gofer's clock pokes the pricing engine on."""
+    return night_state(GAME_DATE, False).lines_at
 
 
 def _lines() -> dict[int, tuple]:
     return {pid: (team, pts, minutes, name) for pid, team, pts, minutes, name in db.execute_sql(
         "SELECT s.player_id, s.team_id, s.pts, s.min, r.pipeline_name FROM nba.player_game_stats s "
         "LEFT JOIN nba.pipeline_runs r ON r.id = s.pipeline_run_id WHERE s.game_id = %s", (SPURS_SUNS,)).fetchall()}
+
+
+def _written_at(at: str) -> set[int]:
+    return {pid for (pid,) in db.execute_sql(
+        "SELECT player_id FROM nba.player_game_stats WHERE updated_at = %s", (datetime.fromisoformat(at),)).fetchall()}
 
 
 def _batch_line(pid: int, team: str, points: int) -> None:
@@ -130,28 +111,27 @@ def _inputs() -> LiveInputs:
                       early=live_written_games(SEASON, GAME_DATE))
 
 
-def test_a_final_box_score_goes_into_the_game_log_once_with_one_event(game):
+def test_a_final_box_score_goes_into_the_game_log_once(game):
     night = Night()
     assert night.poll("2026-12-12T03:30:00").status == ApiStatus.SUCCESS
-    assert _lines() == {} and _events(game) == []           # live: nothing in the game log
+    assert _lines() == {} and _told() is None               # live: nothing in the game log
 
     night.status = 3
     assert night.poll("2026-12-12T04:15:00").status == ApiStatus.SUCCESS
     assert _lines() == {WEMBY: ("SAS", 20, 30, "live_game_stats"), FOX: ("SAS", 12, 30, "live_game_stats"),
                         BOOKER: ("PHX", 25, 30, "live_game_stats")}
-    assert _events(game) == [{"games": [SPURS_SUNS], "dates": ["2026-12-11"], "teams": ["PHX", "SAS"],
-                              "players": sorted([WEMBY, FOX, BOOKER])}]
+    assert _told() == datetime(2026, 12, 12, 4, 15, tzinfo=timezone.utc)
 
-    # read again before it settles: the same box score writes and records nothing
+    # read again before it settles: the same box score writes nothing, and moves no time
     night.poll("2026-12-12T04:15:15")
-    assert len(_events(game)) == 1
+    assert _told() == datetime(2026, 12, 12, 4, 15, tzinfo=timezone.utc)
 
-    # a stat corrected after the buzzer: only his line moves, under one more event
+    # a stat corrected after the buzzer: only his line moves
     night.home[0] = _player(WEMBY, 22)
     night.poll("2026-12-12T04:16:00")
     assert _lines()[WEMBY][:2] == ("SAS", 22)
-    assert _events(game)[1] == {"games": [SPURS_SUNS], "dates": ["2026-12-11"], "teams": ["SAS"],
-                                "players": [WEMBY]}
+    assert _written_at("2026-12-12T04:16:00") == {WEMBY}
+    assert _told() == datetime(2026, 12, 12, 4, 16, tzinfo=timezone.utc)
 
 
 def test_a_line_the_batch_stored_is_left_as_it_is(game):
@@ -161,8 +141,7 @@ def test_a_line_the_batch_stored_is_left_as_it_is(game):
     night.poll("2026-12-12T04:15:00")
 
     assert _lines()[WEMBY] == ("SAS", 21, 31, "player_game_stats")
-    assert _lines()[FOX][3] == "live_game_stats"
-    assert _events(game)[0]["players"] == sorted([FOX, BOOKER])
+    assert _lines()[FOX][3] == _lines()[BOOKER][3] == "live_game_stats"
 
 
 def test_a_batch_line_stored_before_its_game_was_known_is_left_as_it_is(game):
@@ -179,7 +158,7 @@ def test_a_batch_line_stored_before_its_game_was_known_is_left_as_it_is(game):
     (pts, game_id), = db.execute_sql(
         "SELECT pts, game_id FROM nba.player_game_stats WHERE player_id = %s", (WEMBY,)).fetchall()
     assert (pts, game_id) == (24, None)
-    assert _events(game)[0]["players"] == sorted([FOX, BOOKER])
+    assert set(_lines()) == {FOX, BOOKER}
 
 
 def test_the_morning_build_still_waits_for_the_batch(game):
@@ -197,10 +176,10 @@ def test_the_morning_build_still_waits_for_the_batch(game):
     assert games_missing(_inputs(), GAME_DATE) == []
 
 
-def test_a_game_nba_games_does_not_have_is_left_to_the_batch(integration_db, emit_event):
+def test_a_game_nba_games_does_not_have_is_left_to_the_batch(integration_db):
     for pid in (WEMBY, FOX, BOOKER):
         Player.create(id=pid, name=f"P {pid}", name_normalized=f"p {pid}")
     night = Night()
     night.status = 3
     assert night.poll("2026-12-12T04:15:00").status == ApiStatus.SUCCESS
-    assert _lines() == {} and _events(emit_event) == []
+    assert _lines() == {} and _told() is None

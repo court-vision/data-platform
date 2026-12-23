@@ -2,7 +2,7 @@
 News feed pipeline: what was written about players, from free sources, as items linked to
 the players and teams they are about (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 3).
 
-gofer's `news` job asks every 5 minutes. Each tick reads:
+The news source's flow asks every 5 minutes. Each tick reads:
 
     espn_injuries     ESPN's league-wide injury list (the availability pipeline's call):
                       each entry's note, by ESPN id
@@ -21,17 +21,9 @@ stored again (the injury list's note, ESPN's Rotowire item and Rotowire's own ar
 words, and the ESPN sources are read first, so an ESPN id link wins over a name). An item that names no
 player or team Court Vision knows is not stored. `raw` is cleared after 30 days.
 
-What follows a stored item is an event on the trigger runner's bus, recorded only when a job
-has something to do with it (backend migration 0075; until then every item was a news.stored
-event, 0067):
-- news.to_read {items}: the items the news reader reads (`news_claims.reads`: the kinds that
-  say whether a player plays, about a few players on a team), recorded here with the items,
-  in the same transaction; gofer's news-claims job starts the reader on it.
-- dime.news {items}: an item of the kinds Dime reacts to, written in the last three hours,
-  about a player on the roster of a team Dime takes events on. A trigger on the item's player
-  links records it (backend), and gofer's dime-events job sends it to the backend.
-Until the trigger runner's step 2 this pipeline posted the items to the backend and the news
-trigger started the reader.
+What follows a stored item is the news source's look (services/source_flow.py), which reads
+the items stored since its last one: the news reader hears of those it reads
+(`news_claims.reads`), and each team Dime runs of those about its players.
 
 Counters: records = items stored. Skipped = an item already stored (`seen`), the same text
 from another source (`duplicate`), an item naming no one (`unlinked`), a name that matched no
@@ -42,7 +34,6 @@ run goes on with the others.
 
 from __future__ import annotations
 
-import json
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -62,7 +53,6 @@ from pipelines.context import PipelineContext
 from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
 from pipelines.extractors.news_feeds import (NewsFetcher, RawItem, items_from_injuries, player_news_proxies,
                                              watch_slice)
-from pipelines.news_claims import NEWS_TO_READ, reads
 from pipelines.transformers.news import NameScanner, content_hash, kind_for, linked_teams
 
 TICK_SECONDS = 300
@@ -124,20 +114,10 @@ def choose_watch(rostered: Iterable[int], ranked: Sequence[int], free_agents: in
 # ---- storing ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Stored:
-    id: int
-    kind: str
-    player_ids: tuple[int, ...]
-    published_at: Optional[datetime]
-
-
 @dataclass
 class StoreResult:
-    stored: list[Stored] = field(default_factory=list)
+    stored: list[str] = field(default_factory=list)         # each stored item's kind
     skips: Counter = field(default_factory=Counter)
-    # The items the news.to_read event named (the reader's)
-    to_read: list[int] = field(default_factory=list)
 
 
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
@@ -232,15 +212,7 @@ def store_items(items: Sequence[RawItem], index: PlayerIndex, scanner: NameScann
                 NewsItemTeam.insert_many(
                     [{"news_item": news_id, "team": team} for team in teams]
                 ).on_conflict_ignore().execute()
-            result.stored.append(Stored(id=int(news_id), kind=kind, player_ids=tuple(p for p, _ in players),
-                                        published_at=item.published_at))
-        to_read = sorted(s.id for s in result.stored if reads(s.kind, s.player_ids, index.team_of))
-        if to_read:
-            # The reader's event, kept or lost with the items: a bus that can't be written fails the
-            # tick, and the next one reads the same items again as new
-            db.execute_sql("SELECT ops.emit_event(%s, %s::jsonb)",
-                           (NEWS_TO_READ, json.dumps({"items": to_read})))
-            result.to_read = to_read
+            result.stored.append(kind)
     return result
 
 
@@ -256,7 +228,7 @@ def known_team_ids() -> set[str]:
 
 
 class NewsFeedPipeline(BasePipeline):
-    """One news tick: read the due sources, store what is new, and record the reader's event."""
+    """One news tick: read the due sources and store what is new."""
 
     config = PipelineConfig(
         name="news_feed",
@@ -311,8 +283,7 @@ class NewsFeedPipeline(BasePipeline):
             "news_feed_complete",
             items=len(items),
             stored=len(result.stored),
-            by_kind=dict(Counter(s.kind for s in result.stored)),
-            to_read=len(result.to_read),
+            by_kind=dict(Counter(result.stored)),
             watch=len(watch),
             player_reads=len(due_ids),
             player_reads_via_proxy=player_news_proxies() is not None,

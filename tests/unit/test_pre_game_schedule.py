@@ -77,16 +77,17 @@ def test_before_any_window_the_team_is_due_when_daily_actions_open():
 def test_at_the_window_daily_actions_run_and_the_alert_waits_for_its_own_time():
     assert look_at_team(team(), et(DAY, 16, 30, 1), DAYS, set()) == TeamLook(7, run=(DAILY_ACTIONS,), day=DAY)
     # Settled by the run: the next time is the alert's
-    after = look_at_team(team(), et(DAY, 16, 30, 20), DAYS, {(DAILY_ACTIONS, DAY)}, frozenset({DAILY_ACTIONS}))
+    after = look_at_team(team(), et(DAY, 16, 30, 20), DAYS, {(DAILY_ACTIONS, DAY)})
     assert after.next_at == et(DAY, 17, 30).astimezone(UTC) and not after.run
 
 
 @pytest.mark.unit
-def test_a_failed_run_is_due_again_15_minutes_on_or_at_the_alert_if_sooner():
+def test_a_failed_run_is_due_again_when_it_may_be_retried_or_at_the_alert_if_sooner():
     now = et(DAY, 16, 30, 20)
-    after = look_at_team(team(), now, DAYS, set(), frozenset({DAILY_ACTIONS}))
+    held = {DAILY_ACTIONS: now + schedule.RETRY_AFTER_FAILURE}
+    after = look_at_team(team(), now, DAYS, set(), held)
     assert after.next_at == (now + timedelta(minutes=15)).astimezone(UTC)
-    after = look_at_team(team(minutes=145), now, DAYS, set(), frozenset({DAILY_ACTIONS}))
+    after = look_at_team(team(minutes=145), now, DAYS, set(), held)
     assert after.next_at == et(DAY, 16, 35).astimezone(UTC)
 
 
@@ -94,20 +95,6 @@ def test_a_failed_run_is_due_again_15_minutes_on_or_at_the_alert_if_sooner():
 def test_when_both_are_due_daily_actions_go_first():
     look = look_at_team(team(minutes=150), et(DAY, 16, 30, 1), DAYS, set())
     assert look.run == (DAILY_ACTIONS, LINEUP_ALERTS)
-
-
-@pytest.mark.unit
-def test_a_window_that_opened_during_a_run_is_due_at_once():
-    now = et(DAY, 17, 30, 3)
-    after = look_at_team(team(), now, DAYS, set(), frozenset({DAILY_ACTIONS}))
-    assert after.next_at == now.astimezone(UTC)
-
-
-@pytest.mark.unit
-def test_a_failure_too_close_to_the_close_waits_for_the_next_game_day():
-    now = et(DAY, 18, 40)            # the alert closes 18:45; 18:55 would be past it
-    after = look_at_team(team(daily_actions=False), now, DAYS, set(), frozenset({LINEUP_ALERTS}))
-    assert after == TeamLook(7, next_at=et(NEXT, 18).astimezone(UTC), day=NEXT)
 
 
 @pytest.mark.unit
@@ -119,14 +106,14 @@ def test_a_settled_day_looks_to_the_next_game_day():
 
 @pytest.mark.unit
 def test_a_look_after_the_windows_closed_runs_nothing_late():
-    # gofer was down: the alert's time passed and daily actions closed at the tip
+    # nothing looked for hours: the alert's time passed and daily actions closed at the tip
     look = look_at_team(team(), et(DAY, 19, 5), DAYS, set())
     assert look == TeamLook(7, next_at=et(NEXT, 17).astimezone(UTC), day=NEXT)
 
 
 @pytest.mark.unit
 def test_a_window_a_few_seconds_off_counts_as_open():
-    # the due event came a second after its time by the database's clock; this one runs 3 s behind
+    # the flow kept its time by a clock of its own; this one runs 3 s behind
     look = look_at_team(team(), et(DAY, 16, 29, 58), DAYS, set())
     assert look.run == (DAILY_ACTIONS,)
 
@@ -197,14 +184,12 @@ def test_a_team_takes_its_own_values_else_its_accounts(tables):
     NotificationTeamPreference.create(user=user.user_id, team_id=off.team_id, lineup_alerts_enabled=False)
 
     nobody = User.create(email="quiet@example.com")      # no account row: everything off
-    quiet = make_team(nobody, name="E")
+    make_team(nobody, name="E")
 
-    loaded = schedule.load_teams()
-    assert loaded == {
+    assert schedule.load_teams() == {
         inherits.team_id: TeamPreGame(inherits.team_id, user.user_id, False, True, 60),
         own.team_id: TeamPreGame(own.team_id, user.user_id, True, True, 120),
     }
-    assert schedule.load_teams([off.team_id, quiet.team_id, yahoo.team_id, 999]) == {}
 
 
 @pytest.mark.unit
@@ -226,15 +211,11 @@ def test_a_day_is_settled_by_a_sent_or_skipped_row_of_the_automations_types(tabl
 
 
 @pytest.mark.unit
-def test_a_look_names_every_team_asked_for_even_one_switched_off(tables, monkeypatch):
+def test_a_look_is_at_every_team_with_something_on(tables, monkeypatch):
     user = User.create(email="fan@example.com")
     NotificationPreference.create(user=user.user_id, lineup_alerts_enabled=True, alert_minutes_before=90)
     on, off = make_team(user, name="A"), make_team(user, name="B")
     NotificationTeamPreference.create(user=user.user_id, team_id=off.team_id, lineup_alerts_enabled=False)
     monkeypatch.setattr(schedule, "game_days_from", lambda today, count=3: DAYS)
 
-    looks = schedule.look([on.team_id, off.team_id], et(DAY, 9))
-    assert looks == [TeamLook(on.team_id, next_at=et(DAY, 17, 30).astimezone(UTC), day=DAY),
-                     TeamLook(off.team_id)]
-    # Every switched-on team when none are named
-    assert [lk.team_id for lk in schedule.look(None, et(DAY, 9))] == [on.team_id]
+    assert schedule.look(et(DAY, 9)) == [TeamLook(on.team_id, next_at=et(DAY, 17, 30).astimezone(UTC), day=DAY)]
