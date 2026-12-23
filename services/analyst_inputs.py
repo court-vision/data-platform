@@ -63,6 +63,7 @@ from services.engine_client import Reading
 from services.live_notes import IN_FORCE, REVIEW_DUE, Standing, standing
 from services.live_projection_inputs import LiveInputs, note_of
 from services.live_projection_shapes import Availability, BoxLine
+from services.stretches import stretches
 
 EASTERN = pytz.timezone("US/Eastern")
 
@@ -575,7 +576,7 @@ def packet(
             "minutes": round(projection.minutes, 1),
             "games_expected": round(projection.games, 1),
             "team_games_left": reading.games_left.get(state["team"] or "", 0),
-            "timeline": projection.timeline()[:MAX_RUNS],
+            "timeline": stretches(projection.timeline())[:MAX_RUNS],
         },
         "recent_games": recent_games(player_lines if player_lines is not None else inputs.lines, pid),
         "teammates": teammates,

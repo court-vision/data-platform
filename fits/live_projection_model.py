@@ -51,7 +51,10 @@ the rest of the season in three parts that are updated separately:
   long. The whole curve is leaned on his projected games and on how many of
   this season's he has played, and it is a regular's: a player further down the
   bench sits more games that nothing announces, so his chances are a share of
-  it, read off the minutes he has been playing (`play_share`). A known return
+  it, read off the minutes he has been playing (`play_share`). On the second
+  night of a back-to-back they are a share again (`second_night_share`): lower
+  the more he plays, the older he is and the more of them he has sat this
+  season, and above 1 at the end of the bench, who play when others rest. A known return
   date replaces the curve, and a player ruled out of his team's next game
   misses it for certain. A game his verdict gives another status (questionable,
   probable, ...) takes the chance behind that status instead, as players like
@@ -130,6 +133,8 @@ MAX_MINUTES = 42.0
 SEASON_GAMES = 82.0
 MIN_PLAY_SHARE, MAX_PLAY_SHARE = 0.2, 0.98
 MAX_PLAY_CHANCE = 0.99
+SECOND_NIGHT_AGE = 27.0         # the age a second night's share is fitted at (`second_night_share`)
+MAX_SECOND_NIGHT_SHARE = 2.0    # above this a fitted share is a mistake, not a bench's night
 # What the injury reports can say of a next game no status puts in doubt (`word_chance`)
 WORDS: tuple[str, ...] = ("available", "cleared", "carried", "quiet")
 DEVELOPING = (("u22", 22.0), ("u24", 24.0))     # age up to: the in-season development buckets
@@ -237,6 +242,11 @@ class Coefficients:
     carried: Sequence[Optional[float]] = ()     # [bucket]: out of the last game, his team not filed yet
     quiet: Sequence[Optional[float]] = ()       # [bucket]: missed the last game and was never on a report
     word_half_life: float = 0.0                 # games after which the next game's chance moves the curve half as much
+    second_minutes: Sequence[float] = ()        # recent minutes a game at which `second_shares` are fitted, rising
+    second_shares: Sequence[float] = ()         # his chances on a second night over another night's (`second_night_share`)
+    second_age: float = 0.0                     # how much lower for a regular ten years older
+    second_out: float = 0.0                     # how much lower for a regular who is not back yet
+    second_own: float = 0.0                     # the second nights of his own it takes to count as much as those
     return_minutes: Sequence[float] = ()        # usual minutes a game the three below are fitted at, rising (none: no ramp)
     return_one: Sequence[float] = ()            # the share of his minutes he is short of, first game back from one missed
     return_long: Sequence[float] = ()           # the same after a long absence
@@ -293,6 +303,19 @@ class Coefficients:
         word_half_life = float(words.get("half_life", 0.0))
         if not 0.0 <= word_half_life < math.inf:
             raise ValueError(f"words half_life {word_half_life} is below 0 or not a number")
+        second = games.get("second_nights") or {}
+        second_minutes = tuple(float(v) for v in second.get("minutes") or ())
+        second_shares = tuple(float(v) for v in second.get("shares") or ())
+        if len(second_minutes) != len(second_shares) or not all(a < b for a, b in zip(second_minutes, second_minutes[1:])):
+            raise ValueError(f"second_nights minutes {second_minutes} do not rise with a share each")
+        if not all(0.0 < v <= MAX_SECOND_NIGHT_SHARE for v in second_shares):
+            raise ValueError(f"second_nights shares {second_shares} are not above 0 and at most {MAX_SECOND_NIGHT_SHARE}")
+        slopes = {name: float(second.get(name, 0.0)) for name in ("age", "out")}
+        if not all(-1.0 < v < 1.0 for v in slopes.values()):
+            raise ValueError(f"second_nights {slopes} are not parts of a share")
+        second_own = float(second.get("own", 0.0))
+        if second and not 0.0 < second_own < math.inf:
+            raise ValueError(f"second_nights own {second_own} is not above 0")
         back = minutes.get("return") or {}
         ramp = {name: tuple(float(v) for v in back.get(name) or ()) for name in ("minutes", "one", "long", "debut")}
         if not all(a < b for a, b in zip(ramp["minutes"], ramp["minutes"][1:])):
@@ -332,6 +355,11 @@ class Coefficients:
             role_minutes=role_minutes,
             role_shares=role_shares,
             word_half_life=word_half_life,
+            second_minutes=second_minutes,
+            second_shares=second_shares,
+            second_age=slopes["age"],
+            second_out=slopes["out"],
+            second_own=second_own,
             return_minutes=ramp["minutes"],
             return_one=ramp["one"],
             return_long=ramp["long"],
@@ -357,6 +385,9 @@ class Coefficients:
                    if self.role_minutes else {}),
                 **({"words": {**{name: list(getattr(self, name)) for name in WORDS}, "half_life": self.word_half_life}}
                    if self.cleared else {}),
+                **({"second_nights": {"minutes": list(self.second_minutes), "shares": list(self.second_shares),
+                                      "age": self.second_age, "out": self.second_out, "own": self.second_own}}
+                   if self.second_minutes else {}),
             },
             "minutes": {
                 "prior_games": self.minutes_prior_games,
@@ -432,6 +463,8 @@ class PlayerState:
     age: Optional[float] = None
     gap: int = 0                                # his team's games he missed before he last came back (0: never away)
     back: int = 0                               # games he has played since, that one included
+    nights: tuple[int, int] = (0, 0)            # this season's back-to-backs he played the first night of, and the
+                                                # second nights of those he played too
 
     @property
     def n(self) -> int:
@@ -453,6 +486,7 @@ class Morning:
     ahead: dict[str, list[date]]                # each team's remaining game dates, `as_of` included
                                                 # unless its game that day is over
     positions: Positions = field(default_factory=Positions)
+    last: dict[str, date] = field(default_factory=dict)     # the day of each team's latest game
 
 
 def established(total: float, games: int, prior: Optional[float]) -> float:
@@ -623,8 +657,15 @@ def build_morning(
         gap, at = returned.get(pid, (0, len(games)))
         state = PlayerState(player_id=pid, team=team, totals=totals, prior=priors.get(pid), age=ages.get(pid),
                             streak=since[pid], team_played=len(team_games.get(team, [])), gap=gap, back=len(games) - at)
-        for l in games:
+        had = played_too = 0
+        for i, l in enumerate(games):
             key = (l.team, number[(l.team, l.game_id)])
+            after = team_games[l.team][key[1] + 1:key[1] + 2]
+            # not one for a player traded that day: he had no second night to play
+            stayed = (games[i + 1].team if i + 1 < len(games) else team) == l.team
+            if after and stayed and (after[0][0] - l.game_date).days == 1:
+                had += 1
+                played_too += i + 1 < len(games) and games[i + 1].game_id == after[0][1]
             state.minutes.append(float(l.minutes))
             state.vacated.append(vacated_for(pid, key))
             state.vacated_usage.append(vacated_usage.get(key, 0.0))
@@ -632,6 +673,7 @@ def build_morning(
             for k in LINE_KEYS:
                 totals[k] += float(l.stats.get(k, 0.0))
             totals["min"] += float(l.minutes)
+        state.nights = (had, played_too)
         players[pid] = state
     for pid, team in waiting.items():
         totals = {k: 0.0 for k in LINE_KEYS}
@@ -645,6 +687,7 @@ def build_morning(
         ahead={team: sorted(d for d in days if d > as_of or (d == as_of and team not in done))
                for team, days in ahead.items()},
         positions=positions,
+        last={team: games[-1][0] for team, games in team_games.items()},
     )
 
 
@@ -702,6 +745,38 @@ def play_share(minutes: Optional[float], coeffs: Coefficients) -> float:
     if minutes is None or not coeffs.role_minutes:
         return 1.0
     return _between(coeffs.role_minutes, coeffs.role_shares, minutes)
+
+
+def second_nights(days: Sequence[date], last: Optional[date]) -> list[bool]:
+    """Which of a team's remaining games are the second night of a back-to-back. `last` is the day
+    of its latest game."""
+    return [before is not None and (day - before).days == 1 for before, day in zip((last, *days), days)]
+
+
+def second_night_share(
+    minutes: Optional[float], lean: float, age: Optional[float], out: bool, nights: tuple[int, int],
+    coeffs: Coefficients,
+) -> float:
+    """His chances on the second night of a back-to-back, as a share of another night's.
+
+    Read off the minutes he has been playing (straight lines between the fitted points, level past
+    either end), lower for an older regular and for one who is still `out`: a player just back is
+    held out of them. Then off what he has done himself: `nights` is how many first nights he
+    played this season that had a second, and how many of the second he played too. They are set
+    against how often he would have played any other game, so a player who sits one in ten games
+    anyway is not read as resting. 1.0 for a player with no game yet."""
+    if minutes is None or not coeffs.second_minutes:
+        return 1.0
+    regular = min(minutes / REGULAR_MINUTES, 1.0)
+    share = _between(coeffs.second_minutes, coeffs.second_shares, minutes)
+    if age is not None:
+        share -= coeffs.second_age * regular * (age - SECOND_NIGHT_AGE) / 10.0
+    if out:
+        share -= coeffs.second_out * regular
+    had, played = nights
+    usual = min(coeffs.plays[0][1] * lean, MAX_PLAY_CHANCE) * play_share(minutes, coeffs)
+    weight = coeffs.second_own
+    return max((weight * share + played) / (weight + had * usual), 0.0)
 
 
 def absence_bucket(streak: int, pre: bool, known: Optional[Availability] = None) -> int:
@@ -763,6 +838,8 @@ def play_chances(
     status: Optional[Status] = None,
     word: Optional[Word] = None,
     share: float = 1.0,
+    second: Sequence[bool] = (),
+    night: float = 1.0,
 ) -> list[float]:
     """The chance he plays each of his team's remaining games.
 
@@ -783,6 +860,13 @@ def play_chances(
     and the curve's own closes by half every `word_half_life` games. A healthy
     player with no status is the exception, since a report without him says
     nothing about next week.
+
+    `second` marks the games that are the second night of a back-to-back (`second_nights`), and
+    `night` is his share of his chances on one (`second_night_share`). It holds for a chance read
+    off the curve or off a return date. Once a status or the reports have spoken for a game, his
+    team has said whether he rests. And the chance of a player who was out of the last game and
+    whose team has not filed yet (`carried`) is as low as he plays on second nights already: a
+    share on top made it worse (Brier 0.1179 to 0.1207, 3,402 second nights of 2021 to 2025).
     """
     if known is not None and known.out_for_season:
         return [0.0] * len(days)
@@ -814,14 +898,17 @@ def play_chances(
             chances.append(0.0)
         elif k - 1 in fitted:
             chances.append(min(fitted[k - 1], MAX_PLAY_CHANCE))
-        elif back_on is not None:
-            chances.append(once_back(b, lean, coeffs, share))
-        elif k == 1 and first is not None:
+        elif k == 1 and first is not None and back_on is None:
             chances.append(first)
         else:
-            chance = min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE) * share
-            if gap:
-                chance = min(max(chance + gap * 0.5 ** ((k - 1) / coeffs.word_half_life), 0.0), MAX_PLAY_CHANCE)
+            if back_on is not None:
+                chance = once_back(b, lean, coeffs, share)
+            else:
+                chance = min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE) * share
+                if gap:
+                    chance = min(max(chance + gap * 0.5 ** ((k - 1) / coeffs.word_half_life), 0.0), MAX_PLAY_CHANCE)
+            if second and second[k - 1]:
+                chance = min(chance * night, MAX_PLAY_CHANCE)
             chances.append(chance)
     return chances
 
@@ -1190,7 +1277,8 @@ class LiveProjection:
 
     def timeline(self) -> list[list]:
         """`games_ahead` as runs of alike games: [first day, last day, games, chance,
-        minutes, usage]. A healthy player on a healthy team is one run."""
+        minutes, usage]. A regular's second nights are runs of one game, their chance being
+        lower; the rest of a healthy player's games on a healthy team are alike."""
         return compress(self.games_ahead)
 
 
@@ -1284,7 +1372,7 @@ def outlooks(
     The minutes are weighed by position as the morning's were (`Morning.positions`), and each
     player's standing verdicts (`statuses`) set the chance of the games they speak for, the injury
     reports' word (`words`) that of a next game none does. The regulars whose minutes may be missing
-    are read as regulars, with no lean and no share of their own.
+    are read as regulars, with no lean and no share of their own but a second night's.
     """
     known = known or {}
     statuses = statuses or {}
@@ -1298,11 +1386,15 @@ def outlooks(
     regulars: dict[str, list[tuple[int, list[float], float]]] = {}
     for team, members in morning.rosters.items():
         days = morning.ahead.get(team, [])
+        second = second_nights(days, morning.last.get(team))
         total = [0.0] * len(days)
         usage = [0.0] * len(days)
         for m in members:
+            him = morning.players[m.player_id]
+            out = games_missed(m.streak, m.pre, known.get(m.player_id)) is not None
+            night = second_night_share(m.established, 1.0, him.age, out, him.nights, coeffs)
             chances = play_chances(m.streak, m.pre, days, 1.0, coeffs, known.get(m.player_id), morning.as_of,
-                                   statuses.get(m.player_id), words.get(m.player_id))
+                                   statuses.get(m.player_id), words.get(m.player_id), second=second, night=night)
             misses = [1.0 - c for c in chances]
             own[m.player_id] = (misses, m.established, m.usage)
             regulars.setdefault(team, []).append((m.player_id, misses, m.established))
@@ -1317,9 +1409,13 @@ def outlooks(
         days = morning.ahead.get(state.team, []) if state.team else []
         role = role_of(state, coeffs)
         lean, share = play_lean(state, coeffs), play_share(role.base if role is not None else None, coeffs)
+        second = second_nights(days, morning.last.get(state.team or ""))
+        missed = games_missed(state.streak, state.pre, known.get(pid))
+        night = second_night_share(role.base if role is not None else None, lean, state.age, missed is not None,
+                                   state.nights, coeffs)
         chances = play_chances(state.streak, state.pre, days, lean, coeffs, known.get(pid), morning.as_of,
-                               statuses.get(pid), words.get(pid), share)
-        short[pid] = return_ramp(state, role, chances, games_missed(state.streak, state.pre, known.get(pid)),
+                               statuses.get(pid), words.get(pid), share, second, night)
+        short[pid] = return_ramp(state, role, chances, missed,
                                  once_back(absence_bucket(state.streak, state.pre, known.get(pid)), lean, coeffs, share),
                                  coeffs)
         missing = list(team_missing.get(state.team, [0.0] * len(days)))

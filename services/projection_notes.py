@@ -52,6 +52,7 @@ from services import live_projection_inputs as live_inputs
 from services.engine_client import TriedNote
 from services.live_notes import Standing, standing
 from services.live_projection_shapes import LINE_KEYS
+from services.stretches import stretches
 
 LIVE_SOURCE = "cv_live"
 # How long a note runs before it must be read again, when the save does not say
@@ -254,7 +255,7 @@ def live_side(side: features.PreviewSide) -> LiveSide:
         stretches=[
             LiveStretch(first=date.fromisoformat(first), last=date.fromisoformat(last), games=games, chance=chance,
                         minutes=minutes, usage=usage)
-            for first, last, games, chance, minutes, usage in side["timeline"]
+            for first, last, games, chance, minutes, usage in stretches(side["timeline"])
         ],
     )
 

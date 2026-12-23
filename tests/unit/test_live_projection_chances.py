@@ -22,6 +22,7 @@ from fits.live_projection_chances import (
     errors,
     fit_chances,
     fit_role_shares,
+    fit_second_nights,
     fit_words,
     hold_out,
     next_games,
@@ -117,6 +118,8 @@ def test_a_morning_counts_who_is_still_on_the_team_and_the_games_he_went_on_to_p
     # Player 2 has no line after the sixth game and no place on a report: nothing says he is still there
     assert [(r.streak, r.played) for r in rows] == [(0, (False, False, True)), (1, (False,) * 3), (0, (True,) * 3)]
     assert all(r.words == (Word(filed=True),) * 2 and r.season == 2026 for r in rows)
+    # They play every other day, and none of them has had a back-to-back
+    assert all(r.second == (False,) * 3 and r.nights == (0, 0) and r.age is None for r in rows)
     # A game no report covers is no one's
     assert next_games(2026, [_day(14)], lines, {}, _filed(16), _coeffs()) == []
 
@@ -152,6 +155,40 @@ def test_each_word_is_the_share_who_played_and_too_few_take_the_bucket_before():
     assert fit_words(_rows(100, 40, streak=1, minutes=4.0, word=replace(OUT, filed=True)), bench).cleared[1] == 0.8
 
 
+def _nights(n: int, playing: int, **over) -> list[NextGames]:
+    """`n` players alike with a second night a day after tomorrow's game, which the first `playing` of them play."""
+    return [replace(r, played=(True, i < playing), second=(False, True), **({"age": 27.0} | over))
+            for i, r in enumerate(_rows(n, n, games=2, minutes=over.pop("minutes", 30.0)))]
+
+
+def test_a_second_nights_share_is_what_was_played_of_it_by_minutes_age_and_absence():
+    # 0.9 on any night: a starter plays 0.81 of the second ones, a bench player all of them
+    level = [*_nights(1000, 810), *_nights(1000, 990, minutes=10.0), *_nights(MIN_PLAYERS - 1, 0, minutes=16.0)]
+    fitted, table = fit_second_nights(level, _coeffs())
+    assert (fitted.second_minutes, fitted.second_shares) == ((10.0, 30.0), (1.1, 0.9))
+    assert (fitted.second_age, fitted.second_out) == (0.0, 0.0) and [own for own, _error in table][0] == 4.0
+    # ten years older sits one more in ten of them, and so does one who is out (his own curve gives him 0.5)
+    fitted = fit_second_nights([*_nights(1000, 855, age=22.0), *_nights(1000, 765, age=32.0),
+                                *_nights(1000, 400, streak=3)], _coeffs())[0]
+    assert fitted.second_shares == (0.9,)
+    assert (fitted.second_age, fitted.second_out) == pytest.approx((0.1, 0.1), abs=0.001)
+
+
+def test_a_night_a_report_has_spoken_for_says_nothing_of_a_second_night():
+    tonight = [replace(r, second=(True,)) for r in _rows(200, 0, word=FILED)]
+    spoken = _coeffs(cleared=(0.98,) * PRE_DEBUT)
+    assert fit_second_nights([*_nights(1000, 810), *tonight], spoken)[0].second_shares == (0.9,)
+    # with no second night among the games there is nothing to fit
+    assert fit_second_nights(_rows(200, 180, games=3), _coeffs()) == (_coeffs(), [])
+
+
+def test_his_own_second_nights_count_by_how_well_they_tell_the_next_ones():
+    resting = [*_nights(500, 0, nights=(6, 0)), *_nights(500, 500, nights=(6, 6))]
+    alike = [*_nights(500, 450, nights=(6, 0)), *_nights(500, 450, nights=(6, 6))]
+    assert fit_second_nights(resting, _coeffs())[0].second_own == 4.0
+    assert fit_second_nights(alike, _coeffs())[0].second_own == 25.0
+
+
 def test_the_error_is_measured_on_the_next_game_and_on_the_ones_after():
     first, after = errors(_rows(10, 9, games=3), _coeffs())
     assert (first.n, after.n) == (10, 20)
@@ -172,9 +209,17 @@ def test_a_fit_on_the_other_seasons_beats_the_curves_on_the_one_left_out():
     assert record["next_game"]["fitted"]["said"] == pytest.approx(record["next_game"]["fitted"]["played"], abs=0.002)
 
 
+def test_the_regulars_second_nights_are_scored_with_the_share_and_as_any_other():
+    by_season = {year: [replace(r, season=year) for r in _nights(300, 243)] for year in (2024, 2025, 2026)}
+    record = combine([hold_out(by_season, year, _coeffs()) for year in by_season])["regulars_second_nights"]
+    assert record["as_any_night"] == {"games": 900, "brier": 0.162, "said": 0.9, "played": 0.81}
+    assert record["fitted"] == {"games": 900, "brier": 0.1539, "said": 0.81, "played": 0.81}
+
+
 def test_a_fit_without_the_reports_carries_the_committed_numbers_over():
-    fitted, table = fit_chances(_rows(100, 40, streak=1, word=OUT, games=3), _coeffs())
-    assert fitted.word_half_life in [half for half, _brier in table]
+    fitted, tried = fit_chances([*_rows(100, 40, streak=1, word=OUT, games=3), *_nights(100, 80)], _coeffs())
+    assert fitted.word_half_life in [half for half, _brier in tried["half_lives"]]
+    assert fitted.second_own in [own for own, _error in tried["own_nights"]] and fitted.second_shares
     assert carried_over(_coeffs(version="t-1"), fitted) == replace(fitted, version="t-1")
     assert without(fitted) == _coeffs()
 
@@ -197,3 +242,26 @@ def test_a_full_fit_with_too_few_reports_keeps_the_committed_chances(tmp_path, s
         doc, lines, [2025, 2026], {}, str(tmp_path) if seasons else None, _coeffs(version="t-1"), {}, None, 1)
     assert fitted == carried_over(_coeffs(version="t-1"), committed)
     assert fitted.role_shares and fitted.carried == committed.carried and record == doc["chance_fit"]
+
+
+def test_a_morning_carries_his_age_his_second_nights_and_which_games_ahead_are_one():
+    days = [n for i in range(6) for n in (3 * i, 3 * i + 1)]        # a back-to-back, a day off, and again
+    lines = [_line(1, "SAS", n, 34) for n in days if n not in (4, 10)] + [_line(2, "SAS", n, 30) for n in days]
+    rows = next_games(2026, [_day(12)], lines, {}, _filed(12), _coeffs(), {1: 22.9})
+    assert [(r.nights, r.age, r.second) for r in rows] == [((4, 2), 22.9, (False, True) * 2), ((4, 4), None, (False, True) * 2)]
+
+
+def test_two_fits_of_one_day_never_share_a_version(monkeypatch):
+    from scripts import fit_live_projection as script
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 23)
+
+    monkeypatch.setattr(script, "date", Today)
+    first = script.versioned("live-1+chances-2026-12-20+return-2026-12-23", "chances")
+    assert first == "live-1+return-2026-12-23+chances-2026-12-23"
+    second = script.versioned(first, "chances")
+    assert second == "live-1+return-2026-12-23+chances-2026-12-23.2"
+    assert script.versioned(second, "chances").endswith("+chances-2026-12-23.3")

@@ -47,6 +47,8 @@ from fits.live_projection_model import (
     return_depth,
     return_ramp,
     role_of,
+    second_night_share,
+    second_nights,
     usage_of,
 )
 from fits.live_projection_rows import COEFFICIENTS_PATH, RATE_DECIMALS, row_of
@@ -142,6 +144,22 @@ class TestCoefficients:
         assert coeffs.role_shares == (0.5, 0.8, 1.0) and coeffs.carried[:2] == (None, 0.1) and coeffs.word_half_life == 2.0
         assert Coefficients.from_json(json.loads(json.dumps(coeffs.to_json()))) == coeffs
 
+    SECOND = {"minutes": [5.0, 20.0, 34.0], "shares": [1.1, 1.0, 0.9], "age": 0.08, "out": 0.06, "own": 10.0}
+
+    def test_a_second_nights_share_survives_it_and_a_file_from_before_it_has_none(self):
+        coeffs = Coefficients.from_json(self._doc(second_nights=self.SECOND))
+        assert (coeffs.second_shares, coeffs.second_age, coeffs.second_out, coeffs.second_own) == ((1.1, 1.0, 0.9), 0.08, 0.06, 10.0)
+        assert Coefficients.from_json(json.loads(json.dumps(coeffs.to_json()))) == coeffs
+        assert Coefficients.from_json(self._doc()).second_minutes == () and "second_nights" not in _coeffs().to_json()["games"]
+
+    @pytest.mark.parametrize("over", [
+        {"minutes": [5.0, 20.0]}, {"minutes": [20.0, 5.0, 34.0]}, {"shares": [1.1, 1.0, 0.0]}, {"shares": [2.1, 1.0, 0.9]},
+        {"age": 1.0}, {"out": float("nan")}, {"own": 0.0},
+    ])
+    def test_a_second_nights_share_that_cannot_be_is_refused(self, over):
+        with pytest.raises(ValueError, match="second_nights"):
+            Coefficients.from_json(self._doc(second_nights=self.SECOND | over))
+
     @pytest.mark.parametrize("games", [
         {"role": {"minutes": [4.0, 12.0], "shares": [0.5, 0.8, 1.0]}},          # a share with no minutes
         {"role": {"minutes": [12.0, 4.0, 20.0], "shares": [0.5, 0.8, 1.0]}},    # not rising
@@ -167,6 +185,9 @@ class TestCoefficients:
         # The deepest bench plays about half of a regular's games, and a cleared player far more than a carried one
         assert coeffs.role_shares[0] < 0.7 and coeffs.role_shares[-1] == 1.0
         assert coeffs.cleared[1] > coeffs.quiet[1] > coeffs.carried[1] and coeffs.carried[0] is None
+        # On a second night the bench plays more than it does on another, and a starter less
+        assert coeffs.second_shares[0] > 1.0 > coeffs.second_shares[-1] > 0.8
+        assert coeffs.second_age > 0.0 and coeffs.second_out > 0.0 and coeffs.second_own > 0.0
         assert coeffs.version.startswith("live-") and doc["backtest"]["by_days_after_opening_night"]
 
 
@@ -607,6 +628,110 @@ class TestNearPriorGames:
             bad["minutes"][key] = -1.0
             with pytest.raises(ValueError):
                 Coefficients.from_json(bad)
+
+
+class TestTheSecondNight:
+    """The second night of a back-to-back: who sits it (`second_night_share`), which games are one
+    (`second_nights`) and what the morning knows of his own (`PlayerState.nights`). The engine's
+    `second_night_tests` (features, engine/src/model.rs) hold the same cases."""
+
+    BLOCK = dict(second_minutes=(10.0, 20.0, 34.0), second_shares=(1.1, 1.0, 0.9), second_age=0.1, second_out=0.05,
+                 second_own=10.0)
+    COEFFS = _coeffs(**BLOCK)
+
+    def _share(self, minutes, *, lean=1.0, age=27.0, out=False, nights=(0, 0)) -> float:
+        return second_night_share(minutes, lean, age, out, nights, self.COEFFS)
+
+    def test_a_game_the_day_after_the_teams_last_one_is_a_second_night(self):
+        days = [_day(9), _day(11), _day(12), _day(14)]
+        assert second_nights(days, _day(8)) == [True, False, True, False]
+        assert second_nights(days, _day(7)) == [False, False, True, False]
+        assert second_nights(days, None) == [False, False, True, False] and second_nights([], _day(8)) == []
+
+    def test_it_falls_with_his_minutes_and_his_age_and_while_he_is_out(self):
+        assert [self._share(m) for m in (5.0, 10.0, 15.0, 27.0, 34.0, 40.0)] == pytest.approx([1.1, 1.1, 1.05, 0.95, 0.9, 0.9])
+        assert self._share(34.0, age=37.0) == pytest.approx(0.8) and self._share(34.0, age=22.0) == pytest.approx(0.95)
+        # half of it for a man who plays half of a regular's minutes, and none for an age nobody knows
+        assert self._share(10.0, age=37.0) == pytest.approx(1.05) and self._share(34.0, age=None) == pytest.approx(0.9)
+        assert self._share(34.0, out=True) == pytest.approx(0.85)
+        # no minutes to read, or coefficients that hold none of it: a night like any other
+        assert self._share(None) == second_night_share(34.0, 1.0, 40.0, True, (5, 0), _coeffs()) == 1.0
+
+    def test_his_own_second_nights_move_it_against_how_often_he_plays_at_all(self):
+        # ten of his own count as much as everyone's: he sat them all, played them all, or played as many as any other game
+        assert self._share(34.0, nights=(10, 0)) == pytest.approx(9.0 / 19.0)
+        assert self._share(34.0, nights=(10, 10)) == pytest.approx(1.0)
+        assert self._share(20.0, nights=(10, 9)) == pytest.approx(1.0)
+        # a man who misses four games in ten anyway is not read as resting for missing four second nights
+        assert self._share(20.0, lean=0.6 / 0.9, nights=(10, 6)) == pytest.approx(1.0)
+
+    def test_it_holds_for_the_curve_and_a_return_date_and_not_for_what_a_report_has_said(self):
+        days = [_day(9), _day(11), _day(12)]
+        second = [True, False, True]
+        said = _coeffs(cleared=(0.98,) * PRE_DEBUT)
+
+        def chances(coeffs=self.COEFFS, **over):
+            return play_chances(0, False, days, 1.0, coeffs, as_of=_day(9), second=second, night=0.8, **over)
+
+        assert chances() == pytest.approx([0.72, 0.9, 0.72])
+        assert chances(said, word=Word(filed=True)) == pytest.approx([0.98, 0.9, 0.72])
+        assert chances(status=((_day(12), 0.5),)) == pytest.approx([0.72, 0.9, 0.5])
+        back = Availability(out_now=True, return_date=_day(11))
+        assert chances(known=back) == pytest.approx([0.0, 0.8, 0.64])
+        # a bench player's better night is still no certainty
+        assert play_chances(0, False, days, 1.0, self.COEFFS, second=second, night=1.3)[0] == 0.99
+
+    def _lines(self, *second_nights_played: bool) -> list[BoxLine]:
+        """AAA plays back-to-backs, a day off after each: the star plays every first night."""
+        lines = []
+        for g in range(2 * len(second_nights_played)):
+            day = _day(3 * (g // 2) + g % 2)
+            if g % 2 == 0 or second_nights_played[g // 2]:
+                lines.append(_line(STAR, "AAA", f"a{g}", day, 34.0))
+            lines.append(_line(STARTER, "AAA", f"a{g}", day, 30.0))
+        return lines
+
+    def test_the_morning_counts_the_second_nights_he_had_and_played(self):
+        lines = self._lines(True, False, False)
+        morning = build_morning(lines, PRIORS, AHEAD, AS_OF)
+        assert morning.players[STAR].nights == (3, 1) and morning.players[STARTER].nights == (3, 3)
+        assert morning.last == {"AAA": _day(7)}
+        # one he missed the first night of, or whose second is still to come, is not his
+        skipped = [l for l in lines if (l.player_id, l.game_id) != (STAR, "a0")]
+        assert build_morning(skipped, PRIORS, AHEAD, AS_OF).players[STAR].nights == (2, 0)
+        assert build_morning(lines, PRIORS, AHEAD, _day(7)).players[STAR].nights == (2, 1)
+
+    def test_a_player_traded_after_the_first_night_had_no_second(self):
+        lines = self._lines(True, True) + [_line(MOVED, "AAA", "a0", _day(0), 26.0)]
+        lines += [_line(STAR + 50, "BBB", f"b{g}", _day(2 * g + 1), 30.0) for g in range(3)]
+        lines.append(_line(MOVED, "BBB", "b2", _day(5), 26.0))
+        assert build_morning(lines, PRIORS, AHEAD | {"BBB": AHEAD["AAA"]}, AS_OF).players[MOVED].nights == (0, 0)
+        # and one traded since his last game, a first night, has none on his old team's
+        gone = [l for l in lines if l.team == "BBB" or l.player_id != STARTER or l.game_id == "a0"]
+        assert build_morning(gone, PRIORS, AHEAD, AS_OF, teams={STARTER: "BBB"}).players[STARTER].nights == (0, 0)
+
+    def test_the_outlook_reads_it_for_him_and_for_the_teammates_who_may_sit(self):
+        ahead = {"AAA": [_day(8), _day(10), _day(11)]}
+        morning = build_morning(self._lines(True, False, False), PRIORS, ahead, AS_OF)
+        plain, looks = outlooks(morning, _coeffs()), outlooks(morning, self.COEFFS)
+        share = second_night_share(34.0, 1.0, None, True, (3, 1), self.COEFFS)
+        # the star sat last night, and tonight and the 11th follow a game
+        assert looks[STAR].chances == pytest.approx([plain[STAR].chances[0] * share, plain[STAR].chances[1],
+                                                     plain[STAR].chances[2] * share])
+        # more of his minutes are expected to be missing for the starter on those nights than on the other
+        more = [a - b for a, b in zip(looks[STARTER].missing, plain[STARTER].missing)]
+        assert more[0] > more[1] and more[2] > more[1]
+
+    def test_a_player_ruled_out_tonight_is_out_for_the_second_nights_after_it(self):
+        ahead = {"AAA": [_day(8), _day(9)]}
+        morning = build_morning(self._lines(True, True, True), PRIORS, ahead, AS_OF)
+
+        def tomorrow(known, coeffs):
+            return outlooks(morning, coeffs, known)[STAR].chances[1]
+
+        for known, out in (({}, False), ({STAR: Availability(out_next=True)}, True)):
+            share = second_night_share(34.0, 1.0, None, out, (3, 3), self.COEFFS)
+            assert tomorrow(known, self.COEFFS) == pytest.approx(tomorrow(known, _coeffs()) * share)
 
 
 class TestComingBack:
