@@ -17,8 +17,9 @@ import re
 from datetime import datetime
 from typing import Any, Iterable, Mapping, Optional
 
-# A play as it is kept, and as a screen gets it: the backend's GamePlay (schemas/games.py there), in the
-# same names. scripts/check_backend_mirror.py holds the two together.
+# A play as it is kept, and as a screen gets it: GamePlay in schemas/live_plays.py. The frontend puts a pushed
+# play among those of the backend's GamePlay (layPlays in its src/lib/game-plays.ts), both by their generated
+# types, so a field one side lacks fails its typecheck.
 PLAY_FIELDS = (
     "play_id", "position", "period", "clock", "kind", "team", "player_id", "player",
     "words", "note", "made", "points", "home_score", "away_score", "players", "happened_at",

@@ -30,7 +30,7 @@ from typing import Any, Mapping, Optional
 
 import requests
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings as default_settings
 
 READ_PATH = "/v1/internal/jobs/analyst/read"

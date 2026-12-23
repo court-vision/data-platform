@@ -61,7 +61,7 @@ from typing import Iterable, Mapping, Optional, Sequence
 import pytz
 
 from db.base import db
-from db.models.nba import (
+from cv_core.db.models.nba import (
     AvailabilityReport,
     Game,
     Player,
@@ -72,7 +72,7 @@ from db.models.nba import (
     PlayerProjection,
     ProjectionAdjustment,
 )
-from db.models.nba.projection_adjustments import SCOPE_SEASON
+from cv_core.db.models.nba.projection_adjustments import SCOPE_SEASON
 from services.live_notes import Note, RoleNote, Standing, role_note, standing
 from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word
 from services.projection_inputs import PROFILE_RUN_SLACK

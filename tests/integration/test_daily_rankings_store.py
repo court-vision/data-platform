@@ -12,18 +12,18 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from core.resilience import NetworkError
+from cv_core.resilience import NetworkError
 from db.base import db
-from db.models.nba.daily_rankings import (
+from cv_core.db.models.nba.daily_rankings import (
     BOARD_CATEGORIES,
     BOARD_POINTS,
     SOURCE_CV,
     SOURCE_ESPN,
     DailyRanking,
 )
-from db.models.nba.games import Game
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import daily_rankings
 from pipelines.daily_rankings import SEASON_STATS_PIPELINE, DailyRankingsPipeline, stored_on
 from pipelines.extractors.espn import parse_draft_market_players

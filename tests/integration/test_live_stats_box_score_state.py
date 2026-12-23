@@ -31,9 +31,9 @@ from freezegun import freeze_time
 
 from core.settings import settings
 from db.base import db
-from db.models.nba.live_game_score_snapshots import LatestSnapshot, LiveGameScoreSnapshot
-from db.models.nba.live_player_stats import LivePlayerStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot, LiveGameScoreSnapshot
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.players import Player
 from pipelines.live_game_stats import (
     LiveGameStatsPipeline,
     box_score_lines,
@@ -318,7 +318,10 @@ def test_latest_by_game_is_each_games_newest_snapshot(integration_db):
 
     latest = LiveGameScoreSnapshot.latest_by_game([KNICKS, LAKERS, SUNS])
 
-    assert latest == {KNICKS: LatestSnapshot(2, 2, 98, "PT04M41.00S"), LAKERS: LatestSnapshot(1, 0, 0, None)}
+    assert latest == {
+        KNICKS: LatestSnapshot(2, 2, "PT04M41.00S", 50, 48, datetime(2026, 3, 5, 1, 1)),
+        LAKERS: LatestSnapshot(1, None, None, 0, 0, datetime(2026, 3, 5, 1, 2)),
+    }
     assert latest[KNICKS].ahead_of(_listed(KNICKS, 2, 1, "", 28, 25))
     assert latest[KNICKS].ahead_of(_listed(KNICKS, 1, 2, "", 50, 48))
     assert not latest[KNICKS].ahead_of(_listed(KNICKS, 2, 2, "", 50, 48))

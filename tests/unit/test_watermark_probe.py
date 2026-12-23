@@ -183,12 +183,12 @@ def saved_teams(monkeypatch):
     import json
 
     from core.settings import settings
-    from db.models.teams import Team
-    from services import credential_service
+    from cv_core.db.models.teams import Team
+    from cv_core.db import credentials
 
     monkeypatch.setattr(settings, "espn_year", 2027)
     monkeypatch.setattr(
-        credential_service, "hydrate", lambda team, league_info: dict(league_info, hydrated=True)
+        credentials, "hydrate", lambda team, league_info: dict(league_info, hydrated=True)
     )
 
     def _install(rows):

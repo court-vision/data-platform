@@ -13,8 +13,8 @@ from __future__ import annotations
 import pytest
 
 from core.settings import settings
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines.availability import PlayerIndex
 
 pytestmark = pytest.mark.integration

@@ -38,12 +38,12 @@ from datetime import datetime, timedelta, time
 import pytz
 from cv_core.alert_channels import AUTO_LINEUP, LINEUP_ALERT, OFF, channel_for
 
-from core.logging import get_correlation_id
+from cv_core.logging import get_correlation_id
 from core.settings import settings
-from db.models.users import User
-from db.models.teams import Team
-from db.models.nba.games import Game
-from db.models.notifications import NotificationPreference, NotificationLog, NotificationTeamPreference
+from cv_core.db.models.users import User
+from cv_core.db.models.teams import Team
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.notifications import NotificationPreference, NotificationLog, NotificationTeamPreference
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

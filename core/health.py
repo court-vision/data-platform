@@ -20,11 +20,11 @@ from typing import Any, Iterable, Optional
 
 from fastapi.responses import JSONResponse
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings
 from db.base import db
 from services.alert_service import AlertEvent, get_alert_service
-from services.schedule_service import get_max_week
+from cv_core.schedule_service import get_max_week
 
 DB_TIMEOUT_S = 2.0
 

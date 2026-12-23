@@ -15,9 +15,9 @@ from datetime import date, timedelta
 import pandas as pd
 import pytest
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
 from pipelines.game_logs import box_score_stats
 from pipelines.player_game_stats import PlayerGameStatsPipeline
 from schemas.common import ApiStatus

@@ -50,15 +50,15 @@ from cv_core.scoring_vocab import COUNTING_KEYS, STATS
 from peewee import fn
 from typestry import features
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings as default_settings
 from db.base import db
-from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
-from db.models.move_outcomes import MoveOutcome
-from db.models.nba.player_game_stats import PlayerGameStats
-from services import schedule_service
+from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.move_outcomes import MoveOutcome
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core import schedule_service
 from services.features_client import MALFORMED, FeaturesClient, NoAnswer
-from utils.espn_helpers import ACTIVE_SLOT_IDS
+from cv_core.espn_vocab import ACTIVE_SLOT_IDS
 
 log = get_logger("ledger_rebuild")
 

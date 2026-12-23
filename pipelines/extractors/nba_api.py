@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
 from core.settings import settings
-from core.resilience import (
+from cv_core.resilience import (
     with_retry,
     nba_api_circuit,
     NetworkError,

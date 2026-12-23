@@ -10,7 +10,7 @@ import pytest
 from freezegun import freeze_time
 
 from db.base import db
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.daily_rankings import Stored
 from schemas.common import ApiStatus
 from schemas.flows import Look

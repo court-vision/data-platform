@@ -13,11 +13,11 @@ import pytest
 from cv_core import season_calendar
 
 from db.base import db
-from db.models.nba.player_injuries import PlayerInjury
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.player_projections import PlayerProjection
-from db.models.nba.player_season_stats import PlayerSeasonStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.player_injuries import PlayerInjury
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.player_projections import PlayerProjection
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.players import Player
 from services import board_facts
 
 pytestmark = pytest.mark.integration

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 
 
 class JobStatus(str, Enum):

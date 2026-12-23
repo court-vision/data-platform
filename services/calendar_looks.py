@@ -31,7 +31,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
 from core.eastern import next_et
-from core.nba_calendar import nba_date_et
+from cv_core.nba_calendar import nba_date_et
 from pipelines.game_history import postseason_window
 from pipelines.gates import PRESEASON_MARKET_OPENS, preseason_market_window
 

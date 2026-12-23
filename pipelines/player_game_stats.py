@@ -16,11 +16,11 @@ from typing import Any, Mapping
 
 from peewee import IntegrityError
 
-from core.season import season_for_date
+from cv_core.season import season_for_date
 from core.settings import settings
 from db.base import db
-from db.models.nba import Player, PlayerGameStats
-from db.models.nba.games import FANTASY_SEASON_TYPES, Game
+from cv_core.db.models.nba import Player, PlayerGameStats
+from cv_core.db.models.nba.games import FANTASY_SEASON_TYPES, Game
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

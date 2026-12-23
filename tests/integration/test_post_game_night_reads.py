@@ -13,9 +13,9 @@ import pytest
 import pytz
 
 from db.base import db
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import ALL_SKIPPED, DISPATCHED, PipelineBatch
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from services import events as bus
 
 NIGHT = date(2026, 3, 4)

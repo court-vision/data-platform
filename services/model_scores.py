@@ -44,7 +44,8 @@ from peewee import fn
 from typestry import features
 
 from core.settings import settings
-from db.models.nba import ModelScore, NightPrice, Player
+from cv_core.db.models.nba import Player
+from db.models.nba import ModelScore, NightPrice
 from schemas.model_scores import (
     ModelAgainstAverage,
     ModelChance,

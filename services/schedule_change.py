@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Optional
 
-from core.logging import get_logger
-from core.nba_calendar import fantasy_day
+from cv_core.logging import get_logger
+from cv_core.nba_calendar import fantasy_day
 from db.base import db
 from schemas.flows import Timer
 from services import flow_timers

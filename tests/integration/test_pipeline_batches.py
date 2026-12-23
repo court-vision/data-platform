@@ -17,7 +17,7 @@ from db.models.nba.pipeline_batch import (
     WINDOW_CLOSED,
     PipelineBatch,
 )
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 
 NBA_DATE = date(2026, 3, 4)
 

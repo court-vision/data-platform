@@ -31,10 +31,10 @@ from typing import Mapping, Optional
 
 import pytz
 
-from core.season import season_for_date
+from cv_core.season import season_for_date
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game
+from cv_core.db.models.nba import Game
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

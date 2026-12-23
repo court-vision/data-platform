@@ -31,12 +31,12 @@ from typing import Optional
 import pytz
 from peewee import fn
 
-from core.nba_calendar import EASTERN
-from core.season import season_for_date
+from cv_core.nba_calendar import EASTERN
+from cv_core.season import season_for_date
 from core.settings import settings
-from db.models.nba import Player, PlayerSeasonStats
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba import Player, PlayerSeasonStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.box_score_settlement import (
     ESPN_BOX_SCORE,

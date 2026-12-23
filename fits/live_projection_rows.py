@@ -24,8 +24,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from db.models.nba import ProjectionAdjustment
-from db.models.nba.projection_adjustments import SCOPE_ANALYST
+from cv_core.db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
 from fits.live_projection_model import Coefficients, LiveProjection, Morning, Positions, build_morning, project
 from services.live_notes import Note
 from services.live_projection_inputs import LiveInputs, note_of, noted_inputs

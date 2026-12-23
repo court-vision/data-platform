@@ -36,7 +36,8 @@ from typing import Iterable, Mapping, Optional
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game, InjuryReport, InjuryReportLine, Player, PlayerGameStats
+from cv_core.db.models.nba import Game, Player, PlayerGameStats
+from db.models.nba import InjuryReport, InjuryReportLine
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

@@ -23,8 +23,8 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from db.models.nba import LiveGameScoreSnapshot, LivePlayerStats, Player, PlayerGameStats
-from db.models.nba.games import Game
+from cv_core.db.models.nba import LiveGameScoreSnapshot, LivePlayerStats, Player, PlayerGameStats
+from cv_core.db.models.nba.games import Game
 from pipelines.availability import WriteResult
 from pipelines.context import PipelineContext
 from pipelines import live_game_stats

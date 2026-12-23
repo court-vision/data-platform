@@ -28,7 +28,7 @@ from typing import Any, Callable, Generic, Optional, Self, TypeVar
 import requests
 from typestry import Route
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 
 CONNECT_TIMEOUT_SECONDS = 5.0
 MALFORMED = "features_malformed_response"

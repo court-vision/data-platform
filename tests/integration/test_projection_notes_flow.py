@@ -27,7 +27,7 @@ from typestry import features
 from api.v1 import projections
 from core.settings import settings
 from db.base import db
-from db.models.nba import (
+from cv_core.db.models.nba import (
     DraftMarket,
     NewsItem,
     NewsItemPlayer,
@@ -36,9 +36,9 @@ from db.models.nba import (
     PlayerProjection,
     ProjectionAdjustment,
 )
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
 from fits.live_projection_model import expand
 from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection

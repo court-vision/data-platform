@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 from core.eastern import clock_et
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from db.base import run_in_db_thread
 from db.models.nba.pipeline_batch import DISPATCHED, PipelineBatch
 from pipelines import run_pipeline

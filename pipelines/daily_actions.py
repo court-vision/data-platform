@@ -30,11 +30,11 @@ from typing import Optional
 
 import pytz
 
-from core.logging import get_correlation_id
-from db.models.nba.games import Game
-from db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
-from db.models.teams import Team
-from db.models.users import User
+from cv_core.logging import get_correlation_id
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

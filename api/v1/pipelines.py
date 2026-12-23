@@ -25,9 +25,9 @@ from core.job_manager import (
     get_job_manager,
     PipelineJobResult as JobResultInternal,
 )
-from core.logging import get_logger
-from core.nba_calendar import nba_date_et
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.logging import get_logger
+from cv_core.nba_calendar import nba_date_et
+from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from db.models.nba.pipeline_batch import (
     ALL_SKIPPED,
@@ -86,7 +86,7 @@ from services.flows_client import engine_told, poke_engine
 from services.game_plays import plays_due
 from services.live_sheet import live_sheet
 from services.night_state import night_state
-from services.schedule_service import get_season_phase
+from cv_core.schedule_service import get_season_phase
 
 # The gate routes here (pre-game, post-game, live-stats) are `async def`, so
 # they run on the private process's one event loop, which they share with
@@ -470,8 +470,8 @@ async def trigger_pre_game(
     Pass ?date=YYYY-MM-DD to target a specific date (implies force=true).
     """
     from core.settings import settings
-    from db.models.nba.games import Game
-    from db.models.pipeline_run import PipelineRun
+    from cv_core.db.models.nba.games import Game
+    from cv_core.db.models.pipeline_run import PipelineRun
 
     force = force or (date is not None)
     if not force and body is not None and body.events:
@@ -634,7 +634,7 @@ def _pre_game_held(look, now: datetime):
 
 async def _pre_game_looks(body: JobEvents) -> PipelineResponse:
     """Look at the teams named: run what is due on each, then set when each is next due."""
-    from db.models.pipeline_run import PipelineRun
+    from cv_core.db.models.pipeline_run import PipelineRun
 
     named = _pre_game_teams(body)
     if named is not None and not named:
@@ -797,7 +797,7 @@ async def _force_post_game(backfill: Optional[date]) -> PipelineResponse:
     nor does a backfill: both keep the date rule. A forced batch sets no due
     time; the night's own looks go on as they were.
     """
-    from db.models.nba.games import Game
+    from cv_core.db.models.nba.games import Game
 
     nba_date = nba_date_et(datetime.now(pytz.timezone("US/Eastern")))
     since: Optional[datetime] = None
@@ -817,7 +817,7 @@ async def _force_post_game(backfill: Optional[date]) -> PipelineResponse:
 async def _look_at_post_game(night: date, final: bool) -> PipelineResponse:
     """One look at one night: run what is due, and set when the night is next due."""
     from core.settings import settings
-    from db.models.nba.games import Game
+    from cv_core.db.models.nba.games import Game
     from pipelines.extractors.nba_api import NBAApiExtractor
 
     eastern = pytz.timezone("US/Eastern")
@@ -1073,7 +1073,7 @@ def _plan_next_post_game_night(after: date) -> None:
     final. A night that has already begun is left as it is.
     """
     from core.settings import settings
-    from db.models.nba.games import Game
+    from cv_core.db.models.nba.games import Game
 
     night = Game.next_game_date_after(after)
     # Unknown (the batch table unreadable) is planned: a fallback look over a
@@ -1375,8 +1375,8 @@ async def trigger_live_stats(
 
     import pytz
 
-    from db.models.nba.games import Game
-    from db.models.nba.live_player_stats import LivePlayerStats
+    from cv_core.db.models.nba.games import Game
+    from cv_core.db.models.nba.live_player_stats import LivePlayerStats
     from pipelines.extractors.nba_api import NBAApiExtractor
     from pipelines.live_game_stats import LiveGameStatsPipeline, stored_final_night
 
@@ -1815,7 +1815,7 @@ def _check_unmet_dependencies(
     if not deps:
         return []
 
-    from db.models.pipeline_run import PipelineRun as PRModel
+    from cv_core.db.models.pipeline_run import PipelineRun as PRModel
 
     target_date = date_override or nba_date_et()
 

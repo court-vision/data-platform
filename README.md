@@ -78,57 +78,40 @@ data-platform/
 │   │   ├── nba_api.py       # NBAApiExtractor (PlayerGameLogs, BoxScore, etc.)
 │   │   ├── espn.py          # ESPNExtractor (ownership, matchup scores)
 │   │   └── yahoo.py         # YahooExtractor
-│   └── transformers/
-│       ├── fantasy_points.py  # Fantasy point scoring logic
-│       └── names.py           # Player name normalization
+│   └── transformers/        # A source's rows in our words (plays, news, minutes, category scores)
 │
 ├── core/
 │   ├── settings.py          # Pydantic Settings — all env vars with defaults
-│   ├── logging.py           # structlog setup, get_logger(), correlation IDs
 │   ├── locks.py             # Advisory-lock execution locks (one run per pipeline)
-│   ├── nba_calendar.py      # The NBA game date — 6 AM Eastern, one definition
-│   ├── resilience.py        # @with_retry, circuit breakers, ResilientHTTPClient
 │   ├── job_manager.py       # In-memory background job tracking
-│   ├── pipeline_auth.py     # Bearer token verification
 │   ├── middleware.py        # CORS, request logging
-│   ├── db_middleware.py     # Per-request DB connection management
-│   └── correlation_middleware.py  # X-Correlation-ID header injection
+│   └── db_middleware.py     # Per-request DB connection management
 │
 ├── db/
-│   ├── base.py              # PooledPostgresqlDatabase, init_db(), close_db()
-│   └── models/
-│       ├── pipeline_run.py  # Audit log for every pipeline execution
-│       ├── nba/pipeline_batch.py  # Audit log for every batch *decision*
+│   ├── base.py              # The connection pool, plugged into cv-core's tables; init_db(), close_db()
+│   └── models/              # Only the tables the backend never touches; the rest are cv_core.db.models
 │       ├── data_quality_run.py / data_quality_check.py
-│       ├── nba/             # Player, NBATeam, PlayerGameStats, PlayerSeasonStats,
-│       │                    # PlayerOwnership, PlayerRollingStats, PlayerAdvancedStats,
-│       │                    # PlayerProfile, PlayerInjury, Game, LivePlayerStats,
-│       │                    # BreakoutCandidate, TeamStats
-│       ├── stats/           # DailyMatchupScore (legacy stats_s2 schema)
-│       ├── notifications.py # NotificationPreference, NotificationLog
-│       └── (users, teams, lineups, etc.)
+│       └── nba/             # PipelineBatch (every batch *decision*), CronJobRun, PlayoffSeries,
+│                            # ModelScore, NightPrice, MorningInputs, InjuryReport
 │
 ├── schemas/                 # Pydantic response models (pipeline, dashboard, quality)
 ├── services/
-│   ├── schedule_service.py  # NBA matchup schedule helpers (reads static JSON)
 │   ├── data_quality_service.py  # Runs the checks, keeps a failed check's offending rows
 │   ├── consistency_checks.py    # Cross-table checks: one table held against another
 │   ├── quality_check.py         # The shape of one check
 │   ├── model_scores.py          # The pricing model's scored nights, read: misses, leans, findings
 │   ├── model_ideas.py           # What has been tried on the pricing model, as the engine tells it
 │   ├── night_prices.py          # Tonight's prices, kept as the engine changes them
-│   └── notification_service.py
+│   └── notification_service.py  # cv-core's alert sender with this service's settings
 ├── utils/
 │   ├── patches.py           # Monkey-patches nba_api (applied before any imports)
-│   ├── espn_helpers.py
-│   ├── etl_helpers.py
-│   └── yahoo_helpers.py
+│   └── nba_cdn.py
 ├── static/                  # NBA schedule JSON files, the fitted projection coefficients
 ├── dashboard/               # React dashboard (bun + Vite) — see "Dashboard (React app)"
 ├── fits/                    # NOT part of the service: the Python copy of the two projection
 │                            # models and the coefficient fits that measure it (see below)
 ├── tests/
-└── scripts/                 # Utility scripts and guards (mirror, theme, OpenAPI export),
+└── scripts/                 # Utility scripts (OpenAPI and contract exports),
                              # the fits' entry points and the pricing engine's parity recorders
 ```
 
@@ -182,25 +165,20 @@ answer through `tests/features_fakes.py`, which reads them the same way.
 When a message changes in features: bump typestry's commit in `requirements.txt`, run `pyright`, and
 fix what it names.
 
-## Shared code: cv-core and the mirror guard
+## Shared code: cv-core
 
-The modules this repo used to hand-copy from the backend (calendar, season,
-crypto, resilience, logging, scoring vocabulary, the fantasy-points formula)
-now come from the [cv-core](https://github.com/court-vision/cv-core) package,
-pinned by release tag in `requirements.txt`. The local `core/*.py`,
-`utils/stat_vocab.py` and `pipelines/transformers/` files are one-line shims
-so import paths didn't change; edit cv-core and bump the pin, never the shims.
+Anything this service and the backend both need is written once, in
+[cv-core](https://github.com/court-vision/cv-core), pinned in `requirements.txt`: the tables both
+touch (`cv_core.db.models`), the calendar and season rules, ESPN's words and ids, the scoring
+formula, the alert sender, logging, crypto. Import it from there. Nothing is copied from the
+backend, so there is no check that two copies agree.
 
-What still *is* hand-duplicated (Peewee models, extractor bases, glue — see
-the lists in `scripts/check_backend_mirror.py`) is watched by:
+`db/models/` here holds only the tables the backend never touches. When it needs one of them, the
+model moves to cv-core. The cv-core README says how a new table or column is added, and in which
+order the pull requests merge.
 
-```bash
-python scripts/check_backend_mirror.py          # expects ../backend checkout
-```
-
-Run it before touching any mirrored file; a mirrored file changes in both
-repos in the same sitting or it fails CI-of-the-mind. Exit 2 means no backend
-checkout was found (skip, not failure).
+`db/base.py` makes this service's connection and plugs it into those tables (`use_database`);
+`core/settings.py` gives cv-core this service's season and credential keys.
 
 ## Setup & Installation
 
@@ -728,7 +706,8 @@ Key tables written by this service:
 2. Implement `execute(self, ctx: PipelineContext) -> None`
 3. Register it in `pipelines/__init__.py` — add an import and an entry in `PIPELINE_REGISTRY`
 4. Add a trigger endpoint in `api/v1/pipelines.py` and name its last path segment in the config as `trigger_slug` — the dashboard's Run button posts there. A `SCHEDULED` pipeline with its own gofer job names it as `cron_job`; the other categories inherit their batch job (`CATEGORY_CRON_JOBS`). `tests/api/test_pipeline_registry_metadata.py` fails a registered pipeline that skips this
-5. Add the DB model to `db/models/nba/` and register it in `db/base.py:init_db()`
+5. Add the table: a migration in the backend, and its model in `db/models/nba/`, or in cv-core when the
+   backend reads the table too (the cv-core README has the steps)
 
 ## Production Deployment
 

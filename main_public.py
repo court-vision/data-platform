@@ -23,10 +23,10 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
-from core.correlation_middleware import RequestContextMiddleware
+from cv_core.correlation_middleware import RequestContextMiddleware
 from core.db_middleware import DatabaseMiddleware
 from core.health import health_response
-from core.logging import setup_logging, get_logger
+from cv_core.logging import setup_logging, get_logger
 from core.middleware import setup_middleware
 from core.settings import settings
 from core.spa import DIST, mount_dashboard

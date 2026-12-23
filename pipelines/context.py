@@ -15,9 +15,9 @@ from typing import Optional, Any
 import pytz
 import sentry_sdk
 
-from core.logging import get_correlation_id, get_logger
-from core.nba_calendar import nba_date_et
-from db.models.pipeline_run import PipelineRun
+from cv_core.logging import get_correlation_id, get_logger
+from cv_core.nba_calendar import nba_date_et
+from cv_core.db.models.pipeline_run import PipelineRun
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
 from services.alert_service import AlertEvent, get_alert_service

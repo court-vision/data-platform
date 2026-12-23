@@ -12,9 +12,6 @@ data-platform writes it in the transaction that stores the morning's rows
 (nba.player_projections, source `cv_live`), and replaces it with them.
 `inputs` is the engine's own document (features `engine/src/replay/saved.rs`):
 nothing outside the engine reads inside it.
-
-Mirrored byte-for-byte between backend and data-platform
-(scripts/check_backend_mirror.py).
 """
 
 from datetime import datetime, timezone

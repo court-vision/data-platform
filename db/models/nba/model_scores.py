@@ -12,9 +12,6 @@ what happened player by player, on the `days_ahead` 0 row alone.
 data-platform's model_score pipeline writes it (`replace_night`) and its dashboard's
 Model page reads it. No price depends on it, and every row can be made again
 from the stored projections and the box scores.
-
-Mirrored byte-for-byte between backend and data-platform
-(scripts/check_backend_mirror.py).
 """
 
 from datetime import date, datetime, timezone

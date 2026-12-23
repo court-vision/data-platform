@@ -5,7 +5,7 @@ Fetches ESPN fantasy ownership percentages for all players and records
 daily snapshots, regardless of whether players had games that day.
 """
 
-from db.models.nba import Player, PlayerOwnership
+from cv_core.db.models.nba import Player, PlayerOwnership
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

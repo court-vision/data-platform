@@ -37,7 +37,7 @@ import pytz
 from peewee import fn
 from typestry import features
 
-from db.models.nba import (
+from cv_core.db.models.nba import (
     AnalystRead,
     AvailabilityReport,
     DailyRanking,
@@ -48,9 +48,9 @@ from db.models.nba import (
     PlayerAvailability,
     ProjectionAdjustment,
 )
-from db.models.nba.analyst_reads import SETTLED
-from db.models.nba.daily_rankings import BOARD_POINTS, SOURCE_CV, SOURCE_ESPN
-from db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
+from cv_core.db.models.nba.analyst_reads import SETTLED
+from cv_core.db.models.nba.daily_rankings import BOARD_POINTS, SOURCE_CV, SOURCE_ESPN
+from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
 from services.analyst_screen import (
     PROMINENT_MINUTES,
     Candidate,

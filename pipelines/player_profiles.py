@@ -8,7 +8,7 @@ Uses the PlayerIndex bulk endpoint for single-call retrieval of all players.
 from datetime import datetime
 
 from db.base import db
-from db.models.nba import Player, PlayerProfile
+from cv_core.db.models.nba import Player, PlayerProfile
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

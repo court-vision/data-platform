@@ -29,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from utils.espn_helpers import ACTIVE_SLOT_IDS, PRO_TEAM_MAP, TEAM_ABBREV_CORRECTIONS
+from cv_core.espn_vocab import ACTIVE_SLOT_IDS, PRO_TEAM_MAP, TEAM_ABBREV_CORRECTIONS
 STAT_SPLIT_SCORING_PERIOD = 5
 STAT_SOURCE_ACTUAL = 0
 

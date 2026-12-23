@@ -11,8 +11,8 @@ from datetime import date
 
 from peewee import fn
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 
 # NBA game ids start with the kind of game: 001 preseason, 002 regular season,
 # 004 playoffs, 006 the Cup final (which counts in no one's totals).

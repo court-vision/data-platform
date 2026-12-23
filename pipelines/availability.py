@@ -103,10 +103,10 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Collection, Iterable, Iterator, Mapping, Optional, Sequence
 
 from core.locks import NAMESPACE, lock_key
-from core.nba_calendar import DAY_ROLLOVER_HOUR_ET, nba_date_et
+from cv_core.nba_calendar import DAY_ROLLOVER_HOUR_ET, nba_date_et
 from core.settings import settings
 from db.base import db
-from db.models.nba import (
+from cv_core.db.models.nba import (
     AvailabilityReport,
     Game,
     Player,

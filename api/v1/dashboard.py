@@ -28,11 +28,11 @@ from fastapi.responses import RedirectResponse
 from api.v1.pipelines import router as pipelines_router
 from core.health import service_info
 from core.job_manager import get_job_manager
-from core.logging import get_logger
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.logging import get_logger
+from cv_core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
 from db.base import db, run_in_db_thread
-from db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
+from cv_core.db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
 from db.models.nba.cron_job_run import CronJobRun
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
 from schemas.cron import CronJobRunEntry

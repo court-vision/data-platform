@@ -31,8 +31,8 @@ succeeded that night, so only a failed run is retried by the next poll (which
 rebuilds every league again, safely).
 """
 
-from core.logging import get_correlation_id
-from core.nba_calendar import fantasy_day
+from cv_core.logging import get_correlation_id
+from cv_core.nba_calendar import fantasy_day
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

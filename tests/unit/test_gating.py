@@ -3,7 +3,7 @@ Self-gating behaviour that is not (yet) a pure function.
 
 The window and ESPN-batch gates moved into `pipelines/gates.py` and are tested
 against the real code in `test_gates.py`; the NBA date rule moved into
-`core/nba_calendar.py` and is tested in `test_nba_calendar.py`. This file used
+`cv_core/nba_calendar.py` and is tested in `test_nba_calendar.py`. This file used
 to hold private re-implementations of all three — `_compute_nba_date`,
 `_is_pre_game_window_open`, `_is_post_game_window_open` — which meant the
 endpoint and its copy here could agree with each other while both being wrong.

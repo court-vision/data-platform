@@ -61,8 +61,8 @@ from typing import Any, Callable, Collection, Iterable, Mapping, Optional
 
 from peewee import fn
 
-from db.models.nba.games import FANTASY_SEASON_TYPES, Game, season_type_for
-from db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.games import FANTASY_SEASON_TYPES, Game, season_type_for
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from pipelines.game_logs import (
     EXTRA_COLUMNS,
     STAT_COLUMNS,

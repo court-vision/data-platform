@@ -33,15 +33,15 @@ from typing import Mapping, Optional, Sequence
 
 from pydantic import ValidationError
 
-from db.models.nba import ProjectionAdjustment
-from db.models.nba.analyst_reads import (
+from cv_core.db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba.analyst_reads import (
     OUTCOME_NONE,
     OUTCOME_NOTE,
     OUTCOME_REFUSED,
     OUTCOME_RETIRED,
     OUTCOME_UNCHANGED,
 )
-from db.models.nba.projection_adjustments import SCOPE_ANALYST
+from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
 from schemas.analyst import Proposal
 from services.analyst_inputs import Item
 from services.live_notes import Standing, standing

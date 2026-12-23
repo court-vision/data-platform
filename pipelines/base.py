@@ -13,7 +13,7 @@ from typing import ClassVar, Optional
 import pytz
 
 from core.locks import LockNotAcquired, pipeline_lock
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from db.base import db
 from pipelines.config import PipelineConfig
 from pipelines.context import PipelineContext

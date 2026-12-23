@@ -5,14 +5,13 @@ Fetches data from ESPN Fantasy Basketball API.
 """
 
 import json
-import re
 from typing import Any, Optional, Sequence
 
 import requests
 
-from core.logging import get_logger
 from core.settings import settings
-from core.resilience import (
+from cv_core.espn_vocab import find_espn_team
+from cv_core.resilience import (
     with_retry,
     espn_api_circuit,
     ClientError,
@@ -22,9 +21,8 @@ from core.resilience import (
 )
 from pipelines.extractors.base import BaseExtractor
 from pipelines.transformers import normalize_name
-from services.schedule_service import get_espn_matchup_dates
+from cv_core.schedule_service import get_espn_matchup_dates
 from pipelines.transformers.category_scores import espn_category_scores, espn_scoring_format
-from utils.espn_helpers import POSITION_MAP, PRO_TEAM_MAP
 
 
 ESPN_FANTASY_ENDPOINT = (
@@ -393,7 +391,7 @@ class ESPNExtractor(BaseExtractor):
 
         # Find our team
         teams = data.get("teams", [])
-        our_team = _find_team(teams, team_name, espn_team_id, swid)
+        our_team = find_espn_team(teams, team_name=team_name, espn_team_id=espn_team_id, swid=swid)
         our_team_id = our_team.get("id") if our_team else None
         our_team_name = our_team.get("name") if our_team else None
 
@@ -505,24 +503,3 @@ class ESPNExtractor(BaseExtractor):
             raise ServerError("ESPN server error", status_code=response.status_code)
         response.raise_for_status()
         return response.json()
-
-
-def _swid_key(value: Optional[str]) -> str:
-    return re.sub(r"[\s{}]", "", value or "").upper()
-
-
-def _find_team(teams: list, team_name: str, espn_team_id: Optional[int], swid: Optional[str]) -> Optional[dict]:
-    """The stored team in an ESPN payload: by id, then name, then sole SWID owner."""
-    if espn_team_id is not None:
-        found = next((t for t in teams if t.get("id") == espn_team_id), None)
-        if found is not None:
-            return found
-    wanted = (team_name or "").strip()
-    found = next((t for t in teams if wanted and (t.get("name") or "").strip() == wanted), None)
-    if found is not None:
-        return found
-    mine = _swid_key(swid)
-    if not mine:
-        return None
-    owned = [t for t in teams if mine in {_swid_key(o) for o in t.get("owners") or [] if isinstance(o, str)}]
-    return owned[0] if len(owned) == 1 else None

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Security
 
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.availability import AvailabilityResponse
 from schemas.news_claims import NewsClaimsResponse

@@ -30,10 +30,10 @@ from freezegun import freeze_time
 
 from api.v1 import pipelines as pipelines_api
 from db.base import db
-from db.models.nba.games import Game
-from db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.pipeline_batch import PipelineBatch
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import live_game_stats
 from pipelines.availability import Slate
 from pipelines.config import PipelineCategory, PipelineConfig

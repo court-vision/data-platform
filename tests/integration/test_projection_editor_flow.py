@@ -29,14 +29,14 @@ from fastapi.testclient import TestClient
 from api.v1 import projections
 from core.settings import settings
 from db.base import db
-from db.models.nba import (
+from cv_core.db.models.nba import (
     DraftMarket,
     PlayerHistory,
     PlayerProfile,
     PlayerProjection,
     ProjectionAdjustment,
 )
-from db.models.nba.players import Player
+from cv_core.db.models.nba.players import Player
 from schemas.common import ApiStatus
 from services.projection_shapes import season_label, season_start
 from tests.features_fakes import ranked_by_minutes

@@ -62,9 +62,9 @@ from typing import Optional
 import pytz
 from peewee import fn
 
-from core.logging import get_correlation_id
+from cv_core.logging import get_correlation_id
 from db.base import db
-from db.models.nba.daily_rankings import (
+from cv_core.db.models.nba.daily_rankings import (
     BOARD_CATEGORIES,
     BOARD_POINTS,
     BOARDS,
@@ -72,9 +72,9 @@ from db.models.nba.daily_rankings import (
     SOURCE_ESPN,
     DailyRanking,
 )
-from db.models.nba.games import Game
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

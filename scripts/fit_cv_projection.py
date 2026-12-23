@@ -74,7 +74,8 @@ def rows_from_csv(directory: str) -> list[HistoryRow]:
 
 
 def rows_from_db() -> list[HistoryRow]:
-    from db.models.nba import PlayerHistory
+    import db.base  # noqa: F401 (plugs this service's database into the tables)
+    from cv_core.db.models.nba import PlayerHistory
     from services.projection_shapes import season_start
 
     return [

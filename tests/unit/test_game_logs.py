@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from db.models.nba.games import season_for, season_type_for
+from cv_core.db.models.nba.games import season_for, season_type_for
 from pipelines.game_history import build_rows, postseason_window
 from pipelines.game_logs import SEASON_TYPE_PARAMS, box_score_stats, games_from_logs, parse_game_date, team_id
 from pipelines.player_advanced_stats import _fraction_of_100

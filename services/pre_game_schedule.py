@@ -163,8 +163,8 @@ def load_teams(team_ids: Optional[Iterable[int]] = None) -> dict[int, TeamPreGam
 
     A team named that is gone, not on ESPN, or has neither switched on is left out.
     """
-    from db.models.notifications import NotificationPreference, NotificationTeamPreference
-    from db.models.teams import Team
+    from cv_core.db.models.notifications import NotificationPreference, NotificationTeamPreference
+    from cv_core.db.models.teams import Team
 
     query = Team.select(Team.team_id, Team.user_id, Team.league_info)
     if team_ids is not None:
@@ -217,7 +217,7 @@ def load_teams(team_ids: Optional[Iterable[int]] = None) -> dict[int, TeamPreGam
 
 def game_days_from(today: date, count: int = DAYS_AHEAD) -> list[tuple[date, time]]:
     """`today` (when it has games with tip times) and the game days after it, `count` in all, with first tips (ET)."""
-    from db.models.nba.games import Game
+    from cv_core.db.models.nba.games import Game
 
     days: list[tuple[date, time]] = []
     first_tip = Game.get_earliest_game_time_on_date(today)
@@ -236,7 +236,7 @@ def game_days_from(today: date, count: int = DAYS_AHEAD) -> list[tuple[date, tim
 
 def settled_days(team_ids: Iterable[int], days: Iterable[date]) -> dict[int, set[tuple[str, date]]]:
     """{team: {(automation, day)}}: the days each automation is done for on each team."""
-    from db.models.notifications import NotificationLog
+    from cv_core.db.models.notifications import NotificationLog
 
     ids, dates = sorted({int(t) for t in team_ids}), sorted(set(days))
     out: dict[int, set[tuple[str, date]]] = {t: set() for t in ids}

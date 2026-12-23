@@ -14,10 +14,11 @@ import pytest
 import pytz
 from peewee import SqliteDatabase
 
-from db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
-from db.models.provider_connections import ProviderConnection
-from db.models.teams import Team
-from db.models.users import User
+from cv_core.db.models.leagues import League
+from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
+from cv_core.db.models.provider_connections import ProviderConnection
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
 from services import pre_game_schedule as schedule
 from services.pre_game_schedule import DAILY_ACTIONS, LINEUP_ALERTS, TeamLook, TeamPreGame, look_at_team, windows
 
@@ -159,7 +160,7 @@ def test_a_day_light_saving_day_keeps_eastern_times():
 
 # ---- the tables ---------------------------------------------------------------------------------
 
-MODELS = [User, ProviderConnection, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
+MODELS = [User, ProviderConnection, League, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
 
 
 @pytest.fixture
@@ -170,7 +171,8 @@ def tables():
     db = SqliteDatabase(":memory:")
     try:
         with db.bind_ctx(MODELS):
-            db.create_tables(MODELS)
+            # A team only names its league here, and SQLite has no index for that table's JSON columns
+            db.create_tables([model for model in MODELS if model is not League])
             yield db
     finally:
         for model, schema in saved.items():

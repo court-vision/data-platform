@@ -36,8 +36,8 @@ from typing import Mapping, Optional
 
 from typestry import features
 
-from db.models.nba import DraftMarket, Player, PlayerProjection, ProjectionAdjustment
-from db.models.nba.projection_adjustments import ADJUSTMENT_KINDS
+from cv_core.db.models.nba import DraftMarket, Player, PlayerProjection, ProjectionAdjustment
+from cv_core.db.models.nba.projection_adjustments import ADJUSTMENT_KINDS
 from schemas.projections import (
     AdjustmentChange,
     AdjustmentEntry,

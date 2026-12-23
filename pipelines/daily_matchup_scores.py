@@ -11,14 +11,14 @@ from typing import Optional
 import pytz
 
 from core.settings import settings
-from db.models.teams import Team
-from services import credential_service
-from db.models.stats.daily_matchup_score import DailyMatchupScore
+from cv_core.db.models.teams import Team
+from cv_core.db import credentials
+from cv_core.db.models.stats.daily_matchup_score import DailyMatchupScore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor, YahooExtractor
-from services.schedule_service import get_current_matchup
+from cv_core.schedule_service import get_current_matchup
 
 
 WRITE = "write"          # store the snapshot, watermark included
@@ -235,7 +235,7 @@ class DailyMatchupScoresPipeline(BasePipeline):
 
         for team in teams:
             try:
-                league_info = credential_service.hydrate(team, json.loads(team.league_info))
+                league_info = credentials.hydrate(team, json.loads(team.league_info))
                 team_name = league_info.get("team_name", "")
                 provider = league_info.get("provider", "espn")  # Default to ESPN for backward compatibility
 
@@ -432,7 +432,7 @@ class DailyMatchupScoresPipeline(BasePipeline):
             # branch before touching league_info -- `league_info` here has been
             # hydrated, so writing it back would re-plant the secrets in
             # plaintext in the very column this migration empties.
-            if credential_service.update_yahoo_tokens(
+            if credentials.update_yahoo_tokens(
                 team,
                 new_tokens["access_token"],
                 new_tokens["refresh_token"],

@@ -32,7 +32,7 @@ import time
 from datetime import date
 from datetime import time as dt_time
 
-from core.season import season_for_date
+from cv_core.season import season_for_date
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

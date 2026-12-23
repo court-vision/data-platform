@@ -42,7 +42,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 import requests
 
-from core.resilience import NetworkError, RateLimitError, ServerError, with_retry
+from cv_core.resilience import NetworkError, RateLimitError, ServerError, with_retry
 from core.settings import settings
 from pipelines.extractors.base import BaseExtractor
 from pipelines.transformers.availability import ET, TEAM_WORDS

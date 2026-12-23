@@ -28,7 +28,7 @@ import functools
 from datetime import date, datetime, timedelta, timezone
 
 from core.eastern import clock_et
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from db.base import run_in_db_thread
 from db.models.nba.pipeline_batch import ALL_SKIPPED, DISPATCHED, PipelineBatch
 from pipelines import run_pipeline

@@ -69,10 +69,11 @@ urllib3==2.7.0
 yarl==1.22.0
 # What the features service takes and answers, as types generated from its own code (services/features_client.py)
 typestry @ https://github.com/court-vision/typestry/archive/1b140ae1cab8e7e2128af1feba2c6891d728905f.tar.gz
-# Envelope encryption for stored provider credentials (core/crypto.py).
+# What this service and the backend both need, the tables both use among it. Its own
+# `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/7fa8672835866030c9a26c757b6e49829d464806.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/96c03f88165d64075695174091faa1f374750902.tar.gz
 cryptography==50.0.0
 # Web push for alerts (cv_core.web_push, migration 0074): pywebpush and what it signs and
 # encrypts with; aiohttp, requests and cryptography above are its other needs

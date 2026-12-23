@@ -336,12 +336,13 @@ class FakeStore:
 @pytest.fixture
 def owner_world(monkeypatch):
     """`_deliver_to_owners` with the sender, the device table and the users table faked."""
+    from cv_core.db import alerts as shared_alerts
     from services import notification_service
 
     world = SimpleNamespace(sender=FakeSender(), devices={11: ["phone", "laptop"]},
                             emails={11: "owner@example.test", 12: "other@example.test"})
     monkeypatch.setattr(notification_service, "NotificationService", lambda: world.sender)
-    monkeypatch.setattr(notification_service, "PeeweeAlertStore", lambda: FakeStore(world.devices))
+    monkeypatch.setattr(shared_alerts, "TableAlertStore", lambda: FakeStore(world.devices))
     monkeypatch.setattr(alert_module, "_owner_email_address", lambda user_id: world.emails.get(user_id))
     return world
 

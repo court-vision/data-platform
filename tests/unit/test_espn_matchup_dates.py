@@ -6,7 +6,7 @@ import pytest
 
 from core.settings import settings
 from pipelines.extractors import espn as espn_mod
-from services import schedule_service as ss
+from cv_core import schedule_service as ss
 
 
 class _Resp:

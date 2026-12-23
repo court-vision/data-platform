@@ -10,9 +10,6 @@ kept here is gone.
 
 data-platform writes it, when gofer says the engine has priced again, and its
 dashboard's Model page reads it.
-
-Mirrored byte-for-byte between backend and data-platform
-(scripts/check_backend_mirror.py).
 """
 
 from datetime import date, datetime, timezone

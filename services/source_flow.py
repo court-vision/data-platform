@@ -29,10 +29,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from core.logging import get_logger
-from core.nba_calendar import nba_date_et
+from cv_core.logging import get_logger
+from cv_core.nba_calendar import nba_date_et
 from db.base import db, run_in_db_thread
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import run_pipeline
 from pipelines.availability import Slate, due_now
 from pipelines.news_claims import reads

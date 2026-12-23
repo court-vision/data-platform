@@ -27,9 +27,10 @@ from typing import Any, Mapping, Optional
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
 
 from core.locks import NAMESPACE, lock_key
-from core.nba_calendar import EASTERN, fantasy_day, fantasy_day_start
+from cv_core.nba_calendar import EASTERN, fantasy_day, fantasy_day_start
 from db.base import db
-from db.models.nba import Game, NightPrice
+from cv_core.db.models.nba import Game
+from db.models.nba import NightPrice
 from pipelines.live_projection import SOURCE
 from services.engine_client import Price, PricedNight
 

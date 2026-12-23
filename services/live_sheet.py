@@ -21,9 +21,10 @@ when nothing else on them changed (a game whose final box score is stored keeps
 its stamps), so the wire leaves the stamps out when it compares.
 
 The sheet's shape is schemas/live_stats.py, which gofer's and the browser's types
-are generated from. A line's fields are the backend's LivePlayerItem
-(schemas/live.py there): LINE_FIELDS plus `game_date`.
-scripts/check_backend_mirror.py holds the two together.
+are generated from: LINE_FIELDS plus `game_date` are its LiveSheetLine. The
+frontend puts a pushed line where a line of the backend's LivePlayerItem goes
+(leadersFrom in its src/lib/live-wire.ts), both by their generated types, so a
+field one side lacks fails its typecheck.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ SHEET_LINES_SQL = """
 """
 
 # The newest snapshot of each game, one index read per game (game_id,
-# captured_at), as LATEST_SNAPSHOTS_SQL in db/models/nba/live_game_score_snapshots.py.
+# captured_at), as LATEST_SNAPSHOTS_SQL in cv_core/db/models/nba/live_game_score_snapshots.py.
 SHEET_GAMES_SQL = """
     SELECT g.game_id, s.home_team, s.away_team, s.home_score, s.away_score,
            s.period, s.game_clock, s.game_status, s.captured_at

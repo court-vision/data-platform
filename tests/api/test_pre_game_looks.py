@@ -20,7 +20,7 @@ from freezegun import freeze_time
 
 from api.v1 import pipelines as pipelines_api
 from db.models.nba.pipeline_batch import PipelineBatch
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from services.pre_game_schedule import DAILY_ACTIONS, LINEUP_ALERTS, PRE_GAME_DUE, TeamLook
 
 PATH = "/v1/internal/pipelines/pre-game"
@@ -251,7 +251,7 @@ def test_events_for_other_jobs_name_no_team(client, world, bus):
 @pytest.mark.api
 def test_a_call_with_no_events_keeps_the_gated_sweep(client, world, monkeypatch):
     """By hand: every pre-game pipeline gates itself, as on the old 15-minute tick (no games: nothing)."""
-    from db.models.nba.games import Game
+    from cv_core.db.models.nba.games import Game
 
     monkeypatch.setattr(Game, "get_games_on_date", classmethod(lambda cls, d: []))
     with freeze_time(NOW):

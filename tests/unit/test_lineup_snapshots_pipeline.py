@@ -19,13 +19,13 @@ from types import SimpleNamespace
 import pytest
 from freezegun import freeze_time
 
-from core.crypto import CredentialDecryptionError
+from cv_core.crypto import CredentialDecryptionError
 from pipelines import lineup_snapshots as module
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
 from pipelines.extractors.espn import ProviderAuthError
 from pipelines.lineup_snapshots import GAP_FILL_PERIODS, LeagueKey, LineupSnapshotsPipeline, RefreshResult, WriteResult
-from services import schedule_service
+from cv_core import schedule_service
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 ROSTERS = json.loads((FIXTURES / "espn_league_rosters_period.json").read_text())
@@ -107,7 +107,7 @@ def pipeline(monkeypatch):
     from core.settings import settings
 
     monkeypatch.setattr(settings, "espn_year", SEASON)
-    monkeypatch.setattr(module.credential_service, "hydrate", lambda team, payload: payload)
+    monkeypatch.setattr(module.credentials, "hydrate", lambda team, payload: payload)
     p = LineupSnapshotsPipeline()
     p.espn_extractor = FakeExtractor()
     p.store = FakeStore()
@@ -364,7 +364,7 @@ class TestLeaguesAndCredentials:
                 raise CredentialDecryptionError("bad key")
             return payload
 
-        monkeypatch.setattr(module.credential_service, "hydrate", hydrate)
+        monkeypatch.setattr(module.credentials, "hydrate", hydrate)
         teams(monkeypatch, team_row(1, connection=7), team_row(2))
         pipeline.store = FakeStore(stored_periods=range(46, 60))
         pipeline.espn_extractor = FakeExtractor(latest=61)

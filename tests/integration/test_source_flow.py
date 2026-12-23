@@ -13,13 +13,13 @@ import pytest
 from freezegun import freeze_time
 
 from core.settings import settings
-from db.models.nba.availability import PlayerAvailability
-from db.models.nba.games import Game
-from db.models.nba.news import NewsItem, NewsItemPlayer
+from cv_core.db.models.nba.availability import PlayerAvailability
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer
 from db.models.nba.pipeline_batch import ALL_SKIPPED, PipelineBatch
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import Look

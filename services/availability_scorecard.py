@@ -67,9 +67,9 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Mapping, Optional, Sequence
 
-from core.nba_calendar import nba_date_et
+from cv_core.nba_calendar import nba_date_et
 from db.base import db
-from db.models.nba import Game, Player, PlayerProfile
+from cv_core.db.models.nba import Game, Player, PlayerProfile
 from pipelines.availability import (
     TICK_MINUTES,
     Slate,

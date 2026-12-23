@@ -37,9 +37,9 @@ from typestry import features
 
 from core.settings import settings as default_settings
 from db.base import db
-from db.models.nba.player_injuries import PlayerInjury
-from services import schedule_service
-from utils.stat_vocab import DEFAULT_CATEGORIES, DEFAULT_POINT_WEIGHTS, STATS
+from cv_core.db.models.nba.player_injuries import PlayerInjury
+from cv_core import schedule_service
+from cv_core.scoring_vocab import DEFAULT_CATEGORIES, DEFAULT_POINT_WEIGHTS, STATS
 
 PROJECTION_SOURCE = "cv"
 LIVE_SOURCE = "cv_live"

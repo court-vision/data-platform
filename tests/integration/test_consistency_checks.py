@@ -18,14 +18,14 @@ import pytest
 from db.base import db
 from db.models.data_quality_check import DataQualityCheck
 from db.models.data_quality_run import DataQualityRun
-from db.models.nba.games import Game
-from db.models.nba.live_player_stats import LivePlayerStats
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_ownership import PlayerOwnership
-from db.models.nba.player_rolling_stats import PlayerRollingStats
-from db.models.nba.player_season_stats import PlayerSeasonStats
-from db.models.nba.players import Player
-from db.models.nba.team_stats import TeamStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_ownership import PlayerOwnership
+from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.nba.team_stats import TeamStats
 from services.consistency_checks import CONSISTENCY_CHECKS, build_consistency_checks
 from services.data_quality_service import DataQualityService
 

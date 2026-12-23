@@ -15,7 +15,7 @@ import pytest
 
 from core.locks import NAMESPACE, LockNotAcquired, lock_key, pipeline_lock
 from core.settings import settings
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

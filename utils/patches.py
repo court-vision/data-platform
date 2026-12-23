@@ -60,8 +60,8 @@ from urllib.parse import urlsplit
 from curl_cffi import requests
 from nba_api.library.http import NBAHTTP
 
-from core.logging import get_logger
-from core.resilience import NetworkError, ServerError
+from cv_core.logging import get_logger
+from cv_core.resilience import NetworkError, ServerError
 from core.settings import settings
 from utils.nba_cdn import nba_cdn_headers
 

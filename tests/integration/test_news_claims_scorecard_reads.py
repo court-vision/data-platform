@@ -18,13 +18,13 @@ import pytest
 from pydantic import SecretStr
 
 from core.settings import settings
-from db.models.nba.availability import AvailabilityReport
-from db.models.nba.games import Game
-from db.models.nba.news import NewsItem
-from db.models.nba.news_claims import NewsClaim
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.nba.availability import AvailabilityReport
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.news import NewsItem
+from cv_core.db.models.nba.news_claims import NewsClaim
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines import news_claims
 from pipelines.transformers.news_claims import STATUSES
 from services import news_claims_scorecard

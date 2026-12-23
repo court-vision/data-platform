@@ -22,12 +22,12 @@ from pydantic import SecretStr
 
 from core.settings import settings
 from db.base import db
-from db.models.nba.availability import AvailabilityReport, PlayerAvailability
-from db.models.nba.games import Game
-from db.models.nba.news import NewsItem, NewsItemPlayer
-from db.models.nba.news_claims import NewsClaim
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.nba.availability import AvailabilityReport, PlayerAvailability
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer
+from cv_core.db.models.nba.news_claims import NewsClaim
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines import availability, news_claims
 from pipelines.news_claims import UNKNOWN_COST_USD, NewsClaimsPipeline, idle_reason, month_spend, unread
 from pipelines.transformers.news_claims import QUESTIONS, STATUSES

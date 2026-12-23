@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from core.nba_calendar import EASTERN
+from cv_core.nba_calendar import EASTERN
 
 
 def at_et(day: date, at: time) -> datetime:

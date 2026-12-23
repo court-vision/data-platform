@@ -32,11 +32,11 @@ from datetime import date, datetime, timezone
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, Optional, Union
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings
 from db.base import db
-from db.models.nba.game_plays import GamePlay, GamePlayFeed
-from db.models.nba.games import Game, season_type_for
+from cv_core.db.models.nba.game_plays import GamePlay, GamePlayFeed
+from cv_core.db.models.nba.games import Game, season_type_for
 from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread, read_plays_file
 from pipelines.game_logs import LOADED_SEASON_TYPES
 from pipelines.transformers.plays import PLAY_FIELDS, game_over, plays_from_actions

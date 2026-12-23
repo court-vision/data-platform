@@ -67,13 +67,13 @@ from typing import Optional
 
 from peewee import fn
 
-from core.crypto import CredentialDecryptionError
-from core.nba_calendar import EASTERN
+from cv_core.crypto import CredentialDecryptionError
+from cv_core.nba_calendar import EASTERN
 from core.settings import settings
 from db.base import db
-from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
-from db.models.nba.games import Game
-from db.models.teams import Team
+from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.teams import Team
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
@@ -85,9 +85,9 @@ from pipelines.transformers.lineup_snapshots import (
     parse_league_day,
     parse_league_discovery,
 )
-from services import credential_service
-from services import schedule_service
-from utils.espn_helpers import ACTIVE_SLOT_IDS
+from cv_core.db import credentials
+from cv_core import schedule_service
+from cv_core.espn_vocab import ACTIVE_SLOT_IDS
 
 # How far back a nightly run looks for finished days it has not stored. The
 # All-Star break is ~7 game-less nights (no post-game batch), an early Sunday
@@ -291,8 +291,8 @@ class SnapshotStore:
     @staticmethod
     def fantasy_points_logged(nba_date: date, espn_player_ids: list[int]) -> Optional[float]:
         """Sum of our game log's fpts for these ESPN players on that date; None when unknown."""
-        from db.models.nba.player_game_stats import PlayerGameStats
-        from db.models.nba.players import Player
+        from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+        from cv_core.db.models.nba.players import Player
 
         if not espn_player_ids:
             return None
@@ -335,7 +335,7 @@ class MemberCookies:
         self.current = None
         for team, league_info in self._untried:
             try:
-                self.current = (team, credential_service.hydrate(team, dict(league_info)))
+                self.current = (team, credentials.hydrate(team, dict(league_info)))
                 break
             except CredentialDecryptionError:
                 self._ctx.log.warning("lineup_snapshots_credentials_unreadable", team_id=team.team_id)

@@ -23,7 +23,7 @@ opponents are always skipped. The season written is the feed's seasonYear.
 from datetime import datetime
 
 from core.settings import settings
-from db.models.nba import Game, NBATeam
+from cv_core.db.models.nba import Game, NBATeam
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

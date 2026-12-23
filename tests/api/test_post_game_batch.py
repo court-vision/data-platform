@@ -22,9 +22,9 @@ from fastapi.testclient import TestClient
 from freezegun import freeze_time
 
 from api.v1 import pipelines as pipelines_api
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.gates import GateDecision
 from services import espn_watermark, post_game
 

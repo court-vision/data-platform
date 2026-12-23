@@ -57,7 +57,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests
 
-from core.season import season_for_date
+from cv_core.season import season_for_date
 from utils.nba_cdn import fetch_league_schedule, headers_for_url, load_static_schedule
 
 ET = ZoneInfo("America/New_York")

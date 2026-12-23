@@ -6,7 +6,7 @@ pipeline log line and reports failures to Sentry (when it is initialised).
 import pytest
 from structlog.testing import capture_logs
 
-from core.logging import set_correlation_id
+from cv_core.logging import set_correlation_id
 from pipelines import context as context_module
 from pipelines.context import PipelineContext
 

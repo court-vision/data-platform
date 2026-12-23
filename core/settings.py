@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from core.season import espn_year_for, season_key, validate_season
+from cv_core import crypto, season
+from cv_core.season import espn_year_for, season_key, validate_season
 
 
 class Settings(BaseSettings):
@@ -307,7 +308,7 @@ class Settings(BaseSettings):
     # Envelope-encryption keys for stored provider credentials, as
     # "1:<fernet-key>,2:<fernet-key>" (newest last). Must match the backend's
     # value -- both services decrypt the same rows. Empty disables the store and
-    # falls back to the legacy plaintext column. See core/crypto.py.
+    # falls back to the legacy plaintext column. See cv_core/crypto.py.
     credential_keys: str = ""
 
     model_config = SettingsConfigDict(
@@ -436,3 +437,8 @@ def get_settings() -> Settings:
 # Default settings instance for convenience
 # Import this for quick access: from core.settings import settings
 settings = Settings()
+
+# What cv-core asks a service for: its keyring and its season. Read from the
+# settings each time, so a local `.env` and a test's own values count.
+crypto.set_keys_source(lambda: settings.credential_keys)
+season.set_season_source(lambda: settings.nba_season)

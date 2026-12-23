@@ -5,9 +5,9 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
 from pipelines.player_game_stats import PlayerGameStatsPipeline

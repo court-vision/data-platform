@@ -9,7 +9,7 @@ from datetime import date, datetime
 
 import pytest
 
-from db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS
+from cv_core.db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS
 from pipelines.daily_rankings import WAIT_UNTIL_HOUR_ET, cv_rows, espn_rows, today_et, waiting_on
 from pipelines.extractors.espn import parse_draft_market_players
 from services.valuation_client import DailyBoards

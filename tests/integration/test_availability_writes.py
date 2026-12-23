@@ -24,11 +24,11 @@ from freezegun import freeze_time
 from core.locks import NAMESPACE, lock_key
 from core.settings import settings
 from db.base import db
-from db.models.nba.availability import AvailabilityReport, PlayerAvailability
-from db.models.nba.games import Game
-from db.models.nba.player_injuries import PlayerInjury
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.nba.availability import AvailabilityReport, PlayerAvailability
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_injuries import PlayerInjury
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines.availability import (
     WRITE_LOCK,
     AvailabilityPipeline,

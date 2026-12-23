@@ -12,9 +12,9 @@ import pytest
 from freezegun import freeze_time
 
 from db.base import db
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import DISPATCHED, WINDOW_CLOSED, PipelineBatch
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import get_pipelines_by_category
 from pipelines.config import PipelineCategory
 from pipelines.extractors.nba_api import NBAApiExtractor

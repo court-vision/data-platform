@@ -61,12 +61,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
-from core.season import start_year
+from cv_core.season import start_year
 from db.base import db
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_season_stats import PlayerSeasonStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.players import Player
 from pipelines.game_logs import STAT_COLUMNS
 from pipelines.live_game_stats import box_score_lines
 from pipelines.readiness import REGULAR_SEASON_PREFIX
