@@ -27,7 +27,7 @@ import {
 } from "@/lib/messages"
 import { REPO, type Call, type TypeDef } from "@/lib/registry"
 import { relativeTime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
 import m from "@/components/messages.module.css"
 

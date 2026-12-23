@@ -1,9 +1,9 @@
-import { themeChristmas } from "./themes"
+import { themeChristmas } from "@/from-frontend/components/desk/themes"
 import { useDeskTheme } from "./useDeskTheme"
-import dk from "./desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 
 /**
- * Christmas trim, a copy of the frontend's Christmas.tsx (styled by the copied
+ * Christmas trim, after the frontend's Christmas.tsx (styled by its
  * desk.module.css), for the themes that ask for it (`christmas` in themes.ts):
  * lights and ornaments strung under the bar, snow falling over the page, and
  * trees and presents standing in the snow above the status line and on the

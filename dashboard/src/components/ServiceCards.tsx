@@ -2,7 +2,7 @@ import { Block } from "@/components/blocks"
 import { StatusBadge } from "@/components/StateBadge"
 import { useServices, type ServiceInfo } from "@/hooks/useServices"
 import { formatUptime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 
 /** What each service is running: version, environment, how long it has been up. */

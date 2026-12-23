@@ -41,7 +41,7 @@ import {
 } from "@/lib/aiSpend"
 import { DEFAULT_AUTHOR, readAuthor, rememberAuthor } from "@/lib/author"
 import { formatCentral } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
 import a from "@/components/aiSpend.module.css"
 

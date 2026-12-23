@@ -27,7 +27,7 @@ import {
   type TileTone,
 } from "@/lib/projections"
 import { formatDay, relativeTime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
 import p from "@/components/projections.module.css"
 

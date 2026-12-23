@@ -35,7 +35,7 @@ import {
   type ProjectionRow,
 } from "@/lib/projections"
 import { formatCentral, formatDay } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 import p from "./projections.module.css"
 

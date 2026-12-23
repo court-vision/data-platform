@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The frontend's look, downloaded by scripts/take-look.ts
+src/from-frontend/
 *.tsbuildinfo
 # Vite env files that may hold a real token
 .env

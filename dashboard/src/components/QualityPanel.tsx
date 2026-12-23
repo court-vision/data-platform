@@ -5,7 +5,7 @@ import { RunChecksButton } from "@/components/RunChecksButton"
 import { StatusBadge } from "@/components/StateBadge"
 import type { DashboardStatus } from "@/hooks/useDashboardStatus"
 import { formatCentral, formatDuration, relativeTime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 import o from "./overview.module.css"
 

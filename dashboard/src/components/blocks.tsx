@@ -5,7 +5,7 @@ import { Link } from "react-router"
 
 import { useDeskPortal } from "@/desk/DeskFrame"
 import { relativeTime } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 
 /**

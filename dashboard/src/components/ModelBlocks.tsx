@@ -32,7 +32,7 @@ import {
   type NightOrder,
 } from "@/lib/model"
 import { formatCentral, formatDay } from "@/lib/time"
-import dk from "@/desk/desk.module.css"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 import m from "./model.module.css"
 
