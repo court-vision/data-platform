@@ -37,7 +37,7 @@ const list = (html: string) => text(html.slice(html.indexOf('class="controls"'))
 describe("the list", () => {
   test("counts what there is, who has reported, and who is behind on what it uses", () => {
     const page = text(render("/messages"))
-    expect(page).toContain("Messages 11 in 2 of 3 contracts")
+    expect(page).toContain("Messages 12 in 2 of 3 contracts")
     expect(page).toContain("Calls 5 4 routes, 1 command")
     expect(page).toContain("Readers 3 no word yet from writer")
     expect(page).toContain("Behind 1 1 in what it uses")
@@ -45,7 +45,7 @@ describe("the list", () => {
 
   test("each contract has its readers, the commit each pins, and what it has missed", () => {
     const page = text(render("/messages"))
-    expect(page).toContain("worker 1111111 7 changes behind, 2 of what it uses")
+    expect(page).toContain("worker 1111111 7 changes behind, 3 of what it uses")
     expect(page).toContain("relay 2222222 current")
     expect(page).toContain("frontend writes its own file from the newest")
     expect(page).toContain("Going away: read_sheet , SchedulePickup.slot")

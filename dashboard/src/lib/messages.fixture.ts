@@ -40,12 +40,13 @@ const api: Catalog = {
   title: "The API",
   says: "",
   calls: [
-    { name: "get_player_v1_players__id__get", kind: "route", at: "GET /v1/players/{id}", answers: "PlayerResp" },
+    { name: "get_player_v1_players__id__get", kind: "route", at: "GET /v1/players/{id}", query: [{ name: "view", type: "View", optional: true }], answers: "PlayerResp" },
     { name: "get_team_v1_teams__id__get", kind: "route", at: "GET /v1/teams/{id}", answers: "TeamResp" },
   ],
   types: [
     { name: "PlayerResp", kind: "message", fields: [{ name: "status", type: "text" }, { name: "data", type: "Player" }] },
     { name: "Player", kind: "message", says: "One player.", fields: [{ name: "name", type: "text" }] },
+    { name: "View", kind: "words", words: { season: "", week: "" } },
     { name: "TeamResp", kind: "message", fields: [{ name: "data", type: "text" }] },
   ],
 }
@@ -89,7 +90,7 @@ const uses: Record<string, Uses | null> = {
   gofer: {
     reader: "gofer",
     programs: [
-      { name: "worker", reads: [{ document: "flows", pinned: OLD, names: ["Pickup/schedule", "write_pickup", "SchedulePickup"] }] },
+      { name: "worker", reads: [{ document: "flows", pinned: OLD, names: ["Pickup/schedule", "write_pickup", "SchedulePickup", "Dropped"] }] },
       { name: "relay", reads: [{ document: "flows", pinned: NOW, names: ["Sheet"] }] },
     ],
   },

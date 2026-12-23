@@ -17,7 +17,7 @@ test("a line for each contract and each program that reads it, and one to a repo
   expect(flow.edges).toEqual([
     { document: "flows", from: "backend", to: "worker", kept: true, messages: 5 },
     { document: "flows", from: "backend", to: "relay", kept: true, messages: 4 },
-    { document: "api", from: "backend", to: "frontend", kept: false, messages: 1 + 1 },
+    { document: "api", from: "backend", to: "frontend", kept: false, messages: 3 },
     { document: "drafts", from: "drafts", to: "writer", kept: false, messages: null },
   ])
 })
@@ -32,6 +32,12 @@ test("under a name: how far behind it is where that touches it, or what it serve
     drafts: { text: "serves 0 calls", tone: "quiet" },
     writer: { text: "no word yet", tone: "quiet" },
   })
+})
+
+test("a pin that can't be read isn't called current", () => {
+  const lost = buildPage({ ...REGISTRY, schemas: {} })
+  const under = Object.fromEntries(flowOf(lost).nodes.map((node) => [node.id, standing(node, lost).text]))
+  expect(under).toMatchObject({ worker: "can't tell", relay: "can't tell", frontend: "its own file" })
 })
 
 describe("the columns", () => {

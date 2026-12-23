@@ -25,7 +25,7 @@ export interface Program {
   old: Schema | null
   /** What changed since. Null when that can't be told. */
   drift: Drift | null
-  /** The types its code names. */
+  /** What its code names, also what the newest contract no longer has. */
   named: Set<string>
   calls: Set<string>
   /** Every type it meets, and the one it is inside of there (none: its code names it, or a call carries it). */
@@ -222,11 +222,16 @@ export function driftMet(program: Program): string[] {
 
 /* ---------------------------------------------------------------- the model */
 
+/** The types in a call's query. */
+function asks(call: Call, types: Map<string, TypeDef>): string[] {
+  return (call.query ?? []).flatMap((field) => named(field.type, types))
+}
+
 function carriesOf(catalog: Catalog, types: Map<string, TypeDef>): Map<string, Carry[]> {
   const found = new Map<string, Carry[]>()
   for (const call of catalog.calls) {
     for (const way of ["takes", "answers"] as const) {
-      const from = [...named(call[way], types), ...(way === "takes" ? (call.query ?? []).flatMap((field) => named(field.type, types)) : [])]
+      const from = [...named(call[way], types), ...(way === "takes" ? asks(call, types) : [])]
       for (const name of meet(from, types).keys()) {
         const all = found.get(name) ?? []
         found.set(name, [...all, { call, way }])
@@ -262,9 +267,9 @@ function programOf(
     pinned: reads.pinned,
     old,
     drift,
-    named: new Set([...names].filter((name) => types.has(name))),
+    named: names,
     calls: new Set(calls.map((call) => call.name)),
-    meets: meet([...names, ...calls.flatMap(ends)], types),
+    meets: meet([...names, ...calls.flatMap((call) => [...ends(call), ...asks(call, types)])], types),
   }
 }
 

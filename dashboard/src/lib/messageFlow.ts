@@ -58,6 +58,7 @@ export function standing(node: FlowNode, page: Page): { text: string; tone?: "wa
     const size = behind.reduce((sum, { program }) => sum + driftSize(program.drift!), 0)
     return { text: `${size} behind`, tone: behind.some(({ program }) => driftMet(program).length > 0) ? "warn" : "quiet" }
   }
+  if (node.reads.some(({ program }) => program.pinned !== null && !program.drift)) return { text: "can't tell", tone: "quiet" }
   if (node.reads.length > 0) return { text: node.reads.every(({ program }) => program.pinned === null) ? "its own file" : "current", tone: "quiet" }
   const calls = page.contracts.filter((c) => node.serves.includes(c.row.name)).reduce((sum, c) => sum + (c.catalog?.calls.length ?? 0), 0)
   return { text: `serves ${calls} call${calls === 1 ? "" : "s"}`, tone: "quiet" }

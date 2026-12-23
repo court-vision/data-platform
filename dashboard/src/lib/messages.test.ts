@@ -89,6 +89,11 @@ describe("who sends and who reads", () => {
     expect(between(api, "TeamResp")).toEqual({ owner: "backend", others: [{ way: "→", names: [] }] })
   })
 
+  test("what a call may ask for in its query is met too", () => {
+    expect([...api.programs[0].meets.keys()].sort()).toEqual(["Player", "PlayerResp", "View"])
+    expect(between(api, "View")).toEqual({ owner: "backend", others: [{ way: "←", names: ["frontend"] }] })
+  })
+
   test("a call's callers, a type's holders, and what is going away", () => {
     expect(callers(flows, flows.catalog!.calls[0]).map((program) => program.name)).toEqual(["worker"])
     expect(callers(flows, flows.catalog!.calls[2])).toEqual([])
@@ -110,8 +115,8 @@ describe("how far behind a pin is", () => {
     expect(pinLabel(api.programs[0])).toBe("its own file")
   })
 
-  test("of the changes, the ones it meets", () => {
-    expect(driftMet(worker)).toEqual(["Outcome", "SchedulePickup"])
+  test("of the changes, the ones it meets, and what its code still names that is gone", () => {
+    expect(driftMet(worker)).toEqual(["Outcome", "SchedulePickup", "Dropped"])
     expect(driftMet(relay)).toEqual([])
   })
 
