@@ -34,8 +34,8 @@ from typing import NamedTuple
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
-from db.models.nba.games import Game, season_for, season_type_for
+from cv_core.db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
+from cv_core.db.models.nba.games import Game, season_for, season_type_for
 from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory

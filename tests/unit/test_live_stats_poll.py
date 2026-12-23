@@ -20,8 +20,8 @@ from datetime import date
 import pytest
 
 from core.settings import settings
-from db.models.nba import LiveGameScoreSnapshot, LivePlayerStats
-from db.models.nba.live_game_score_snapshots import LatestSnapshot, clock_seconds
+from cv_core.db.models.nba import LiveGameScoreSnapshot, LivePlayerStats
+from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot, clock_seconds
 from pipelines import live_game_stats
 from pipelines.availability import WriteResult
 from pipelines.context import PipelineContext

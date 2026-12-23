@@ -90,10 +90,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Mapping, Optional
 
-from core.nba_calendar import nba_date_et
+from cv_core.nba_calendar import nba_date_et
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game, NewsClaim, Player
+from cv_core.db.models.nba import Game, NewsClaim, Player
 from pipelines.availability import NEXT_GAME_REACH, Observation, record_claims
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig

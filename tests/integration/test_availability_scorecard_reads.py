@@ -16,11 +16,11 @@ from datetime import date, datetime, time
 
 import pytest
 
-from db.models.nba.availability import AvailabilityReport
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.nba.availability import AvailabilityReport
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines.transformers import normalize_name
 from services.availability_scorecard import build_scorecard
 

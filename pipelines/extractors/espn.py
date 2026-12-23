@@ -21,7 +21,7 @@ from cv_core.resilience import (
 )
 from pipelines.extractors.base import BaseExtractor
 from pipelines.transformers import normalize_name
-from services.schedule_service import get_espn_matchup_dates
+from cv_core.schedule_service import get_espn_matchup_dates
 from pipelines.transformers.category_scores import espn_category_scores, espn_scoring_format
 
 

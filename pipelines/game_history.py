@@ -32,8 +32,8 @@ from peewee import EXCLUDED, Case, fn
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import NBATeam, Player, PlayerGameStats
-from db.models.nba.games import Game, season_type_for
+from cv_core.db.models.nba import NBATeam, Player, PlayerGameStats
+from cv_core.db.models.nba.games import Game, season_type_for
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

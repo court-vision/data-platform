@@ -20,8 +20,8 @@ from typing import Iterable, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Security
 
-from core.logging import get_logger
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.logging import get_logger
+from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from db.models.nba.cron_job_run import CronJobRun
 from schemas.cron import CronJobRunCreate, CronJobRunEntry

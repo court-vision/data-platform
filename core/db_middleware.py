@@ -24,7 +24,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.middleware import render_error
 from db.base import db
 

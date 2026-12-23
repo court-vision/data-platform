@@ -21,7 +21,7 @@ import json
 from datetime import date, datetime
 from typing import Iterable
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from db.base import db
 
 log = get_logger("events")

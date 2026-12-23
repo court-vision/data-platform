@@ -22,11 +22,11 @@ from core.middleware import setup_middleware
 from core.db_middleware import DatabaseMiddleware
 from cv_core.correlation_middleware import RequestContextMiddleware
 from core.health import health_response
-from core.logging import setup_logging, get_logger
+from cv_core.logging import setup_logging, get_logger
 from core.settings import settings
 from core.telemetry import init_sentry
 from db.base import init_db, close_db
-from services.schedule_service import assert_calendar_available
+from cv_core.schedule_service import assert_calendar_available
 from api.v1 import pipelines, live, dashboard, latency, projections, quality, cron, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
     except FileNotFoundError as e:
         log.warning("calendar_unavailable", season=settings.nba_season, error=str(e))
 
-    from db.models.pipeline_run import PipelineRun
+    from cv_core.db.models.pipeline_run import PipelineRun
     reset_count = PipelineRun.reset_stale_runs()
     if reset_count:
         log.warning("stale_runs_reset", count=reset_count)

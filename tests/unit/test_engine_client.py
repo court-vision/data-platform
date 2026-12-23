@@ -25,7 +25,7 @@ import responses
 from pydantic import SecretStr
 from typestry import features
 
-from db.models.nba import PlayerProjection
+from cv_core.db.models.nba import PlayerProjection
 from services.engine_client import (
     ANALYST,
     HAND,

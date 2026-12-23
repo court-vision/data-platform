@@ -9,7 +9,7 @@ is for the change neither of them sees, one made by hand in the database.
 
 from fastapi import APIRouter, HTTPException, Security
 
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.pipeline_auth import verify_pipeline_token
 from schemas.common import ApiStatus, BaseResponse
 from services import flows_client
 

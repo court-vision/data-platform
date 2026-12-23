@@ -11,14 +11,14 @@ from typing import Optional
 import pytz
 
 from core.settings import settings
-from db.models.teams import Team
+from cv_core.db.models.teams import Team
 from services import credential_service
-from db.models.stats.daily_matchup_score import DailyMatchupScore
+from cv_core.db.models.stats.daily_matchup_score import DailyMatchupScore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor, YahooExtractor
-from services.schedule_service import get_current_matchup
+from cv_core.schedule_service import get_current_matchup
 
 
 WRITE = "write"          # store the snapshot, watermark included

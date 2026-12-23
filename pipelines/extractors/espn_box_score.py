@@ -30,7 +30,7 @@ import requests
 
 from pipelines.extractors.base import BaseExtractor
 from pipelines.extractors.espn_injuries import injuries_proxies
-from utils.espn_helpers import normalize_nba_abbrev
+from cv_core.espn_vocab import normalize_nba_abbrev
 
 ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
 ESPN_SUMMARY_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary"

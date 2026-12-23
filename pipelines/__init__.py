@@ -8,7 +8,7 @@ for running them by name or category.
 from datetime import date
 from typing import Optional, Type
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

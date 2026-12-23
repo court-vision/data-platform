@@ -12,10 +12,10 @@ from collections import Counter
 from datetime import date
 from typing import Optional
 
-from core.season import season_for_date
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.team_stats import TeamStats
+from cv_core.season import season_for_date
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.team_stats import TeamStats
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from api.v1 import pipelines as pipelines_api
 from api.v1 import projections as projections_api
-from db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba import ProjectionAdjustment
 from pipelines import PIPELINE_REGISTRY
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult

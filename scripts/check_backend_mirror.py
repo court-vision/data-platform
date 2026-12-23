@@ -46,43 +46,43 @@ DP_ROOT = Path(__file__).resolve().parent.parent
 MIRRORED = [
     "api/__init__.py",
     "api/v1/__init__.py",
-    "core/crypto.py",                  # shim over cv_core
-    "core/logging.py",                 # shim over cv_core
-    "core/nba_calendar.py",            # shim over cv_core
-    "core/pipeline_auth.py",           # bearer guard for the pipeline-token routes on both sides
-    "core/season.py",                  # shim over cv_core
-    "db/models/lineup_snapshots.py",  # dp writes, backend reads (matchup past days)
-    "db/models/move_outcomes.py",       # dp writes (move_ledger's rebuild), backend reads
-    "db/models/nba/analyst_reads.py",  # dp writes (analyst pipeline) and reads (the morning digest)
-    "db/models/nba/availability.py",   # dp writes (availability pipeline), backend reads
-    "db/models/nba/daily_rankings.py",  # dp writes (daily_rankings pipeline), backend reads
-    "db/models/nba/draft_market.py",
-    "db/models/nba/game_plays.py",     # dp writes (services/game_plays.py), backend reads
-    "db/models/nba/news.py",           # dp writes (news pipeline), backend reads
-    "db/models/nba/news_claims.py",    # dp writes (news-claims pipeline)
-    "db/models/nba/player_advanced_stats.py",
-    "db/models/nba/player_game_stats.py",
-    "db/models/nba/player_ownership.py",
-    "db/models/nba/player_profiles.py",
-    "db/models/nba/player_projections.py",
-    "db/models/nba/player_history.py",
-    "db/models/nba/projection_adjustments.py",
-    "db/models/nba/player_season_stats.py",
-    "db/models/nba/players.py",
-    "db/models/nba/team_stats.py",
-    "db/models/nba/teams.py",
-    "db/models/notifications.py",
-    "db/models/provider_connections.py",
+    "cv_core/crypto.py",                  # shim over cv_core
+    "cv_core/logging.py",                 # shim over cv_core
+    "cv_core/nba_calendar.py",            # shim over cv_core
+    "cv_core/pipeline_auth.py",           # bearer guard for the pipeline-token routes on both sides
+    "cv_core/season.py",                  # shim over cv_core
+    "cv_core/db/models/lineup_snapshots.py",  # dp writes, backend reads (matchup past days)
+    "cv_core/db/models/move_outcomes.py",       # dp writes (move_ledger's rebuild), backend reads
+    "cv_core/db/models/nba/analyst_reads.py",  # dp writes (analyst pipeline) and reads (the morning digest)
+    "cv_core/db/models/nba/availability.py",   # dp writes (availability pipeline), backend reads
+    "cv_core/db/models/nba/daily_rankings.py",  # dp writes (daily_rankings pipeline), backend reads
+    "cv_core/db/models/nba/draft_market.py",
+    "cv_core/db/models/nba/game_plays.py",     # dp writes (services/game_plays.py), backend reads
+    "cv_core/db/models/nba/news.py",           # dp writes (news pipeline), backend reads
+    "cv_core/db/models/nba/news_claims.py",    # dp writes (news-claims pipeline)
+    "cv_core/db/models/nba/player_advanced_stats.py",
+    "cv_core/db/models/nba/player_game_stats.py",
+    "cv_core/db/models/nba/player_ownership.py",
+    "cv_core/db/models/nba/player_profiles.py",
+    "cv_core/db/models/nba/player_projections.py",
+    "cv_core/db/models/nba/player_history.py",
+    "cv_core/db/models/nba/projection_adjustments.py",
+    "cv_core/db/models/nba/player_season_stats.py",
+    "cv_core/db/models/nba/players.py",
+    "cv_core/db/models/nba/team_stats.py",
+    "cv_core/db/models/nba/teams.py",
+    "cv_core/db/models/notifications.py",
+    "cv_core/db/models/provider_connections.py",
     "db/models/scheduled_pickups.py",     # backend writes, dp reads (the move ledger's own-write rows)
-    "db/models/stats/daily_matchup_score.py",
-    "db/models/users.py",
+    "cv_core/db/models/stats/daily_matchup_score.py",
+    "cv_core/db/models/users.py",
     "pipelines/extractors/base.py",
     "schemas/__init__.py",
     "services/__init__.py",
     "services/notification_service.py",  # the alert sender's shim: settings + tables (the sender is cv_core.notifications)
-    "services/schedule_service.py",      # over cv_core.season_calendar
+    "cv_core/schedule_service.py",      # over cv_core.season_calendar
     "utils/__init__.py",
-    "utils/espn_helpers.py",           # shim over cv_core
+    "cv_core/espn_vocab.py",           # shim over cv_core
     # utils/constants.py: backend-only since 2026-09-11 — nothing here imported it.
 ]
 
@@ -107,13 +107,13 @@ KNOWN_DIVERGED = {
     "db/base.py": "two DB runtimes (run_db executor vs run_in_db_thread)",
     "db/models/__init__.py": "different export sets",
     "db/models/nba/__init__.py": "dp adds pipeline/cron audit models",
-    "db/models/nba/games.py": "writer vs reader helpers",
-    "db/models/nba/live_game_score_snapshots.py": "dp adds the writer helpers",
-    "db/models/nba/live_player_stats.py": "dp adds finalize_* writer helpers",
-    "db/models/nba/player_injuries.py": "writer vs reader helpers",
-    "db/models/nba/player_rolling_stats.py": "backend adds the freshness gate",
-    "db/models/pipeline_run.py": "dp adds run-tracking used by gates",
-    "db/models/teams.py": "backend adds the League FK",
+    "cv_core/db/models/nba/games.py": "writer vs reader helpers",
+    "cv_core/db/models/nba/live_game_score_snapshots.py": "dp adds the writer helpers",
+    "cv_core/db/models/nba/live_player_stats.py": "dp adds finalize_* writer helpers",
+    "cv_core/db/models/nba/player_injuries.py": "writer vs reader helpers",
+    "cv_core/db/models/nba/player_rolling_stats.py": "backend adds the freshness gate",
+    "cv_core/db/models/pipeline_run.py": "dp adds run-tracking used by gates",
+    "cv_core/db/models/teams.py": "backend adds the League FK",
     "main.py": "different applications",
     "pipelines/__init__.py": "dp has the registry; backend a stub package",
     "pipelines/extractors/__init__.py": "backend exports only base and nba_api",

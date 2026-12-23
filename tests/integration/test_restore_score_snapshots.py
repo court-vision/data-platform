@@ -6,7 +6,7 @@ from datetime import date, datetime
 
 import pytest
 
-from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
+from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 from scripts.restore_score_snapshots import RESTORE_RUN_ID, load_rows, restore
 
 

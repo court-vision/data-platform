@@ -95,7 +95,7 @@ def main() -> int:
     parser.add_argument("--author", default=AUTHOR)
     args = parser.parse_args()
 
-    from db.models.nba import Player, ProjectionAdjustment
+    from cv_core.db.models.nba import Player, ProjectionAdjustment
 
     by_name: dict[str, list[int]] = {}
     for p in Player.select(Player.id, Player.name):

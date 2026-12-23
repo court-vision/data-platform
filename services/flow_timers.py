@@ -12,10 +12,10 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from core.nba_calendar import fantasy_day
+from cv_core.nba_calendar import fantasy_day
 from core.settings import settings
 from db.base import run_in_db_thread
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
 from pipelines import news_claims
 from pipelines.game_history import GameHistoryPipeline

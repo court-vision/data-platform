@@ -9,7 +9,7 @@ from datetime import date, datetime
 
 import pytest
 
-from db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba import ProjectionAdjustment
 from services.analyst_inputs import Item
 from services.analyst_notes import KEEP, NOTHING, REFUSED, RETIRE, WRITE, judge, parse, same_note
 

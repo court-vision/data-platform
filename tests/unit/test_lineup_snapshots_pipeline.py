@@ -19,13 +19,13 @@ from types import SimpleNamespace
 import pytest
 from freezegun import freeze_time
 
-from core.crypto import CredentialDecryptionError
+from cv_core.crypto import CredentialDecryptionError
 from pipelines import lineup_snapshots as module
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
 from pipelines.extractors.espn import ProviderAuthError
 from pipelines.lineup_snapshots import GAP_FILL_PERIODS, LeagueKey, LineupSnapshotsPipeline, RefreshResult, WriteResult
-from services import schedule_service
+from cv_core import schedule_service
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 ROSTERS = json.loads((FIXTURES / "espn_league_rosters_period.json").read_text())

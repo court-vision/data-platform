@@ -24,7 +24,7 @@ from datetime import date
 
 from fastapi import APIRouter, Security
 
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.pipeline_auth import verify_pipeline_token
 from schemas.common import ApiStatus
 from schemas.flows import CalendarJob, Look, LookAnswer, LookStepResp, SourceName, TimersStepResp
 from services import calendar_flow, flow_timers, morning_flow, news_reader_flow, night_flow, source_flow

@@ -55,7 +55,7 @@ from typing import Any, Callable, Literal, Mapping, Optional
 
 import httpx
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings as default_settings
 from core.telemetry import scrub_string
 
@@ -319,7 +319,7 @@ def owner_email(event: AlertEvent, now: datetime, footer: str) -> tuple[str, str
 
 
 def _owner_email_address(user_id: int) -> Optional[str]:
-    from db.models.users import User
+    from cv_core.db.models.users import User
     from services.notification_service import _db
 
     with _db():

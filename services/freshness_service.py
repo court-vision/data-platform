@@ -40,13 +40,13 @@ from typing import Callable, Iterable, Literal, Mapping, Optional
 import pytz
 from peewee import DateField, DateTimeField, Model
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings
 from db.base import BaseModel, db
 from pipelines import PIPELINE_REGISTRY
 from pipelines.config import PipelineCategory
 from schemas.dashboard import FreshnessData, TableFreshness, TableWriter
-from services.schedule_service import SeasonPhase, get_season_bounds, get_season_phase
+from cv_core.schedule_service import SeasonPhase, get_season_bounds, get_season_phase
 
 log = get_logger("freshness")
 
@@ -118,9 +118,9 @@ EASTERN = pytz.timezone("US/Eastern")
 _MODEL_MODULES = (
     "db.models",
     "db.models.nba",
-    "db.models.pipeline_run",
-    "db.models.notifications",
-    "db.models.stats.daily_matchup_score",
+    "cv_core.db.models.pipeline_run",
+    "cv_core.db.models.notifications",
+    "cv_core.db.models.stats.daily_matchup_score",
 )
 
 

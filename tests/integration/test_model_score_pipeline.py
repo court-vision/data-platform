@@ -16,11 +16,12 @@ import pytest
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import ModelScore, NightPrice, PlayerHistory, PlayerProfile, PlayerProjection
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection
+from db.models.nba import ModelScore, NightPrice
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import model_score
 from pipelines.model_score import ModelScorePipeline
 from schemas.common import ApiStatus

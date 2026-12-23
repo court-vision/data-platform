@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from core.season import start_year, validate_season
+from cv_core.season import start_year, validate_season
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 NBA_CDN_SCHEDULE_URL = "https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json"

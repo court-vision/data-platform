@@ -14,11 +14,11 @@ from typing import Callable, Iterable, Optional
 
 import pytz
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import WINDOW_CLOSED, PipelineBatch
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import get_pipelines_by_category
 from pipelines.config import PipelineCategory
 from pipelines.gates import (
@@ -32,7 +32,8 @@ from pipelines.gates import (
     post_game_window,
     tonight_since,
 )
-from services import espn_watermark, schedule_service
+from cv_core import schedule_service
+from services import espn_watermark
 from services.alert_service import AlertEvent
 from services.espn_watermark import EspnObservation
 

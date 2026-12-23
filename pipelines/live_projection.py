@@ -78,10 +78,11 @@ from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
-from core.logging import get_correlation_id
+from cv_core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game, MorningInputs, PlayerProjection
+from cv_core.db.models.nba import Game, PlayerProjection
+from db.models.nba import MorningInputs
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

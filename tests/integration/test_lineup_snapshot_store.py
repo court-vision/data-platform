@@ -8,7 +8,7 @@ from datetime import date
 
 import pytest
 
-from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from pipelines.lineup_snapshots import LeagueKey, SnapshotStore, TeamDayRecord
 from pipelines.transformers.lineup_snapshots import LeagueDiscovery, SnapshotPlayer, TeamLineup
 

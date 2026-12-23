@@ -16,7 +16,7 @@ import asyncio
 
 from fastapi import APIRouter, Security
 
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.common import ApiStatus
 from schemas.live_plays import LivePlaysData, LivePlaysRequest, LivePlaysResponse

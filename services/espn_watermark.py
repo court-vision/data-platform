@@ -13,7 +13,7 @@ from typing import NamedTuple, Optional
 
 import pytz
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from pipelines.gates import GateDecision, espn_batch_gate
 
 log = get_logger("espn_watermark")
@@ -53,7 +53,7 @@ def _first_espn_league():
     budget in the evening.
     """
     import json
-    from db.models.teams import Team
+    from cv_core.db.models.teams import Team
     from services import credential_service
 
     for team in Team.select():
@@ -100,7 +100,7 @@ def _espn_team_ids() -> list[int]:
     say nothing about tonight's batch and can hold the gate open every poll.
     """
     import json
-    from db.models.teams import Team
+    from cv_core.db.models.teams import Team
 
     ids = []
     for team in Team.select():
@@ -123,7 +123,7 @@ def _espn_baselines(team_ids: list[int], matchup_period) -> dict[int, Optional[i
     the seeding signal.
     """
     from peewee import fn
-    from db.models.stats.daily_matchup_score import DailyMatchupScore
+    from cv_core.db.models.stats.daily_matchup_score import DailyMatchupScore
 
     baselines: dict[int, Optional[int]] = {team_id: None for team_id in team_ids}
     if not team_ids:

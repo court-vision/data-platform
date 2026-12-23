@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from typestry import features
 
-from db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba import ProjectionAdjustment
 from services import analyst_inputs as inputs
 from services import engine_client
 from services.analyst_inputs import Item, bounds, fingerprint, note_due, note_packet, note_standing, own_state

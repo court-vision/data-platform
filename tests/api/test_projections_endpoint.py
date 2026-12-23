@@ -26,7 +26,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import projections
-from db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba import ProjectionAdjustment
 from schemas.analyst import AnalystDigest, DigestRead, DigestSide
 from schemas.pipeline import PipelineResult
 from schemas.projections import EvidenceItem

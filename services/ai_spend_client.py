@@ -20,7 +20,7 @@ from typing import Any, Mapping, Optional
 
 import requests
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 
 SPEND_PATH = "/v1/internal/jobs/ai/spend"
 CAPS_PATH = "/v1/internal/jobs/ai/caps"

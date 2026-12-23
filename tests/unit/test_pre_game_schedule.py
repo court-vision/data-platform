@@ -14,10 +14,10 @@ import pytest
 import pytz
 from peewee import SqliteDatabase
 
-from db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
-from db.models.provider_connections import ProviderConnection
-from db.models.teams import Team
-from db.models.users import User
+from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
+from cv_core.db.models.provider_connections import ProviderConnection
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
 from services import pre_game_schedule as schedule
 from services.pre_game_schedule import DAILY_ACTIONS, LINEUP_ALERTS, TeamLook, TeamPreGame, look_at_team, windows
 

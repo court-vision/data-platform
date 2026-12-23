@@ -19,8 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from db.models.nba import Player, PlayerSeasonStats
-from db.models.nba.team_stats import TeamStats
+from cv_core.db.models.nba import Player, PlayerSeasonStats
+from cv_core.db.models.nba.team_stats import TeamStats
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
 from pipelines.player_season_stats import PlayerSeasonStatsPipeline, season_totals

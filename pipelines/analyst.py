@@ -83,13 +83,13 @@ import pytz
 from typestry import features
 
 from core.locks import LockNotAcquired, pipeline_lock
-from core.logging import get_correlation_id
+from cv_core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
-from db.models.nba import AnalystRead, PlayerProjection, ProjectionAdjustment
-from db.models.nba.analyst_reads import OUTCOME_DECLINED, OUTCOME_FAILED
-from db.models.nba.daily_rankings import BOARDS, SOURCE_CV, DailyRanking
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba import AnalystRead, PlayerProjection, ProjectionAdjustment
+from cv_core.db.models.nba.analyst_reads import OUTCOME_DECLINED, OUTCOME_FAILED
+from cv_core.db.models.nba.daily_rankings import BOARDS, SOURCE_CV, DailyRanking
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

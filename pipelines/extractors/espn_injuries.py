@@ -38,7 +38,7 @@ from cv_core.resilience import (
 )
 from core.settings import settings
 from pipelines.extractors.base import BaseExtractor
-from utils.espn_helpers import ESPN_SITE_ABBREVS
+from cv_core.espn_vocab import ESPN_SITE_ABBREVS
 
 ESPN_INJURIES_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
 _USER_AGENT = (

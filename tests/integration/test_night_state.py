@@ -6,9 +6,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.live_game_stats import LIVE_STATS_PIPELINE
 from services.night_state import night_state
 

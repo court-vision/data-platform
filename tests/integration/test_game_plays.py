@@ -6,8 +6,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from db.models.nba.game_plays import GamePlay, GamePlayFeed
-from db.models.nba.games import Game
+from cv_core.db.models.nba.game_plays import GamePlay, GamePlayFeed
+from cv_core.db.models.nba.games import Game
 from pipelines import game_plays as pipeline
 from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
 from pipelines.game_plays import GamePlaysPipeline

@@ -53,8 +53,8 @@ from peewee import fn
 
 from core.settings import settings
 from db.base import db
-from db.models import LineupSnapshot, LineupSnapshotPlayer
-from db.models.nba import NBATeam, NewsItem, NewsItemPlayer, NewsItemTeam, Player, PlayerOwnership
+from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.nba import NBATeam, NewsItem, NewsItemPlayer, NewsItemTeam, Player, PlayerOwnership
 from pipelines.availability import PlayerIndex
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig

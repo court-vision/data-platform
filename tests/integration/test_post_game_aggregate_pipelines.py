@@ -4,12 +4,12 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_rolling_stats import PlayerRollingStats
-from db.models.nba.player_season_stats import PlayerSeasonStats
-from db.models.nba.players import Player
-from db.models.nba.team_stats import TeamStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.nba.team_stats import TeamStats
 from pipelines.player_rolling_stats import PlayerRollingStatsPipeline
 from pipelines.player_season_stats import PlayerSeasonStatsPipeline, season_totals
 from pipelines.team_stats import TeamStatsPipeline

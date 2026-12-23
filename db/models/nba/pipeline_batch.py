@@ -27,7 +27,7 @@ from peewee import (
 )
 from playhouse.postgres_ext import BinaryJSONField
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from db.base import BaseModel
 
 log = get_logger("pipeline_batch")

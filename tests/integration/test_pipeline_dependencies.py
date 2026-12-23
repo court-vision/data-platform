@@ -14,11 +14,11 @@ from datetime import date, datetime
 import pandas as pd
 import pytest
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_season_stats import PlayerSeasonStats
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import PIPELINE_REGISTRY, get_pipelines_by_category
 from pipelines.config import PipelineCategory
 from schemas.common import ApiStatus

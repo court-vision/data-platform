@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import engine
-from core import pipeline_auth
+from cv_core import pipeline_auth
 from core.settings import settings
 
 pytestmark = pytest.mark.api

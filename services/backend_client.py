@@ -46,7 +46,7 @@ from typing import Any, Optional
 
 import requests
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings as default_settings
 
 EVALUATE_PATH = "/v1/internal/jobs/lineup/evaluate"

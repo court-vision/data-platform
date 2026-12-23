@@ -14,9 +14,9 @@ from datetime import date, datetime, timedelta
 import pytest
 from freezegun import freeze_time
 
-from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
-from db.models.nba.live_player_stats import LivePlayerStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.players import Player
 from pipelines.live_game_stats import LiveGameStatsPipeline
 from schemas.common import ApiStatus
 

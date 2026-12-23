@@ -31,9 +31,9 @@ from freezegun import freeze_time
 
 from core.settings import settings
 from db.base import db
-from db.models.nba.live_game_score_snapshots import LatestSnapshot, LiveGameScoreSnapshot
-from db.models.nba.live_player_stats import LivePlayerStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot, LiveGameScoreSnapshot
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.players import Player
 from pipelines.live_game_stats import (
     LiveGameStatsPipeline,
     box_score_lines,

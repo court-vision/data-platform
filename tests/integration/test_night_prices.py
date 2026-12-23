@@ -19,9 +19,10 @@ from fastapi.testclient import TestClient
 from api.v1 import night_prices as route
 from core.settings import settings
 from db.base import db
-from db.models.nba import ModelScore, NightPrice, PlayerProjection
-from db.models.nba.games import Game
-from db.models.nba.players import Player
+from cv_core.db.models.nba import PlayerProjection
+from db.models.nba import ModelScore, NightPrice
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.players import Player
 from services import model_scores, night_prices
 from services.projection_shapes import LINE_KEYS, season_start
 from tests.features_fakes import StandIn

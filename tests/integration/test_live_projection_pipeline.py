@@ -28,12 +28,13 @@ from typestry import features
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import MorningInputs, PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
-from db.models.nba.availability import PlayerAvailability
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
+from db.models.nba import MorningInputs
+from cv_core.db.models.nba.availability import PlayerAvailability
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from fits.live_projection_model import expand
 from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection

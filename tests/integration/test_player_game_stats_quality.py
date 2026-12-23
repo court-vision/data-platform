@@ -5,8 +5,8 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from pipelines.player_game_stats import PlayerGameStatsPipeline
 from schemas.common import ApiStatus
 

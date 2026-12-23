@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from db.base import db, run_in_db_thread
 from pipelines import run_pipeline
 from pipelines.news_claims import held_until, idle_reason

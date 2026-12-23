@@ -34,9 +34,9 @@ from typing import Mapping, Optional
 
 from typestry import features
 
-from core.nba_calendar import EASTERN
-from db.models.nba import NewsItem, NewsItemPlayer, Player, PlayerProjection, ProjectionAdjustment
-from db.models.nba.projection_adjustments import CONFIDENCES, SCOPE_SEASON
+from cv_core.nba_calendar import EASTERN
+from cv_core.db.models.nba import NewsItem, NewsItemPlayer, Player, PlayerProjection, ProjectionAdjustment
+from cv_core.db.models.nba.projection_adjustments import CONFIDENCES, SCOPE_SEASON
 from schemas.projections import (
     AdjustmentEntry,
     EvidenceItem,

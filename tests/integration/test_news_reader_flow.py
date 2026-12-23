@@ -10,8 +10,8 @@ import pytest
 from freezegun import freeze_time
 
 from db.base import db
-from db.models.nba.availability import PlayerAvailability
-from db.models.nba.players import Player
+from cv_core.db.models.nba.availability import PlayerAvailability
+from cv_core.db.models.nba.players import Player
 from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import Look

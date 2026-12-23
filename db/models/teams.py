@@ -5,8 +5,8 @@ from peewee import (
     ForeignKeyField,
 )
 from db.base import BaseModel
-from db.models.users import User
-from db.models.provider_connections import ProviderConnection
+from cv_core.db.models.users import User
+from cv_core.db.models.provider_connections import ProviderConnection
 
 
 class Team(BaseModel):

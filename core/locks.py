@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 from db.base import db
-from core.logging import get_logger
+from cv_core.logging import get_logger
 
 log = get_logger("locks")
 

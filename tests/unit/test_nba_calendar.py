@@ -1,5 +1,5 @@
 """
-The NBA game date (`core/nba_calendar.py`) and the writer/reader split it closes.
+The NBA game date (`cv_core/nba_calendar.py`) and the writer/reader split it closes.
 
 `docs/PRODUCTION_READINESS.md` item 4: `nba.live_player_stats.game_date` was
 written on a **Central** 6 AM cutoff and read on an **Eastern** one. These tests
@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 import pytest
 import pytz
 
-from core.nba_calendar import EASTERN, nba_date_et
+from cv_core.nba_calendar import EASTERN, nba_date_et
 from pipelines.context import PipelineContext
 
 CENTRAL = pytz.timezone("US/Central")

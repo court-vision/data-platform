@@ -9,13 +9,13 @@ from datetime import date, time, timedelta
 
 import pytest
 
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines.game_history import GameHistoryPipeline
 from pipelines.player_rolling_stats import PlayerRollingStatsPipeline
-from db.models.nba.player_rolling_stats import PlayerRollingStats
+from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
 from schemas.common import ApiStatus
 
 pytestmark = pytest.mark.integration

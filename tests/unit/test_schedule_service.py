@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 
 from core.settings import settings
-from services import schedule_service as ss
+from cv_core import schedule_service as ss
 
 STATIC = ss.CALENDAR_DIR
 HAS_26_27 = (STATIC / "schedule26-27.json").exists() and (STATIC / "matchupsPerDay26-27.json").exists()
@@ -125,7 +125,7 @@ class TestTheFantasyDay:
 
     def test_it_is_not_the_game_date(self):
         from freezegun import freeze_time
-        from core.nba_calendar import nba_date_et
+        from cv_core.nba_calendar import nba_date_et
         with freeze_time("2026-03-05T09:00:00Z"):   # 4:00 AM EST
             assert ss.get_nba_today() == date(2026, 3, 5)   # past 3 AM: today
             assert nba_date_et() == date(2026, 3, 4)        # before 6 AM: last night

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Security
 
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.latency import LatencyResponse, LatencyWindow, RouteLatencyResponse, ShadowResponse
 from services.latency_service import build_overview, build_route

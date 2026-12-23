@@ -7,31 +7,31 @@ import pytest
 from peewee import OperationalError
 
 from db.base import db
-from db.models.nba.availability import AvailabilityReport, PlayerAvailability
-from db.models.nba.game_plays import GamePlay, GamePlayFeed
-from db.models.nba.games import Game
+from cv_core.db.models.nba.availability import AvailabilityReport, PlayerAvailability
+from cv_core.db.models.nba.game_plays import GamePlay, GamePlayFeed
+from cv_core.db.models.nba.games import Game
 from db.models.nba.injury_reports import InjuryReport, InjuryReportLine
-from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
-from db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.morning_inputs import MorningInputs
-from db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
-from db.models.nba.news_claims import NewsClaim
-from db.models.nba.player_ownership import PlayerOwnership
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_injuries import PlayerInjury
-from db.models.nba.player_rolling_stats import PlayerRollingStats
-from db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
+from cv_core.db.models.nba.news_claims import NewsClaim
+from cv_core.db.models.nba.player_ownership import PlayerOwnership
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_injuries import PlayerInjury
+from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from db.models.nba.pipeline_batch import PipelineBatch
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
-from db.models.nba.team_stats import TeamStats
-from db.models.nba.teams import NBATeam
-from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
-from db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
-from db.models.pipeline_run import PipelineRun
-from db.models.provider_connections import ProviderConnection
-from db.models.teams import Team
-from db.models.users import User
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.nba.team_stats import TeamStats
+from cv_core.db.models.nba.teams import NBATeam
+from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
+from cv_core.db.models.pipeline_run import PipelineRun
+from cv_core.db.models.provider_connections import ProviderConnection
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
 
 
 INTEGRATION_MODELS = [
@@ -105,7 +105,7 @@ def adjustments_table(integration_db):
     the model's columns, a self-reference checked at commit, and one live row per
     player per season per scope. The local database outlives a test run, so a table
     left by an older checkout is rebuilt when it lacks the model's columns."""
-    from db.models.nba import ProjectionAdjustment
+    from cv_core.db.models.nba import ProjectionAdjustment
 
     have = {
         name for (name,) in db.execute_sql(

@@ -32,8 +32,8 @@ from fastapi.testclient import TestClient
 from freezegun import freeze_time
 
 from api.v1 import pipelines as pipelines_api
-from db.models.nba.games import Game
-from db.models.nba.live_player_stats import LivePlayerStats
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from pipelines import live_game_stats
 from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames

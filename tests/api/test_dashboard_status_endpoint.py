@@ -8,7 +8,7 @@ from peewee import SqliteDatabase
 
 from api.v1 import dashboard
 from db.models.nba.cron_job_run import CronJobRun
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 
 
 class _FakeJobManager:

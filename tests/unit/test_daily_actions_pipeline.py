@@ -18,10 +18,10 @@ import requests
 from freezegun import freeze_time
 from peewee import SqliteDatabase
 
-from db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
-from db.models.provider_connections import ProviderConnection
-from db.models.teams import Team
-from db.models.users import User
+from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
+from cv_core.db.models.provider_connections import ProviderConnection
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
 from pipelines import daily_actions as module
 from pipelines.context import PipelineContext
 from pipelines.daily_actions import DailyActionsPipeline

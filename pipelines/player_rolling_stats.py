@@ -16,8 +16,8 @@ from datetime import timedelta
 import pytz
 from peewee import fn
 
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_rolling_stats import PlayerRollingStats
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

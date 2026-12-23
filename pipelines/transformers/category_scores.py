@@ -11,7 +11,7 @@ Mirrors the backend's services/scoring/providers parsers (kept dependency-free h
 
 from typing import Any, Optional
 
-from utils.espn_helpers import espn_scoring_format as format_of_scoring_type
+from cv_core.espn_vocab import espn_scoring_format as format_of_scoring_type
 from cv_core.scoring_vocab import ESPN_ID_TO_KEY, STATS, YAHOO_COMPOSITE_IDS, YAHOO_ID_TO_KEY
 
 RAW_KEYS = ("fgm", "fga", "ftm", "fta", "fg3m", "fg3a")

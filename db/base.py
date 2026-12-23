@@ -6,7 +6,7 @@ from cv_core.db import BaseModel, use_database  # noqa: F401 (this service's own
 from playhouse.db_url import parse
 from playhouse.pool import PooledPostgresqlExtDatabase
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings
 
 # Get database credentials from environment variables

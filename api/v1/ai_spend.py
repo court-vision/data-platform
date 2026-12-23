@@ -20,8 +20,8 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Query, Security
 from pydantic import ValidationError
 
-from core.logging import get_correlation_id
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.logging import get_correlation_id
+from cv_core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
 from schemas.ai_spend import (
     AiBill,

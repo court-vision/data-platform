@@ -63,7 +63,7 @@ from typing import Iterable, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from pipelines.transformers.minutes import seconds_played
-from utils.espn_helpers import ESPN_INJURY_STATUSES
+from cv_core.espn_vocab import ESPN_INJURY_STATUSES
 
 ET = ZoneInfo("America/New_York")
 

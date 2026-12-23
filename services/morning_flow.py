@@ -26,18 +26,18 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
 from core.eastern import at_et, clock_et
-from core.logging import get_logger
-from core.nba_calendar import EASTERN
+from cv_core.logging import get_logger
+from cv_core.nba_calendar import EASTERN
 from core.settings import settings
 from db.base import run_in_db_thread
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import analyst, run_pipeline
 from pipelines.daily_rankings import WAIT_UNTIL_HOUR_ET, stored_on
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, Timer
 from schemas.pipeline import PipelineResult
 from services import post_game
-from services.schedule_service import get_season_phase
+from cv_core.schedule_service import get_season_phase
 
 log = get_logger("morning_flow")
 

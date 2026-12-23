@@ -26,7 +26,7 @@ from datetime import datetime, date
 import utils.patches  # applies browser impersonation + proxy patch to nba_api
 
 from db.base import db, init_db, close_db
-from db.models.nba import Game
+from cv_core.db.models.nba import Game
 
 TARGET_DATE = date(2026, 4, 12)
 SEASON = "2025-26"

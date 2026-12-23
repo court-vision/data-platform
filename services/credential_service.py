@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import json
 
-from core import crypto
-from core.logging import get_logger
+from cv_core import crypto
+from cv_core.logging import get_logger
 
 log = get_logger("credentials")
 
@@ -31,7 +31,7 @@ def hydrate(team, payload: dict) -> dict:
     if not connection_id or not crypto.is_enabled():
         return payload
 
-    from db.models.provider_connections import ProviderConnection
+    from cv_core.db.models.provider_connections import ProviderConnection
 
     connection = ProviderConnection.get_or_none(ProviderConnection.id == connection_id)
     if connection is None:
@@ -60,7 +60,7 @@ def update_yahoo_tokens(team, access_token: str, refresh_token: str, token_expir
     if not (crypto.is_enabled() and getattr(team, "provider_connection_id", None)):
         return False
 
-    from db.models.provider_connections import ProviderConnection
+    from cv_core.db.models.provider_connections import ProviderConnection
 
     connection = ProviderConnection.get_or_none(ProviderConnection.id == team.provider_connection_id)
     if connection is None:

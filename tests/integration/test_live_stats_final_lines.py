@@ -20,10 +20,10 @@ import pytest
 from freezegun import freeze_time
 
 from db.base import db
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
-from db.models.pipeline_run import PipelineRun
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.live_game_stats import FINAL_LINES_EVENT, LiveGameStatsPipeline
 from pipelines.live_projection import games_missing
 from schemas.common import ApiStatus

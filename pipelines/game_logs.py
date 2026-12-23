@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Optional
 
-from db.models.nba.games import season_for, season_type_for
+from cv_core.db.models.nba.games import season_for, season_type_for
 from pipelines.transformers import calculate_fantasy_points, minutes_to_int, normalize_name
 from pipelines.transformers.minutes import seconds_played
 

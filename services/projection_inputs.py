@@ -27,7 +27,7 @@ from typing import Mapping, Optional
 
 from cv_core import season_calendar
 
-from db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
+from cv_core.db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection, ProjectionAdjustment
 from services.projection_shapes import (
     LINE_KEYS,
     Adjustment,

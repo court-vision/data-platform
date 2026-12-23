@@ -55,10 +55,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Mapping, Optional, Sequence
 
-from core.nba_calendar import nba_date_et
+from cv_core.nba_calendar import nba_date_et
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game
+from cv_core.db.models.nba import Game
 from pipelines.news_claims import month_spend, table_ready
 from pipelines.transformers.availability import ET
 from pipelines.transformers.news_claims import STATES_MIN, STATUS_MIN, STATUSES, Reading, claim_of, grade

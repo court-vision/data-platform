@@ -19,10 +19,10 @@ import pandas as pd
 import pytest
 
 from db.base import db
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.player_season_stats import PlayerSeasonStats
-from db.models.nba.players import Player
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
+from cv_core.db.models.nba.players import Player
 from pipelines.box_score_settlement import BoxScores, espn_box_score, nba_box_score
 from pipelines.extractors.espn_box_score import ESPNBoxScoreExtractor, parse_espn_box_score
 from pipelines.player_game_stats import PlayerGameStatsPipeline

@@ -28,10 +28,9 @@ from typestry import features
 from core.locks import pipeline_lock
 from core.settings import settings
 from db.base import db
-from db.models.nba import (
+from cv_core.db.models.nba import (
     AnalystRead,
     DailyRanking,
-    MorningInputs,
     NewsItem,
     NewsItemPlayer,
     PlayerHistory,
@@ -39,12 +38,13 @@ from db.models.nba import (
     PlayerProjection,
     ProjectionAdjustment,
 )
-from db.models.nba.availability import AvailabilityReport, PlayerAvailability
-from db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS, BOARDS, SOURCE_CV, SOURCE_ESPN
-from db.models.nba.games import Game
-from db.models.nba.player_game_stats import PlayerGameStats
-from db.models.nba.players import Player
-from db.models.nba.projection_adjustments import SCOPE_ANALYST
+from db.models.nba import MorningInputs
+from cv_core.db.models.nba.availability import AvailabilityReport, PlayerAvailability
+from cv_core.db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS, BOARDS, SOURCE_CV, SOURCE_ESPN
+from cv_core.db.models.nba.games import Game
+from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.nba.players import Player
+from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
 from fits.live_projection_model import expand
 from fits.live_projection_rows import load_coefficients
 from pipelines import analyst, live_projection

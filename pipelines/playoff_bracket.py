@@ -8,9 +8,9 @@ complete (~1 AM ET via the 'playoffs' cron job).
 
 from datetime import datetime
 
-from core.season import season_for_date
+from cv_core.season import season_for_date
 from db.models.nba import PlayoffSeries
-from db.models.nba.teams import NBATeam
+from cv_core.db.models.nba.teams import NBATeam
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

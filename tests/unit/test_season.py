@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from core import season as s
+from cv_core import season as s
 from core.settings import Settings
 
 

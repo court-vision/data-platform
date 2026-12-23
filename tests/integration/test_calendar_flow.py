@@ -11,7 +11,7 @@ from freezegun import freeze_time
 
 from db.base import db
 from db.models.data_quality_run import DataQualityRun
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import ALL_SKIPPED, WINDOW_CLOSED, PipelineBatch
 from pipelines import news_claims
 from schemas.common import ApiStatus

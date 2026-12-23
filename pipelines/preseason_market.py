@@ -28,7 +28,7 @@ from peewee import IntegrityError
 
 from core.settings import settings
 from db.base import db
-from db.models.nba import DraftMarket, Player, PlayerProjection
+from cv_core.db.models.nba import DraftMarket, Player, PlayerProjection
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext

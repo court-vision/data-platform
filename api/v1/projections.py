@@ -47,14 +47,14 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Path, Query, Security
 from typestry import features
 
-from core.logging import get_correlation_id, get_logger
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.logging import get_correlation_id, get_logger
+from cv_core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
 from datetime import datetime
 
 from db.base import run_in_db_thread
-from db.models.nba import ProjectionAdjustment
-from db.models.nba.projection_adjustments import SCOPE_SEASON
+from cv_core.db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba.projection_adjustments import SCOPE_SEASON
 from pipelines import run_pipeline
 from schemas.analyst import AnalystDigestResponse
 from schemas.common import ApiStatus

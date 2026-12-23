@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 import pytest
 
-from db.models.nba import ProjectionAdjustment
+from cv_core.db.models.nba import ProjectionAdjustment
 from schemas.projections import AdjustmentChange
 from services import projection_editor as editor
 from services.projection_inputs import ProjectionInputs

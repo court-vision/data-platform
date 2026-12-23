@@ -22,10 +22,10 @@ import time
 from datetime import datetime
 from typing import Any, Mapping, Optional
 
-from core.season import previous_season
+from cv_core.season import previous_season
 from core.settings import settings
 from db.base import db
-from db.models.nba import PlayerHistory
+from cv_core.db.models.nba import PlayerHistory
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

@@ -19,7 +19,7 @@ from cv_core.resilience import (
     ServerError,
 )
 from pipelines.extractors.base import BaseExtractor
-from services.schedule_service import get_nba_today, season_day
+from cv_core.schedule_service import get_nba_today, season_day
 
 
 YAHOO_TOKEN_URL = "https://api.login.yahoo.com/oauth2/get_token"

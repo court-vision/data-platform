@@ -60,7 +60,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Mapping, Optional, Sequence
 
 from cv_core.availability import NEXT_GAME_CHANCE
-from core.nba_calendar import nba_date_et
+from cv_core.nba_calendar import nba_date_et
 from db.base import db
 from pipelines.availability import Slate, _stored_report
 from pipelines.transformers.availability import ET, VERDICTS, Report, resolve

@@ -25,7 +25,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, HTTPException, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from core.logging import get_logger
+from cv_core.logging import get_logger
 from core.settings import settings
 from services.alert_service import AlertEvent, get_alert_service
 

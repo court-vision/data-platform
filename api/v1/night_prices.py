@@ -17,8 +17,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Security
 
-from core.logging import get_correlation_id
-from core.pipeline_auth import verify_pipeline_token
+from cv_core.logging import get_correlation_id
+from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.common import ApiStatus
 from schemas.model_scores import NightPricesKept, NightPricesResponse

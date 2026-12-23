@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from db.models.nba.games import Game
+from cv_core.db.models.nba.games import Game
 from services.freshness_service import build_freshness
 
 MAR_3, MAR_4 = date(2026, 3, 3), date(2026, 3, 4)

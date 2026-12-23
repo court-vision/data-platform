@@ -7,8 +7,8 @@ from datetime import date, datetime, timedelta
 import pytest
 from typestry import features
 
-from core.nba_calendar import EASTERN
-from db.models.nba import PlayerProjection, ProjectionAdjustment
+from cv_core.nba_calendar import EASTERN
+from cv_core.db.models.nba import PlayerProjection, ProjectionAdjustment
 from fits.live_projection_rows import with_note
 from schemas.projections import NoteChange, NoteSave
 from services import projection_notes as notes

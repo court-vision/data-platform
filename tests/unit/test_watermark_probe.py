@@ -183,7 +183,7 @@ def saved_teams(monkeypatch):
     import json
 
     from core.settings import settings
-    from db.models.teams import Team
+    from cv_core.db.models.teams import Team
     from services import credential_service
 
     monkeypatch.setattr(settings, "espn_year", 2027)

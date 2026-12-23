@@ -20,11 +20,11 @@ import pytest
 from freezegun import freeze_time
 
 from core.settings import settings
-from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
-from db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
-from db.models.nba.player_ownership import PlayerOwnership
-from db.models.nba.player_profiles import PlayerProfile
-from db.models.nba.players import Player
+from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
+from cv_core.db.models.nba.player_ownership import PlayerOwnership
+from cv_core.db.models.nba.player_profiles import PlayerProfile
+from cv_core.db.models.nba.players import Player
 from pipelines.extractors.espn_injuries import EspnInjury
 from pipelines.extractors.news_feeds import parse_espn_player_news, parse_realgm_rss, parse_rotowire_rss
 from pipelines.news_feed import NewsFeedPipeline, prune_raw, watch_set

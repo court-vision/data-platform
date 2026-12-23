@@ -40,7 +40,7 @@ from uuid import UUID
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from db.base import close_db, db, init_db
-from db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
+from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
 
 DATA_FILES = sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "score_snapshots_*.json")))
 RESTORE_RUN_ID = UUID("5c0e5a1e-2026-4020-a000-0000000000a1")

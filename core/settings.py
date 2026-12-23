@@ -308,7 +308,7 @@ class Settings(BaseSettings):
     # Envelope-encryption keys for stored provider credentials, as
     # "1:<fernet-key>,2:<fernet-key>" (newest last). Must match the backend's
     # value -- both services decrypt the same rows. Empty disables the store and
-    # falls back to the legacy plaintext column. See core/crypto.py.
+    # falls back to the legacy plaintext column. See cv_core/crypto.py.
     credential_keys: str = ""
 
     model_config = SettingsConfigDict(

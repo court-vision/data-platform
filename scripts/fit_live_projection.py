@@ -137,8 +137,8 @@ def lines_from_csv(directory: str) -> tuple[dict[int, list[BoxLine]], dict]:
 
 
 def lines_from_db() -> tuple[dict[int, list[BoxLine]], dict]:
-    from db.models.nba import PlayerHistory
-    from db.models.nba.player_game_stats import PlayerGameStats as G
+    from cv_core.db.models.nba import PlayerHistory
+    from cv_core.db.models.nba.player_game_stats import PlayerGameStats as G
 
     columns = [getattr(G, k) for k in STAT_COLUMNS]
     query = (
@@ -179,7 +179,7 @@ def names_from_csv(directory: str) -> dict[int, str]:
 
 
 def names_from_db() -> dict[int, str]:
-    from db.models.nba import Player
+    from cv_core.db.models.nba import Player
     return dict(Player.select(Player.id, Player.name).tuples())
 
 

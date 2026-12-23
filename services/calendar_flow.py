@@ -20,8 +20,8 @@ from datetime import datetime, time, timezone
 from typing import Optional
 
 from core.eastern import at_et
-from core.logging import get_logger
-from core.nba_calendar import EASTERN, fantasy_day, nba_date_et
+from cv_core.logging import get_logger
+from cv_core.nba_calendar import EASTERN, fantasy_day, nba_date_et
 from db.base import run_in_db_thread
 from db.models.data_quality_run import DataQualityRun
 from pipelines import run_pipeline

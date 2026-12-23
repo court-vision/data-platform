@@ -43,10 +43,11 @@ from typing import Iterable, Iterator, Mapping, Optional, cast
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
 from typestry import features
 
-from core.logging import get_correlation_id
+from cv_core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game, ModelScore
+from cv_core.db.models.nba import Game
+from db.models.nba import ModelScore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext

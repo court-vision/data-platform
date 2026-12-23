@@ -47,7 +47,7 @@ SHEET_LINES_SQL = """
 """
 
 # The newest snapshot of each game, one index read per game (game_id,
-# captured_at), as LATEST_SNAPSHOTS_SQL in db/models/nba/live_game_score_snapshots.py.
+# captured_at), as LATEST_SNAPSHOTS_SQL in cv_core/db/models/nba/live_game_score_snapshots.py.
 SHEET_GAMES_SQL = """
     SELECT g.game_id, s.home_team, s.away_team, s.home_score, s.away_score,
            s.period, s.game_clock, s.game_status, s.captured_at

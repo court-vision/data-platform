@@ -12,8 +12,8 @@ from datetime import date, datetime, timedelta
 import pytz
 from fastapi import APIRouter
 
-from core.logging import get_logger
-from core.nba_calendar import nba_date_et
+from cv_core.logging import get_logger
+from cv_core.nba_calendar import nba_date_et
 
 router = APIRouter(prefix="/live", tags=["Live"])
 log = get_logger("live_api")
@@ -37,7 +37,7 @@ async def get_today_schedule() -> dict:
     game_date = _get_nba_date()
     log.debug("schedule_today_request", game_date=str(game_date))
 
-    from db.models.nba.games import Game
+    from cv_core.db.models.nba.games import Game
 
     games = Game.get_games_on_date(game_date)
     if not games:

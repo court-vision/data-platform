@@ -24,10 +24,10 @@ latest snapshot" never sees half of one.
 
 from __future__ import annotations
 
-from core.logging import get_correlation_id
+from cv_core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
-from db.models.nba import PlayerProjection
+from cv_core.db.models.nba import PlayerProjection
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
