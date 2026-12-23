@@ -55,3 +55,12 @@ class Availability:
     return_date: Optional[date] = None          # expected back on this day
     out_for_season: bool = False
     out_now: bool = False                       # out as of this morning, whatever the box scores say (a note)
+
+
+@dataclass(frozen=True)
+class Word:
+    """What the injury reports say about a player's next game when no status puts it in doubt."""
+
+    was_out: bool = False                       # they had him out of (or doubtful for) his team's last game
+    filed: bool = False                         # his team's report for its next game is in
+    available: bool = False                     # they name him available for it

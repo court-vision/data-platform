@@ -122,7 +122,7 @@ def morning_answer(body: dict) -> dict:
 
 def _projections(inputs: LiveInputs) -> dict[int, LiveProjection]:
     coeffs = load_coefficients()
-    return project(morning_of(inputs, coeffs), coeffs, inputs.known, inputs.role_notes, inputs.statuses)
+    return project(morning_of(inputs, coeffs), coeffs, inputs.known, inputs.role_notes, inputs.statuses, inputs.words)
 
 
 def _side(projection: Optional[LiveProjection]) -> Optional[dict]:

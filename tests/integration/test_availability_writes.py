@@ -1138,26 +1138,41 @@ def test_tomorrows_verdict_has_moved_today_and_is_news_tomorrow(night):
     assert moved(HART, wednesday)[0] == reported and moved(HART, wednesday)[1] > reported
 
 
-def test_a_verdict_that_opens_as_his_last_one_stood_hasnt_moved(night):
+def test_a_dates_first_verdict_is_the_first_word_on_that_game(night):
     _game("0022600090", GAME_DAY - timedelta(days=2), "BOS", "NYK", time(19, 0))
     night.injuries = [listed(TATUM, reason="Ankle", written="2026-10-25T14:00:00")]
-    night.tick("2026-10-25T16:00:00", sources=("espn_injuries",))
+    night.fantasy = fantasy(tatum="OUT", brunson="OUT", hart="ACTIVE")
+    night.tick("2026-10-25T16:00:00", sources=("espn_injuries", "espn_fantasy"))
+
+    # Out of Sunday's game, and out of Tuesday's: prices stopped reading Sunday's when it was played
     night.tick("2026-10-27T16:00:00", sources=("espn_injuries",))
-    assert verdict(TATUM).previous_verdict == "out" and moved(TATUM) == (None, None)
+    assert verdict(TATUM).previous_verdict == "out"
+    out_again, news = moved(TATUM)
+    assert out_again is not None and news is None
+    # ESPN fantasy's OUT is Sunday's, still standing until ESPN looks at him again
+    night.tick("2026-10-27T16:10:00", sources=("espn_fantasy",))
+    assert (verdict(BRUNSON).verdict, verdict(BRUNSON).decided_by) == ("out", "espn_fantasy")
+    assert moved(BRUNSON) == (None, None) and moved(TATUM) == (out_again, None)
+
+    # Another source says it of Tuesday's game too
+    night.injuries.append(listed(BRUNSON, reason="Wrist", written="2026-10-27T16:15:00"))
+    night.tick("2026-10-27T16:20:00", sources=("espn_injuries",))
+    assert verdict(BRUNSON).decided_by == "espn_injuries" and moved(BRUNSON)[0] is not None
 
 
-def test_a_verdict_that_opens_with_another_return_has_moved_and_is_no_news(night):
-    sunday = GAME_DAY - timedelta(days=2)
-    _game("0022600090", sunday, "BOS", "NYK", time(19, 0))
-    same = listed(BRUNSON, returns=date(2026, 11, 20))
-    night.injuries = [listed(TATUM, returns=date(2026, 11, 20)), listed(HART, returns=GAME_DAY - timedelta(days=1)), same]
-    night.tick("2026-10-25T16:00:00", sources=("espn_injuries",))
-    night.injuries = [listed(TATUM, returns=date(2026, 12, 1)), listed(HART), same]
+def test_the_reports_first_word_on_a_player_moves_prices_though_his_verdict_stands(night):
+    night.injuries = [listed(TATUM, reason="Ankle")]
     night.tick("2026-10-27T16:00:00", sources=("espn_injuries",))
-    back_later, news = moved(TATUM)
-    assert back_later is not None and news is None and verdict(TATUM).previous_verdict == "out"
-    assert moved(HART) == (None, None)                                   # his return had gone by: it said nothing either
-    assert moved(BRUNSON) == (None, None)
+    first = moved(TATUM)[0]
+
+    # Boston files: whoever is not on its report is cleared, which is read of the whole team
+    night.report = nba_report("2026-10-27T13:30", filed("BOS", line(TATUM, "out")))
+    night.tick("2026-10-27T17:32:00", sources=REPORT)
+    filed_at = moved(TATUM)[0]
+    assert verdict(TATUM).verdict == "out" and filed_at > first
+    night.report = nba_report("2026-10-27T14:30", filed("BOS", line(TATUM, "out")))
+    night.tick("2026-10-27T18:32:00", sources=REPORT)
+    assert moved(TATUM)[0] == filed_at
 
 
 # ---- the write lock ---------------------------------------------------------------------

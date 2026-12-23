@@ -111,7 +111,7 @@ def row_of(p: LiveProjection, inputs: LiveInputs, coeffs: Coefficients, run_id, 
 
 def build_rows(inputs: LiveInputs, morning: Morning, coeffs: Coefficients, run_id, source: str = SOURCE) -> list[dict]:
     """The morning's projection of every player as rows, read with the notes `inputs` carries."""
-    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
+    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses, inputs.words)
     for pid, note in inputs.notes.items():
         # Which note an absence was read from, for the reasons shown later
         if inputs.standings[pid].games and pid in projections:

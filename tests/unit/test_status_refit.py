@@ -2,7 +2,7 @@
 reading it.
 
 The fit and its held-out check (services/status_refit.py), how the projection's inputs map each
-player's standing verdicts to the adopted table's chances (`standing_statuses`), and how the model
+player's standing verdicts to the adopted table's chances (`read_feed`), and how the model
 lets those chances set the games they speak for (`status_games`, `play_chances`, `outlooks`).
 """
 
@@ -20,7 +20,7 @@ from fits.live_projection_model import (
     status_games,
 )
 from fits.live_projection_rows import projection_version
-from services.live_projection_inputs import standing_statuses
+from services.live_projection_inputs import FeedVerdict, read_feed
 from services.live_projection_shapes import Availability, BoxLine
 from services.status_chances import Sample
 from services.status_refit import MIN_SAMPLES, counts, fit_table, holdout, refit
@@ -105,6 +105,12 @@ class TestTheInputs:
         assert not is_regular(lines[:2] + [(self.AS_OF, 30.0)], self.AS_OF)
         assert not is_regular(lines[:2] + [(self.AS_OF - timedelta(days=61), 30.0)], self.AS_OF)
 
+    def _statuses(self, verdicts, lines=(), table=TABLE) -> dict:
+        """The statuses read off `verdicts` (player, day, verdict) for AAA, which plays today and tomorrow."""
+        days = [self.AS_OF, self.AS_OF + timedelta(days=1)]
+        teams = {pid: "AAA" for pid, _day, _verdict in verdicts}
+        return read_feed(self.AS_OF, [FeedVerdict(*v) for v in verdicts], (), lines, teams, {"AAA": days}, table).statuses
+
     def test_each_verdict_takes_the_chance_for_his_role(self):
         lines = _lines(1, "AAA", self.RECENT, 30.0) + _lines(2, "AAA", self.RECENT, 6.0)
         verdicts = [
@@ -115,33 +121,30 @@ class TestTheInputs:
             (4, self.AS_OF - timedelta(days=1), "doubtful"),   # nothing fitted: the hand-set chance
             (5, self.AS_OF, "probable"),                # fitted for regulars only: the hand-set one
         ]
-        found = standing_statuses(self.AS_OF, verdicts, lines, (), TABLE)
-        assert found == {
+        assert self._statuses(verdicts, lines) == {
             1: ((self.AS_OF, 0.57), (self.AS_OF + timedelta(days=1), 0.86)),
             2: ((self.AS_OF, 0.08),),
             4: ((self.AS_OF - timedelta(days=1), 0.05),),
             5: ((self.AS_OF, 0.9),),
         }
 
-    def test_an_unfitted_verdict_is_kept_beside_a_fitted_one(self):
+    def test_an_out_of_a_later_game_is_no_chance_of_that_one(self):
         verdicts = [(1, self.AS_OF, "questionable"), (1, self.AS_OF + timedelta(days=1), "out")]
-        found = standing_statuses(self.AS_OF, verdicts, [], (), TABLE)
-        assert found == {1: ((self.AS_OF, 0.08), (self.AS_OF + timedelta(days=1), None))}
+        assert self._statuses(verdicts) == {1: ((self.AS_OF, 0.08), (self.AS_OF + timedelta(days=1), 0.0))}
 
     def test_a_player_whose_game_of_the_day_is_over_keeps_only_later_verdicts_and_his_role_counts_it(self):
-        lines = _lines(1, "AAA", self.RECENT[1:] + [self.AS_OF], 30.0)
+        before = _lines(1, "AAA", self.RECENT[1:], 30.0)
         verdicts = [(1, self.AS_OF, "questionable"), (1, self.AS_OF + timedelta(days=1), "questionable")]
-        # turned: today's verdict is spent, and tonight's game makes him a regular
-        assert standing_statuses(self.AS_OF, verdicts, lines, {1}, TABLE) == {
+        # today's verdict is spent, and tonight's game makes him a regular
+        assert self._statuses(verdicts, before + _lines(1, "AAA", [self.AS_OF], 30.0)) == {
             1: ((self.AS_OF + timedelta(days=1), 0.57),)}
-        # not turned (a stray line of the day aside): two games before today, so not a regular
-        assert standing_statuses(self.AS_OF, verdicts, lines, (), TABLE) == {
+        # two games before it, so not a regular yet
+        assert self._statuses(verdicts, before) == {
             1: ((self.AS_OF, 0.08), (self.AS_OF + timedelta(days=1), 0.08))}
 
     def test_with_no_adopted_table_every_status_takes_the_hand_set_chance(self):
         verdicts = [(1, self.AS_OF, "questionable"), (2, self.AS_OF, "day_to_day"), (3, self.AS_OF, "available")]
-        assert standing_statuses(self.AS_OF, verdicts, [], (), StatusTable()) == {
-            1: ((self.AS_OF, 0.15),), 2: ((self.AS_OF, 0.5),)}
+        assert self._statuses(verdicts, table=StatusTable()) == {1: ((self.AS_OF, 0.15),), 2: ((self.AS_OF, 0.5),)}
 
     def test_the_rows_name_the_table_they_read(self):
         coeffs = Coefficients.from_json({**_coeffs().to_json(), "version": "live-x"})

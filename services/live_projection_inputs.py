@@ -17,14 +17,17 @@ What the live projection is built from, loaded once.
   where there is none;
 - **positions**: nba.players.position, which weighs a missing teammate's minutes
   by how close he plays;
-- **what is known about an absence**: the availability pipeline's newest verdict
-  for each player (nba.player_availability: ruled out, and ESPN's expected
-  return date when it gives one), and the curated return dates and seasons
-  written off in nba.projection_adjustments;
-- **the other statuses**: each player's standing verdicts (the backend's caps
-  read the same ones) with the chance behind each from the newest adopted
-  table in nba.status_chances, for his role, the hand-set one where it has
-  none (`standing_statuses`; services.status_refit refits it every morning);
+- **what is known about an absence**: the availability pipeline's verdicts
+  (nba.player_availability), each read for the game it is about (`read_feed`).
+  One for his team's next game rules him out of it (with ESPN's expected return
+  date when it gives one), or carries a status with its chance from the newest
+  adopted table in nba.status_chances, for his role, the hand-set one where it
+  has none (services.status_refit refits it every morning). One for a game that
+  is over says only whether the reports had him out of it, which with whether
+  his team has filed its report for the next (nba.availability_reports) is what
+  the model reads where no status stands (`Word`);
+- **the curated absences**: return dates and seasons written off in
+  nba.projection_adjustments;
 - **the season's notes**: each player's live `scope='season'` row of
   nba.projection_adjustments, and how it stands this morning
   (services.live_notes). The games part of a note in force is believed over
@@ -53,13 +56,13 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Collection, Iterable, Mapping, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
 import pytz
-from peewee import fn
 
 from db.base import db
 from db.models.nba import (
+    AvailabilityReport,
     Game,
     Player,
     PlayerAvailability,
@@ -71,7 +74,7 @@ from db.models.nba import (
 )
 from db.models.nba.projection_adjustments import SCOPE_SEASON
 from services.live_notes import Note, RoleNote, Standing, role_note, standing
-from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word
 from services.projection_inputs import PROFILE_RUN_SLACK
 from services.projection_shapes import season_label, season_start
 from services.status_table import StatusTable, adopted_table, is_regular
@@ -79,6 +82,14 @@ from services.status_table import StatusTable, adopted_table, is_regular
 PRIOR_SOURCES = ("cv", "espn")              # the preseason projection, in order of preference
 # A verdict older than this says nothing about today
 VERDICT_FRESH = timedelta(days=2)
+# How far back a team's last game is looked for in the feed: past the All-Star break
+LAST_GAME_WITHIN = timedelta(days=10)
+# The verdicts on a game that explain why he missed it, or nearly did
+LISTED = frozenset({"out", "doubtful", "questionable"})
+# The box score's reason for a player his coach left off the active list: no injury report says so
+COACH = "INACTIVE_COACH"
+# ESPN fantasy's own status keeps a player OUT after his team's game until ESPN looks at him again
+FLOOR = "espn_fantasy"
 EASTERN = pytz.timezone("US/Eastern")
 # When a game with no start time on the schedule is taken to have tipped, ET
 DEFAULT_TIP = time(19, 0)
@@ -112,10 +123,12 @@ class LiveInputs:
     # live-stats run has written so far (the night's box-score batch has not reached them)
     finished: frozenset[str] = frozenset()
     early: frozenset[str] = frozenset()
-    # Each player's standing verdicts with the chance behind each (`standing_statuses`), and the
+    # Each player's standing verdicts with the chance behind each (`read_feed`), and the
     # adopted table they were read with (its nba.status_chances id; None: the hand-set chances alone)
     statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
     status_table: Optional[int] = None
+    # What the injury reports have and have not said of each player's next game (`read_feed`)
+    words: dict[int, Word] = field(default_factory=dict)
 
     @property
     def newest_line(self) -> Optional[date]:
@@ -168,10 +181,9 @@ def early_since(season: str, as_of: date) -> date:
     return min(since, last) if last else since
 
 
-def turned_players(lines: Sequence[BoxLine], teams: Mapping[int, str], done: Iterable[str]) -> set[int]:
-    """The players whose team's game of the day is over: by his current profile's team, else his
-    latest line's (the team the model projects him under, `build_morning`)."""
-    done = set(done)
+def teams_now(lines: Sequence[BoxLine], teams: Mapping[int, str]) -> dict[int, str]:
+    """Each player's team as the model projects him (`build_morning`): his current profile's, else
+    his latest line's."""
     # his latest line by (game_date, game_id), the order `build_morning` reads them in, whatever
     # order the rows came in
     effective: dict[int, tuple[tuple[date, str], str]] = {}
@@ -182,7 +194,7 @@ def turned_players(lines: Sequence[BoxLine], teams: Mapping[int, str], done: Ite
             effective[line.player_id] = (at, line.team)
     on = {pid: team for pid, (_at, team) in effective.items()}
     on.update(teams)
-    return {pid for pid, team in on.items() if team in done}
+    return on
 
 
 def games_ahead(season: str, from_day: date) -> dict[str, list[date]]:
@@ -250,116 +262,151 @@ def player_positions() -> dict[int, str]:
             .where(Player.position.is_null(False)).tuples() if pos.strip()}
 
 
-def out_verdicts(day: date) -> dict[int, Optional[date]]:
-    """The players whose newest verdict of the two days through `day` is "out", with its
-    expected return date when that is not before `day`."""
+@dataclass(frozen=True)
+class FeedVerdict:
+    """One row of nba.player_availability: what the feed settled on for a player and a game date."""
+
+    player_id: int
+    day: date
+    verdict: str
+    final: bool = False                         # the box score has spoken
+    decided_by: Optional[str] = None
+    reason: Optional[str] = None
+    expected_return: Optional[date] = None
+
+
+@dataclass
+class Feed:
+    """The availability feed as a morning reads it (`read_feed`)."""
+
+    out: dict[int, Optional[date]] = field(default_factory=dict)        # ruled out of his next game -> his return
+    statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
+    words: dict[int, Word] = field(default_factory=dict)
+
+
+def feed_verdicts(as_of: date) -> list[FeedVerdict]:
+    """Every verdict since the earliest last game a team can have had, by player and date."""
     A = PlayerAvailability
-    newest = (
-        A.select(A.player, fn.MAX(A.game_date).alias("day"))
-        .where((A.game_date <= day) & (A.game_date >= day - VERDICT_FRESH))
-        .group_by(A.player)
-    )
     rows = (
-        A.select(A.player, A.verdict, A.expected_return)
-        .join(newest, on=((A.player == newest.c.player_id) & (A.game_date == newest.c.day)))
-        .where(A.verdict == "out")
+        A.select(A.player, A.game_date, A.verdict, A.final, A.decided_by, A.reason, A.expected_return)
+        .where(A.game_date >= as_of - LAST_GAME_WITHIN)
+        .order_by(A.player, A.game_date)
         .tuples()
     )
-    return {pid: back if (back is not None and back >= day) else None for pid, _verdict, back in rows}
+    return [FeedVerdict(*row) for row in rows]
+
+
+def filed_for(as_of: date) -> set[tuple[date, int]]:
+    """Every (game date, player) the NBA's injury reports name from the day on."""
+    R = AvailabilityReport
+    return set(
+        R.select(R.game_date, R.player).distinct()
+        .where((R.game_date >= as_of) & (R.source == "nba_report"))
+        .tuples()
+    )
+
+
+def read_feed(
+    as_of: date,
+    verdicts: Iterable[FeedVerdict],
+    filed: Iterable[tuple[date, int]],
+    lines: Sequence[BoxLine],
+    teams: Mapping[int, str],
+    ahead: Mapping[str, Sequence[date]],
+    table: StatusTable,
+) -> Feed:
+    """What the feed says of each player's games ahead, every verdict read for the game it is about.
+
+    A verdict on his team's last game, or on any the box score has settled, is spent: it says whether
+    he was listed for that game (`LISTED`; not one his coach left out) and nothing of the next. The
+    newest one after it, up to his team's next game and no older than `VERDICT_FRESH`, speaks for the
+    next: "out" rules him out of it, with its expected return when that is still to come; any other
+    status sets its chance for his role (`StatusTable.chance`). ESPN fantasy's OUT for a player who
+    was already out of the last game is that game's, still standing, and is not heard. A verdict on a
+    later game sets that game's chance alone: 0 for "out".
+
+    Every player on a team the feed followed through its last game, or that has filed for its next
+    (`filed`), also gets a `Word`.
+    """
+    on = teams_now(lines, teams)
+    last: dict[str, date] = {}
+    minutes: dict[int, list[tuple[date, float]]] = defaultdict(list)
+    for line in lines:
+        last[line.team] = max(line.game_date, last.get(line.team, line.game_date))
+        minutes[line.player_id].append((line.game_date, line.minutes))
+    following: dict[str, date] = {}
+    for team, days in ahead.items():
+        days = [d for d in days if d >= as_of and (team not in last or d > last[team])]
+        if days:
+            following[team] = min(days)
+    said: dict[int, list[FeedVerdict]] = defaultdict(list)
+    followed: set[str] = set()
+    for v in verdicts:
+        said[v.player_id].append(v)
+        team = on.get(v.player_id)
+        if team in last and v.day == last[team]:
+            followed.add(team)
+    reported = {on[pid] for day, pid in filed if pid in on and following.get(on[pid]) == day}
+
+    feed = Feed()
+    for pid, team in on.items():
+        following_day, last_day = following.get(team), last.get(team)
+        if following_day is None:
+            continue
+        was_out, now, later = False, None, []
+        for v in sorted(said.get(pid, ()), key=lambda v: v.day):
+            if last_day is not None and v.day < last_day:
+                continue
+            if v.day == last_day or (v.final and v.day < following_day):
+                was_out = v.verdict in LISTED and v.reason != COACH
+            elif v.day < as_of - VERDICT_FRESH:
+                continue
+            elif v.day <= following_day:
+                now = v
+            else:
+                later.append(v)
+        if now is not None and now.verdict == "out" and now.decided_by == FLOOR and was_out:
+            now = None
+        # the day his verdicts and his role are read on: tomorrow, once his team's game of the day is over
+        day = as_of + timedelta(days=1) if last_day == as_of else as_of
+        regular = is_regular(minutes.get(pid, ()), day)
+        status = [(v.day, 0.0 if v.verdict == "out" else table.chance(v.verdict, regular)) for v in later]
+        if now is not None and now.verdict == "out":
+            back = now.expected_return
+            feed.out[pid] = back if (back is not None and back >= day) else None
+        elif now is not None:
+            status.insert(0, (now.day, table.chance(now.verdict, regular)))
+        if any(chance is not None for _day, chance in status):
+            feed.statuses[pid] = tuple(status)
+        if team in followed or team in reported:
+            feed.words[pid] = Word(was_out=was_out, filed=team in reported,
+                                       available=now is not None and now.verdict == "available")
+    return feed
 
 
 def known_absences(
-    season: str, as_of: date, played: set[int], turned: Collection[int] = ()
+    season: str, as_of: date, played: set[int], out: Mapping[int, Optional[date]]
 ) -> dict[int, Availability]:
-    """What the availability feed and the curated notes say beyond the box scores.
+    """What the availability feed and the curated notes say of a player's absence beyond the box scores.
 
-    The newest verdict of the last two days per player: "out" rules him out of
-    his team's next game, and its expected return date is kept when it is still
-    to come. A player in `turned` is one whose team's game of the day is over:
-    his verdicts are read as the next day will read them, so a verdict the
-    NBA's report already wrote for tomorrow's game counts. A preseason
-    adjustment's return date stands in where the feed gives none, and its
-    season of no games is believed until he plays. The season's own notes are
-    laid over this afterwards (`with_notes`).
+    `out` is who the feed rules out of his team's next game, and his expected return (`Feed.out`). A
+    preseason adjustment's return date stands in where the feed gives none, and its season of no games
+    is believed until he plays. The season's own notes are laid over this afterwards (`with_notes`).
     """
-    turned = set(turned)
-    today = out_verdicts(as_of)
-    tomorrow = out_verdicts(as_of + timedelta(days=1)) if turned else {}
-    out: dict[int, Availability] = {}
-    for pid, back in today.items():
-        if pid not in turned:
-            out[pid] = Availability(out_next=True, return_date=back)
-    for pid, back in tomorrow.items():
-        if pid in turned:
-            out[pid] = Availability(out_next=True, return_date=back)
+    known = {pid: Availability(out_next=True, return_date=back) for pid, back in out.items()}
     for adj in ProjectionAdjustment.active_for(season):
         pid = adj.player_id
-        have = out.get(pid)
+        have = known.get(pid)
         gone = adj.games is not None and int(adj.games) == 0 and pid not in played
         back = adj.return_date if (adj.return_date is not None and adj.return_date >= as_of) else None
         if not gone and back is None:
             continue
-        out[pid] = Availability(
+        known[pid] = Availability(
             out_next=have.out_next if have else False,
             return_date=(have.return_date if (have and have.return_date) else back),
             out_for_season=gone,
         )
-    return out
-
-
-def standing_verdicts(as_of: date) -> list[tuple[int, date, str]]:
-    """Every verdict that can still speak for a game, as the backend's caps read them: not older
-    than `VERDICT_FRESH`, and either not settled by a box score yet or on a game from today on.
-    (player, date, verdict), by player and date."""
-    A = PlayerAvailability
-    return list(
-        A.select(A.player, A.game_date, A.verdict)
-        .where((A.game_date >= as_of - VERDICT_FRESH) & ((A.final == False) | (A.game_date >= as_of)))  # noqa: E712
-        .order_by(A.player, A.game_date)
-        .tuples()
-    )
-
-
-def standing_statuses(
-    as_of: date,
-    verdicts: Iterable[tuple[int, date, str]],
-    lines: Sequence[BoxLine],
-    turned: Collection[int],
-    table: StatusTable,
-) -> dict[int, tuple[tuple[date, Optional[float]], ...]]:
-    """Each player's standing verdicts (`standing_verdicts`), oldest first, with the chance behind
-    each status for his role (`StatusTable.chance`: fitted, else hand-set; None for out and
-    available). Only players with a chance among them.
-
-    A player in `turned` (his team's game of the day is over) keeps only the verdicts for a later
-    day, and his role counts that game.
-    """
-    turned = set(turned)
-    found: dict[int, list[tuple[date, str]]] = defaultdict(list)
-    for pid, day, verdict in verdicts:
-        if pid in turned and day <= as_of:
-            continue
-        found[pid].append((day, verdict))
-    minutes: dict[int, list[tuple[date, float]]] = defaultdict(list)
-    for line in lines:
-        minutes[line.player_id].append((line.game_date, line.minutes))
-    out: dict[int, tuple[tuple[date, Optional[float]], ...]] = {}
-    for pid, said in found.items():
-        regular = is_regular(minutes.get(pid, ()), as_of + timedelta(days=1) if pid in turned else as_of)
-        status = tuple((day, table.chance(verdict, regular)) for day, verdict in sorted(said))
-        if any(chance is not None for _day, chance in status):
-            out[pid] = status
-    return out
-
-
-def status_inputs(as_of: date, lines: Sequence[BoxLine], turned: Collection[int]) -> dict:
-    """The fields of `LiveInputs` read off the newest adopted status table: the standing
-    verdicts with the chance behind each."""
-    table = adopted_table()
-    return {
-        "statuses": standing_statuses(as_of, standing_verdicts(as_of), lines, turned, table),
-        "status_table": table.id,
-    }
+    return known
 
 
 def eastern(utc_naive: datetime) -> datetime:
@@ -479,17 +526,17 @@ def load_inputs(season: str, as_of: date) -> LiveInputs:
     source, prior_as_of, priors = preseason_priors(season)
     tips = last_tips(lines, season, through)
     teams = current_teams()
-    # the players whose team's game of the day is over read their verdicts as tomorrow will
-    done = {l.team for l in lines if l.game_date == as_of}
-    turned = turned_players(lines, teams, done)
-    known = known_absences(season, as_of, {l.player_id for l in lines}, turned=turned)
+    ahead = games_ahead(season, as_of)
+    table = adopted_table()
+    feed = read_feed(as_of, feed_verdicts(as_of), filed_for(as_of), lines, teams, ahead, table)
+    known = known_absences(season, as_of, {l.player_id for l in lines}, feed.out)
     return LiveInputs(
-        season=season, as_of=as_of, lines=lines, ahead=games_ahead(season, as_of),
+        season=season, as_of=as_of, lines=lines, ahead=ahead,
         priors=priors, prior_source=source, prior_as_of=prior_as_of,
         teams=teams, ages=player_ages(season, as_of), positions=player_positions(),
         known_before_notes=known, last_played=tips,
         finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
         early=live_written_games(season, early_since(season, as_of)),
-        **status_inputs(as_of, lines, turned),
+        statuses=feed.statuses, status_table=table.id, words=feed.words,
         **noted_inputs(known, season_notes(season), as_of, tips),
     )

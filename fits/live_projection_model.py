@@ -45,12 +45,20 @@ the rest of the season in three parts that are updated separately:
   likely to play tonight and a little less likely to play a game in March, and
   a player who is out comes back along the curve of players who were out as
   long. The whole curve is leaned on his projected games and on how many of
-  this season's he has played. A known return date replaces the curve, and a
-  player ruled out of his team's next game misses it for certain. A game his
-  verdict gives another status (questionable, probable, ...) takes the chance
-  behind that status instead, as players like him with it went on to play
-  (refitted each morning, `services.status_refit`; the hand-set chance where
-  too few games fit one).
+  this season's he has played, and it is a regular's: a player further down the
+  bench sits more games that nothing announces, so his chances are a share of
+  it, read off the minutes he has been playing (`play_share`). A known return
+  date replaces the curve, and a player ruled out of his team's next game
+  misses it for certain. A game his verdict gives another status (questionable,
+  probable, ...) takes the chance behind that status instead, as players like
+  him with it went on to play (refitted each morning, `services.status_refit`;
+  the hand-set chance where too few games fit one). Without one, the next game
+  is read off what the injury reports have and have not said (`Word`): a player
+  listed out of the last game whose team has filed its next report without him
+  is likely back, one whose team has not filed yet is likely still out, and one
+  nobody ever listed sits by his coach's choice. The
+  games after the next lean the same way, by half as much every
+  `word_half_life` games.
 
 A season note (`services.live_notes`) is the one input that is not measured:
 its return date goes into the games part as a known absence, and its minutes
@@ -90,7 +98,7 @@ from datetime import date
 from typing import Iterable, Mapping, Optional, Sequence
 
 from services.live_notes import RoleNote, holds
-from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word
 
 # Per-minute volumes, each with its own prior weight (in minutes)
 VOLUME_KEYS: tuple[str, ...] = ("reb", "ast", "stl", "blk", "tov", "fga", "fg3a", "fta")
@@ -118,6 +126,8 @@ MAX_MINUTES = 42.0
 SEASON_GAMES = 82.0
 MIN_PLAY_SHARE, MAX_PLAY_SHARE = 0.2, 0.98
 MAX_PLAY_CHANCE = 0.99
+# What the injury reports can say of a next game no status puts in doubt (`word_chance`)
+WORDS: tuple[str, ...] = ("available", "cleared", "carried", "quiet")
 DEVELOPING = (("u22", 22.0), ("u24", 24.0))     # age up to: the in-season development buckets
 
 
@@ -216,6 +226,13 @@ class Coefficients:
     near_development: Mapping[str, float] = field(default_factory=dict)     # bucket -> the growth already there tonight
     near_level_minutes: float = 0.0             # league minutes at which its level so far counts half
     near_rates_half_life: float = 0.0           # days ahead after which the near rates count half (0: no near rates)
+    role_minutes: Sequence[float] = ()          # recent minutes a game at which `role_shares` are fitted, rising
+    role_shares: Sequence[float] = ()           # his chances as a share of a regular's at each (`play_share`)
+    available: Sequence[Optional[float]] = ()   # [bucket]: a regular's next game, named available for it
+    cleared: Sequence[Optional[float]] = ()     # [bucket]: his team filed without naming him
+    carried: Sequence[Optional[float]] = ()     # [bucket]: out of the last game, his team not filed yet
+    quiet: Sequence[Optional[float]] = ()       # [bucket]: missed the last game and was never on a report
+    word_half_life: float = 0.0                 # games after which the next game's chance moves the curve half as much
 
     @classmethod
     def from_json(cls, doc: Mapping) -> "Coefficients":
@@ -248,6 +265,23 @@ class Coefficients:
         rates_half_life = float(near_rates.get("half_life_days", 0.0))
         if not 0.0 <= rates_half_life < math.inf:
             raise ValueError(f"near_rates half_life_days {rates_half_life} is below 0 or not a number")
+        role = games.get("role") or {}
+        role_minutes = tuple(float(v) for v in role.get("minutes") or ())
+        role_shares = tuple(float(v) for v in role.get("shares") or ())
+        if len(role_minutes) != len(role_shares) or not all(a < b for a, b in zip(role_minutes, role_minutes[1:])):
+            raise ValueError(f"role minutes {role_minutes} do not rise with a share each")
+        if not all(0.0 < v <= 1.0 for v in role_shares):
+            raise ValueError(f"role shares {role_shares} are not shares")
+        words = games.get("words") or {}
+        said = {name: tuple(None if v is None else float(v) for v in words.get(name) or ()) for name in WORDS}
+        for name, by in said.items():
+            if words and (len(by) != PRE_DEBUT or None in by[1:] or (name in ("available", "cleared") and by[0] is None)):
+                raise ValueError(f"words {name} needs a chance for each of the {PRE_DEBUT} buckets")
+            if not all(v is None or 0.0 <= v <= 1.0 for v in by):
+                raise ValueError(f"words {name} {by} are not chances")
+        word_half_life = float(words.get("half_life", 0.0))
+        if not 0.0 <= word_half_life < math.inf:
+            raise ValueError(f"words half_life {word_half_life} is below 0 or not a number")
         return cls(
             plays=tuple(tuple(float(v) for v in row) for row in games["plays"]),
             played_once_back=tuple(float(v) for v in games["played_once_back"]),
@@ -271,6 +305,10 @@ class Coefficients:
             near_development=near_development,
             near_level_minutes=level_minutes,
             near_rates_half_life=rates_half_life,
+            role_minutes=role_minutes,
+            role_shares=role_shares,
+            word_half_life=word_half_life,
+            **said,
         )
 
     def to_json(self) -> dict:
@@ -284,6 +322,10 @@ class Coefficients:
                 "lean_attendance": round(self.lean_attendance, 4),
                 "mean_prior_share": round(self.mean_prior_share, 4),
                 "mean_attendance": round(self.mean_attendance, 4),
+                **({"role": {"minutes": list(self.role_minutes), "shares": list(self.role_shares)}}
+                   if self.role_minutes else {}),
+                **({"words": {**{name: list(getattr(self, name)) for name in WORDS}, "half_life": self.word_half_life}}
+                   if self.cleared else {}),
             },
             "minutes": {
                 "prior_games": self.minutes_prior_games,
@@ -321,7 +363,7 @@ def prior_usage(prior: Prior) -> float:
 
 
 # A player's standing verdicts, oldest first: each verdict's date, and the chance behind its status
-# (None: a status with none, out and available among them)
+# (None: a status with none)
 Status = Sequence[tuple[date, Optional[float]]]
 
 
@@ -598,6 +640,42 @@ def status_games(status: Optional[Status], days: Sequence[date], as_of: Optional
     return {i: chance for i, chance in at.items() if chance is not None}
 
 
+def play_share(minutes: Optional[float], coeffs: Coefficients) -> float:
+    """A player's chances as a share of a regular's, by the minutes he has been playing
+    (`Role.base`): straight lines between the fitted points, level past either end. 1.0 for a
+    player with no game yet, whose curve is his own bucket's."""
+    at, share = coeffs.role_minutes, coeffs.role_shares
+    if minutes is None or not at:
+        return 1.0
+    if minutes <= at[0]:
+        return share[0]
+    for i in range(1, len(at)):
+        if minutes < at[i]:
+            return share[i - 1] + (share[i] - share[i - 1]) * (minutes - at[i - 1]) / (at[i] - at[i - 1])
+    return share[-1]
+
+
+def word_chance(b: int, word: Optional[Word], coeffs: Coefficients) -> Optional[float]:
+    """A regular's chance to play his team's next game when no status puts it in doubt, by how many
+    games he has just missed (`b`, his bucket) and what the injury reports have said (`Word`):
+    he is named available, his team filed and he is not on the report, he was out and it has not
+    filed, or he missed the last game without ever being on one. None where they say nothing the
+    curve does not."""
+    if word is None or b >= PRE_DEBUT:
+        return None
+    if word.available:
+        by = coeffs.available
+    elif b > 0 and not word.was_out:
+        by = coeffs.quiet
+    elif word.filed:
+        by = coeffs.cleared
+    elif b > 0:
+        by = coeffs.carried
+    else:
+        return None
+    return by[b] if by else None
+
+
 def play_chances(
     streak: int,
     pre: bool,
@@ -607,10 +685,13 @@ def play_chances(
     known: Optional[Availability] = None,
     as_of: Optional[date] = None,
     status: Optional[Status] = None,
+    word: Optional[Word] = None,
+    share: float = 1.0,
 ) -> list[float]:
     """The chance he plays each of his team's remaining games.
 
-    `lean` scales his bucket's curve (1.0: the bucket's own). A player ruled
+    `lean` scales his bucket's curve (1.0: the bucket's own), and `share` is
+    his part of a regular's chances (`play_share`). A player ruled
     out of the next game misses it for certain, and from the one after is a
     player who has missed one more. A known return date replaces the curve for
     a player who is out: nothing before it, the share he plays once back from
@@ -619,6 +700,13 @@ def play_chances(
     he is then a player who has missed a game. A game his verdicts give a
     fitted status (`status_games`) takes that status's chance, unless it is one
     of those he misses for certain.
+
+    With no status for the next game its chance is read off `word`, unless a
+    note already says he is out (`word_chance`). Whichever of the two gives it,
+    the games after it follow it part of the way: the gap between that chance
+    and the curve's own closes by half every `word_half_life` games. A healthy
+    player with no status is the exception, since a report without him says
+    nothing about next week.
     """
     if known is not None and known.out_for_season:
         return [0.0] * len(days)
@@ -637,8 +725,20 @@ def play_chances(
     if back_on is not None and as_of is not None and back_on < as_of:
         back_on = None
     curve = coeffs.plays[b]
-    once_back = min(coeffs.played_once_back[b] * lean, MAX_PLAY_CHANCE)
+    once_back = min(coeffs.played_once_back[b] * lean, MAX_PLAY_CHANCE) * share
     fitted = status_games(status, days, as_of)
+    # the next game's chance where something nearer than the curve gives it, and how far the games
+    # after it follow
+    first = min(fitted[0], MAX_PLAY_CHANCE) if 0 in fitted else None
+    follow = first is not None and not pre
+    if first is None and not shift and not (known is not None and known.out_now):
+        said = word_chance(b, word, coeffs)
+        if said is not None:
+            first = min(said, MAX_PLAY_CHANCE) * share
+            follow = b > 0
+    gap = 0.0
+    if follow and coeffs.word_half_life:
+        gap = first - min(curve[1] * lean, MAX_PLAY_CHANCE) * share
     chances: list[float] = []
     for k, day in enumerate(days, start=1):
         if shift and k == 1:
@@ -649,8 +749,13 @@ def play_chances(
             chances.append(min(fitted[k - 1], MAX_PLAY_CHANCE))
         elif back_on is not None:
             chances.append(once_back)
+        elif k == 1 and first is not None:
+            chances.append(first)
         else:
-            chances.append(min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE))
+            chance = min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE) * share
+            if gap:
+                chance = min(max(chance + gap * 0.5 ** ((k - 1) / coeffs.word_half_life), 0.0), MAX_PLAY_CHANCE)
+            chances.append(chance)
     return chances
 
 
@@ -1040,6 +1145,7 @@ def outlooks(
     coeffs: Coefficients,
     known: Optional[Mapping[int, Availability]] = None,
     statuses: Optional[Mapping[int, Status]] = None,
+    words: Optional[Mapping[int, Word]] = None,
 ) -> dict[int, Outlook]:
     """Every player's `Outlook`.
 
@@ -1049,10 +1155,13 @@ def outlooks(
     situation has changed. That league-wide difference is taken out.
 
     The minutes are weighed by position as the morning's were (`Morning.positions`), and each
-    player's standing verdicts (`statuses`) set the chance of the games they speak for.
+    player's standing verdicts (`statuses`) set the chance of the games they speak for, the injury
+    reports' word (`words`) that of a next game none does. The regulars whose minutes may be missing
+    are read as regulars, with no lean and no share of their own.
     """
     known = known or {}
     statuses = statuses or {}
+    words = words or {}
     positions = morning.positions
     # each team's regulars: the chance each misses each remaining game
     team_missing: dict[str, list[float]] = {}
@@ -1066,7 +1175,7 @@ def outlooks(
         usage = [0.0] * len(days)
         for m in members:
             chances = play_chances(m.streak, m.pre, days, 1.0, coeffs, known.get(m.player_id), morning.as_of,
-                                   statuses.get(m.player_id))
+                                   statuses.get(m.player_id), words.get(m.player_id))
             misses = [1.0 - c for c in chances]
             own[m.player_id] = (misses, m.established, m.usage)
             regulars.setdefault(team, []).append((m.player_id, misses, m.established))
@@ -1078,8 +1187,10 @@ def outlooks(
     raw: dict[int, tuple[list[float], list[float], list[float]]] = {}
     for pid, state in morning.players.items():
         days = morning.ahead.get(state.team, []) if state.team else []
+        role = role_of(state, coeffs)
         chances = play_chances(state.streak, state.pre, days, play_lean(state, coeffs), coeffs,
-                               known.get(pid), morning.as_of, statuses.get(pid))
+                               known.get(pid), morning.as_of, statuses.get(pid), words.get(pid),
+                               play_share(role.base if role is not None else None, coeffs))
         missing = list(team_missing.get(state.team, [0.0] * len(days)))
         usage = list(team_usage.get(state.team, [0.0] * len(days)))
         mine = own.get(pid)
@@ -1246,17 +1357,19 @@ def project(
     known: Optional[Mapping[int, Availability]] = None,
     notes: Optional[Mapping[int, RoleNote]] = None,
     statuses: Optional[Mapping[int, Status]] = None,
+    words: Optional[Mapping[int, Word]] = None,
 ) -> dict[int, LiveProjection]:
     """Every player's live projection for the morning.
 
     `known` is what is known about absences (the availability feed, and the
     games part of the season's notes); `notes` the role part of each player's
     season note in force (`services.live_notes`); `statuses` each player's
-    standing verdicts with the fitted chance behind each. A note that depends on a
+    standing verdicts with the fitted chance behind each, and `words` what the
+    injury reports say where none stands. A note that depends on a
     teammate reads that teammate's own chances, so it ends when he is expected
     back. One that names a player on another team depends on nothing.
     """
-    looks = outlooks(morning, coeffs, known, statuses)
+    looks = outlooks(morning, coeffs, known, statuses, words)
     generic = generic_prior(morning)
     level = league_level(morning, coeffs)
     notes = notes or {}

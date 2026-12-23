@@ -65,7 +65,7 @@ from fits.live_projection_model import Coefficients, project  # noqa: E402
 from fits.live_projection_rows import build_rows, morning_of, with_analyst_notes  # noqa: E402
 from services.live_notes import Note  # noqa: E402
 from services.live_projection_inputs import DEFAULT_TIP, LiveInputs, noted_inputs  # noqa: E402
-from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior  # noqa: E402
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word  # noqa: E402
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("run this under Python 3.12, the pipeline's version (its float sum is the one the engine matches)")
@@ -406,8 +406,17 @@ def morning_inputs(season: dict, games: list, as_of: date, seed: int,
                       for back in sorted(st.sample((-2, -1, 0, 1, 2, 3), st.choice((1, 1, 2)))))
         if any(chance is not None for _day, chance in found):
             statuses[pid] = found
+
+    # what the injury reports say of each player's next game (step 9 of the fit), whatever else is known of
+    # him: most teams followed, half of them filed. Drawn on their own too.
+    wr = random.Random(seed * 13 + 7)
+    filed = {team: wr.random() < 0.5 for team in sorted(set(season["teams"])) if wr.random() < 0.9}
+    words = {
+        pid: Word(was_out=wr.random() < (0.7 if pid in known else 0.2), filed=filed[team], available=wr.random() < 0.1)
+        for pid, team in teams if team in filed
+    }
     return {"teams": teams, "known": known, "notes": notes, "analyst": analyst, "last_played": last_played,
-            "statuses": statuses}
+            "statuses": statuses, "words": words}
 
 
 # ---- the pipeline's own steps --------------------------------------------------------------------------
@@ -425,7 +434,7 @@ def priced(inputs: LiveInputs, analyst: list[Note], analyst_live: bool, coeffs: 
             live_rows.ProjectionAdjustment, live_rows.note_of = real
     morning = morning_of(inputs, coeffs)
     rows = build_rows(inputs, morning, coeffs, None)
-    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses)
+    projections = project(morning, coeffs, inputs.known, inputs.role_notes, inputs.statuses, inputs.words)
     return rows, projections
 
 
@@ -460,6 +469,8 @@ def flat_coefficients(doc: dict) -> dict:
     out["usage_slope"] = 0.0
     out["development"] = {}
     out.pop("near_rates", None)
+    out["games"].pop("role", None)
+    out["games"].pop("words", None)
     return out
 
 
@@ -520,7 +531,7 @@ def main(out_dir: str) -> int:
                     prior_as_of=date(as_of.year if as_of.month > 9 else as_of.year - 1, 10, 15),
                     teams=dict(extra["teams"]), ages=ages, positions=positions, known_before_notes=extra["known"],
                     last_played=extra["last_played"], finished=finished,
-                    statuses=extra["statuses"], status_table=table,
+                    statuses=extra["statuses"], status_table=table, words=extra["words"],
                     **noted_inputs(extra["known"], extra["notes"], as_of, extra["last_played"]),
                 )
                 midday = "" if share is None else f"/after-{len(finished)}-games"
@@ -543,6 +554,7 @@ def main(out_dir: str) -> int:
                         "known": [[pid, availability(a)] for pid, a in extra["known"].items()],
                         "statuses": [[pid, [list(v) for v in found]] for pid, found in extra["statuses"].items()],
                         "status_table": table,
+                        "words": [[pid, w.was_out, w.filed, w.available] for pid, w in extra["words"].items()],
                         "notes": [note_json(n) for n in extra["notes"].values()],
                         "analyst_notes": [note_json(n) for n in extra["analyst"]],
                         "last_played": [[pid, t] for pid, t in extra["last_played"].items()],
