@@ -6,6 +6,7 @@ and the shares and chances fitted on them.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -176,3 +177,18 @@ def test_a_fit_without_the_reports_carries_the_committed_numbers_over():
     assert fitted.word_half_life in [half for half, _brier in table]
     assert carried_over(_coeffs(version="t-1"), fitted) == replace(fitted, version="t-1")
     assert without(fitted) == _coeffs()
+
+
+@pytest.mark.parametrize("reports", [None, "one season"])
+def test_a_full_fit_with_too_few_reports_keeps_the_committed_chances(tmp_path, reports):
+    from scripts.fit_live_projection import OUT, chances_or_committed
+
+    if reports:
+        (tmp_path / "reports_2026.csv").write_text(HEADER)
+    doc = json.loads(OUT.read_text())
+    committed = Coefficients.from_json(doc)
+    lines = {2025: [], 2026: []}
+    fitted, record = chances_or_committed(
+        doc, lines, [2025, 2026], {}, str(tmp_path) if reports else None, _coeffs(version="t-1"), {}, None, 1)
+    assert fitted == carried_over(_coeffs(version="t-1"), committed)
+    assert fitted.role_shares and fitted.carried == committed.carried and record == doc["chance_fit"]

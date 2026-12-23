@@ -412,6 +412,19 @@ def play_chances(lines: dict[int, list[BoxLine]], seasons: list[int], names: dic
     }
 
 
+def chances_or_committed(doc: dict, lines: dict[int, list[BoxLine]], seasons: list[int], names: dict[int, str],
+                         directory: Optional[str], coeffs: Coefficients, history: dict,
+                         season_coeffs: SeasonCoefficients, jobs: int) -> tuple[Coefficients, Optional[dict]]:
+    """`play_chances` for a full fit. With no reports to fit them on, or too few seasons of them, the
+    chances of `doc` (the committed file) and their record are carried over, never dropped."""
+    if directory:
+        fitted, record = play_chances(lines, seasons, names, directory, coeffs, history, season_coeffs, jobs)
+        if record:
+            return fitted, record
+    print("no reports to fit on: the bench's chances and the reports' word stay as committed", file=sys.stderr)
+    return chances.carried_over(coeffs, Coefficients.from_json(doc)), doc.get("chance_fit")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--from-csv", help="directory of box score CSVs")
@@ -575,13 +588,8 @@ def main() -> int:
     coeffs = replace(coeffs, near_prior_games=near_weight,
                      near_prior_half_life=weight_half if near_weight is not None else 0.0)
     coeffs, near_rates_fit = near_rates(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
-    committed = json.loads(OUT.read_text())
-    chance_fit = committed.get("chance_fit")
-    if args.reports:
-        coeffs, chance_fit = play_chances(lines, seasons, names, args.reports, coeffs, history, season_coeffs, args.jobs)
-    else:
-        coeffs = chances.carried_over(coeffs, Coefficients.from_json(committed))
-        print("no --reports: the bench's chances and the reports' word stay as committed", file=sys.stderr)
+    coeffs, chance_fit = chances_or_committed(json.loads(OUT.read_text()), lines, seasons, names, args.reports, coeffs,
+                                              history, season_coeffs, args.jobs)
     version = f"live-{season_label(seasons[-1] + 1)}-{date.today().isoformat()}"
     doc = {
         "version": version,
