@@ -92,8 +92,8 @@ jobs:
           path: coverage.xml
 
   # The React dashboard (dashboard/). The API and its only consumer share this
-  # repo, so the schema snapshot is re-exported and compared here, in the same
-  # run as the code that changed it: there is no deployed copy to lag behind.
+  # repo, so the types are generated and compared here, in the same run as the
+  # code that changed them: there is no deployed copy to lag behind.
   dashboard:
     runs-on: ubuntu-latest
 
@@ -125,20 +125,14 @@ jobs:
         working-directory: dashboard
         run: bun install --frozen-lockfile
 
-      - name: OpenAPI snapshot is fresh
-        run: |
-          python scripts/export_openapi.py > /tmp/openapi.json
-          if ! diff -q /tmp/openapi.json dashboard/openapi/openapi.json; then
-            echo "::error::dashboard/openapi/openapi.json is behind the API. Run: python scripts/export_openapi.py > dashboard/openapi/openapi.json && (cd dashboard && bun run generate:api)"
-            diff /tmp/openapi.json dashboard/openapi/openapi.json | head -40
-            exit 1
-          fi
-
       - name: Generated API types are fresh
         working-directory: dashboard
         run: |
           bun run generate:api
-          git diff --exit-code -- src/types/generated
+          if ! git diff --exit-code -- src/types/generated; then
+            echo "::error::dashboard/src/types/generated/api.ts is behind the API. Run: cd dashboard && bun run generate:api"
+            exit 1
+          fi
 
       - name: Unit tests
         working-directory: dashboard

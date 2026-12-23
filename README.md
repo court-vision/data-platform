@@ -295,14 +295,9 @@ VITE_DEV_TOKEN=<pipeline token> bun run dev    # the variable is optional: it sk
 |---|---|
 | `bun run build` | `tsc`, `vite build`, then `scripts/check-build.ts`, which fails the build when a desk theme listed in `themes.ts` has no token block in the CSS or the desk fonts are undefined (either paints the page wrong, with no error), or a dev token reached the bundle (the build sets `VITE_DEV_TOKEN` to a sentinel and looks for it) |
 | `bun test src` | Unit tests for the pure logic (`src/lib`) and the pages, rendered to markup with no DOM. `bunfig.toml` preloads `src/test-setup.ts`, which turns each CSS module into a map from every class to its own name, so a test reads `class="row"` |
-| `bun run generate:api` | Regenerates `src/types/generated/api.ts` from `openapi/openapi.json` |
+| `bun run generate:api` | Writes `src/types/generated/api.ts` from the public app in this checkout, with [typestry](https://github.com/court-vision/typestry)'s generator |
 
-**After changing a response model the dashboard reads**, refresh the snapshot and the types in the same commit — CI's `dashboard` job re-exports and fails on a difference:
-
-```bash
-python scripts/export_openapi.py > dashboard/openapi/openapi.json
-(cd dashboard && bun run generate:api)
-```
+**After changing a response model the dashboard reads**, run `bun run generate:api` in the same commit — CI's `dashboard` job runs it too and fails on a difference. No copy of the API itself is kept: the types are the only generated file.
 
 Response models the dashboard consumes extend `schemas.common.ApiModel`, so fields with defaults are `required` in the schema and come out as `field: T | null` rather than `field?: T | null`.
 
