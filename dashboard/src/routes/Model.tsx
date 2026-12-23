@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router"
 
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton } from "@/components/blocks"
 import { ChanceBlock, FindingsBlock, GroupsBlock, ModelTiles, NightBlock, NightsBlock, StatsBlock } from "@/components/ModelBlocks"
+import { RepriceButton } from "@/components/RepriceButton"
 import { usePageContext } from "@/components/shell/pageContext"
 import { MODEL_REFETCH_MS, useModelNight, useModelScorecard } from "@/hooks/useModel"
 import { useNow } from "@/hooks/useNow"
@@ -68,7 +69,12 @@ export function Model() {
             </>
           )
         }
-        actions={<RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={MODEL_REFETCH_MS} />}
+        actions={
+          <>
+            <RepriceButton />
+            <RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={MODEL_REFETCH_MS} />
+          </>
+        }
       />
 
       {query.error && (

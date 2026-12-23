@@ -137,6 +137,25 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
         """,
         failure_message="player_rolling_stats contains unsupported window_days values",
     ),
+    # What waits for a time is held by the durable flows (Restate), and its row says when it was due. One an
+    # hour late either keeps failing or has nobody holding it (restarting the flows service sets every timer
+    # from the rows again).
+    SQLQualityCheck(
+        name="scheduled_work_an_hour_overdue",
+        severity="critical",
+        table="usr.scheduled_pickups",
+        sql="""
+            SELECT
+              (SELECT COUNT(*) FROM usr.scheduled_pickups
+               WHERE status = 'pending'
+                 AND GREATEST(not_before_at, COALESCE(next_attempt_at, not_before_at)) < NOW() - INTERVAL '1 hour')
+            + (SELECT COUNT(*) FROM usr.stream_lanes
+               WHERE status = 'active' AND next_decision_at < NOW() - INTERVAL '1 hour')
+            + (SELECT COUNT(*) FROM usr.ai_asks
+               WHERE state = 'pending' AND due_at < NOW() - INTERVAL '1 hour')
+        """,
+        failure_message="scheduled pickups, stream lanes or asks to Dime are over an hour past their time and still waiting",
+    ),
     # Business correctness — stat values within realistic bounds
     SQLQualityCheck(
         name="player_game_stats_stat_ranges_valid",
@@ -218,13 +237,13 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 #   game_start_times   weekly (gofer's schedule-sync job, Mondays)
 #   news_claims        only when the news feed stores an item it reads (news.to_read),
 #                      and never without an OpenRouter key
-#   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (their
-#   cv_projection      route's own look, preseason_market.due; backend migration 0075)
-#   playoff_bracket,   only on postseason mornings (the playoffs route's own look,
-#   game_history       playoffs.due), and game_history by hand for history loads
-# (The scheduled pickups and Dime's asks and check-ins were here until the
-# trigger runner's step 3; gofer calls the backend for them now, so they
-# have no pipeline runs.)
+#   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (the
+#   cv_projection      calendar's preseason-market job)
+#   playoff_bracket,   only on postseason mornings (the calendar's playoffs job),
+#   game_history       and game_history by hand for history loads
+# (Scheduled pickups, stream lanes and Dime's asks have no pipeline runs: the
+# flows service calls the backend for them, and `scheduled_work_an_hour_overdue`
+# says when one is left waiting.)
 NO_DAILY_RUN: frozenset[str] = frozenset({
     "game_start_times", "news_claims", "preseason_market", "cv_projection", "playoff_bracket", "game_history",
 })

@@ -25,6 +25,8 @@ from api.v1 import pipelines as pipelines_api
 from db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
 from db.models.pipeline_run import PipelineRun
+from pipelines.gates import GateDecision
+from services import espn_watermark, post_game
 
 PATH = "/v1/internal/pipelines/post-game"
 NBA_DATE = date(2026, 3, 4)
@@ -307,14 +309,14 @@ class TestBatchRecords:
         )
         monkeypatch.setattr(pipelines_api, "probe_espn_watermark", lambda: None)
         monkeypatch.setattr(
-            pipelines_api,
-            "_espn_scoring_period_advanced",
+            espn_watermark,
+            "scoring_period_advanced",
             lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
-                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
+                GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
             ),
         )
         # The night is ESPN's period 54: every team stored 55, so tonight's batch is in.
-        monkeypatch.setattr(pipelines_api, "_night_period", lambda night: 54)
+        monkeypatch.setattr(post_game, "night_period", lambda night: 54)
 
         # 02:15 CST: past daily_matchup_scores' earliest_run_time_cst of 02:00,
         # so the ESPN gate is what decides rather than the time gate, and a run
@@ -678,10 +680,10 @@ class TestAnEarlyLastTip:
         monkeypatch.setattr(NBAApiExtractor, "check_all_games_final", lambda self, d: True)
         monkeypatch.setattr(pipelines_api, "probe_espn_watermark", lambda: None)
         monkeypatch.setattr(
-            pipelines_api,
-            "_espn_scoring_period_advanced",
+            espn_watermark,
+            "scoring_period_advanced",
             lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
-                pipelines_api.GateDecision(True, "period_advanced", {})
+                GateDecision(True, "period_advanced", {})
             ),
         )
         monkeypatch.setattr(pipelines_api, "_run_pipelines_background", fake_background)
@@ -780,13 +782,13 @@ class TestNightLooks:
         dispatched = _dispatches(monkeypatch)
         _ran(monkeypatch, _post_game_names() - {"game_schedule"})
         monkeypatch.setattr(
-            pipelines_api,
-            "_espn_scoring_period_advanced",
+            espn_watermark,
+            "scoring_period_advanced",
             lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
-                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
+                GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
             ),
         )
-        monkeypatch.setattr(pipelines_api, "_night_period", lambda night: 54)
+        monkeypatch.setattr(post_game, "night_period", lambda night: 54)
 
         batches.begun.add(NBA_DATE)
         with freeze_time(now):
@@ -899,14 +901,14 @@ class TestNightLooks:
         dispatched = _dispatches(monkeypatch)
         _ran(monkeypatch, _post_game_names())
         monkeypatch.setattr(
-            pipelines_api,
-            "_espn_scoring_period_advanced",
+            espn_watermark,
+            "scoring_period_advanced",
             lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
-                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
+                GateDecision(False, "period_unchanged_already_ran", {"espn_period": 55})
             ),
         )
         # The night is ESPN's period 54: every team stored 55, so tonight's batch is in.
-        monkeypatch.setattr(pipelines_api, "_night_period", lambda night: 54)
+        monkeypatch.setattr(post_game, "night_period", lambda night: 54)
 
         batches.begun.add(NBA_DATE)   # the night's first look was live stats' slate.final
         with freeze_time("2026-03-05T08:05:00Z"):   # 02:05 CST
@@ -935,10 +937,10 @@ class TestNightLooks:
         dispatched = _dispatches(monkeypatch)
         _ran(monkeypatch, STATS | {"game_plays"})   # it runs from 02:00, on no gate
         monkeypatch.setattr(
-            pipelines_api,
-            "_espn_scoring_period_advanced",
+            espn_watermark,
+            "scoring_period_advanced",
             lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
-                pipelines_api.GateDecision(False, "period_unchanged", {"espn_period": 55})
+                GateDecision(False, "period_unchanged", {"espn_period": 55})
             ),
         )
 
@@ -958,15 +960,15 @@ class TestNightLooks:
     ):
         _ran(monkeypatch, _post_game_names())
         monkeypatch.setattr(
-            pipelines_api,
-            "_espn_scoring_period_advanced",
+            espn_watermark,
+            "scoring_period_advanced",
             lambda nba_date, observed=None, succeeded_tonight=False, attempts_tonight=0: (
-                pipelines_api.GateDecision(False, "period_unchanged_already_ran", {"espn_period": 54})
+                GateDecision(False, "period_unchanged_already_ran", {"espn_period": 54})
             ),
         )
         # The night is ESPN's period 54 and ESPN is still on it: the fallback's run
         # stored the old period, and tonight's batch is still to come.
-        monkeypatch.setattr(pipelines_api, "_night_period", lambda night: 54)
+        monkeypatch.setattr(post_game, "night_period", lambda night: 54)
 
         batches.begun.add(NBA_DATE)   # the night's first look was live stats' slate.final
         with freeze_time("2026-03-05T09:20:00Z"):   # 03:20 CST; the window closes 03:30 CST
@@ -1028,6 +1030,12 @@ class TestTheEndOfABatch:
 
 
     def _end(self, monkeypatch, succeeded: set[str], ran_tonight: set[str], *, look_again=True, since=TONIGHT_SINCE):
+        async def poke(why):
+            self.poked.append(why)
+            return True
+
+        self.poked = []
+        monkeypatch.setattr(pipelines_api, "poke_engine", poke)
         _ran(monkeypatch, ran_tonight)
         monkeypatch.setattr(pipelines_api, "run_in_db_thread", _in_a_thread)
         asyncio.run(pipelines_api._after_post_game_batch(NBA_DATE, since, succeeded, look_again=look_again))
@@ -1082,6 +1090,13 @@ class TestTheEndOfABatch:
             self._end(monkeypatch, {"player_game_stats", "player_season_stats"}, STATS, look_again=False)
 
         assert bus.emitted("game_logs.stored") == [{"dates": ["2026-03-04"]}]
+        assert self.poked == ["the game logs of 2026-03-04 were stored again"]
+
+    def test_a_batch_that_left_the_game_logs_alone_doesnt_poke_the_engine(self, bus, monkeypatch):
+        with freeze_time("2026-03-05T08:20:00Z"):
+            self._end(monkeypatch, {"lineup_snapshots"}, _post_game_names(), look_again=False)
+
+        assert self.poked == [] and bus.emitted("game_logs.stored") == []
 
     def test_a_forced_batch_records_the_game_logs_but_sets_nothing_due(self, bus, monkeypatch):
         with freeze_time("2026-03-05T08:20:00Z"):

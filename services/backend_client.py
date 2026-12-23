@@ -1,7 +1,7 @@
 """
 Backend internal API client — the lineup-alerts and daily-actions pipelines' one call per team.
 (Until the trigger runner's step 3 the scheduled-pickups, dime-checkins and dime-asks pipelines
-called the backend through here too; gofer calls those backend routes itself now. Until the
+called the backend through here too; gofer's services call it for those now. Until the
 Rust plan's step 7 the move-ledger pipeline asked the backend to rebuild when the features service
 couldn't score; that rebuild is deleted.)
 

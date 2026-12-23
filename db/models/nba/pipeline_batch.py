@@ -171,6 +171,15 @@ class PipelineBatch(BaseModel):
             return True
 
     @classmethod
+    def closed(cls, category: str, nba_date: date_type) -> bool:
+        """`swept`, for a caller that asks again later: it raises when the table can't be read."""
+        return (
+            cls.select()
+            .where((cls.category == category) & (cls.nba_date == nba_date) & (cls.decision == WINDOW_CLOSED))
+            .exists()
+        )
+
+    @classmethod
     def started(cls, category: str, nba_date: date_type) -> Optional[bool]:
         """Has a batch of `category` that was not forced been recorded for this date? None when unreadable.
 

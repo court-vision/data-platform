@@ -41,7 +41,9 @@ from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.gates import GateDecision
 from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
 from schemas.common import ApiStatus
+from schemas.flows import NightState
 from schemas.pipeline import PipelineResult
+from services import espn_watermark
 
 GAME_DATE = date(2026, 3, 4)
 # The real batch runner; the fixture swaps the module's copy for a no-op.
@@ -116,6 +118,8 @@ def blocking(monkeypatch):
         return None
 
     monkeypatch.setattr(pipelines_api, "_run_pipelines_background", no_background)
+    # Where the night stands, on every live-stats answer once the games start
+    calls.fake(pipelines_api, "night_state", lambda night, final: NightState(night=night, final=final))
     return calls
 
 
@@ -194,8 +198,8 @@ def test_post_game_gates_run_off_the_loop(client, blocking):
     blocking.fake(PipelineRun, "last_run_since", None, kind="classmethod")
     blocking.fake(PipelineBatch, "started", False, kind="classmethod")
     blocking.fake(
-        pipelines_api,
-        "_espn_scoring_period_advanced",
+        espn_watermark,
+        "scoring_period_advanced",
         GateDecision(True, "period_advanced", {}),
     )
 
@@ -215,7 +219,7 @@ def test_post_game_gates_run_off_the_loop(client, blocking):
             "PipelineRun.count_since",
             "PipelineRun.last_run_since",
             "PipelineBatch.started",
-            "api.v1.pipelines._espn_scoring_period_advanced",
+            "services.espn_watermark.scoring_period_advanced",
             "PipelineBatch.open",
         },
     )

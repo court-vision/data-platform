@@ -39,6 +39,16 @@ QUALITY_MODELS = [DataQualityRun, DataQualityCheck]
 def quality_tables(integration_db):
     """Ensure data quality tables exist alongside integration tables."""
     db.create_tables(QUALITY_MODELS, safe=True)
+    # The backend's (migrations 0028, 0030 and 0055), as far as `scheduled_work_an_hour_overdue` reads them.
+    db.execute_sql("""
+        CREATE TABLE IF NOT EXISTS usr.scheduled_pickups (
+            id serial PRIMARY KEY, status varchar(12) NOT NULL, not_before_at timestamptz NOT NULL,
+            next_attempt_at timestamptz);
+        CREATE TABLE IF NOT EXISTS usr.stream_lanes (
+            id serial PRIMARY KEY, status varchar(8) NOT NULL, next_decision_at timestamptz);
+        CREATE TABLE IF NOT EXISTS usr.ai_asks (
+            id bigserial PRIMARY KEY, state text NOT NULL, due_at timestamptz NOT NULL);
+    """)
     yield
 
 
@@ -56,10 +66,10 @@ def clean_quality_tables(quality_tables):
 
 NOW = "NOW()"
 
-# 9 structural checks + the consistency checks + one timing check per
+# 10 structural checks + the consistency checks + one timing check per
 # registered pipeline that has a run to expect
 TIMED_PIPELINES = [check.pipeline for check in TIMING_CHECKS]
-EXPECTED_CHECK_COUNT = 9 + len(CONSISTENCY_CHECKS) + len(TIMED_PIPELINES)
+EXPECTED_CHECK_COUNT = 10 + len(CONSISTENCY_CHECKS) + len(TIMED_PIPELINES)
 
 
 def _seed_clean_data(game_date: date = date(2026, 2, 14)) -> None:
@@ -129,6 +139,55 @@ def _run_single_check(service: DataQualityService, check_name: str) -> dict:
     assert detail is not None
     assert len(detail["checks"]) == 1
     return detail["checks"][0]
+
+
+# ---------------------------------------------------------------------------
+# What the durable flows hold, by the rows
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestScheduledWorkOverdue:
+    """`scheduled_work_an_hour_overdue`, one of each kind at a time."""
+
+    @pytest.fixture(autouse=True)
+    def rows(self, integration_db, quality_tables):
+        db.execute_sql("DELETE FROM usr.scheduled_pickups; DELETE FROM usr.stream_lanes; DELETE FROM usr.ai_asks")
+        yield
+        db.execute_sql("DELETE FROM usr.scheduled_pickups; DELETE FROM usr.stream_lanes; DELETE FROM usr.ai_asks")
+
+    def failures(self) -> int:
+        return _run_single_check(DataQualityService(), "scheduled_work_an_hour_overdue")["failures"]
+
+    def test_a_pickup_is_late_an_hour_after_the_later_of_its_times(self):
+        db.execute_sql("""
+            INSERT INTO usr.scheduled_pickups (status, not_before_at, next_attempt_at) VALUES
+                ('pending', NOW() + INTERVAL '10 hours', NULL),
+                ('pending', NOW() - INTERVAL '50 minutes', NULL),
+                ('executed', NOW() - INTERVAL '10 hours', NULL),
+                ('pending', NOW() - INTERVAL '10 hours', NOW() - INTERVAL '5 minutes')
+        """)
+        assert self.failures() == 0
+        db.execute_sql("""
+            INSERT INTO usr.scheduled_pickups (status, not_before_at, next_attempt_at) VALUES
+                ('pending', NOW() - INTERVAL '61 minutes', NULL),
+                ('pending', NOW() - INTERVAL '10 hours', NOW() - INTERVAL '90 minutes')
+        """)
+        assert self.failures() == 2
+
+    def test_a_lane_and_an_ask_are_late_like_a_pickup(self):
+        db.execute_sql("""
+            INSERT INTO usr.stream_lanes (status, next_decision_at) VALUES
+                ('active', NOW() - INTERVAL '5 minutes'), ('active', NULL), ('stopped', NOW() - INTERVAL '2 days');
+            INSERT INTO usr.ai_asks (state, due_at) VALUES
+                ('pending', NOW() + INTERVAL '1 day'), ('done', NOW() - INTERVAL '2 days');
+        """)
+        assert self.failures() == 0
+        db.execute_sql("""
+            INSERT INTO usr.stream_lanes (status, next_decision_at) VALUES ('active', NOW() - INTERVAL '2 hours');
+            INSERT INTO usr.ai_asks (state, due_at) VALUES ('pending', NOW() - INTERVAL '2 hours');
+        """)
+        assert self.failures() == 2
 
 
 # ---------------------------------------------------------------------------
