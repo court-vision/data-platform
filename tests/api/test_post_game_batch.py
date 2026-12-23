@@ -728,7 +728,7 @@ STATS = {
     "player_game_stats", "player_ownership", "player_season_stats", "player_rolling_stats",
     "player_advanced_stats", "game_schedule", "team_stats",
 }
-AFTER_TWO_CENTRAL = {"daily_matchup_scores", "lineup_snapshots", "move_ledger"}
+AFTER_TWO_CENTRAL = {"daily_matchup_scores", "lineup_snapshots", "move_ledger", "game_plays"}
 
 
 @pytest.mark.api
@@ -933,7 +933,7 @@ class TestNightLooks:
 
     def test_espn_not_landed_waits_no_later_than_the_fallback(self, client, batches, alerts, bus, monkeypatch):
         dispatched = _dispatches(monkeypatch)
-        _ran(monkeypatch, STATS)
+        _ran(monkeypatch, STATS | {"game_plays"})   # it runs from 02:00, on no gate
         monkeypatch.setattr(
             pipelines_api,
             "_espn_scoring_period_advanced",

@@ -1054,6 +1054,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/internal/pipelines/game-plays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Game Plays
+         * @description Trigger the game plays pipeline: every play of the night's games once more,
+         *     for what the NBA has corrected since they ended, and of any earlier game of
+         *     the season whose plays are missing or stop short (pipelines/game_plays.py).
+         *     Part of the post-game batch; while a game is on, its plays are read by
+         *     POST /v1/internal/live-plays instead.
+         *     Pass ?date=YYYY-MM-DD to settle a specific night, and the season up to it.
+         */
+        post: operations["trigger_game_plays_v1_internal_pipelines_game_plays_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/internal/pipelines/game-schedule": {
         parameters: {
             query?: never;
@@ -1250,8 +1275,9 @@ export interface paths {
          *     then asks every 15 seconds until one isn't.
          *
          *     After a run the answer carries the night's `sheet` (services/live_sheet.py),
-         *     which gofer hands to the live wire for the open screens. The answer is part
-         *     of this service's contract (schemas/live_stats.py).
+         *     which gofer hands to the live wire for the open screens, and names the games
+         *     whose plays are due (`plays_due`), which gofer then asks for on their own. The
+         *     answer is part of this service's contract (schemas/live_stats.py).
          */
         post: operations["trigger_live_stats_v1_internal_pipelines_live_stats_post"];
         delete?: never;
@@ -3461,6 +3487,13 @@ export interface components {
             games_total?: number;
             /** Pipeline Name */
             pipeline_name: string;
+            /**
+             * Plays Due
+             * @description The games whose plays are to be read now: those in play, and those just over until their plays
+             *     have been read to the end. gofer asks POST /v1/internal/live-plays for them, beside this call's own
+             *     beat, so a slow read of the plays holds up no stat line. Null when there are none.
+             */
+            plays_due?: components["schemas"]["NbaGameId"][] | null;
             /**
              * Quiet
              * @description No game is on: no games today, more than 15 minutes before the first tip, or every game final and
@@ -7251,6 +7284,38 @@ export interface operations {
                 seasons?: string[];
                 /** @description Any of `regular`, `play_in`, `playoffs`. Omit for all three (with `seasons`). */
                 season_types?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_game_plays_v1_internal_pipelines_game_plays_post: {
+        parameters: {
+            query?: {
+                /** @description Override game date (YYYY-MM-DD). Omit for automatic date. */
+                date?: string | null;
             };
             header?: never;
             path?: never;

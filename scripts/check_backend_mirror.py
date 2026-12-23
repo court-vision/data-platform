@@ -65,6 +65,7 @@ MIRRORED = [
     "db/models/nba/breakout_candidates.py",
     "db/models/nba/daily_rankings.py",  # dp writes (daily_rankings pipeline), backend reads
     "db/models/nba/draft_market.py",
+    "db/models/nba/game_plays.py",     # dp writes (services/game_plays.py), backend reads
     "db/models/nba/model_scores.py",   # dp writes (model_score pipeline) and reads (the Model page)
     "db/models/nba/night_prices.py",   # dp writes (services/night_prices.py) and reads (the Model page)
     "db/models/nba/news.py",           # dp writes (news pipeline), backend reads
@@ -112,6 +113,8 @@ SHAPE_MIRRORS = [
     # A pushed live line (services/live_sheet.py) is laid over the backend's
     # GET /v1/live/players/today line by the frontend, so it needs every field.
     ("schemas/live.py", "LivePlayerItem", "services/live_sheet.py", "LINE_FIELDS", ("game_date",)),
+    # A pushed play is laid over the plays of the backend's GET /v1/games/{date}/{game_id}/plays.
+    ("schemas/games.py", "GamePlay", "pipelines/transformers/plays.py", "SHOWN_FIELDS", ()),
 ]
 
 # Same path, deliberately different. Each entry is a decision, not an accident.

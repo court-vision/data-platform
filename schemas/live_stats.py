@@ -117,6 +117,10 @@ class LiveStatsData(Message):
     run that read box scores, or lost the run lock to one that is reading them, is not quiet."""
     sheet: Optional[LiveSheet] = None
     """the night as this run left it; null when nothing ran, or when it could not be read back"""
+    plays_due: Optional[list[NbaGameId]] = None
+    """The games whose plays are to be read now: those in play, and those just over until their plays
+    have been read to the end. gofer asks POST /v1/internal/live-plays for them, beside this call's own
+    beat, so a slow read of the plays holds up no stat line. Null when there are none."""
 
 
 class LiveStatsResponse(Message):

@@ -172,6 +172,15 @@ class Settings(BaseSettings):
     # again, in the pipeline's own thread.
     live_box_score_workers: int = 8
 
+    # A game's plays (cdn.nba.com, pipelines/extractors/nba_plays.py) are read directly: the
+    # backend has read the box scores beside them that way all along. True sends them through
+    # the proxy above, should the CDN ever turn this service's egress away. That costs money:
+    # 34 KB a game each time its file changes, every few seconds while it is on.
+    live_plays_via_proxy: bool = False
+    # How many games' plays are read at a time, on threads of their own, and how long one read may take.
+    live_plays_workers: int = 8
+    live_plays_timeout_seconds: float = 8.0
+
     # The availability pipeline copies each date's verdicts into nba.player_injuries
     # for that table's readers (Scout's status chip, team rosters, the AI tool), which
     # gives off days and the offseason a status (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md
@@ -268,6 +277,7 @@ class Settings(BaseSettings):
         "availability": 3,        # two-minute cadence: three misses is six minutes
         "dime-checkins": 3,       # runs when a check-in falls due; a failed run's are retried a minute later
         "dime-asks": 5,           # runs when an ask falls due; a failed run's are retried a minute later
+        "live-plays": 18,         # beside live-stats, on its beat: a minute and a half without a play read, not a slow file
         "night-prices": 10,       # after each rerun of the engine; a miss costs the Model page one bar
     }
     alert_cron_streak_default_threshold: int = 2
