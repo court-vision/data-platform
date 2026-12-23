@@ -180,14 +180,18 @@ class BuiltMorning(Outcome):
     builds: dict[str, features.MorningBuild] = field(default_factory=dict)
     # The season as the model reads it, when it was asked for
     reading: Optional[Reading] = None
+    # Everything the builds read, when it was asked for: the engine's own document, stored whole
+    # (nba.morning_inputs) and never read here
+    inputs: Optional[dict[str, Any]] = None
 
     @classmethod
     def from_answer(cls, answer: features.MorningAnswer, season: str, as_of: date,
-                    kinds: Sequence[features.NotesRead], reading: bool = False) -> "BuiltMorning":
+                    kinds: Sequence[features.NotesRead], reading: bool = False,
+                    inputs: bool = False) -> "BuiltMorning":
         """Refuses an answer that is not the morning and the builds asked for, and a build with
         no rows: a morning that is asked for always projects someone, and whoever stores an
         empty one empties the day. With `reading` the answer must carry the season as the model
-        reads it, every projected player of every build in it."""
+        reads it, every projected player of every build in it, and with `inputs` what it read."""
         day = as_of.isoformat()
         if (answer["season"], answer["as_of"]) != (season, day):
             raise NoAnswer("features_wrong_morning")
@@ -209,8 +213,11 @@ class BuiltMorning(Outcome):
             season_read = Reading.from_answer(sent)
             for build in builds.values():
                 season_read.covers(build)
+        saved = answer.get("inputs") if inputs else None
+        if inputs and not (isinstance(saved, dict) and saved):
+            raise malformed("what the morning was built from was not sent")
         return cls(available=True, version=answer["version"], coefficients=answer["coefficients"], read=answer["read"],
-                   builds=builds, reading=season_read)
+                   builds=builds, reading=season_read, inputs=saved)
 
 
 @dataclass(frozen=True)
@@ -419,10 +426,12 @@ class EngineClient(FeaturesClient):
     log_name = "engine_client"
 
     def morning(self, season: str, as_of: date, kinds: Sequence[features.NotesRead] = (HAND,),
-                correlation_id: Optional[str] = None, *, reading: bool = False) -> BuiltMorning:
+                correlation_id: Optional[str] = None, *, reading: bool = False,
+                inputs: bool = False) -> BuiltMorning:
         """Every player's row for the morning of `as_of`, built from what the tables hold now,
         once for each of `kinds` (`HAND`, `ANALYST`). With `reading`, also the season as the
-        model reads it (`BuiltMorning.reading`)."""
+        model reads it (`BuiltMorning.reading`); with `inputs`, everything the builds read, to
+        store beside the rows (`BuiltMorning.inputs`)."""
         kinds = list(kinds)
         if not kinds or len(set(kinds)) != len(kinds):
             raise ValueError(f"kinds names no build, or one twice: {kinds}")
@@ -432,9 +441,11 @@ class EngineClient(FeaturesClient):
         if reading:
             # only when wanted: a morning asked without it is asked as it always was
             body["reading"] = True
+        if inputs:
+            body["inputs"] = True
         built, call = self._put(
             BuiltMorning, features.MORNING, lambda: body,
-            lambda answer: BuiltMorning.from_answer(answer, season, as_of, kinds, reading),
+            lambda answer: BuiltMorning.from_answer(answer, season, as_of, kinds, reading, inputs),
             MORNING_READ_TIMEOUT_SECONDS, correlation_id,
         )
         self._tell(

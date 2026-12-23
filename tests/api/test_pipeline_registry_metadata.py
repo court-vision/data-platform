@@ -39,7 +39,7 @@ GOFER_JOBS = {
 }
 
 # SCHEDULED pipelines that no gofer job fires (manual trigger only).
-UNSCHEDULED = {"season_history"}
+UNSCHEDULED = {"season_history", "injury_report_history"}
 
 
 def _post_paths(app) -> set[str]:

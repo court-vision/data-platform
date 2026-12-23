@@ -66,18 +66,22 @@ has answered: a batch that started or ended in between may have left the
 engine rows of both nights, and the morning waits as it would have.
 
 Everything is written in one transaction: a reader resolving "the latest
-snapshot" never finds half of one.
+snapshot" never finds half of one. The engine also hands back everything it
+built the rows from, and that is stored with them (nba.morning_inputs): most of
+it is overwritten as the season goes on, and with it the engine's replay builds
+any morning again, exactly as it was or as an idea would have had it.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Optional
+from uuid import UUID
 
 from core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
-from db.models.nba import Game, PlayerProjection
+from db.models.nba import Game, MorningInputs, PlayerProjection
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
@@ -90,10 +94,12 @@ from pipelines.daily_rankings import (
     today_et,
 )
 from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.engine_client import ANALYST, HAND, engine_client_from_settings, stored_rows
+from services.engine_client import ANALYST, HAND, BuiltMorning, engine_client_from_settings, stored_rows
 from services.live_projection_inputs import LiveInputs, load_inputs
 
 if TYPE_CHECKING:
+    from typestry import features
+
     from services.status_refit import Refit
 
 SOURCE = "cv_live"
@@ -183,6 +189,29 @@ def store(rows: list[dict], season: str, day: date, source: str = SOURCE) -> Non
             )
 
 
+def publish(built: BuiltMorning, kind: features.NotesRead, season: str, day: date,
+            run_id: Optional[UUID]) -> list[dict]:
+    """Store the morning everybody reads, `kind`'s build of it, with everything the engine built
+    it from (nba.morning_inputs), in one transaction: built again from those inputs on the same
+    coefficients, it is these rows. Returns them."""
+    rows = stored_rows(built.builds[kind], SOURCE, run_id)
+    if not built.inputs:
+        raise ValueError("a morning is published with what it was built from: ask for its inputs")
+    with db.atomic():
+        store(rows, season, day)
+        (
+            MorningInputs.insert(season=season, as_of_date=day, notes=kind, inputs=built.inputs,
+                                 pipeline_run_id=run_id)
+            .on_conflict(
+                conflict_target=[MorningInputs.season, MorningInputs.as_of_date],
+                preserve=[MorningInputs.notes, MorningInputs.inputs, MorningInputs.pipeline_run_id,
+                          MorningInputs.created_at],
+            )
+            .execute()
+        )
+    return rows
+
+
 class LiveProjectionPipeline(BasePipeline):
     """Build and publish the morning's live projection."""
 
@@ -241,7 +270,7 @@ class LiveProjectionPipeline(BasePipeline):
         self._refit(ctx, day)
 
         kind = ANALYST if settings.analyst_live else HAND
-        built = self.engine.morning(season, day, [kind], correlation_id=get_correlation_id())
+        built = self.engine.morning(season, day, [kind], correlation_id=get_correlation_id(), inputs=True)
         if not built.available or built.read is None:
             ctx.increment_failed(1, f"engine:{built.reason}")
             raise LiveProjectionFailed(f"the engine could not build the morning ({built.reason})")
@@ -253,7 +282,7 @@ class LiveProjectionPipeline(BasePipeline):
         if moved and waits:
             return self._not_ready(ctx, day, moved, rebuild)
 
-        rows = stored_rows(build, SOURCE, ctx.run_id)
+        rows = publish(built, kind, season, day, ctx.run_id)
         ctx.log.info(
             "live_projection_built",
             as_of=str(day), players=len(rows), lines=read["lines"], projected=read["projected"],
@@ -264,7 +293,6 @@ class LiveProjectionPipeline(BasePipeline):
             analyst_notes=build["analyst_notes"], status_table=read["status_table"], statuses=read["statuses"],
         )
 
-        store(rows, season, day)
         ctx.increment_records(len(rows))
 
     def _not_ready(self, ctx: PipelineContext, day: date, reason: str, rebuild: bool) -> None:

@@ -226,8 +226,8 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 #       fail when one night's games tip later than the night before's.
 #   a run in the last 24 hours      SCHEDULED pipelines on a daily or faster
 #       cron job.
-#   nothing                         a pipeline no cron job runs (season_history:
-#       by hand, once a year), and the ones in NO_DAILY_RUN.
+#   nothing                         a pipeline no cron job runs (season_history and
+#       injury_report_history: by hand, once a year), and the ones in NO_DAILY_RUN.
 #
 # WARNING severity: a late or missing run is something to look at, and the
 # tables it would have written are judged by their own checks.

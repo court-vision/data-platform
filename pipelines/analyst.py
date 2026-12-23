@@ -94,7 +94,7 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import cv_rows, now_eastern, today_et
-from pipelines.live_projection import DAY_TURNS_HOUR_ET, SOURCE, LiveProjectionPipeline, store, stored_on
+from pipelines.live_projection import DAY_TURNS_HOUR_ET, SOURCE, LiveProjectionPipeline, publish, store, stored_on
 from services import analyst_inputs, analyst_notes
 from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
 from services.analyst_screen import Candidate, screen
@@ -417,13 +417,14 @@ class AnalystPipeline(BasePipeline):
     # ---- the projection everybody reads -------------------------------------------------------
 
     def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[features.NotesRead], *,
-                 reading: bool = False) -> BuiltMorning:
-        """The day's projection as the engine builds it now, once for each of `kinds`, and
-        with `reading` the season as its model reads it. A morning it can't build fails the
+                 reading: bool = False, inputs: bool = False) -> BuiltMorning:
+        """The day's projection as the engine builds it now, once for each of `kinds`,
+        with `reading` the season as its model reads it, and with `inputs` what it read. A morning it can't build fails the
         run, and so does one with a build that projects nobody, or a reading that leaves a
         projected player out (the client hands none on): read against, it would screen no
         player, and stored, it would replace the day's snapshot with nothing."""
-        built = self.engine.morning(season, day, kinds, correlation_id=get_correlation_id(), reading=reading)
+        built = self.engine.morning(season, day, kinds, correlation_id=get_correlation_id(), reading=reading,
+                                    inputs=inputs)
         if not built.available:
             ctx.increment_failed(1, f"engine:{built.reason}")
             raise AnalystFailed(f"the engine could not build the day's projection ({built.reason})")
@@ -440,6 +441,8 @@ class AnalystPipeline(BasePipeline):
         rebuild that finds this one going is skipped and tried again (the editor's
         does), and reads these notes when it runs; one already going is waited for.
 
+        What it was built from is stored with it, as the morning's own run does.
+
         Returns the same morning without the analyst's notes, built by the engine
         from the same read, and how many of the analyst's notes the stored one read."""
         for attempt in range(PUBLISH_ATTEMPTS):
@@ -447,10 +450,9 @@ class AnalystPipeline(BasePipeline):
                 sleep(PUBLISH_WAIT_SECONDS)
             try:
                 with pipeline_lock(PROJECTION_LOCK):
-                    built = self._morning(ctx, season, day, [ANALYST, HAND])
+                    built = self._morning(ctx, season, day, [ANALYST, HAND], inputs=True)
                     noted = built.builds[ANALYST]
-                    store(stored_rows(noted, SOURCE, ctx.run_id), season, day)
-                    ctx.increment_records(len(noted["rows"]))
+                    ctx.increment_records(len(publish(built, ANALYST, season, day, ctx.run_id)))
                     return built.builds[HAND], noted["analyst_notes"]
             except LockNotAcquired:
                 continue

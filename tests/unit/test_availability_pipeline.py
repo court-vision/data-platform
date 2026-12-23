@@ -35,7 +35,14 @@ from pipelines.availability import (
     unmatched_names,
 )
 from pipelines.extractors.espn_injuries import EspnInjury
-from pipelines.extractors.nba_injury_report import InjuryReport, ReportEntry, ReportTeam, report_stamp
+from pipelines.extractors.nba_injury_report import (
+    InjuryReport,
+    NbaInjuryReportExtractor,
+    ReportEntry,
+    ReportTeam,
+    report_stamp,
+    report_url,
+)
 from pipelines.transformers.availability import (
     ET,
     GameContext,
@@ -210,6 +217,15 @@ def test_the_newest_report_is_this_quarter_hours_else_the_one_before():
     assert late.asked == [six, quarter_to]
     assert newest_report(late, et(GAME_DAY, 18, 2), quarter_to) is None                    # nothing new yet
     assert newest_report(_Reports(), et(GAME_DAY, 18, 2), None) is None
+
+
+def test_the_newest_report_is_asked_of_the_leagues_host_by_its_stamp(monkeypatch):
+    """The real extractor behind it, down to the address: a stand-in takes whatever it is given."""
+    asked: list[str] = []
+    monkeypatch.setattr(NbaInjuryReportExtractor, "get", lambda self, url: asked.append(url) or b"pdf")
+    six = et(GAME_DAY, 18, 0)
+    assert newest_report(NbaInjuryReportExtractor(), et(GAME_DAY, 18, 2), None) == (six, b"pdf")
+    assert asked == [report_url(six)] and asked[0].startswith("https://")
 
 
 # ---- the NBA's report: its lines as observations -------------------------------------------
