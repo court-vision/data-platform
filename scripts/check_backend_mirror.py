@@ -114,7 +114,7 @@ SHAPE_MIRRORS = [
     # GET /v1/live/players/today line by the frontend, so it needs every field.
     ("schemas/live.py", "LivePlayerItem", "services/live_sheet.py", "LINE_FIELDS", ("game_date",)),
     # A pushed play is laid over the plays of the backend's GET /v1/games/{date}/{game_id}/plays.
-    ("schemas/games.py", "GamePlay", "pipelines/transformers/plays.py", "SHOWN_FIELDS", ()),
+    ("schemas/games.py", "GamePlay", "pipelines/transformers/plays.py", "PLAY_FIELDS", ()),
 ]
 
 # Same path, deliberately different. Each entry is a decision, not an accident.
