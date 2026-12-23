@@ -1,146 +1,24 @@
 """
-Where provider credentials are read from and written to.
+Where provider credentials are read from, and where a renewed Yahoo token is saved.
 
-Credentials used to live in `usr.teams.league_info` as plaintext JSON alongside
-non-secret fields. They now live encrypted in `usr.provider_connections`, keyed
-by (user, provider, provider-side account) -- one row per real account instead
-of one copy per team.
-
-Every path is dual-mode so the migration can be deployed before it is completed:
-
-    CREDENTIAL_KEYS unset    -> the store is off; secrets stay in league_info
-                                exactly as before (local dev, tests, and the
-                                deploy that precedes setting the variable)
-    set, team unlinked       -> reads fall back to league_info, writes create a
-                                connection and strip the secrets from the JSON
-    set, team linked         -> reads decrypt, writes update the connection
-
-So a team is migrated the first time it is written, and `scripts/backfill_provider_connections.py`
-moves the rest. Nothing has to happen in a particular order.
+They live encrypted in `usr.provider_connections`, keyed by (user, provider,
+provider-side account). The backend owns the write that creates a connection and
+strips the secrets from `usr.teams.league_info`; a team it has not moved yet
+still carries them there, and with `CREDENTIAL_KEYS` unset the store is off and
+every team does. So both paths here handle a linked and an unlinked team.
 
 The one rule callers must respect: hydrate only where credentials are actually
-needed (provider calls), never on the path that builds an API response.
+needed (provider calls).
 """
 
 from __future__ import annotations
 
 import json
-import re
-from typing import Any, Optional
 
 from core import crypto
 from core.logging import get_logger
 
 log = get_logger("credentials")
-
-# The fields that are credentials, per provider. Everything else in league_info
-# (league_id, team_name, year, scoring_preview, yahoo_team_key) is not secret
-# and stays where it is.
-SECRET_FIELDS: dict[str, tuple[str, ...]] = {
-    "espn": ("espn_s2", "swid"),
-    "yahoo": ("yahoo_access_token", "yahoo_refresh_token", "yahoo_token_expiry"),
-}
-
-ALL_SECRET_FIELDS: frozenset[str] = frozenset(f for fields in SECRET_FIELDS.values() for f in fields)
-
-_SWID_NOISE = re.compile(r"[\s{}]")
-
-
-def _provider_of(payload: dict) -> str:
-    provider = payload.get("provider", "espn")
-    return provider.value if hasattr(provider, "value") else str(provider)
-
-
-def split_secrets(payload: dict) -> tuple[dict, dict]:
-    """(payload without any credential field, just the credential fields present)."""
-    fields = SECRET_FIELDS.get(_provider_of(payload), ())
-    secrets = {k: payload[k] for k in fields if payload.get(k)}
-    public = {k: v for k, v in payload.items() if k not in ALL_SECRET_FIELDS}
-    return public, secrets
-
-
-def normalize_swid(value: Optional[str]) -> str:
-    """ESPN's SWID in its canonical form: an upper-case GUID in braces.
-
-    The backend's credential_service.normalize_swid and migration 0024 apply the
-    same rule. The connection row is keyed by it, so every spelling of one
-    account must be one string. Empty stays empty.
-    """
-    guid = _SWID_NOISE.sub("", value or "").upper()
-    return "{" + guid + "}" if guid else ""
-
-
-def _external_account_id(provider: str, secrets: dict) -> str:
-    """The provider-side account a credential belongs to.
-
-    ESPN's SWID is the account guid, so two leagues on one ESPN account collapse
-    to a single connection. Yahoo exposes no comparable id here, so all of a
-    user's Yahoo credentials share one row.
-    """
-    if provider == "espn":
-        return normalize_swid(secrets.get("swid"))[:128]
-    return ""
-
-
-def _holds(connection, secrets: dict) -> bool:
-    """Whether `connection` already stores exactly `secrets`."""
-    try:
-        return json.loads(crypto.decrypt(connection.secret_ciphertext, connection.key_version)) == secrets
-    except crypto.CredentialDecryptionError:
-        return False
-
-
-def persist(user_id: int, team, payload: dict) -> Optional[int]:
-    """Move the credentials in `payload` into the encrypted store.
-
-    Returns the connection id, or None when the store is disabled. `team` is
-    updated in place and saved: `league_info` loses its secrets and
-    `provider_connection_id` gains the link.
-
-    Saving the secrets a row already holds changes nothing. New ones clear its
-    verdicts (`verified_at` / `auth_failed_at`), which were about the old ones.
-    """
-    if not crypto.is_enabled():
-        return None
-
-    public, secrets = split_secrets(payload)
-    if not secrets:
-        return team.provider_connection_id
-
-    from db.models.provider_connections import ProviderConnection
-
-    provider = _provider_of(payload)
-    if provider == "espn" and secrets.get("swid"):
-        secrets = {**secrets, "swid": normalize_swid(secrets["swid"])}
-    account = _external_account_id(provider, secrets)
-
-    connection = ProviderConnection.get_or_none(
-        (ProviderConnection.user == user_id)
-        & (ProviderConnection.provider == provider)
-        & (ProviderConnection.external_account_id == account)
-    )
-    if connection is None or not _holds(connection, secrets):
-        ciphertext, key_version = crypto.encrypt(json.dumps(secrets))
-        fields = {
-            "secret_ciphertext": ciphertext,
-            "key_version": key_version,
-            "expires_at": secrets.get("yahoo_token_expiry") or None,
-            "verified_at": None,
-            "auth_failed_at": None,
-        }
-        if connection is None:
-            connection = ProviderConnection.create(
-                user=user_id, provider=provider, external_account_id=account, **fields
-            )
-        else:
-            for name, value in fields.items():
-                setattr(connection, name, value)
-            connection.save()
-
-    team.provider_connection_id = connection.id
-    team.league_info = json.dumps(public)
-    team.save()
-    return connection.id
 
 
 def hydrate(team, payload: dict) -> dict:

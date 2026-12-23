@@ -20,7 +20,7 @@ from fastapi import FastAPI
 
 from core.middleware import setup_middleware
 from core.db_middleware import DatabaseMiddleware
-from core.correlation_middleware import RequestContextMiddleware
+from cv_core.correlation_middleware import RequestContextMiddleware
 from core.health import health_response
 from core.logging import setup_logging, get_logger
 from core.settings import settings

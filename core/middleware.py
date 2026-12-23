@@ -34,7 +34,7 @@ from fastapi.responses import JSONResponse
 from peewee import InterfaceError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from core.errors import (
+from cv_core.errors import (
     DATABASE_UNAVAILABLE_CODE,
     INTERNAL_ERROR_CODE,
     VALIDATION_ERROR_CODE,

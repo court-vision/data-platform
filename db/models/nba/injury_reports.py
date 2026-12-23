@@ -11,9 +11,6 @@ a day earlier what a morning knew.
 Not the live log: what each source says as it changes is
 nba.availability_reports, and nothing live reads these. data-platform's
 `injury_report_history` pipeline writes them, a season at a time.
-
-Mirrored byte-for-byte between backend and data-platform
-(scripts/check_backend_mirror.py).
 """
 
 from datetime import datetime, timezone

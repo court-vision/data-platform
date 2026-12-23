@@ -11,7 +11,7 @@ from pipelines.transformers.category_scores import (
     espn_scoring_format,
     yahoo_category_scores,
 )
-from utils.stat_vocab import DEFAULT_POINT_WEIGHTS, ESPN_ID_TO_KEY, YAHOO_ID_TO_KEY
+from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS, ESPN_ID_TO_KEY, YAHOO_ID_TO_KEY
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 

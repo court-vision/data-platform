@@ -120,9 +120,7 @@ _MODEL_MODULES = (
     "db.models.nba",
     "db.models.pipeline_run",
     "db.models.notifications",
-    "db.models.stats.cumulative_player_stats",
     "db.models.stats.daily_matchup_score",
-    "db.models.stats.daily_player_stats",
 )
 
 

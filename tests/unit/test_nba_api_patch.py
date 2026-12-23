@@ -28,7 +28,7 @@ from nba_api.live.nba.library.http import NBALiveHTTP
 from nba_api.stats.library.http import NBAStatsHTTP
 from structlog.testing import capture_logs
 
-from core.resilience import NetworkError, RetryableError, ServerError
+from cv_core.resilience import NetworkError, RetryableError, ServerError
 from pipelines.extractors.nba_api import NBAApiExtractor
 from utils import patches
 

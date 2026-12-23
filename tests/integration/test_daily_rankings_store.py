@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from core.resilience import NetworkError
+from cv_core.resilience import NetworkError
 from db.base import db
 from db.models.nba.daily_rankings import (
     BOARD_CATEGORIES,

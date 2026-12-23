@@ -29,7 +29,7 @@ from typing import Any, Optional
 
 import requests
 
-from core.resilience import (
+from cv_core.resilience import (
     NetworkError,
     RateLimitError,
     ServerError,

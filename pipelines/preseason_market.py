@@ -34,7 +34,7 @@ from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor
 from pipelines.gates import preseason_market_window
-from utils.stat_vocab import ESPN_ID_TO_KEY
+from cv_core.scoring_vocab import ESPN_ID_TO_KEY
 
 # Presence of any of these is what makes a row worth a market snapshot. The
 # position fields ride along on that row rather than gating it: a player ESPN

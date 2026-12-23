@@ -11,9 +11,8 @@ from typing import Optional, Any
 import requests
 from pipelines.transformers.category_scores import yahoo_category_scores
 
-from core.logging import get_logger
 from core.settings import settings
-from core.resilience import (
+from cv_core.resilience import (
     with_retry,
     NetworkError,
     RateLimitError,
@@ -126,22 +125,6 @@ class YahooExtractor(BaseExtractor):
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
         }
-
-    def _parse_yahoo_team_key(self, team_key: str) -> dict:
-        """
-        Parse Yahoo team key into components.
-
-        Format: {game_key}.l.{league_id}.t.{team_id}
-        Example: 428.l.12345.t.3
-        """
-        parts = team_key.split(".")
-        if len(parts) >= 5:
-            return {
-                "game_key": parts[0],
-                "league_id": parts[2],
-                "team_id": parts[4],
-            }
-        return {"game_key": "", "league_id": "", "team_id": ""}
 
     @with_retry(
         max_attempts=settings.retry_max_attempts,

@@ -10,8 +10,8 @@ from fastapi.testclient import TestClient
 from peewee import OperationalError
 
 from core import db_middleware
-from core.correlation_middleware import RequestContextMiddleware
-from core.errors import BadRequestError, NotFoundError
+from cv_core.correlation_middleware import RequestContextMiddleware
+from cv_core.errors import BadRequestError, NotFoundError
 from core.middleware import setup_middleware
 
 

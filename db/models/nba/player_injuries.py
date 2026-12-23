@@ -73,21 +73,6 @@ class PlayerInjury(BaseModel):
             f"status='{self.status}')>"
         )
 
-    @property
-    def is_available(self) -> bool:
-        """Check if player is available to play."""
-        return self.status in ("Available", "Probable")
-
-    @property
-    def is_out(self) -> bool:
-        """Check if player is definitely out."""
-        return self.status == "Out"
-
-    @property
-    def is_game_time_decision(self) -> bool:
-        """Check if player status is uncertain."""
-        return self.status in ("Questionable", "Doubtful")
-
     @classmethod
     def upsert_injury(
         cls,
@@ -136,24 +121,6 @@ class PlayerInjury(BaseModel):
         return injury
 
     @classmethod
-    def get_current_status(cls, player_id: int) -> "PlayerInjury | None":
-        """
-        Get the most recent injury status for a player.
-
-        Args:
-            player_id: NBA player ID
-
-        Returns:
-            Most recent PlayerInjury record or None
-        """
-        return (
-            cls.select()
-            .where(cls.player_id == player_id)
-            .order_by(cls.report_date.desc())
-            .first()
-        )
-
-    @classmethod
     def get_injured_players(
         cls,
         report_date: date | None = None,
@@ -200,27 +167,4 @@ class PlayerInjury(BaseModel):
             )
             .where(cls.status != "Available")
             .order_by(cls.status, cls.player_id)
-        )
-
-    @classmethod
-    def get_player_injury_history(
-        cls,
-        player_id: int,
-        limit: int = 10,
-    ) -> list["PlayerInjury"]:
-        """
-        Get injury history for a player.
-
-        Args:
-            player_id: NBA player ID
-            limit: Maximum records to return
-
-        Returns:
-            List of PlayerInjury records ordered by date descending
-        """
-        return list(
-            cls.select()
-            .where(cls.player_id == player_id)
-            .order_by(cls.report_date.desc())
-            .limit(limit)
         )

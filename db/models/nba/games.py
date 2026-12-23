@@ -4,14 +4,13 @@ Games Table
 NBA game schedule and results.
 """
 
-from datetime import datetime, date, timedelta, UTC
+from datetime import datetime, date, UTC
 
 from peewee import (
     CharField,
     DateField,
     DateTimeField,
     IntegerField,
-    BooleanField,
     ForeignKeyField,
     TimeField,
 )
@@ -129,22 +128,6 @@ class Game(BaseModel):
         self.updated_at = datetime.now(UTC).replace(tzinfo=None)
         return super().save(*args, **kwargs)
 
-    @property
-    def is_completed(self) -> bool:
-        """Check if game has been completed."""
-        return self.status == "final"
-
-    @property
-    def winner(self) -> str | None:
-        """Get the winning team ID, or None if not completed or tie."""
-        if not self.is_completed or self.home_score is None or self.away_score is None:
-            return None
-        if self.home_score > self.away_score:
-            return self.home_team_id
-        elif self.away_score > self.home_score:
-            return self.away_team_id
-        return None  # Tie (shouldn't happen in NBA)
-
     @classmethod
     def upsert_game(cls, game_id: str, game_data: dict) -> "Game":
         """
@@ -177,87 +160,12 @@ class Game(BaseModel):
         return game
 
     @classmethod
-    def get_team_games(
-        cls,
-        team_id: str,
-        start_date: date | None = None,
-        end_date: date | None = None,
-    ) -> list["Game"]:
-        """
-        Get games for a specific team within a date range.
-
-        Args:
-            team_id: Team abbreviation
-            start_date: Start of date range (inclusive)
-            end_date: End of date range (inclusive)
-
-        Returns:
-            List of Game records
-        """
-        query = cls.select().where(
-            (cls.home_team_id == team_id) | (cls.away_team_id == team_id)
-        )
-
-        if start_date:
-            query = query.where(cls.game_date >= start_date)
-        if end_date:
-            query = query.where(cls.game_date <= end_date)
-
-        return list(query.order_by(cls.game_date))
-
-    @classmethod
     def get_games_on_date(cls, game_date: date) -> list["Game"]:
         """Get all games on a specific date."""
         return list(
             cls.select()
             .where(cls.game_date == game_date)
             .order_by(cls.game_id)
-        )
-
-    @classmethod
-    def is_back_to_back(cls, team_id: str, game_date: date) -> bool:
-        """
-        Check if this is the second game of a back-to-back for a team.
-
-        Args:
-            team_id: Team abbreviation
-            game_date: Date to check
-
-        Returns:
-            True if team played yesterday
-        """
-        yesterday = game_date - timedelta(days=1)
-        return (
-            cls.select()
-            .where(
-                ((cls.home_team_id == team_id) | (cls.away_team_id == team_id))
-                & (cls.game_date == yesterday)
-            )
-            .exists()
-        )
-
-    @classmethod
-    def get_remaining_games(cls, team_id: str, season: str) -> int:
-        """
-        Get count of remaining games for a team this season.
-
-        Args:
-            team_id: Team abbreviation
-            season: Season identifier
-
-        Returns:
-            Number of scheduled games remaining
-        """
-        today = date.today()
-        return (
-            cls.select()
-            .where(
-                ((cls.home_team_id == team_id) | (cls.away_team_id == team_id))
-                & (cls.season == season)
-                & (cls.game_date >= today)
-                & (cls.status == "scheduled")
-            )
-            .count()
         )
 
     @classmethod

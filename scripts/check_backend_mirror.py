@@ -13,12 +13,10 @@ and a rolling-stats freshness gate only one repo had.
 Exit codes: 0 clean, 1 drift found, 2 backend checkout not found (skip, not
 fail — CI without a sibling checkout should treat 2 as "not applicable").
 
-Four lists, maintained here:
+Three lists, maintained here:
 - MIRRORED: same path in both repos, must be byte-identical. Includes the
   cv-core shims — they are identical one-liners in both repos, so the guard
   watches them too.
-- RENAMED_MIRRORS: (backend path, data-platform path) pairs that must be
-  byte-identical across different paths.
 - SHAPE_MIRRORS: a backend Pydantic class and a data-platform tuple of field
   names that must name the same fields (a shape one repo builds and the other
   serves, not a shared file).
@@ -48,30 +46,20 @@ DP_ROOT = Path(__file__).resolve().parent.parent
 MIRRORED = [
     "api/__init__.py",
     "api/v1/__init__.py",
-    "core/correlation_middleware.py",  # shim over cv_core
     "core/crypto.py",                  # shim over cv_core
-    "core/errors.py",                  # shim over cv_core
     "core/logging.py",                 # shim over cv_core
     "core/nba_calendar.py",            # shim over cv_core
     "core/pipeline_auth.py",           # bearer guard for the pipeline-token routes on both sides
-    "core/resilience.py",              # shim over cv_core
     "core/season.py",                  # shim over cv_core
-    "db/models/api_keys.py",
     "db/models/lineup_snapshots.py",  # dp writes, backend reads (matchup past days)
-    "db/models/lineups.py",
     "db/models/move_outcomes.py",       # dp writes (move_ledger's rebuild), backend reads
     "db/models/nba/analyst_reads.py",  # dp writes (analyst pipeline) and reads (the morning digest)
     "db/models/nba/availability.py",   # dp writes (availability pipeline), backend reads
-    "db/models/nba/breakout_candidates.py",
     "db/models/nba/daily_rankings.py",  # dp writes (daily_rankings pipeline), backend reads
     "db/models/nba/draft_market.py",
     "db/models/nba/game_plays.py",     # dp writes (services/game_plays.py), backend reads
-    "db/models/nba/model_scores.py",   # dp writes (model_score pipeline) and reads (the Model page)
-    "db/models/nba/night_prices.py",   # dp writes (services/night_prices.py) and reads (the Model page)
-    "db/models/nba/morning_inputs.py",    # dp writes (pipelines/live_projection.py), the engine's replay reads
-    "db/models/nba/injury_reports.py",    # dp writes (pipelines/injury_report_history.py), the engine's replay reads
     "db/models/nba/news.py",           # dp writes (news pipeline), backend reads
-    "db/models/nba/news_claims.py",    # dp writes (news-claims pipeline, in shadow)
+    "db/models/nba/news_claims.py",    # dp writes (news-claims pipeline)
     "db/models/nba/player_advanced_stats.py",
     "db/models/nba/player_game_stats.py",
     "db/models/nba/player_ownership.py",
@@ -86,13 +74,9 @@ MIRRORED = [
     "db/models/notifications.py",
     "db/models/provider_connections.py",
     "db/models/scheduled_pickups.py",     # backend writes, dp reads (the move ledger's own-write rows)
-    "db/models/stats/cumulative_player_stats.py",
     "db/models/stats/daily_matchup_score.py",
-    "db/models/stats/daily_player_stats.py",
     "db/models/users.py",
-    "db/models/verifications.py",
     "pipelines/extractors/base.py",
-    "pipelines/transformers/__init__.py",  # shim over cv_core
     "schemas/__init__.py",
     "services/__init__.py",
     "services/notification_service.py",  # the alert sender's shim: settings + tables (the sender is cv_core.notifications)
@@ -100,11 +84,6 @@ MIRRORED = [
     "utils/__init__.py",
     "utils/espn_helpers.py",           # shim over cv_core
     # utils/constants.py: backend-only since 2026-09-11 — nothing here imported it.
-]
-
-# (backend path, data-platform path): byte-identical across different paths.
-RENAMED_MIRRORS = [
-    ("services/scoring/vocab.py", "utils/stat_vocab.py"),  # both shim cv_core.scoring_vocab
 ]
 
 # Shapes one repo builds and the other serves, kept by name rather than byte:
@@ -122,20 +101,18 @@ SHAPE_MIRRORS = [
 # Same path, deliberately different. Each entry is a decision, not an accident.
 KNOWN_DIVERGED = {
     "core/health.py": "reports each service's own dependencies",
-    "core/middleware.py": "dp adds dead-connection eviction",
+    "core/middleware.py": "dp adds dead-connection eviction, backend the CORS origins",
     "core/settings.py": "deliberately forked per service",
-    "core/telemetry.py": "one-line scrub difference",
+    "core/telemetry.py": "backend also scrubs cv's tokens and a SWID in a URL path",
     "db/base.py": "two DB runtimes (run_db executor vs run_in_db_thread)",
     "db/models/__init__.py": "different export sets",
     "db/models/nba/__init__.py": "dp adds pipeline/cron audit models",
-    "db/models/nba/games.py": "timestamp default styles differ",
+    "db/models/nba/games.py": "writer vs reader helpers",
     "db/models/nba/live_game_score_snapshots.py": "dp adds the writer helpers",
     "db/models/nba/live_player_stats.py": "dp adds finalize_* writer helpers",
     "db/models/nba/player_injuries.py": "writer vs reader helpers",
     "db/models/nba/player_rolling_stats.py": "backend adds the freshness gate",
-    "db/models/nba/playoff_series.py": "writer vs reader helpers",
     "db/models/pipeline_run.py": "dp adds run-tracking used by gates",
-    "db/models/stats/rankings.py": "backend compatibility shim to canonical nba/rankings models",
     "db/models/teams.py": "backend adds the League FK",
     "main.py": "different applications",
     "pipelines/__init__.py": "dp has the registry; backend a stub package",
@@ -144,8 +121,7 @@ KNOWN_DIVERGED = {
     # pipelines/extractors/espn.py, yahoo.py: data-platform only since 2026-12-02
     # (backend's copies were imported by nothing and were deleted).
     "schemas/common.py": "each repo keeps its own envelope extras",
-    "schemas/pipeline.py": "dp adds partial-success fields",
-    "services/credential_service.py": "backend is a superset (OAuth read path)",
+    "services/credential_service.py": "backend owns the writes; dp only hydrates and saves a renewed Yahoo token",
     "utils/patches.py": "dp adds proxy support",
 }
 
@@ -229,13 +205,6 @@ def main() -> int:
         elif not filecmp.cmp(b, d, shallow=False):
             failures.append(f"DIVERGED {rel}")
 
-    for brel, drel in RENAMED_MIRRORS:
-        b, d = backend / brel, DP_ROOT / drel
-        if not b.exists() or not d.exists():
-            failures.append(f"MISSING  {brel} <-> {drel}")
-        elif not filecmp.cmp(b, d, shallow=False):
-            failures.append(f"DIVERGED {brel} <-> {drel}")
-
     failures += shape_drift(backend)
 
     # New convergence candidates: identical same-path files in neither list.
@@ -257,8 +226,7 @@ def main() -> int:
         return 1
 
     print(
-        f"mirror check clean: {len(MIRRORED)} mirrored + {len(RENAMED_MIRRORS)} renamed pairs identical,"
-        f" {len(SHAPE_MIRRORS)} shapes matched"
+        f"mirror check clean: {len(MIRRORED)} mirrored files identical, {len(SHAPE_MIRRORS)} shapes matched"
     )
     if candidates:
         print("note — identical files not yet tracked (add to MIRRORED or KNOWN_DIVERGED):")
