@@ -344,7 +344,7 @@ def _fetch(monkeypatch, response: _Response, seen: list | None = None):
             seen.append((url, kwargs))
         return response
     monkeypatch.setattr("pipelines.extractors.nba_injury_report.requests.get", get)
-    return NbaInjuryReportExtractor().fetch.__wrapped__(NbaInjuryReportExtractor(), report_url(STAMP))
+    return NbaInjuryReportExtractor().fetch(STAMP)
 
 
 def test_a_stamp_not_published_yet_is_none(monkeypatch):
@@ -355,10 +355,10 @@ def test_a_stamp_not_published_yet_is_none(monkeypatch):
 
 def test_an_evening_is_looked_for_under_both_names(monkeypatch):
     asked: list[str] = []
-    monkeypatch.setattr(NbaInjuryReportExtractor, "fetch", lambda self, url: asked.append(url))
+    monkeypatch.setattr(NbaInjuryReportExtractor, "get", lambda self, url: asked.append(url))
     day = date(2025, 12, 14)
     assert NbaInjuryReportExtractor().fetch_evening(day) is None and asked == list(evening_urls(day))
-    monkeypatch.setattr(NbaInjuryReportExtractor, "fetch", lambda self, url: url.encode())
+    monkeypatch.setattr(NbaInjuryReportExtractor, "get", lambda self, url: url.encode())
     assert NbaInjuryReportExtractor().fetch_evening(day) == evening_urls(day)[0].encode()
 
 

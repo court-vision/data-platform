@@ -488,13 +488,17 @@ class NbaInjuryReportExtractor(BaseExtractor):
 
     def extract(self, stamp: Optional[datetime] = None, **kwargs: Any) -> Optional[InjuryReport]:
         """The report stamped `stamp` (default: the newest stamp), or None when it is not up yet."""
-        pdf = self.fetch(report_url(stamp or report_stamp(datetime.now(ET))))
+        pdf = self.fetch(stamp or report_stamp(datetime.now(ET)))
         return None if pdf is None else parse_injury_report(pdf)
+
+    def fetch(self, stamp: datetime) -> Optional[bytes]:
+        """The report stamped `stamp`, or None when it is not up."""
+        return self.get(report_url(stamp))
 
     def fetch_evening(self, day: date) -> Optional[bytes]:
         """A past day's 5:30 PM ET report, or None when the league published none."""
         for url in evening_urls(day):
-            pdf = self.fetch(url)
+            pdf = self.get(url)
             if pdf is not None:
                 return pdf
         return None
@@ -508,7 +512,7 @@ class NbaInjuryReportExtractor(BaseExtractor):
         base_delay=settings.retry_base_delay,
         max_delay=settings.retry_max_delay,
     )
-    def fetch(self, url: str) -> Optional[bytes]:
+    def get(self, url: str) -> Optional[bytes]:
         """The PDF's bytes; None when nothing is published there (S3's AccessDenied).
 
         Any other refusal raises: a 403 that is not S3's is the host turning the
