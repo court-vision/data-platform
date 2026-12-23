@@ -55,23 +55,25 @@ export function Model() {
         title="Model"
         sub="How far off the pricing model was: each morning's lines and chances to play against what happened, scored once the night's box scores are in. Points are Court Vision's standard fantasy points."
         meta={
-          data?.available && (
-            <>
-              <span>
-                {data.played.toLocaleString()} lines over {data.nights} {data.nights === 1 ? "night" : "nights"}
-              </span>
-              <Sep />
-              <span>
-                {formatDay(data.since)} to {formatDay(data.until)}
-              </span>
-              <Sep />
-              <span>scored {formatCentral(data.scored_at)}</span>
-              <Sep />
-              <Link to="/model/ideas" className={s.textLink}>
-                Ideas and how they scored
-              </Link>
-            </>
-          )
+          <>
+            {data?.available && (
+              <>
+                <span>
+                  {data.played.toLocaleString()} lines over {data.nights} {data.nights === 1 ? "night" : "nights"}
+                </span>
+                <Sep />
+                <span>
+                  {formatDay(data.since)} to {formatDay(data.until)}
+                </span>
+                <Sep />
+                <span>scored {formatCentral(data.scored_at)}</span>
+                <Sep />
+              </>
+            )}
+            <Link to="/model/ideas" className={s.textLink}>
+              Ideas and how they scored
+            </Link>
+          </>
         }
         actions={
           <>
