@@ -685,6 +685,14 @@ class TestComingBack:
         short = self._ramp(self._state(streak=1), [1.0, 0.5, 0.5], 1, again=0.5)
         assert short == pytest.approx([0.1, 0.05, 0.5 * 0.05 + 0.5 * 0.025])
 
+    def test_a_game_he_is_ruled_out_of_leaves_what_he_is_short_of(self):
+        first = self._ramp(self._state(streak=1), [1.0], 1)[0]
+        assert self._ramp(self._state(streak=1), [1.0, 0.0, 1.0], 1) == pytest.approx([first, 0.0, first * 0.5])
+        # and one who came back before today
+        back = self._state(gap=3, back=1)
+        left = self._ramp(back, [0.9, 0.9], None)
+        assert self._ramp(back, [0.9, 0.0, 0.9], None) == [left[0], 0.0, left[1]]
+
     def test_a_season_not_begun_has_a_ramp_of_its_own(self):
         waiting = PlayerState(player_id=LATE, team="AAA", prior=_prior(28.0), pre=True, streak=4)
         assert self._ramp(waiting, [0.0, 1.0, 1.0], 4)[1:] == pytest.approx([0.3, 0.24])

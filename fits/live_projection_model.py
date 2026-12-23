@@ -962,18 +962,24 @@ def return_ramp(
     who is back already (`missed` None) has what is left of his latest absence. His first games of
     the season after missing its opening are not one: the minutes he got in them are the role he
     has, and the ones a projection gave him are not. A game he has no chance of playing is nobody's
-    first back, and is short of nothing.
+    first back: it is short of nothing, and he is as far from his usual minutes after it as before.
     """
     if not coeffs.return_minutes:
         return [0.0] * len(chances)
     usual = role.usual if role is not None else (state.prior.minutes if state.prior is not None else 0.0)
-    if missed is None:
-        left = return_depth(usual, state.gap, False, coeffs)
-        return [left * coeffs.return_fade ** (state.back + i) for i in range(len(chances))]
-    fade = coeffs.debut_fade if state.pre else coeffs.return_fade
     out: list[float] = []
+    if missed is None:
+        left, back = return_depth(usual, state.gap, False, coeffs), state.back
+        for chance in chances:
+            out.append(left * coeffs.return_fade ** back if chance > 0.0 else 0.0)
+            back += chance > 0.0
+        return out
+    fade = coeffs.debut_fade if state.pre else coeffs.return_fade
     came = owed = 0.0           # the chance he came back in an earlier game, and what he would still be short of
     for i, chance in enumerate(chances):
+        if chance <= 0.0:
+            out.append(0.0)
+            continue
         depth = return_depth(usual, missed + i, state.pre, coeffs)
         first = min(max(chance - again * came, 0.0), 1.0 - came)
         plays = first + again * came
