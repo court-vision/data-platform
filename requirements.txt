@@ -67,6 +67,8 @@ six==1.17.0
 sniffio==1.3.1
 urllib3==2.7.0
 yarl==1.22.0
+# What the features service takes and answers, as types generated from its own code (services/features_client.py)
+typestry @ https://github.com/court-vision/typestry/archive/3559d7740a31fec92d072006400aaa22046483a1.tar.gz
 # Envelope encryption for stored provider credentials (core/crypto.py).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.

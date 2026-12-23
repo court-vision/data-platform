@@ -39,7 +39,7 @@ from db.models.nba import (
 from db.models.nba.players import Player
 from schemas.common import ApiStatus
 from services.projection_shapes import season_label, season_start
-from services.valuation_client import StandardRank, Valuation
+from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
 
@@ -96,13 +96,7 @@ def asked(engine):
 
 @pytest.fixture
 def client(monkeypatch):
-    def by_minutes(players):
-        order = sorted(players, key=lambda p: -p["line"]["min"])
-        return Valuation(available=True, league_size=12, rounds=13, playoff_weight=2.0,
-                         ranks={p["player_id"]: StandardRank(p["player_id"], i, 30.0, i, 28.0)
-                                for i, p in enumerate(order, start=1)})
-
-    monkeypatch.setattr(projections, "_valuation", by_minutes)
+    monkeypatch.setattr(projections, "_valuation", ranked_by_minutes)
     app = FastAPI()
     app.include_router(projections.router, prefix="/v1")
     return TestClient(app)

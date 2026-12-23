@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Mapping, Optional, Sequence
+from typing import Collection, Mapping, Optional, Sequence
 
 # Every per-minute stat the model carries. The projection table stores the
 # first twelve plus minutes; oreb/dreb feed the role cells.
@@ -157,7 +157,7 @@ class Breakdown:
     final: Projection                       # with his adjustment applied: what is published
 
 
-def team_games_after(day: date, per_day: Mapping[date, Sequence[str]], team: Optional[str]) -> Optional[int]:
+def team_games_after(day: date, per_day: Mapping[date, Collection[str]], team: Optional[str]) -> Optional[int]:
     """Games `team` plays on or after `day` (the per-day calendar), or None without a team."""
     if not team:
         return None

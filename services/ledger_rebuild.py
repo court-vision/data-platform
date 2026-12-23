@@ -45,10 +45,10 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Optional
 
-import requests
 from cv_core.league_scoring import LeagueScoring, resolve_league_scoring
 from cv_core.scoring_vocab import COUNTING_KEYS, STATS
 from peewee import fn
+from typestry import features
 
 from core.logging import get_logger
 from core.settings import settings as default_settings
@@ -57,6 +57,7 @@ from db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from db.models.move_outcomes import MoveOutcome
 from db.models.nba.player_game_stats import PlayerGameStats
 from services import schedule_service
+from services.features_client import MALFORMED, FeaturesClient, NoAnswer
 from utils.espn_helpers import ACTIVE_SLOT_IDS
 
 log = get_logger("ledger_rebuild")
@@ -68,8 +69,6 @@ ACTIVE_LEAGUE_DAYS = 21                         # leagues with a snapshot this r
 SEASON_MARGIN_DAYS = 60                         # writes this far outside a league's stored days are another season's
 ROW_KEYS = ("pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "min")
 
-FEATURES_LEDGER_PATH = "/v1/ledger/score"
-CONNECT_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 60.0
 
 
@@ -239,14 +238,14 @@ def _rate_parts(key: str) -> tuple[Optional[str], Optional[str]]:
     return (d.numerator, d.denominator) if d is not None and d.is_rate else (None, None)
 
 
-def scoring_body(scoring: LeagueScoring) -> dict[str, Any]:
+def scoring_body(scoring: LeagueScoring) -> features.LedgerScoring:
     """The league's scoring as the features service reads it: the weights a points league
     scores (counting stats, zeros left out, in the league's order) and the categories, a
     rate with its makes and attempts. A rate's makes and attempts come from the stat, as
     the backend's `StatLine.get` works it out from the key, so an older stored category
     without its `is_rate` flag is still a rate here."""
-    weights = [[k, float(v)] for k, v in scoring.point_weights.items() if k in COUNTING_KEYS and v]
-    categories = []
+    weights = [(k, float(v)) for k, v in scoring.point_weights.items() if k in COUNTING_KEYS and v]
+    categories: list[features.Category] = []
     for c in (scoring.categories or ()) if scoring.is_categories else ():
         numerator, denominator = (c.numerator, c.denominator) if c.numerator else _rate_parts(c.key)
         categories.append({"key": c.key, "higher_is_better": c.higher_is_better,
@@ -274,10 +273,10 @@ def active_days(move: Move, days: list[DayRoster]) -> list[date]:
 
 def ledger_request(league: League, moves: list[Move], *, games: Games, nba_ids: dict[int, int],
                    scoring: LeagueScoring, stats_through: Optional[date],
-                   matchup_end: Callable[[DayRoster], Optional[date]]) -> dict[str, Any]:
+                   matchup_end: Callable[[DayRoster], Optional[date]]) -> features.LedgerRequest:
     """The features service's request for one league's moves."""
     team_days = team_days_of(league)
-    body_moves = []
+    body_moves: list[features.LedgerMoveIn] = []
     for move in moves:
         days = team_days[move.day.provider_team_id]
         end = matchup_end(move.day)
@@ -299,7 +298,7 @@ def ledger_request(league: League, moves: list[Move], *, games: Games, nba_ids: 
     }
 
 
-def build_rows(league: League, moves: list[Move], windows: list[dict[str, Any]], *, nba_ids: dict[int, int],
+def build_rows(league: League, moves: list[Move], windows: list[features.LedgerWindows], *, nba_ids: dict[int, int],
                scoring: LeagueScoring) -> list[dict[str, Any]]:
     """The ledger's rows for one league, ready to insert: each move with its scored windows."""
     team_days = team_days_of(league)
@@ -307,13 +306,11 @@ def build_rows(league: League, moves: list[Move], windows: list[dict[str, Any]],
     now = datetime.now(timezone.utc)
     for move, scored in zip(moves, windows, strict=True):
         day = move.day
-        stored = dict(scored)
         days = team_days[day.provider_team_id]
-        stored["held_through"] = held_through(move, days)
-        # The team's last stored day this rebuild read: "still held" means held_through reached
-        # it. Readers compare against this, not the newest snapshot, which can be a day ahead
-        # of the ledger until the next rebuild succeeds.
-        stored["through"] = days[-1].nba_date.isoformat()
+        net = scored["two_weeks"].get("net")
+        if net is None and not scoring.is_categories:
+            # the contract has it optional: a category league's windows have none
+            raise LedgerScoringFailed(f"{MALFORMED}: a points league's move with no net")
         write = move.write
         rows.append({
             "provider": league.key.provider,
@@ -337,8 +334,15 @@ def build_rows(league: League, moves: list[Move], windows: list[dict[str, Any]],
             "forecast": write.forecast if write else None,
             "reason": write.reason if write else None,
             "format": "categories" if scoring.is_categories else "points",
-            "windows": stored,
-            "net_points": None if scoring.is_categories else stored["two_weeks"]["net"],
+            "windows": {
+                **scored,
+                "held_through": held_through(move, days),
+                # The team's last stored day this rebuild read: "still held" means held_through reached
+                # it. Readers compare against this, not the newest snapshot, which can be a day ahead
+                # of the ledger until the next rebuild succeeds.
+                "through": days[-1].nba_date.isoformat(),
+            },
+            "net_points": None if scoring.is_categories else net,
             "updated_at": now,
         })
     return rows
@@ -347,47 +351,27 @@ def build_rows(league: League, moves: list[Move], windows: list[dict[str, Any]],
 # ------------------------------- the features service ------------------------------- #
 
 
-class LedgerScorer:
+class LedgerScorer(FeaturesClient):
     """Asks the features service to score a league's moves."""
 
-    def __init__(self, base_url: Optional[str], token: Optional[str]):
-        self._base_url = (base_url or "").rstrip("/")
-        self._token = token or ""
+    log_name = "ledger_rebuild"
 
-    @property
-    def enabled(self) -> bool:
-        return bool(self._base_url and self._token)
-
-    def score(self, body: dict[str, Any], correlation_id: Optional[str] = None) -> list[dict[str, Any]]:
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
+    def score(self, body: features.LedgerRequest, correlation_id: Optional[str] = None) -> list[features.LedgerWindows]:
         started = time.monotonic()
         try:
-            response = requests.post(f"{self._base_url}{FEATURES_LEDGER_PATH}", json=body, headers=headers,
-                                     timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS))
-        except requests.RequestException as exc:
-            raise LedgerScoringFailed(f"features_{type(exc).__name__}") from exc
-        if response.status_code != 200:
-            raise LedgerScoringFailed(f"features_http_{response.status_code}: {response.text[:200]}")
-        try:
-            answer = response.json()
-        except ValueError as exc:
-            raise LedgerScoringFailed("features_malformed_response") from exc
-        moves = answer.get("moves") if isinstance(answer, dict) else None
-        if not isinstance(moves, list) or len(moves) != len(body["moves"]):
-            raise LedgerScoringFailed("features_malformed_response")
-        log.info("features_ledger_scored", moves=len(moves), games=len(body["games"]),
-                 service_ms=answer.get("ms"), ms=round((time.monotonic() - started) * 1000, 1))
+            answer = self.ask(features.LEDGER_SCORE, body, READ_TIMEOUT_SECONDS, correlation_id)
+        except NoAnswer as none:
+            raise LedgerScoringFailed(f"{none.reason}: {none.error}" if none.error else none.reason) from none
+        moves = answer["moves"]
+        if len(moves) != len(body["moves"]):
+            raise LedgerScoringFailed(MALFORMED)
+        log.info("features_ledger_scored", moves=len(moves), games=len(body.get("games", ())),
+                 service_ms=answer["ms"], ms=round((time.monotonic() - started) * 1000, 1))
         return moves
 
 
 def ledger_scorer_from_settings(settings: Any = default_settings) -> LedgerScorer:
-    token = getattr(settings, "features_token", None)
-    return LedgerScorer(
-        getattr(settings, "features_server_endpoint", None),
-        token.get_secret_value() if token is not None else None,
-    )
+    return LedgerScorer.from_settings(settings)
 
 
 # ------------------------------- loading ------------------------------- #

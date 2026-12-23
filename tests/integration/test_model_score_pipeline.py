@@ -25,10 +25,11 @@ from pipelines import model_score
 from pipelines.model_score import ModelScorePipeline
 from schemas.common import ApiStatus
 from services import model_scores
-from services.engine_client import ScoredNight
+from services.features_client import NoAnswer
 from services.live_projection_inputs import LIVE_STATS_PIPELINE
 from services.live_projection_shapes import LINE_KEYS
 from services.projection_shapes import season_label, season_start
+from tests.features_fakes import StandIn
 
 pytestmark = pytest.mark.integration
 
@@ -65,32 +66,39 @@ def _row(pid: int, team: str, day: date) -> None:
     )
 
 
-class Engine:
-    """Notes each question and answers with counts of what it was sent."""
+class Engine(StandIn):
+    """Answers with counts of what it was sent."""
 
     def __init__(self):
-        self.asked = []
+        super().__init__()
         self.fails_on = None
 
-    def scored(self, as_of, game_date, weights, players, correlation_id=None):
-        if game_date == self.fails_on:
-            return ScoredNight.unavailable("features_timeout")
-        self.asked.append((as_of, game_date, {p["player_id"]: p for p in players}))
+    def answer(self, route, body):
+        if date.fromisoformat(body["game_date"]) == self.fails_on:
+            self.asked.pop()
+            raise NoAnswer("features_timeout")
+        players = body["players"]
         played = [p for p in players if p["had"]]
         miss = {"n": len(played), "said": 25.0 * len(played), "had": 24.0 * len(played), "off": 9.0 * len(played),
                 "squared": 150.0 * len(played)}
         odds = {"n": len(players), "said": 0.9 * len(players), "played": len(played), "squared": 0.0}
-        return ScoredNight(
-            available=True, versions=("v1",), players=len(players), played=len(played),
-            score={"points": miss, "minutes": miss, "points_at_his_minutes": miss, "stats": {"pts": miss},
-                   "against_average": {}, "chance": odds, "chance_bins": [], "groups": []},
-            nights=tuple({"player_id": p["player_id"], "chance": 0.9, "minutes": 31.5, "points": 25.0,
-                          "had_minutes": p["had"] and p["had"]["min"], "had_points": p["had"] and p["had"]["pts"]}
-                         for p in players),
-        )
+        return {
+            "as_of": body["as_of"], "game_date": body["game_date"], "versions": ["v1"], "players": len(players),
+            "played": len(played),
+            "score": {"points": miss, "minutes": miss, "points_at_his_minutes": miss, "stats": {"pts": miss},
+                      "against_average": {}, "chance": odds, "chance_bins": [], "groups": []},
+            "nights": [{"player_id": p["player_id"], "chance": 0.9, "minutes": 31.5, "points": 25.0,
+                        "had_minutes": p["had"] and p["had"]["min"], "had_points": p["had"] and p["had"]["pts"]}
+                       for p in players],
+        }
+
+    def questions(self) -> list[tuple[date, date, dict[int, dict]]]:
+        """Each question asked: the morning, the night, and the players sent by id."""
+        return [(date.fromisoformat(body["as_of"]), date.fromisoformat(body["game_date"]),
+                 {p["player_id"]: p for p in body["players"]}) for _path, body in self.asked]
 
     def nights(self):
-        return [(game_date, (game_date - as_of).days) for as_of, game_date, _players in self.asked]
+        return [(game_date, (game_date - as_of).days) for as_of, game_date, _players in self.questions()]
 
 
 @pytest.fixture(autouse=True)
@@ -135,7 +143,7 @@ def test_the_first_run_scores_every_night_since_the_first_stored_morning(engine)
 
 def test_a_player_is_sent_as_he_was_stored_with_what_he_did(engine):
     _run()
-    own, week_before = (next(players for as_of, night, players in engine.asked
+    own, week_before = (next(players for as_of, night, players in engine.questions()
                              if night == NIGHTS[2] and (night - as_of).days == days) for days in (0, 7))
     wemby = own[WEMBY]
     assert wemby["line"]["min"] == 31.5 and set(wemby["line"]) == {"min", *LINE_KEYS}
@@ -150,9 +158,9 @@ def test_a_player_is_sent_as_he_was_stored_with_what_he_did(engine):
 
 def test_a_player_whose_team_changed_since_is_not_held_to_the_old_one(engine):
     _run()
-    first = engine.asked[0][2]
+    first = engine.questions()[0][2]
     assert MOVED in first                       # on his own morning he was a Spur, and sat
-    a_week_on = next(players for as_of, night, players in engine.asked if as_of == NIGHTS[0] and night == NIGHTS[1])
+    a_week_on = next(players for as_of, night, players in engine.questions() if as_of == NIGHTS[0] and night == NIGHTS[1])
     assert set(a_week_on) == {WEMBY, CASTLE, JOKIC}
 
 

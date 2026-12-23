@@ -28,7 +28,8 @@ from pipelines import daily_rankings
 from pipelines.daily_rankings import SEASON_STATS_PIPELINE, DailyRankingsPipeline, stored_on
 from pipelines.extractors.espn import parse_draft_market_players
 from schemas.common import ApiStatus
-from services.valuation_client import BoardPlace, DailyBoards, DailyRank
+from services.valuation_client import DailyBoards
+from tests.features_fakes import day_boards, place
 
 pytestmark = pytest.mark.integration
 
@@ -70,17 +71,14 @@ def _season_stats_run(status: str, minutes_ago: int) -> PipelineRun:
 
 
 def _boards(*, order=(JOKIC, SGA, ROOKIE), season_as_of=LAST_NIGHT, in_season=True, as_of=TODAY) -> DailyBoards:
-    players = tuple(
-        DailyRank(
-            player_id=pid, line_source="projection" if pid != ROOKIE else "season", season_gp=12 - i,
-            injury_status="OUT" if pid == SGA else None,
-            points=BoardPlace(rank=i + 1, value=60.0 - 5 * i, score=3600.0 - 300 * i, games=60.0 + i),
-            categories=BoardPlace(rank=len(order) - i, value=30.0 + i, score=1.0 + 0.1 * i, games=60.0 + i),
-        )
+    players = [
+        {"player_id": pid, "line_source": "projection" if pid != ROOKIE else "season", "season_gp": 12 - i,
+         "points": place(i + 1, 60.0 - 5 * i, 3600.0 - 300 * i, 60.0 + i),
+         "categories": place(len(order) - i, 30.0 + i, 1.0 + 0.1 * i, 60.0 + i)}
         for i, pid in enumerate(order)
-    )
-    return DailyBoards(available=True, season=SEASON, as_of=as_of, in_season=in_season,
-                       model="season-blend-1", season_as_of=season_as_of, players=players)
+    ]
+    return day_boards(players, season=SEASON, as_of=as_of, in_season=in_season, model="season-blend-1",
+                      season_as_of=season_as_of, injuries={SGA: "OUT"})
 
 
 def _espn(espn_id, name, standard, roto=None, injury="ACTIVE"):

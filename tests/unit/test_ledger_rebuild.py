@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 import responses
+from typestry import features
 
 from cv_core.league_scoring import resolve_league_scoring
 from pipelines.context import PipelineContext
@@ -25,6 +26,7 @@ CATS = resolve_league_scoring(SimpleNamespace(
     categories=[{"key": "pts"}, {"key": "tov", "higher_is_better": False}, {"key": "fg_pct", "is_rate": True}],
 ))
 FEATURES = "http://features.railway.internal:8080"
+LEDGER = FEATURES + features.LEDGER_SCORE.path
 
 
 def day(period: int, players: dict[int, int], team: int = 1, name: str = "Atlas", matchup: int = 1) -> ml.DayRoster:
@@ -127,7 +129,7 @@ def test_the_scoring_sent_is_the_league_s_counting_weights_or_its_categories():
         point_weights={"pts": 1.0, "fg_pct": 5.0, "oreb": 0.0, "dd": 2.0},
     )))
     # a rate stat can't carry a weight and a zero adds nothing (PointsScoring)
-    assert body == {"format": "points", "point_weights": [["pts", 1.0], ["dd", 2.0]], "categories": []}
+    assert body == {"format": "points", "point_weights": [("pts", 1.0), ("dd", 2.0)], "categories": []}
     body = ml.scoring_body(CATS)
     assert body["format"] == "categories"
     assert body["categories"] == [
@@ -204,6 +206,17 @@ def test_category_rows_have_no_net_points():
     assert rows[0]["format"] == "categories" and rows[0]["net_points"] is None
 
 
+def test_a_points_move_with_no_net_is_refused():
+    """The contract has a window's net optional, for the leagues that have none: stored without
+    one, a points league's move would count for nothing in every sum read off it."""
+    league, moves = league_and_moves()
+    short = windows()
+    short["two_weeks"] = {k: v for k, v in short["two_weeks"].items() if k != "net"}
+    with pytest.raises(ml.LedgerScoringFailed, match="features_malformed_response"):
+        ml.build_rows(league, moves, [windows(), short], nba_ids={}, scoring=POINTS)
+    assert ml.build_rows(league, moves, [short, short], nba_ids={}, scoring=CATS)[1]["net_points"] is None
+
+
 def test_an_answer_short_of_a_move_is_refused():
     league, moves = league_and_moves()
     with pytest.raises(ValueError):
@@ -219,7 +232,7 @@ def scorer():
 
 @responses.activate
 def test_the_scorer_sends_the_request_and_reads_one_answer_per_move():
-    responses.post(FEATURES + ml.FEATURES_LEDGER_PATH, json={"moves": [windows(), windows()], "ms": 3.2})
+    responses.post(LEDGER, json={"moves": [windows(), windows()], "ms": 3.2})
     body = {"scoring": {}, "games": [], "moves": [{}, {}]}
     assert scorer().score(body, correlation_id="corr-9") == [windows(), windows()]
     request = responses.calls[0].request
@@ -232,18 +245,18 @@ def test_the_scorer_sends_the_request_and_reads_one_answer_per_move():
 @pytest.mark.parametrize("status,payload", [
     (400, {"error": "bad", "code": "LEDGER_BAD_REQUEST"}),
     (503, {"error": "down"}),
-    (200, {"moves": [windows()]}),                     # one answer for two moves
+    (200, {"moves": [windows()], "ms": 3.2}),          # one answer for two moves
     (200, ["not", "an", "answer"]),
 ])
 def test_anything_else_fails_the_league(status, payload):
-    responses.post(FEATURES + ml.FEATURES_LEDGER_PATH, json=payload, status=status)
+    responses.post(LEDGER, json=payload, status=status)
     with pytest.raises(ml.LedgerScoringFailed):
         scorer().score({"scoring": {}, "games": [], "moves": [{}, {}]})
 
 
 @responses.activate
 def test_an_unreachable_service_fails_the_league():
-    responses.post(FEATURES + ml.FEATURES_LEDGER_PATH, body=requests.ConnectionError("refused"))
+    responses.post(LEDGER, body=requests.ConnectionError("refused"))
     with pytest.raises(ml.LedgerScoringFailed, match="features_ConnectionError"):
         scorer().score({"scoring": {}, "games": [], "moves": []})
 

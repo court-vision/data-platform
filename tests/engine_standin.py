@@ -14,20 +14,22 @@ it lives in `fits/`, for the offline coefficient fits, and this file is the one 
 of the service reach into it.
 
 - A morning and a note tried on: the same reads (`load_inputs`), the same build
-  (`fits.live_projection_rows`), written out in the engine's own answer shape and passed through
-  the real client's parsing. Asked to, a morning also carries the season as the model reads it
+  (`fits.live_projection_rows`), written out as the engine's answer. Asked to, a morning also carries the season as the model reads it
   (`reading_answer`), which is what the analyst's screen is made from.
 - The preseason projection: that question carries every fact with it, so it is answered from the
   request alone (`fits.projection_model`).
 
-A test that wants the engine away sets `down`.
+It is a `tests.features_fakes.StandIn`: its answers go back as bytes and the real client reads
+them, so one that is not what the contract says is refused as the engine's would be. A test that
+wants the engine away sets `down`.
 """
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime
 from typing import Callable, Optional
+
+from typestry import Route, features
 
 from fits.live_projection_model import LiveProjection, Morning, project
 from fits.live_projection_rows import (
@@ -39,10 +41,11 @@ from fits.live_projection_rows import (
     with_note,
 )
 from fits.projection_model import project_breakdown
-from services.engine_client import ANALYST, MORNING_PATH, PRESEASON_PATH, RECENT_GAMES, TRY_PATH, EngineClient
+from services.engine_client import ANALYST, RECENT_GAMES
 from services.live_notes import Note
 from services.live_projection_inputs import LiveInputs, load_inputs
 from services.projection_shapes import Adjustment, Coefficients, EspnLine, HistoryRow, Projection
+from tests.features_fakes import StandIn
 
 
 def _day(value: Optional[str]) -> Optional[date]:
@@ -219,54 +222,45 @@ def preseason_answer(body: dict) -> dict:
     }
 
 
-class PythonEngine(EngineClient):
+class PythonEngine(StandIn):
     """An engine client whose service is the Python live model on the test database, and the
     Python preseason model on whatever a request carries."""
 
     def __init__(self):
-        super().__init__("http://engine.test", "standin-token")
-        # every question asked, as (path, body)
-        self.asked: list[tuple[str, dict]] = []
-        # a reason: the service is away, and every question comes back unanswered with it
-        self.down: Optional[str] = None
+        super().__init__()
         # a test's change to each answer before it is sent (and whatever else it does meanwhile)
         self.edit: Optional[Callable[[dict], dict]] = None
         # for a test with no tables: the morning a note is tried on, given the question
         self.morning_for: Optional[Callable[[dict], LiveInputs]] = None
 
-    def _post(self, path: str, body: dict, timeout: float, correlation_id: Optional[str]):
-        # as the wire carries it: a body JSON can't hold fails here, as it would on the way out
-        body = json.loads(json.dumps(body))
-        self.asked.append((path, body))
-        if self.down:
-            return None, self.down, None, "the stand-in engine is down"
-        if path == MORNING_PATH:
+    def answer(self, route: Route, body: dict) -> dict:
+        if route is features.MORNING:
             answer = morning_answer(body)
-        elif path == PRESEASON_PATH:
+        elif route is features.PRESEASON:
             answer = preseason_answer(body)
         else:
-            assert path == TRY_PATH, path
+            assert route is features.MORNING_TRY, route.name
             answer = try_answer(body, self.morning_for(body) if self.morning_for else None)
-        if self.edit is not None:
-            answer = self.edit(answer)
-        # through JSON, as it would arrive: anything the wire can't carry fails here
-        return json.loads(json.dumps(answer)), None, 200, None
+        return self.edit(answer) if self.edit is not None else answer
+
+    def _bodies(self, route: Route) -> list[dict]:
+        return [body for path, body in self.asked if path == route.path]
 
     def mornings(self) -> list[list[str]]:
         """The builds each `morning` question asked for, in order."""
-        return [body["notes"] for path, body in self.asked if path == MORNING_PATH]
+        return [body["notes"] for body in self._bodies(features.MORNING)]
 
     def readings(self) -> list[bool]:
         """Whether each `morning` question asked for the season as the model reads it, in order."""
-        return [body.get("reading", False) for path, body in self.asked if path == MORNING_PATH]
+        return [body.get("reading", False) for body in self._bodies(features.MORNING)]
 
     def tries(self) -> list[dict]:
         """Each `try` question asked, in order."""
-        return [body for path, body in self.asked if path == TRY_PATH]
+        return self._bodies(features.MORNING_TRY)
 
     def preseasons(self) -> list[dict]:
         """Each preseason question asked, in order."""
-        return [body for path, body in self.asked if path == PRESEASON_PATH]
+        return self._bodies(features.PRESEASON)
 
 
 def install(monkeypatch) -> PythonEngine:

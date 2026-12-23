@@ -80,6 +80,7 @@ from time import sleep
 from typing import Optional
 
 import pytz
+from typestry import features
 
 from core.locks import LockNotAcquired, pipeline_lock
 from core.logging import get_correlation_id
@@ -97,7 +98,7 @@ from pipelines.live_projection import DAY_TURNS_HOUR_ET, SOURCE, LiveProjectionP
 from services import analyst_inputs, analyst_notes
 from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
 from services.analyst_screen import Candidate, screen
-from services.engine_client import ANALYST, HAND, Build, BuiltMorning, Reading, engine_client_from_settings
+from services.engine_client import ANALYST, HAND, BuiltMorning, Reading, engine_client_from_settings, stored_rows
 from services.live_projection_inputs import LiveInputs, load_inputs
 from services.live_projection_shapes import BoxLine
 from services.valuation_client import valuation_client_from_settings
@@ -231,8 +232,9 @@ class AnalystPipeline(BasePipeline):
         # who has missed how many in a row, each team's regulars). Asked before the reads, so a
         # morning the engine can't build costs none of them
         built = self._morning(ctx, season, day, [HAND], reading=True)
-        live = analyst_inputs.projected(built.builds[HAND].rows)
+        live = analyst_inputs.projected(built.builds[HAND]["rows"])
 
+        assert built.reading is not None        # asked for: the client hands on no morning without it
         cut_short = self._reads(ctx, inputs, built.reading, live, room=month.room)
 
         is_live = bool(settings.analyst_live)
@@ -242,11 +244,11 @@ class AnalystPipeline(BasePipeline):
             second, applied = self._publish(ctx, season, day)
         else:
             second = self._morning(ctx, season, day, [ANALYST]).builds[ANALYST]
-            applied = second.analyst_notes
-        store(second.stored_as(SHADOW_SOURCE, ctx.run_id), season, day, SHADOW_SOURCE)
+            applied = second["analyst_notes"]
+        store(stored_rows(second, SHADOW_SOURCE, ctx.run_id), season, day, SHADOW_SOURCE)
         pruned = prune_shadow(season, day)
-        ctx.increment_records(len(second.rows))
-        ctx.log.info("analyst_projection_stored", as_of=str(day), live=is_live, players=len(second.rows),
+        ctx.increment_records(len(second["rows"]))
+        ctx.log.info("analyst_projection_stored", as_of=str(day), live=is_live, players=len(second["rows"]),
                      notes_applied=applied, pruned=pruned)
 
         if is_live:
@@ -414,7 +416,7 @@ class AnalystPipeline(BasePipeline):
 
     # ---- the projection everybody reads -------------------------------------------------------
 
-    def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[str], *,
+    def _morning(self, ctx: PipelineContext, season: str, day: date, kinds: list[features.NotesRead], *,
                  reading: bool = False) -> BuiltMorning:
         """The day's projection as the engine builds it now, once for each of `kinds`, and
         with `reading` the season as its model reads it. A morning it can't build fails the
@@ -427,7 +429,7 @@ class AnalystPipeline(BasePipeline):
             raise AnalystFailed(f"the engine could not build the day's projection ({built.reason})")
         return built
 
-    def _publish(self, ctx: PipelineContext, season: str, day: date) -> tuple[Build, int]:
+    def _publish(self, ctx: PipelineContext, season: str, day: date) -> tuple[features.MorningBuild, int]:
         """Store the day's projection again (`cv_live`), with the notes as the reads left them.
 
         It is built from what is stored now, not from what the run loaded before its
@@ -447,9 +449,9 @@ class AnalystPipeline(BasePipeline):
                 with pipeline_lock(PROJECTION_LOCK):
                     built = self._morning(ctx, season, day, [ANALYST, HAND])
                     noted = built.builds[ANALYST]
-                    store(noted.stored_as(SOURCE, ctx.run_id), season, day)
-                    ctx.increment_records(len(noted.rows))
-                    return built.builds[HAND], noted.analyst_notes
+                    store(stored_rows(noted, SOURCE, ctx.run_id), season, day)
+                    ctx.increment_records(len(noted["rows"]))
+                    return built.builds[HAND], noted["analyst_notes"]
             except LockNotAcquired:
                 continue
         ctx.increment_failed(1, "projection_busy")

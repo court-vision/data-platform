@@ -32,6 +32,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Mapping, Optional
 
+from typestry import features
+
 from core.nba_calendar import EASTERN
 from db.models.nba import NewsItem, NewsItemPlayer, Player, PlayerProjection, ProjectionAdjustment
 from db.models.nba.projection_adjustments import CONFIDENCES, SCOPE_SEASON
@@ -46,8 +48,8 @@ from schemas.projections import (
     NoteStanding,
     ProjectionLine,
 )
-from services import engine_client
 from services import live_projection_inputs as live_inputs
+from services.engine_client import TriedNote
 from services.live_notes import Standing, standing
 from services.live_projection_shapes import LINE_KEYS
 
@@ -133,8 +135,8 @@ def stored_line(record: PlayerProjection) -> ProjectionLine:
     """A stored live row as a line: a game he plays, over the games he is expected to play."""
     raw = record.raw if isinstance(record.raw, dict) else {}
     try:
-        games = float(raw.get("games"))
-    except (TypeError, ValueError):
+        games = float(raw["games"])
+    except (KeyError, TypeError, ValueError):
         games = float(record.projected_gp or 0)
     return ProjectionLine(
         games=round(games, 1),
@@ -230,38 +232,42 @@ def recent_news(player_id: int, now: Optional[datetime] = None) -> list[Evidence
 # ---- a note tried on -------------------------------------------------------------------------
 
 
-def tried_note(change: NoteChange, written: datetime, review_date: Optional[date], today: date) -> dict:
+def tried_note(change: NoteChange, written: datetime, review_date: Optional[date], today: date) -> features.TriedNote:
     """A requested note as the engine is asked about it: as the model would read it once
     saved at `written` (Eastern), due to be read again on `review_date` (the default when a
     save would not say)."""
-    return engine_client.note_request(
-        written=written, review_date=review_date or today + timedelta(days=DEFAULT_REVIEW_DAYS),
-        minutes=change.minutes, usage=change.usage, out_for_season=change.out_for_season,
-        return_date=change.return_date, until_date=change.until_date, depends_on=change.depends_on_player_id,
-    )
+    return {
+        "written": written.replace(tzinfo=None).isoformat(),
+        "review_date": (review_date or today + timedelta(days=DEFAULT_REVIEW_DAYS)).isoformat(),
+        "minutes": change.minutes,
+        "usage": change.usage,
+        "out_for_season": change.out_for_season,
+        "return_date": change.return_date.isoformat() if change.return_date else None,
+        "until_date": change.until_date.isoformat() if change.until_date else None,
+        "depends_on": change.depends_on_player_id,
+    }
 
 
-def live_side(side: engine_client.Side) -> LiveSide:
+def live_side(side: features.PreviewSide) -> LiveSide:
     return LiveSide(
-        line=ProjectionLine(games=round(side.games, 1), **side.line),
+        line=ProjectionLine(games=round(side["games"], 1), **side["line"]),
         stretches=[
-            LiveStretch(first=first, last=last, games=games, chance=chance, minutes=minutes, usage=usage)
-            for first, last, games, chance, minutes, usage in side.timeline
+            LiveStretch(first=date.fromisoformat(first), last=date.fromisoformat(last), games=games, chance=chance,
+                        minutes=minutes, usage=usage)
+            for first, last, games, chance, minutes, usage in side["timeline"]
         ],
     )
 
 
-def preview(tried: engine_client.TriedNote) -> Optional[NotePreview]:
+def preview(tried: TriedNote) -> Optional[NotePreview]:
     """The engine's answer as the page shows it: one player's live projection as it stands
     and as the note tried would leave it (or with no note at all). None when the model does
     not project him: no game this season and no preseason projection."""
-    if tried.before is None or tried.after is None:
+    if tried.as_of is None or tried.before is None or tried.after is None:
         return None
-    found = tried.standing
     return NotePreview(
         player_id=tried.player_id, as_of=tried.as_of, before=live_side(tried.before), after=live_side(tried.after),
-        standing=NoteStanding(state=found.state, games=found.games, role=found.role, reasons=list(found.reasons))
-        if found is not None else None,
+        standing=NoteStanding(**tried.standing) if tried.standing is not None else None,
     )
 
 

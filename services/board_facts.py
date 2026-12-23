@@ -33,6 +33,7 @@ from cv_core import season_calendar
 from cv_core.espn_vocab import report_status
 from cv_core.nba_calendar import nba_date_et
 from cv_core.season import previous_season
+from typestry import features
 
 from core.settings import settings as default_settings
 from db.base import db
@@ -51,45 +52,42 @@ BASELINE_MIN_GP = 10
 ROW_KEYS = ("pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "min")
 _COLUMNS = ", ".join(ROW_KEYS)
 
+
 @dataclass(frozen=True)
 class DailyFacts:
     """One morning's request for the daily boards, and what is stored beside them."""
 
-    request: dict[str, Any]
+    request: features.DailyRequest
     season: str
     in_season: bool
     season_as_of: Optional[date] = None
     injuries: dict[int, str] = field(default_factory=dict)
 
 
-def scoring(playoff_weight: Optional[float] = None) -> dict[str, Any]:
+def scoring() -> features.StandardScoring:
     """The standard league's scoring: ESPN's default points weights in cv-core's order (the order
     they are added in) and the standard nine categories, a rate with its makes and attempts."""
-    categories = []
-    for key in DEFAULT_CATEGORIES:
-        d = STATS[key]
-        categories.append({
-            "key": key, "higher_is_better": d.higher_is_better,
-            "numerator": d.numerator if d.is_rate else None,
-            "denominator": d.denominator if d.is_rate else None,
-        })
-    out: dict[str, Any] = {
-        "weights": [[key, float(weight)] for key, weight in DEFAULT_POINT_WEIGHTS.items()],
-        "categories": categories,
+    return {
+        "weights": [(key, float(weight)) for key, weight in DEFAULT_POINT_WEIGHTS.items()],
+        "categories": [
+            {
+                "key": key, "higher_is_better": STATS[key].higher_is_better,
+                "numerator": STATS[key].numerator if STATS[key].is_rate else None,
+                "denominator": STATS[key].denominator if STATS[key].is_rate else None,
+            }
+            for key in DEFAULT_CATEGORIES
+        ],
     }
-    if playoff_weight is not None:
-        out["playoff_weight"] = float(playoff_weight)
-    return out
 
 
-def calendar(season: str) -> list[dict[str, Any]]:
+def calendar(season: str) -> list[features.CalendarWeek]:
     """The season's fantasy weeks, each day with the teams that play on it. Empty when the season's
     calendar is not in cv-core: the boards then count plain games."""
     try:
         weeks = list(season_calendar.iter_weeks(season))
     except FileNotFoundError:
         return []
-    out = []
+    out: list[features.CalendarWeek] = []
     for w in weeks:
         games: Mapping[str, Mapping] = w["games"] or {}
         days = []
@@ -127,7 +125,8 @@ def _rows(sql: str, params: tuple) -> list[dict[str, Any]]:
 
 
 def _newest(season: str, source: str, *, since: Optional[date] = None, until: Optional[date] = None) -> Optional[date]:
-    where, params = ["season = %s", "source = %s"], [season, source]
+    where = ["season = %s", "source = %s"]
+    params: list[Any] = [season, source]
     if since is not None:
         where.append("as_of_date >= %s")
         params.append(since)
@@ -140,7 +139,7 @@ def _newest(season: str, source: str, *, since: Optional[date] = None, until: Op
     return row[0] if row else None
 
 
-def projection_rows(season: str) -> list[dict[str, Any]]:
+def projection_rows(season: str) -> list[features.ProjectionIn]:
     """The newest preseason projection, each player with his last qualifying season's team."""
     as_of = _newest(season, PROJECTION_SOURCE)
     if as_of is None:
@@ -158,7 +157,7 @@ def projection_rows(season: str) -> list[dict[str, Any]]:
             (BASELINE_MIN_GP, previous_season(season)),
         )
     }
-    out = []
+    out: list[features.ProjectionIn] = []
     for r in rows:
         raw = r["raw"] if isinstance(r.get("raw"), Mapping) else {}
         out.append({
@@ -170,7 +169,7 @@ def projection_rows(season: str) -> list[dict[str, Any]]:
     return out
 
 
-def season_rows(season: str) -> tuple[Optional[date], list[dict[str, Any]]]:
+def season_rows(season: str) -> tuple[Optional[date], list[features.SeasonIn]]:
     """Each player's newest row of this season, as totals, and the newest of their dates."""
     rows = _rows(
         f"SELECT DISTINCT ON (player_id) player_id, team_id, gp, fpts, as_of_date, {_COLUMNS} "
@@ -178,7 +177,7 @@ def season_rows(season: str) -> tuple[Optional[date], list[dict[str, Any]]]:
         (season,),
     )
     as_of: Optional[date] = None
-    out = []
+    out: list[features.SeasonIn] = []
     for r in rows:
         gp = int(r["gp"] or 0)
         if gp < 1:
@@ -189,7 +188,7 @@ def season_rows(season: str) -> tuple[Optional[date], list[dict[str, Any]]]:
     return as_of, out
 
 
-def live_rows(season: str, day: date, source: str) -> Optional[dict[str, Any]]:
+def live_rows(season: str, day: date, source: str) -> Optional[features.LiveIn]:
     """The newest live projection a board counting from `day` may read, as stored; None with none."""
     as_of = _newest(season, source, since=day - timedelta(days=FRESH_DAYS), until=day)
     if as_of is None:
@@ -199,7 +198,7 @@ def live_rows(season: str, day: date, source: str) -> Optional[dict[str, Any]]:
         "WHERE season = %s AND source = %s AND as_of_date = %s ORDER BY player_id",
         (season, source, as_of),
     )
-    out = []
+    out: list[features.LiveRowIn] = []
     for r in rows:
         raw = r["raw"] if isinstance(r.get("raw"), Mapping) else {}
         out.append({"player_id": int(r["player_id"]), "team": str(raw["team"]) if raw.get("team") else None,
@@ -207,7 +206,7 @@ def live_rows(season: str, day: date, source: str) -> Optional[dict[str, Any]]:
     return {"as_of": as_of.isoformat(), "rows": out} if out else None
 
 
-def current_teams() -> dict[str, str]:
+def current_teams() -> dict[str, str | None]:
     """Where each player plays now."""
     return {str(r["player_id"]): r["team_id"]
             for r in _rows("SELECT player_id, team_id FROM nba.player_profiles WHERE team_id IS NOT NULL", ())}
@@ -246,7 +245,7 @@ def read_daily(shadow: bool = False, settings: Any = default_settings,
     weeks = calendar(season)
     season_as_of, seasons = season_rows(season) if in_season else (None, [])
     live = live_rows(season, today, SHADOW_SOURCE if shadow else LIVE_SOURCE) if (in_season and weeks) else None
-    request = {
+    request: features.DailyRequest = {
         "season": season, "today": today.isoformat(), "in_season": in_season, "calendar": weeks,
         "scoring": scoring(), "projections": projections, "season_rows": seasons,
         "current_team": current_teams(), "live": live,
@@ -255,7 +254,7 @@ def read_daily(shadow: bool = False, settings: Any = default_settings,
                       injuries=injuries(nba_date_et()) if in_season else {})
 
 
-def standard_request(players: list[dict], settings: Any = default_settings) -> dict[str, Any]:
+def standard_request(players: list[features.StandardIn], settings: Any = default_settings) -> features.StandardRequest:
     """The projections editor's pool as the features service's request: the season's calendar and
     the standard league's scoring beside the players as the editor sends them."""
     return {"calendar": calendar(settings.nba_season), "scoring": scoring(), "players": list(players)}

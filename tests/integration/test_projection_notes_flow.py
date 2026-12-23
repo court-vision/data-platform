@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from typestry import features
 
 from api.v1 import projections
 from core.settings import settings
@@ -42,9 +43,8 @@ from fits.live_projection_model import expand
 from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection
 from services import projection_notes as notes
-from services.engine_client import TRY_PATH
 from services.projection_shapes import season_label, season_start
-from services.valuation_client import StandardRank, Valuation
+from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
 
@@ -119,13 +119,7 @@ def _clock(monkeypatch, hour: int) -> None:
 
 @pytest.fixture
 def client(monkeypatch):
-    def by_minutes(players):
-        order = sorted(players, key=lambda p: -p["line"]["min"])
-        return Valuation(available=True, league_size=12, rounds=13, playoff_weight=2.0,
-                         ranks={p["player_id"]: StandardRank(p["player_id"], i, 30.0, i, 28.0)
-                                for i, p in enumerate(order, start=1)})
-
-    monkeypatch.setattr(projections, "_valuation", by_minutes)
+    monkeypatch.setattr(projections, "_valuation", ranked_by_minutes)
     app = FastAPI()
     app.include_router(projections.router, prefix="/v1")
     return TestClient(app)
@@ -165,7 +159,7 @@ def test_a_note_tried_on_prices_the_morning_twice_and_writes_nothing(client, eng
 
     assert res.status_code == 200, res.text
     # One question to the engine, about the note as a save at nine this morning would store it
-    assert engine.asked == [(TRY_PATH, {
+    assert engine.asked == [(features.MORNING_TRY.path, {
         "season": SEASON, "as_of": TODAY.isoformat(), "analyst_notes": bool(settings.analyst_live),
         "player_id": STAR,
         "note": {"written": f"{TODAY.isoformat()}T09:00:00", "review_date": (TODAY + timedelta(days=14)).isoformat(),

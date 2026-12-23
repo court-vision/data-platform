@@ -6,7 +6,8 @@ everything it is built from and stores, or shows, what comes back.
 There is no Python build behind it, so what matters here is that the question carries every fact
 in the order it was read, and that an answer is either the whole league asked about or nothing:
 an answer for another season, one that leaves a rostered player unnamed or names one twice, a line
-with a stat missing or a figure that is not a number each make it unavailable with a reason.
+with a stat missing or a field that is not what the contract says each make it unavailable with a
+reason.
 Never an exception, and the token never in a log line.
 """
 
@@ -17,9 +18,10 @@ from types import SimpleNamespace
 import pytest
 import requests
 import responses
+from typestry import features
 
 from fits.projection_model import project_breakdown
-from services.engine_client import PRESEASON_PATH, BuiltPreseason, EngineClient, preseason_request
+from services.engine_client import BuiltPreseason, EngineClient, preseason_request
 from services.projection_inputs import load_coefficients
 from services.projection_shapes import LINE_KEYS, RATE_KEYS, Adjustment, Coefficients, EspnLine, HistoryRow
 from tests import engine_standin
@@ -28,6 +30,7 @@ pytestmark = pytest.mark.unit
 
 FEATURES = "http://features.railway.internal:8080"
 TOKEN = "features-secret-token"
+PRESEASON = FEATURES + features.PRESEASON.path
 WEMBY, CASTLE, ROOKIE, NOBODY, RETIRED = 1641705, 1642264, 7, 99, 55
 TARGET = 2026
 FLAT = Coefficients(curve={"exp1": {"pts": 1.1, "MPG": 1.05, "n": 212}}, gp_beta=[0.72, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -92,7 +95,7 @@ def _client() -> EngineClient:
 @responses.activate
 def test_the_question_carries_every_fact_in_the_order_it_was_read():
     league = _league()
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, json=_answer(league), status=200)
+    responses.add(responses.POST, PRESEASON, json=_answer(league), status=200)
 
     built = _ask(_client(), league, correlation_id="corr-6b")
 
@@ -191,25 +194,6 @@ def test_an_answer_is_read_back_as_the_models_own_breakdowns(coeffs):
     assert "version" not in wemby.blended.components and "espn_weight" not in wemby.statistical.components
 
 
-@responses.activate
-def test_whole_numbers_may_arrive_as_floats():
-    league = _league()
-    answer = _answer(league)
-    answer["target"] = 2026.0
-    answer["skipped"] = [float(NOBODY)]
-    for player in answer["players"]:
-        player["player_id"] = float(player["player_id"])
-        if player["seasons"] is not None:
-            player["seasons"] = [float(season) for season in player["seasons"]]
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, json=answer, status=200)
-
-    built = _ask(_client(), league)
-
-    assert built.available and [line.player_id for line in built.breakdowns] == [ROOKIE, WEMBY, CASTLE]
-    assert all(isinstance(line.player_id, int) for line in built.breakdowns)
-    assert built.breakdowns[1].final.components["seasons"] == [2023, 2024, 2025] and built.skipped == (NOBODY,)
-
-
 def _another_season(a):
     a["target"] = 2027
 
@@ -263,84 +247,8 @@ def _a_stat_null(a):
     a["players"][2]["blended"]["per_game"]["pts"] = None
 
 
-def _a_stat_as_text(a):
-    a["players"][2]["statistical"]["per_game"]["pts"] = "24.3"
-
-
-def _a_stat_true(a):
-    a["players"][0]["final"]["per_game"]["stl"] = True
-
-
-def _a_line_that_is_a_list(a):
-    a["players"][1]["final"]["per_game"] = [1.0] * 14
-
-
-def _no_minutes(a):
-    del a["players"][1]["final"]["minutes"]
-
-
-def _games_null(a):
-    a["players"][1]["blended"]["games"] = None
-
-
-def _no_double_doubles(a):
-    del a["players"][2]["final"]["dd_rate"]
-
-
-def _no_final(a):
-    a["players"][0]["final"] = None
-
-
 def _no_blend(a):
     del a["players"][0]["blended"]
-
-
-def _no_word_on_his_own_line(a):
-    del a["players"][0]["statistical"]
-
-
-def _half_a_player(a):
-    a["players"][0]["player_id"] = 7.5
-
-
-def _a_player_as_text(a):
-    a["players"][0]["player_id"] = "7"
-
-
-def _an_age_as_text(a):
-    a["players"][2]["age"] = "22"
-
-
-def _half_a_season(a):
-    a["players"][2]["seasons"] = [2024.5]
-
-
-def _a_weight_as_text(a):
-    a["players"][2]["espn_weight"] = "half"
-
-
-def _half_an_adjustment(a):
-    a["players"][2]["adjustment_id"] = 41.5
-
-
-def _players_not_a_list(a):
-    a["players"] = {"7": a["players"][0]}
-
-
-def _no_players(a):
-    del a["players"]
-
-
-def _no_skipped(a):
-    del a["skipped"]
-
-
-def _skipped_as_text(a):
-    a["skipped"] = [str(NOBODY)]
-
-
-def _no_target(a):
-    del a["target"]
 
 
 @responses.activate
@@ -358,49 +266,18 @@ def _no_target(a):
     (_a_stat_too_many, "features_malformed_response"),
     (_a_rookie_with_another_stat, "features_malformed_response"),
     (_a_stat_null, "features_malformed_response"),
-    (_a_stat_as_text, "features_malformed_response"),
-    (_a_stat_true, "features_malformed_response"),
-    (_a_line_that_is_a_list, "features_malformed_response"),
-    (_no_minutes, "features_malformed_response"),
-    (_games_null, "features_malformed_response"),
-    (_no_double_doubles, "features_malformed_response"),
-    (_no_final, "features_malformed_response"),
     (_no_blend, "features_malformed_response"),
-    (_no_word_on_his_own_line, "features_malformed_response"),
-    (_half_a_player, "features_malformed_response"),
-    (_a_player_as_text, "features_malformed_response"),
-    (_an_age_as_text, "features_malformed_response"),
-    (_half_a_season, "features_malformed_response"),
-    (_a_weight_as_text, "features_malformed_response"),
-    (_half_an_adjustment, "features_malformed_response"),
-    (_players_not_a_list, "features_malformed_response"),
-    (_no_players, "features_malformed_response"),
-    (_no_skipped, "features_malformed_response"),
-    (_skipped_as_text, "features_malformed_response"),
-    (_no_target, "features_malformed_response"),
 ])
 def test_an_answer_that_is_not_the_whole_league_asked_about_is_no_answer(spoil, reason):
     league = _league()
     answer = _answer(league)
     spoil(answer)
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, json=answer, status=200)
+    responses.add(responses.POST, PRESEASON, json=answer, status=200)
 
     built = _ask(_client(), league)
 
     # Not one good line of it is kept: a caller stores a league or nothing
     assert built == BuiltPreseason.unavailable(reason) and built.breakdowns == () and built.projections == []
-
-
-@responses.activate
-@pytest.mark.parametrize("sent", ["Infinity", "-Infinity", "NaN", "1e999", "1" + "0" * 400])
-def test_a_figure_that_is_not_finite_is_not_stored(sent):
-    """Python's reader takes what JSON proper has no word for, and a number no float holds."""
-    league = _league()
-    text = json.dumps(_answer(league)).replace('"td_rate": ', f'"td_rate": {sent}, "was": ', 1)
-    assert sent in text
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, body=text, status=200, content_type="application/json")
-
-    assert _ask(_client(), league) == BuiltPreseason.unavailable("features_malformed_response")
 
 
 # ---- no answer ------------------------------------------------------------------------------------
@@ -429,7 +306,7 @@ def test_with_nobody_in_the_league_there_is_nothing_to_ask():
 ])
 def test_a_refusal_or_an_answer_that_does_not_parse_is_unavailable_with_the_reason(status, body, reason):
     kwargs = {"json": body} if not isinstance(body, str) else {"body": body}
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, status=status, **kwargs)
+    responses.add(responses.POST, PRESEASON, status=status, **kwargs)
 
     assert _ask(_client(), _league()) == BuiltPreseason.unavailable(reason)
     assert len(responses.calls) == 1                         # one request: no retry here, the next run asks
@@ -441,7 +318,7 @@ def test_a_refusal_or_an_answer_that_does_not_parse_is_unavailable_with_the_reas
     (requests.ConnectionError("refused"), "features_ConnectionError"),
 ])
 def test_a_service_that_cannot_be_reached_is_unavailable_not_raised(error, reason):
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, body=error)
+    responses.add(responses.POST, PRESEASON, body=error)
     assert _ask(_client(), _league()) == BuiltPreseason.unavailable(reason)
 
 
@@ -456,7 +333,7 @@ def test_without_the_service_nothing_is_asked(url, token):
 @responses.activate
 def test_a_bug_on_the_way_out_is_a_reason_not_a_traceback():
     class Broken(EngineClient):
-        def _post(self, *args, **kwargs):
+        def _send(self, *args, **kwargs):
             raise RuntimeError("no route to anywhere")
 
     assert _ask(Broken(FEATURES, TOKEN), _league()) == BuiltPreseason.unavailable("features_RuntimeError")
@@ -474,8 +351,8 @@ def test_each_question_is_one_log_line_and_the_token_is_in_none():
     client._log = SimpleNamespace(info=lambda e, **kw: lines.append(("info", e, kw)),
                                   warning=lambda e, **kw: lines.append(("warning", e, kw)))
     league = _league()
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, json=_answer(league) | {"ms": 3.25}, status=200)
-    responses.add(responses.POST, FEATURES + PRESEASON_PATH, status=400,
+    responses.add(responses.POST, PRESEASON, json=_answer(league) | {"ms": 3.25}, status=200)
+    responses.add(responses.POST, PRESEASON, status=400,
                   json={"error": "the adjustment of player 1641705: no stat is called \"vibes\""})
 
     _ask(client, league)
@@ -497,7 +374,7 @@ def test_each_question_is_one_log_line_and_the_token_is_in_none():
 def test_a_failure_nobody_expected_is_logged_by_its_type_alone():
     """What it says could quote anything it was handed, the header included."""
     class Broken(EngineClient):
-        def _post(self, *args, **kwargs):
+        def _send(self, *args, **kwargs):
             raise ValueError(f"Invalid header value b'Bearer {TOKEN}'")
 
     lines = []

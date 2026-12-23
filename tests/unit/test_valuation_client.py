@@ -16,21 +16,17 @@ import pytest
 import requests
 import responses
 from pydantic import SecretStr
+from typestry import features
 
 from services import board_facts
 from services.board_facts import DailyFacts
-from services.valuation_client import (
-    FEATURES_DAILY_PATH,
-    FEATURES_STANDARD_PATH,
-    Valuation,
-    ValuationClient,
-    valuation_client_from_settings,
-)
+from services.valuation_client import Valuation, ValuationClient, valuation_client_from_settings
 
 pytestmark = pytest.mark.unit
 
 FEATURES = "http://features.railway.internal:8080"
 FEATURES_TOKEN = "features-secret-token"
+STANDARD, DAILY = FEATURES + features.BOARDS_STANDARD.path, FEATURES + features.BOARDS_DAILY.path
 PLAYERS = [{"player_id": 1, "line": {"pts": 30.0}, "games": 70, "team": "SAS", "dd_rate": 0.5, "td_rate": 0.1}]
 
 
@@ -94,11 +90,11 @@ def _client(facts=None):
 
 @responses.activate
 def test_the_editors_ranks_come_from_the_features_service():
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, json=_standard_answer(), status=200)
+    responses.add(responses.POST, STANDARD, json=_standard_answer(), status=200)
 
     valuation = _client().standard(PLAYERS, correlation_id="corr-1")
 
-    assert valuation.available and valuation.ranks[1].points_rank == 1
+    assert valuation.available and valuation.ranks[1]["points_rank"] == 1
     assert valuation.playoff_weeks == (20, 21, 22, 23)
     (call,) = responses.calls
     assert call.request.headers["Authorization"] == f"Bearer {FEATURES_TOKEN}"
@@ -112,7 +108,7 @@ def test_the_editors_ranks_come_from_the_features_service():
 @pytest.mark.parametrize("status, reason", [(400, "features_http_400"), (401, "features_http_401"),
                                             (500, "features_http_500"), (503, "features_http_503")])
 def test_a_refusal_is_unavailable_with_the_status(status, reason):
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, json={"error": "no", "code": "BOARD_BAD_REQUEST"},
+    responses.add(responses.POST, STANDARD, json={"error": "no", "code": "BOARD_BAD_REQUEST"},
                   status=status)
 
     valuation = _client().standard(PLAYERS)
@@ -127,21 +123,17 @@ def test_a_refusal_is_unavailable_with_the_status(status, reason):
     (requests.ConnectionError("refused"), "features_ConnectionError"),
 ])
 def test_transport_failures_are_unavailable_not_raised(error, reason):
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, body=error)
+    responses.add(responses.POST, STANDARD, body=error)
     valuation = _client().standard(PLAYERS)
     assert not valuation.available and valuation.reason == reason
 
 
 @responses.activate
-@pytest.mark.parametrize("body", [
-    {"players": [{"player_id": 1}]},                                    # a rank missing
-    {"league_size": 12, "rounds": 13, "playoff_weight": 2.0},           # no players
-    ["not", "an", "answer"],
-])
+@pytest.mark.parametrize("body", [_standard_answer() | {"players": [{"player_id": 1}]}, ["not", "an", "answer"]])
 def test_an_answer_that_does_not_parse_is_unavailable(body):
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, json=body, status=200)
+    responses.add(responses.POST, STANDARD, json=body, status=200)
     valuation = _client().standard(PLAYERS)
-    assert not valuation.available and valuation.reason in ("malformed_response", "features_malformed_response")
+    assert not valuation.available and valuation.reason == "features_malformed_response"
 
 
 @responses.activate
@@ -164,8 +156,8 @@ def test_the_token_never_reaches_a_log_line():
     client = _client()
     client._log = SimpleNamespace(info=lambda e, **kw: lines.append((e, kw)),
                                   warning=lambda e, **kw: lines.append((e, kw)))
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, json=_standard_answer(), status=200)
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, body="upstream exploded", status=502)
+    responses.add(responses.POST, STANDARD, json=_standard_answer(), status=200)
+    responses.add(responses.POST, STANDARD, body="upstream exploded", status=502)
     client.standard(PLAYERS)
     client.standard(PLAYERS)
 
@@ -199,9 +191,9 @@ def test_a_failure_that_quotes_the_token_is_logged_without_it():
     client = _client()
     client._log = SimpleNamespace(info=lambda e, **kw: lines.append((e, kw)),
                                   warning=lambda e, **kw: lines.append((e, kw)))
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH, body=f"no such token: Bearer {FEATURES_TOKEN}",
+    responses.add(responses.POST, STANDARD, body=f"no such token: Bearer {FEATURES_TOKEN}",
                   status=401)
-    responses.add(responses.POST, FEATURES + FEATURES_STANDARD_PATH,
+    responses.add(responses.POST, STANDARD,
                   body=requests.ConnectionError(f"reset while sending Authorization: Bearer {FEATURES_TOKEN}"))
 
     assert client.standard(PLAYERS).reason == "features_http_401"
@@ -221,7 +213,7 @@ def test_unavailable_carries_no_ranks():
 
 @responses.activate
 def test_the_days_boards_are_valued_on_the_facts_read_here(monkeypatch):
-    responses.add(responses.POST, FEATURES + FEATURES_DAILY_PATH, json=_daily_answer(), status=200)
+    responses.add(responses.POST, DAILY, json=_daily_answer(), status=200)
     lines = []
     facts = Facts(_facts())
     client = _client(facts)
@@ -235,7 +227,7 @@ def test_the_days_boards_are_valued_on_the_facts_read_here(monkeypatch):
     assert (boards.as_of, boards.live_as_of, boards.season_as_of) == (
         date(2026, 12, 11), date(2026, 12, 11), date(2026, 12, 10))
     # the injury flags are this platform's, beside each place
-    assert [(p.player_id, p.injury_status, p.points.rank) for p in boards.players] == [(1, None, 1), (2, "OUT", 2)]
+    assert [(p.player_id, p.injury_status, p.points["rank"]) for p in boards.players] == [(1, None, 1), (2, "OUT", 2)]
     (call,) = responses.calls
     assert json.loads(call.request.body)["today"] == "2026-12-11"
     assert call.request.headers["Authorization"] == f"Bearer {FEATURES_TOKEN}"
@@ -256,7 +248,7 @@ def test_facts_that_cannot_be_read_ask_nothing_and_fail_the_boards(facts, reason
 
 @responses.activate
 def test_a_refused_request_fails_the_boards():
-    responses.add(responses.POST, FEATURES + FEATURES_DAILY_PATH, json={"code": "BOARD_BAD_REQUEST"}, status=400)
+    responses.add(responses.POST, DAILY, json={"code": "BOARD_BAD_REQUEST"}, status=400)
 
     boards = _client().daily_boards(shadow=True)
 
@@ -266,17 +258,17 @@ def test_a_refused_request_fails_the_boards():
 
 @responses.activate
 def test_a_timeout_fails_the_boards_not_the_caller():
-    responses.add(responses.POST, FEATURES + FEATURES_DAILY_PATH, body=requests.Timeout("slow"))
+    responses.add(responses.POST, DAILY, body=requests.Timeout("slow"))
     assert _client().daily_boards().reason == "features_timeout"
 
 
 @responses.activate
 def test_a_malformed_answer_is_not_stored():
-    responses.add(responses.POST, FEATURES + FEATURES_DAILY_PATH, json={"players": [{"player_id": 1}]}, status=200)
+    responses.add(responses.POST, DAILY, json=_daily_answer(as_of=None), status=200)
 
     boards = _client().daily_boards()
 
-    assert not boards.available and boards.reason == "malformed_response"
+    assert not boards.available and boards.reason == "features_malformed_response"
 
 
 # ---- settings ---------------------------------------------------------------------

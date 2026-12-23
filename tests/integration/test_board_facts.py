@@ -109,7 +109,7 @@ def test_a_mornings_request_carries_every_fact_the_boards_read():
 
     assert request["current_team"] == {str(WEMBY): "SAS", str(VETERAN): "BOS"}
     assert facts.injuries == {VETERAN: "DAY_TO_DAY"}
-    assert request["scoring"]["weights"][:2] == [["pts", 1.0], ["reb", 1.0]]
+    assert request["scoring"]["weights"][:2] == [("pts", 1.0), ("reb", 1.0)]
     assert [c["key"] for c in request["scoring"]["categories"]][:2] == ["fg_pct", "ft_pct"]
     spans = [w["game_span"] for w in season_calendar.iter_weeks(SEASON)]
     assert [len(w["days"]) for w in request["calendar"]] == spans
