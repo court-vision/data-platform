@@ -33,6 +33,10 @@ class PlaysUnread(RuntimeError):
     """The file could not be read: not there yet, refused, or not what it should be."""
 
 
+class PlaysRefused(PlaysUnread):
+    """The NBA turned the ask away, whatever the file: it was asked too much. Ask it less, not again."""
+
+
 @dataclass(frozen=True)
 class PlaysFile:
     actions: list[dict[str, Any]]
@@ -64,6 +68,8 @@ def read_plays_file(
         raise PlaysUnread(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
     if response.status_code == 304:
         return None
+    if _refused(response):
+        raise PlaysRefused(f"refused (HTTP {response.status_code})")
     if response.status_code != 200:
         raise PlaysUnread(f"HTTP {response.status_code}")
     try:
@@ -73,6 +79,13 @@ def read_plays_file(
     if not isinstance(actions, list):
         raise PlaysUnread("not a play-by-play file: no list of actions")
     return PlaysFile(actions, response.headers.get("etag"), _http_time(response.headers.get("last-modified")))
+
+
+def _refused(response) -> bool:
+    """A 403 is two things on this server. For a file that isn't there it is the file store's own short XML; from
+    the front door, which turns away whoever asks too much, it is a page of HTML."""
+    return response.status_code == 429 or (
+        response.status_code == 403 and not response.content.lstrip().startswith((b"<?xml", b"<Error")))
 
 
 def _http_time(value: Optional[str]) -> Optional[datetime]:

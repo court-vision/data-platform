@@ -37,6 +37,7 @@ async def read_live_plays(asked: LivePlaysRequest, _: str = Security(verify_pipe
     games = sorted(set(asked.games))
     have = await run_in_db_thread(game_plays.stored_copies, games)
     reads = await asyncio.gather(*map(asyncio.wrap_future, game_plays.start_reads(games, have)))
+    game_plays.pace.looked(reads)
     changes, unread = await run_in_db_thread(game_plays.keep_all, asked.game_date, reads)
     plays = sum(len(change["plays"]) for change in changes)
     return LivePlaysResponse(

@@ -8,7 +8,7 @@ import pytest
 
 from core.settings import settings
 from pipelines.extractors import nba_plays
-from pipelines.extractors.nba_plays import PlaysUnread, read_plays_file
+from pipelines.extractors.nba_plays import PlaysRefused, PlaysUnread, read_plays_file
 from tests.plays_file import DUNK, TIP
 
 pytestmark = pytest.mark.unit
@@ -82,6 +82,20 @@ def test_anything_else_is_unread(cdn, status, body):
 
     with pytest.raises(PlaysUnread):
         read_plays_file(GAME)
+
+
+@pytest.mark.parametrize("status,body,refused", [
+    (403, b"<HTML><HEAD>\n<TITLE>Access Denied</TITLE>", True), (403, b"", True), (429, b"", True),
+    (403, b'<?xml version="1.0"?>\n<Error><Code>AccessDenied</Code></Error>', False),
+    (403, b"<Error><Code>AccessDenied</Code></Error>", False), (404, b"", False), (503, b"<HTML>", False),
+])
+def test_being_turned_away_is_told_from_a_file_that_is_not_there(cdn, status, body, refused):
+    cdn.answer(status, body)
+
+    with pytest.raises(PlaysUnread) as unread:
+        read_plays_file(GAME)
+
+    assert isinstance(unread.value, PlaysRefused) is refused
 
 
 def test_no_answer_is_unread(cdn):

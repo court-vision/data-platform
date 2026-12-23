@@ -9,7 +9,7 @@ import pytest
 from db.models.nba.game_plays import GamePlay, GamePlayFeed
 from db.models.nba.games import Game
 from pipelines import game_plays as pipeline
-from pipelines.extractors.nba_plays import PlaysFile, PlaysUnread
+from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
 from pipelines.game_plays import GamePlaysPipeline
 from schemas.common import ApiStatus
 from schemas.live_plays import PlaysChange
@@ -22,6 +22,12 @@ pytestmark = pytest.mark.integration
 NIGHT = date(2026, 12, 20)
 GAME = "0022600400"
 AT = datetime(2026, 12, 20, 20, 11, 35, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def quickly(monkeypatch):
+    monkeypatch.setattr(pipeline, "PAUSE_SECONDS", 0.0)
+    monkeypatch.setattr(game_plays, "pace", game_plays._Pace())
 
 
 def keep(*actions, at=AT, game_id=GAME, etag=None):
@@ -133,6 +139,45 @@ def test_due_are_the_games_in_play_and_those_over_until_read_to_the_end(integrat
     assert due == ["0022600402", "0022600403", "0022600404"]
 
 
+def looked(*reads, at, monkeypatch):
+    monkeypatch.setattr(game_plays.time, "monotonic", lambda: at)
+    game_plays.pace.looked(reads)
+
+
+def test_a_full_night_is_read_a_few_games_a_look_in_turn(integration_db, monkeypatch):
+    night = [listed(f"00226004{n:02}", 2) for n in range(10)]
+
+    first = game_plays.plays_due(night)
+    looked(*(game_plays.Read(game_id, None) for game_id in first), at=1000.0, monkeypatch=monkeypatch)
+    second = game_plays.plays_due(night)
+
+    assert (len(first), len(second)) == (6, 6)
+    assert set(first) | set(second) == {game.game_id for game in night}
+
+
+def test_after_a_refusal_the_plays_rest_longer_each_time(integration_db, monkeypatch):
+    night, refused = [listed(GAME, 2)], game_plays.Unread(GAME, "refused (HTTP 403)", refused=True)
+    now = 1000.0
+
+    for rest in (15, 30, 60, 120, 240, 480, 600, 600):
+        looked(refused, at=now, monkeypatch=monkeypatch)
+        monkeypatch.setattr(game_plays.time, "monotonic", lambda: now + rest - 1)
+        assert game_plays.plays_due(night) == []
+        now += rest
+        monkeypatch.setattr(game_plays.time, "monotonic", lambda: now)
+        assert game_plays.plays_due(night) == [GAME]
+
+    looked(game_plays.Read(GAME, None), at=now, monkeypatch=monkeypatch)
+    looked(refused, at=now, monkeypatch=monkeypatch)
+    assert game_plays.pace.rest_until == now + 15
+
+
+def test_a_file_that_is_not_there_is_no_reason_to_rest(integration_db, monkeypatch):
+    looked(game_plays.Unread(GAME, "HTTP 403"), at=1000.0, monkeypatch=monkeypatch)
+
+    assert game_plays.plays_due([listed(GAME, 2)]) == [GAME]
+
+
 # ---- the night's settling ------------------------------------------------------------------
 
 
@@ -219,6 +264,27 @@ def test_a_run_that_could_read_nothing_fails(season, monkeypatch):
     assert len(asked) == len(TO_SETTLE)
 
 
+def test_a_run_stops_once_the_nba_turns_it_away(season, monkeypatch):
+    def read(game_id):
+        if game_id != TO_SETTLE[0]:
+            raise PlaysRefused("refused (HTTP 403)")
+
+    result, asked = run(monkeypatch, read)
+
+    assert [game_id for game_id, _ in asked] == TO_SETTLE[:4]
+    assert (result.status, result.records_processed) == (ApiStatus.SUCCESS, 1)
+
+
+def test_one_refusal_now_and_then_does_not_stop_it(season, monkeypatch):
+    def read(game_id):
+        if TO_SETTLE.index(game_id) % 3:
+            raise PlaysRefused("refused (HTTP 403)")
+
+    result, asked = run(monkeypatch, read)
+
+    assert (len(asked), result.records_processed) == (len(TO_SETTLE), 2)
+
+
 def test_a_night_with_nothing_to_read_is_a_quiet_success(integration_db, monkeypatch):
     result, asked = run(monkeypatch, None)
 
@@ -226,7 +292,6 @@ def test_a_night_with_nothing_to_read_is_a_quiet_success(integration_db, monkeyp
 
 
 def test_a_long_fill_stops_in_time_and_goes_on_the_next_night(season, monkeypatch):
-    monkeypatch.setattr(pipeline.settings, "live_plays_workers", 1)
     monkeypatch.setattr(pipeline, "FILL_SECONDS", -1.0)
 
     result, asked = run(monkeypatch, None)

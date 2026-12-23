@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import live_plays
-from pipelines.extractors.nba_plays import PlaysFile, PlaysUnread
+from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
 from services import game_plays
 from tests.plays_file import DUNK, TIP
 
@@ -120,3 +120,13 @@ def test_reading_nothing_at_all_is_an_error(client, files):
 def test_it_takes_the_pipeline_token_and_a_real_date(client):
     assert client.post(PATH, json={"game_date": "2026-12-20", "games": []}).status_code in (401, 403)
     assert ask(client, "g1", game_date="tonight").status_code == 422
+
+
+def test_a_refusal_leaves_the_plays_alone_for_a_while(client, files, monkeypatch):
+    monkeypatch.setattr(game_plays, "pace", game_plays._Pace())
+    files.update(g1=PlaysRefused("refused (HTTP 403)"), g2=PlaysFile([TIP]))
+    kept(monkeypatch, {"g2": {"game_id": "g2", "game_date": "2026-12-20", "rev": 1, "final": False, "plays": [], "gone": []}})
+
+    ask(client, "g1", "g2")
+
+    assert game_plays.pace.next(["g1", "g2"]) == []
