@@ -1,0 +1,82 @@
+import { describe, expect, test } from "bun:test"
+
+import { columns, flowOf, layout, ranks, standing, type Flow } from "@/lib/messageFlow"
+import { REGISTRY } from "@/lib/messages.fixture"
+import { buildPage } from "@/lib/messages"
+
+const page = buildPage(REGISTRY)
+const flow = flowOf(page)
+
+const line = (from: string, to: string) => ({ document: `${from}-${to}`, from, to, kept: true, messages: 1 })
+const drawing = (...lines: Array<[string, string]>): Flow => ({
+  nodes: [...new Set(lines.flat())].map((id) => ({ id, serves: [], reads: [], silent: false })),
+  edges: lines.map(([from, to]) => line(from, to)),
+})
+
+test("a line for each contract and each program that reads it, and one to a repo that hasn't reported", () => {
+  expect(flow.edges).toEqual([
+    { document: "flows", from: "backend", to: "worker", kept: true, messages: 5 },
+    { document: "flows", from: "backend", to: "relay", kept: true, messages: 4 },
+    { document: "api", from: "backend", to: "frontend", kept: false, messages: 1 + 1 },
+    { document: "drafts", from: "drafts", to: "writer", kept: false, messages: null },
+  ])
+})
+
+test("under a name: how far behind it is where that touches it, or what it serves", () => {
+  const under = Object.fromEntries(flow.nodes.map((node) => [node.id, standing(node, page)]))
+  expect(under).toEqual({
+    backend: { text: "serves 5 calls", tone: "quiet" },
+    worker: { text: "7 behind", tone: "warn" },
+    relay: { text: "current", tone: "quiet" },
+    frontend: { text: "its own file", tone: "quiet" },
+    drafts: { text: "serves 0 calls", tone: "quiet" },
+    writer: { text: "no word yet", tone: "quiet" },
+  })
+})
+
+describe("the columns", () => {
+  test("a reader is right of all it reads from", () => {
+    expect(columns(drawing(["features", "backend"], ["features", "platform"], ["backend", "page"], ["platform", "page"], ["platform", "clock"]))).toEqual([
+      ["features"],
+      ["backend", "platform"],
+      ["page", "clock"],
+    ])
+  })
+
+  test("two that read each other still get a place", () => {
+    const found = ranks(drawing(["a", "b"], ["b", "a"], ["b", "c"]))
+    expect([...found.keys()].sort()).toEqual(["a", "b", "c"])
+    expect(found.get("c")!).toBeGreaterThan(found.get("b")!)
+  })
+})
+
+describe("the layout", () => {
+  const inside = (width: number) => {
+    const { boxes, width: w, height: h, down } = layout(flow, width)
+    for (const box of boxes) {
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.w).toBeLessThanOrEqual(w + 0.01)
+      expect(box.y + box.h).toBeLessThanOrEqual(h + 0.01)
+      for (const other of boxes) {
+        const apart = box === other || box.x + box.w <= other.x || other.x + other.w <= box.x || box.y + box.h <= other.y || other.y + other.h <= box.y
+        expect(apart).toBe(true)
+      }
+    }
+    return down
+  }
+
+  test("a desk's goes from the left, a phone's from the top, and no box leaves it or covers another", () => {
+    expect(inside(1200)).toBe(false)
+    expect(inside(358)).toBe(true)
+  })
+
+  test("a line leaves its service's side and ends at its reader's", () => {
+    const { boxes, lines } = layout(flow, 1040)
+    const box = (id: string) => boxes.find((b) => b.id === id)!
+    for (const { d, from, to } of lines) {
+      const [x1, , , , , , x2] = d.match(/[\d.]+/g)!.map(Number)
+      expect(x1).toBe(box(from).x + box(from).w)
+      expect(x2).toBe(box(to).x)
+    }
+  })
+})

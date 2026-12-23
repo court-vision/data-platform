@@ -10,13 +10,13 @@
   gap: 7px;
 }
 
-/* Narrow phones: the page's icon stands in for its word, so all seven tabs fit the bottom bar. */
+/* The page's icon stands in for its word where nine words don't fit: a phone's bottom bar, and a tablet's top one beside its controls. */
 .tabIcon {
   display: none;
   flex-shrink: 0;
 }
 
-@media (max-width: 639.98px) {
+@media (max-width: 1139.98px) {
   .tabIcon {
     display: inline-block;
   }
@@ -37,6 +37,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
+}
+
+/* Where the tabs are words and need its room: the lit one says the same. */
+@media (min-width: 1140px) and (max-width: 1399.98px) {
+  .context {
+    display: none;
+  }
 }
 
 /* ---------------------------------------------------------------- sheet */
