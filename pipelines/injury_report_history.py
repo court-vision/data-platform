@@ -15,10 +15,12 @@ Manual trigger, two uses:
   `FIRST_SEASON` to this one;
 - the yearly append, once a season is over: the same call.
 
-A day is stored whole in one transaction, and a day that is stored is never
-asked for again (`options.force` reads the seasons named again). So a run that
-stopped is finished by the next, and one with nothing left to read reads
-nothing. A day with no report (the All-Star break's) is stored as `missing`.
+A day is stored whole in one transaction, and a day that is stored is not asked
+for again (`options.force` reads the seasons named again). So a run that stopped
+is finished by the next, and one with nothing left to read reads nothing. A day
+with no report (the All-Star break's) is stored as `missing`; one the reader
+could not read as `unread`, and the next run tries it again. A report that was
+read once stays when a later read of its day comes back with nothing.
 
 The files are the league's own archive, read with the reader the availability
 pipeline uses. It is a quarter of a second of work a report and a season has
@@ -167,9 +169,12 @@ class InjuryReportHistoryPipeline(BasePipeline):
             .where((Game.season == season) & Game.game_id.startswith(REGULAR_SEASON_PREFIX)).tuples()
         )
         days = report_days((day for (day,) in games), today_et())
+        if not days:
+            ctx.log.warning("injury_report_history_no_games", season=season)
+            return
         if not force:
             stored = {day for (day,) in InjuryReport.select(InjuryReport.report_day)
-                      .where(InjuryReport.report_day.in_(days)).tuples()} if days else set()
+                      .where(InjuryReport.report_day.in_(days) & (InjuryReport.state != "unread")).tuples()}
             days = [day for day in days if day not in stored]
         if not days:
             ctx.log.info("injury_report_history_whole", season=season)
@@ -186,7 +191,7 @@ class InjuryReportHistoryPipeline(BasePipeline):
                      unknown_names=len(unknown), most_unknown=[name for name, _ in unknown.most_common(5)])
 
     def _day(self, ctx: PipelineContext, day: date, names: Names) -> tuple[str, list[dict]]:
-        """Read and store one day's report: its state, and its lines."""
+        """Read and store one day's report: how that went, and the lines stored."""
         header: dict = {"report_day": day, "state": "missing"}
         rows: list[dict] = []
         pdf = self.extractor.fetch_evening(day)
@@ -202,6 +207,9 @@ class InjuryReportHistoryPipeline(BasePipeline):
                     "state": "read", "issued_at": report.issued_at, "unread_rows": report.unparsed,
                     "not_filed": [[str(t.game_date), t.team] for t in report.teams if not t.submitted],
                 }
+        if header["state"] != "read" and InjuryReport.get_or_none(report_day=day, state="read"):
+            ctx.log.warning("injury_report_kept", day=str(day), now=header["state"])
+            return "kept", []
         with db.atomic():
             InjuryReport.delete().where(InjuryReport.report_day == day).execute()    # its lines go with it
             InjuryReport.create(**header)

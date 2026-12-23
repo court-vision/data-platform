@@ -13,7 +13,8 @@ last seasons to replay, by the year they start in; the three before the first co
 (a preseason projection is built from them).
 
 The route answers 30 calls a minute and 10,000 rows a call: eight seasons take about ten minutes.
-What is there already is kept, but for this season's, which is read again: run it as often as wanted.
+A season that is over is read once (what was read is noted in the copy's own `public.replay_pulled`);
+this one's is read again, so run it as often as wanted. It ends by naming what it had to leave out.
 
 It refuses any database that is not on this machine: it deletes rows.
 """
@@ -26,9 +27,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Iterator, Optional, Sequence
-from urllib.parse import urlparse
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 import psycopg2
 from psycopg2.extras import Json, execute_values
@@ -39,7 +40,16 @@ CALL_EVERY = 2.1            # seconds: the route's 30 a minute
 HISTORY_BEFORE = 3          # a preseason projection reads the three seasons before
 WINDOW_DAYS = 28            # of box scores in one call: some 6,000 rows
 
+LOCAL_HOSTS = ("", "localhost", "127.0.0.1", "::1")
+
 Constraint = tuple[str, str, object]
+
+
+def on_this_machine(dsn: Mapping[str, str]) -> bool:
+    """Whether a connection's server is this machine, by what the driver made of it: an address can
+    name another host behind its first part (`?host=`, `?hostaddr=`), and so can the PG* variables."""
+    host, address = dsn.get("host") or "", dsn.get("hostaddr") or ""
+    return (host in LOCAL_HOSTS or host.startswith("/")) and address in LOCAL_HOSTS
 
 
 class Route:
@@ -90,14 +100,27 @@ class Route:
         raise SystemExit(f"{table}: the route did not answer")
 
 
+@dataclass(frozen=True)
+class Part:
+    """Rows to put in place of what a filter names in a table."""
+
+    table: str
+    where: Sequence[Constraint]
+    columns: Mapping[str, str]      # name -> type
+    rows: list[list[Any]]
+
+
 class Copy:
-    """The local copy: a table's columns, and rows put in place of what a filter names."""
+    """The local copy: a table's columns, rows put in place of what a filter names, and what is whole."""
 
     def __init__(self, url: str) -> None:
         self._db = psycopg2.connect(url)
+        if not on_this_machine(self._db.info.dsn_parameters):
+            sys.exit("DATABASE_URL must name a database on this machine: this script deletes rows")
         with self._db, self._db.cursor() as cur:
             # rows come table by table: no foreign key is checked and no trigger fires
             cur.execute("SET session_replication_role = replica")
+            cur.execute("CREATE TABLE IF NOT EXISTS public.replay_pulled (what text PRIMARY KEY)")
 
     def columns(self, table: str) -> dict[str, str]:
         with self._db, self._db.cursor() as cur:
@@ -106,19 +129,31 @@ class Copy:
                 "AND table_name = %s AND is_generated = 'NEVER' ORDER BY ordinal_position", table.split("."))
             return dict(cur.fetchall())
 
-    def holds(self, table: str, where: Sequence[Constraint]) -> bool:
+    def whole(self, table: str, where: Sequence[Constraint]) -> bool:
+        """Whether an earlier run read all of this, once nothing could be added to it. Rows alone do
+        not say so: a season still being played leaves some too."""
         with self._db, self._db.cursor() as cur:
-            cur.execute(f"SELECT EXISTS (SELECT 1 FROM {table}{self._sql(where)})", [v for *_, v in where])
-            return cur.fetchone()[0]
+            cur.execute("SELECT 1 FROM public.replay_pulled WHERE what = %s", [self._name(table, where)])
+            return cur.fetchone() is not None
 
-    def replace(self, table: str, where: Sequence[Constraint], columns: dict[str, str], rows: list[list[Any]]) -> None:
-        as_json = {i for i, kind in enumerate(columns.values()) if kind in ("json", "jsonb")}
-        values = [[Json(v) if i in as_json and v is not None else v for i, v in enumerate(row)] for row in rows]
+    def replace(self, parts: Sequence[Part], *, whole: bool) -> None:
+        """All of them or none; `whole`: nothing will be added to them later."""
         with self._db, self._db.cursor() as cur:
-            cur.execute(f"DELETE FROM {table}{self._sql(where)}", [v for *_, v in where])
-            if values:
-                execute_values(cur, f"INSERT INTO {table} ({', '.join(columns)}) OVERRIDING SYSTEM VALUE VALUES %s",
-                               values, page_size=1000)
+            for part in parts:
+                as_json = {i for i, kind in enumerate(part.columns.values()) if kind in ("json", "jsonb")}
+                values = [[Json(v) if i in as_json and v is not None else v for i, v in enumerate(row)]
+                          for row in part.rows]
+                cur.execute(f"DELETE FROM {part.table}{self._sql(part.where)}", [v for *_, v in part.where])
+                if values:
+                    execute_values(cur, f"INSERT INTO {part.table} ({', '.join(part.columns)}) "
+                                        "OVERRIDING SYSTEM VALUE VALUES %s", values, page_size=1000)
+                if whole:
+                    cur.execute("INSERT INTO public.replay_pulled VALUES (%s) ON CONFLICT DO NOTHING",
+                                [self._name(part.table, part.where)])
+
+    @staticmethod
+    def _name(table: str, where: Sequence[Constraint]) -> str:
+        return " ".join([table, *(f"{a} {op} {v}" for a, op, v in where)])
 
     @staticmethod
     def _sql(where: Sequence[Constraint]) -> str:
@@ -129,9 +164,14 @@ def label(start: int) -> str:
     return f"{start}-{(start + 1) % 100:02d}"
 
 
+def season_ends(start: int) -> date:
+    """The last day a season's rows can be of: the bubble's ran into October."""
+    return date(start + 1, 10, 11)
+
+
 def windows(start: int, today: date) -> Iterator[tuple[date, date]]:
-    """A season in calls of `WINDOW_DAYS`, October to the summer after (the bubble's ran into October)."""
-    day, last = date(start, 10, 12), min(date(start + 1, 10, 11), today)
+    """A season in calls of `WINDOW_DAYS`, from October to the October after."""
+    day, last = date(start, 10, 12), min(season_ends(start), today)
     while day <= last:
         until = min(day + timedelta(days=WINDOW_DAYS - 1), last)
         yield day, until
@@ -139,15 +179,15 @@ def windows(start: int, today: date) -> Iterator[tuple[date, date]]:
 
 
 def plan(first: int, last: int, today: date) -> Iterator[tuple[str, list[Constraint], bool]]:
-    """Every call to make: (table, filter, whether what is there already will do)."""
+    """Every call to make: (table, filter, whether nothing will be added to it: read once)."""
     current = label(last)
     yield "nba.players", [], False
     yield "nba.teams", [], True
     yield "nba.player_profiles", [], False
     for start in range(first - HISTORY_BEFORE, last):
-        yield "nba.player_history", [("season", "=", label(start))], True
+        yield "nba.player_history", [("season", "=", label(start))], season_ends(start) < today
     for start in range(first, last + 1):
-        done = start < last
+        done = season_ends(start) < today
         yield "nba.games", [("season", "=", label(start))], done
         for since, until in windows(start, today):
             yield "nba.player_game_stats", [("game_date", ">=", since), ("game_date", "<=", until)], done
@@ -165,26 +205,36 @@ NEW = {"nba.injury_reports", "nba.injury_report_lines", "nba.morning_inputs"}
 
 def main() -> None:
     url = os.environ.get("DATABASE_URL", "")
-    host = urlparse(url).hostname or ""
-    if not url or host not in ("localhost", "127.0.0.1", "::1", "") :
+    if not url:
         sys.exit("DATABASE_URL must name a database on this machine: this script deletes rows")
     first, last = int(sys.argv[1]), int(sys.argv[2])
     today = date.today()
     route, copy = Route(), Copy(url)
+    left_out: dict[str, str] = {}
 
-    def pull(table: str, where: list[Constraint], keep: bool) -> Optional[int]:
+    def read(table: str, where: list[Constraint]) -> Optional[Part]:
         columns = copy.columns(table)
-        if not columns or (keep and copy.holds(table, where)):
+        if not columns:
+            left_out[table] = "not in this copy: apply the backend's migrations to it"
             return None
         rows = route.rows(table, list(columns), where, optional=table in NEW)
         if rows is None:
+            left_out[table] = "the route does not know it yet"
             return None
-        copy.replace(table, where, columns, rows)
-        return len(rows)
+        return Part(table, where, columns, rows)
+
+    def pull(table: str, where: list[Constraint], whole: bool) -> Optional[int]:
+        if whole and copy.whole(table, where):
+            return None
+        part = read(table, where)
+        if part is None:
+            return None
+        copy.replace([part], whole=whole)
+        return len(part.rows)
 
     total: dict[str, int] = {}
-    for table, where, keep in plan(first, last, today):
-        got = pull(table, where, keep)
+    for table, where, whole in plan(first, last, today):
+        got = pull(table, where, whole)
         if got is not None:
             total[table] = total.get(table, 0) + got
             print(table, *[f"{a} {op} {v}" for a, op, v in where], got, flush=True)
@@ -199,14 +249,38 @@ def main() -> None:
                               oldest="as_of_date")
     day = date.fromisoformat(first_stored[0][0]) if first_stored else today + timedelta(days=1)
     while day <= today:
-        keep = day < today - timedelta(days=1)
-        got = pull("nba.player_projections", [season, ("source", "=", "cv_live"), ("as_of_date", "=", day)], keep)
-        pull("nba.morning_inputs", [season, ("as_of_date", "=", day)], keep)
-        if got is not None:
-            print("stored morning", day, got, flush=True)
+        whole = day < today - timedelta(days=1)
+        stored = [season, ("source", "=", "cv_live"), ("as_of_date", "=", day)]
+        if not (whole and copy.whole("nba.player_projections", stored)):
+            rows, inputs = morning(read, stored, [season, ("as_of_date", "=", day)])
+            if rows is not None:
+                copy.replace([part for part in (rows, inputs) if part is not None], whole=whole and inputs is not None)
+                print("stored morning", day, len(rows.rows), "with" if inputs and inputs.rows else "without",
+                      "what it was built from", flush=True)
         day += timedelta(days=1)
     pull("nba.model_scores", [season], False)
     print(total)
+    for table, why in left_out.items():
+        print(f"LEFT OUT: {table} ({why})")
+
+
+def morning(read: Callable[[str, list[Constraint]], Optional[Part]], stored: list[Constraint],
+            built_from: list[Constraint]) -> tuple[Optional[Part], Optional[Part]]:
+    """A stored morning's rows, and what they were built from. They are two calls, and the morning may
+    be built again between them, so both must be of one run; rows whose own run saved nothing come
+    without (a morning before the inputs were kept)."""
+    rows = inputs = None
+    for _ in range(3):
+        inputs, rows = read("nba.morning_inputs", built_from), read("nba.player_projections", stored)
+        if rows is None or inputs is None or not inputs.rows or runs(rows) == runs(inputs):
+            return rows, inputs
+    return rows, Part(inputs.table, inputs.where, inputs.columns, []) if inputs else None
+
+
+def runs(part: Part) -> set[Any]:
+    """The runs that stored these rows."""
+    at = list(part.columns).index("pipeline_run_id")
+    return {row[at] for row in part.rows}
 
 
 if __name__ == "__main__":

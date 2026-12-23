@@ -131,6 +131,31 @@ def test_a_report_that_cannot_be_read_is_marked_and_the_rest_are_loaded(monkeypa
     assert InjuryReport.get_by_id(NOV_18).state == "read"
 
 
+def test_a_day_that_could_not_be_read_is_tried_again(monkeypatch, archive):
+    real = ON_FILE[OCT_24]
+    monkeypatch.setitem(ON_FILE, OCT_24, "../espn_injuries_2026-10-15.json")
+    _run()
+    archive.clear()
+
+    monkeypatch.setitem(ON_FILE, OCT_24, real)
+    _run()
+    assert archive == [OCT_24] and InjuryReport.get_by_id(OCT_24).state == "read"
+
+
+@pytest.mark.parametrize("now", (None, "../espn_injuries_2026-10-15.json"), ids=("gone", "unreadable"))
+def test_a_report_read_once_stays_when_a_later_read_finds_nothing(monkeypatch, now):
+    _run()
+    lines = InjuryReportLine.select().where(InjuryReportLine.report == OCT_24).count()
+    if now is None:
+        monkeypatch.delitem(ON_FILE, OCT_24)
+    else:
+        monkeypatch.setitem(ON_FILE, OCT_24, now)
+
+    assert _run(force=True).status == ApiStatus.SUCCESS
+    assert InjuryReport.get_by_id(OCT_24).state == "read"
+    assert InjuryReportLine.select().where(InjuryReportLine.report == OCT_24).count() == lines > 0
+
+
 def test_with_no_season_named_it_goes_from_the_archives_first_to_this_one(monkeypatch, archive):
     loaded: list[str] = []
     monkeypatch.setattr(InjuryReportHistoryPipeline, "_season", lambda self, ctx, season, *, force: loaded.append(season))
