@@ -863,8 +863,10 @@ def play_chances(
 
     `second` marks the games that are the second night of a back-to-back (`second_nights`), and
     `night` is his share of his chances on one (`second_night_share`). It holds for a chance read
-    off the curve or off a return date: once a status or the reports have spoken for a game, his
-    team has said whether he rests.
+    off the curve or off a return date. Once a status or the reports have spoken for a game, his
+    team has said whether he rests. And the chance of a player who was out of the last game and
+    whose team has not filed yet (`carried`) is as low as he plays on second nights already: a
+    share on top made it worse (Brier 0.1179 to 0.1207, 3,402 second nights of 2021 to 2025).
     """
     if known is not None and known.out_for_season:
         return [0.0] * len(days)

@@ -32,9 +32,10 @@ among its next ten, over what everything above gave them, by minutes.
 `second_age` and `second_out` are how much lower it is for a regular ten years
 older and for one who is still out, by least squares. `second_own` is how many
 of his own second nights it takes to count as much as all that, the one of
-`OWN_NIGHTS` with the smallest error. Only games no report has spoken for count:
-once his team has filed, it has said whether he rests. The first night of a
-back-to-back needs nothing: regulars play it as they play any other.
+`OWN_NIGHTS` with the smallest error. Only games whose chance no word gives
+count: once his team has filed, it has said whether he rests, and the words'
+chances are fitted on second nights too. The first night of a back-to-back
+needs nothing: regulars play it as they play any other.
 
 **The reports** are the NBA's own injury reports of past seasons, the one of
 half past five in the afternoon, as CSVs (`Reports.read`). Each game day is read
@@ -294,8 +295,8 @@ def fit_half_life(rows: Sequence[NextGames], coeffs: Coefficients) -> tuple[Coef
 
 
 def _second_games(rows: Iterable[NextGames], coeffs: Coefficients) -> Iterator[tuple[NextGames, float, bool]]:
-    """Each second night among the players' next games that no report has spoken for: whose it is, the
-    chance he has on any other night, and whether he played."""
+    """Each second night among the players' next games whose chance no word gives (`word_chance`): whose
+    it is, the chance he has on any other night, and whether he played."""
     for r in rows:
         if True not in r.second:
             continue
@@ -372,7 +373,7 @@ def fit_chances(rows: Sequence[NextGames], coeffs: Coefficients) -> tuple[Coeffi
 
 
 def second_night_errors(rows: Iterable[NextGames], coeffs: Coefficients) -> tuple[Error, Error]:
-    """The chances on second nights no report has spoken for, read as any other night and as second nights."""
+    """The chances on second nights whose chance no word gives, read as any other night and as second nights."""
     same, second = Error(), Error()
     for r, chance, did in _second_games(rows, coeffs):
         night = second_night_share(r.minutes, r.lean, r.age, r.streak > 0, r.nights, coeffs)

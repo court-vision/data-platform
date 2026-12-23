@@ -16,8 +16,10 @@ from typing import Iterable, Sequence
 # How near a run is to the start of a stretch to be part of it: chance, minutes, usage. The steps the
 # engine makes its runs with.
 ALIKE = (0.04, 0.6, 0.01)
-# A second night's chance over the stretch's own: anything else that day is news (ruled out, or back)
+# A second night's chance over the stretch's own, and how far its minutes and usage are from it (his
+# teammates sit too): anything else that day is news (ruled out, back, or another role)
 SECOND_NIGHT = (0.4, 1.2)
+SECOND_NIGHT_ROLE = (3.0, 0.05)
 
 
 def _alike(run: Sequence, head: Sequence) -> bool:
@@ -29,6 +31,7 @@ def _second_night(run: Sequence, before: Sequence, head: Sequence) -> bool:
     return (
         run[2] == 1 and date.fromisoformat(run[0]) - date.fromisoformat(before[1]) == timedelta(days=1)
         and head[3] > 0 and low * head[3] <= run[3] <= high * head[3]
+        and all(abs(a - b) <= step + 1e-9 for a, b, step in zip(run[4:6], head[4:6], SECOND_NIGHT_ROLE))
     )
 
 

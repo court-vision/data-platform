@@ -34,6 +34,10 @@ def test_runs_that_differ_for_another_reason_stay_apart():
     # nor is a man ruled out of the second night alone
     ruled_out = [["2026-11-12", "2026-11-12", 1, 0.94, 32.0, 1.0], ["2026-11-13", "2026-11-13", 1, 0.0, 32.0, 1.0]]
     assert stretches(ruled_out) == ruled_out
+    # nor one who plays another role that day
+    fewer_minutes = [["2026-11-10", "2026-11-12", 2, 0.94, 32.0, 1.0], ["2026-11-13", "2026-11-13", 1, 0.8, 20.0, 1.0],
+                     ["2026-11-15", "2027-04-11", 60, 0.93, 32.0, 1.0]]
+    assert stretches(fewer_minutes) == fewer_minutes
 
 
 def test_the_runs_it_was_given_are_left_as_they_were():
