@@ -37,7 +37,11 @@ the rest of the season in three parts that are updated separately:
   in at a weight in games, small for his team's next game and growing back to
   the season's over the games after it (`game_prior_games`): what he has been
   playing says more about tonight than the projection does, and the projection
-  says more about March than this month's rotation does.
+  says more about March than this month's rotation does. In his first games
+  back from an absence he gets a part of those minutes (`return_ramp`), a
+  smaller one the more games he missed and most of them again by his third
+  game; while he is still out, each game ahead is short by as much as it is
+  likely to be one of those.
 - **Games**: the chance he plays each remaining game. It is read off what
   regulars in his position did over eight seasons: of those who had just missed
   this many team games (none, one, two, ... or the whole season so far), the
@@ -233,6 +237,13 @@ class Coefficients:
     carried: Sequence[Optional[float]] = ()     # [bucket]: out of the last game, his team not filed yet
     quiet: Sequence[Optional[float]] = ()       # [bucket]: missed the last game and was never on a report
     word_half_life: float = 0.0                 # games after which the next game's chance moves the curve half as much
+    return_minutes: Sequence[float] = ()        # usual minutes a game the three below are fitted at, rising (none: no ramp)
+    return_one: Sequence[float] = ()            # the share of his minutes he is short of, first game back from one missed
+    return_long: Sequence[float] = ()           # the same after a long absence
+    return_half_life: float = 0.0               # games missed after which half of the way from one to the other is gone
+    return_fade: float = 0.0                    # how much of it is left in each game he plays after that
+    debut_short: Sequence[float] = ()           # the same for a season's first game, when his team's opener has gone by
+    debut_fade: float = 0.0
 
     @classmethod
     def from_json(cls, doc: Mapping) -> "Coefficients":
@@ -282,6 +293,19 @@ class Coefficients:
         word_half_life = float(words.get("half_life", 0.0))
         if not 0.0 <= word_half_life < math.inf:
             raise ValueError(f"words half_life {word_half_life} is below 0 or not a number")
+        back = minutes.get("return") or {}
+        ramp = {name: tuple(float(v) for v in back.get(name) or ()) for name in ("minutes", "one", "long", "debut")}
+        if not all(a < b for a, b in zip(ramp["minutes"], ramp["minutes"][1:])):
+            raise ValueError(f"return minutes {ramp['minutes']} do not rise")
+        for name in ("one", "long", "debut"):
+            if len(ramp[name]) != len(ramp["minutes"]) or not all(0.0 <= v < 1.0 for v in ramp[name]):
+                raise ValueError(f"return {name} {ramp[name]} is not a share of his minutes at each of {ramp['minutes']}")
+        return_half_life = float(back.get("half_life", 0.0))
+        if back and not 0.0 < return_half_life < math.inf:
+            raise ValueError(f"return half_life {return_half_life} is not above 0")
+        fades = {name: float(back.get(name, 0.0)) for name in ("fade", "debut_fade")}
+        if not all(0.0 <= v < 1.0 for v in fades.values()):
+            raise ValueError(f"return fades {fades} are not shares")
         return cls(
             plays=tuple(tuple(float(v) for v in row) for row in games["plays"]),
             played_once_back=tuple(float(v) for v in games["played_once_back"]),
@@ -308,6 +332,13 @@ class Coefficients:
             role_minutes=role_minutes,
             role_shares=role_shares,
             word_half_life=word_half_life,
+            return_minutes=ramp["minutes"],
+            return_one=ramp["one"],
+            return_long=ramp["long"],
+            return_half_life=return_half_life,
+            return_fade=fades["fade"],
+            debut_short=ramp["debut"],
+            debut_fade=fades["debut_fade"],
             **said,
         )
 
@@ -337,6 +368,11 @@ class Coefficients:
                    if self.near_slope is not None else {}),
                 **({"near_prior_games": self.near_prior_games, "near_prior_half_life": self.near_prior_half_life}
                    if self.near_prior_games is not None else {}),
+                **({"return": {"minutes": list(self.return_minutes), "one": list(self.return_one),
+                               "long": list(self.return_long), "half_life": self.return_half_life,
+                               "fade": self.return_fade, "debut": list(self.debut_short),
+                               "debut_fade": self.debut_fade}}
+                   if self.return_minutes else {}),
             },
             "usage_slope": self.usage_slope,
             "development": dict(self.development),
@@ -394,6 +430,8 @@ class PlayerState:
     team_played: int = 0
     prior: Optional[Prior] = None
     age: Optional[float] = None
+    gap: int = 0                                # his team's games he missed before he last came back (0: never away)
+    back: int = 0                               # games he has played since, that one included
 
     @property
     def n(self) -> int:
@@ -502,6 +540,7 @@ def build_morning(
     final: dict[int, tuple[float, float]] = {}      # player -> established minutes and usage now
     home: dict[int, str] = {}                       # player -> the team he is on this morning
     since: dict[int, int] = {}                      # player -> that team's games since he last played
+    returned: dict[int, tuple[int, int]] = {}       # player -> the games missed before his latest return, and which game it was
     for pid, games in by_player.items():
         prior = priors.get(pid)
         pm = prior.minutes if prior else None
@@ -526,15 +565,20 @@ def build_morning(
             a, b = games[i - 1], games[i]
             ga, gb = number[(a.team, a.game_id)], number[(b.team, b.game_id)]
             est, use = before[i]
+            missed = 0
             if a.team == b.team:
                 for game in range(ga + 1, gb):
+                    missed += 1
                     absent(b.team, game, pid, est, use, game - ga, False)
             else:
                 # traded between the two: out for the old team until he plays for the new one
                 for game in range(ga + 1, len(team_games[a.team])):
                     if team_games[a.team][game][0] >= b.game_date:
                         break
+                    missed += 1
                     absent(a.team, game, pid, est, use, game - ga, False)
+            if missed:
+                returned[pid] = (missed, i)
 
         last = games[-1]
         gl = number[(last.team, last.game_id)]
@@ -576,8 +620,9 @@ def build_morning(
         team = home[pid]
         totals = {k: 0.0 for k in LINE_KEYS}
         totals["min"] = 0.0
+        gap, at = returned.get(pid, (0, len(games)))
         state = PlayerState(player_id=pid, team=team, totals=totals, prior=priors.get(pid), age=ages.get(pid),
-                            streak=since[pid], team_played=len(team_games.get(team, [])))
+                            streak=since[pid], team_played=len(team_games.get(team, [])), gap=gap, back=len(games) - at)
         for l in games:
             key = (l.team, number[(l.team, l.game_id)])
             state.minutes.append(float(l.minutes))
@@ -640,19 +685,50 @@ def status_games(status: Optional[Status], days: Sequence[date], as_of: Optional
     return {i: chance for i, chance in at.items() if chance is not None}
 
 
+def _between(at: Sequence[float], values: Sequence[float], x: float) -> float:
+    """`values` at `x`: straight lines between the points of `at`, level past either end."""
+    if x <= at[0]:
+        return values[0]
+    for i in range(1, len(at)):
+        if x < at[i]:
+            return values[i - 1] + (values[i] - values[i - 1]) * (x - at[i - 1]) / (at[i] - at[i - 1])
+    return values[-1]
+
+
 def play_share(minutes: Optional[float], coeffs: Coefficients) -> float:
     """A player's chances as a share of a regular's, by the minutes he has been playing
     (`Role.base`): straight lines between the fitted points, level past either end. 1.0 for a
     player with no game yet, whose curve is his own bucket's."""
-    at, share = coeffs.role_minutes, coeffs.role_shares
-    if minutes is None or not at:
+    if minutes is None or not coeffs.role_minutes:
         return 1.0
-    if minutes <= at[0]:
-        return share[0]
-    for i in range(1, len(at)):
-        if minutes < at[i]:
-            return share[i - 1] + (share[i] - share[i - 1]) * (minutes - at[i - 1]) / (at[i] - at[i - 1])
-    return share[-1]
+    return _between(coeffs.role_minutes, coeffs.role_shares, minutes)
+
+
+def absence_bucket(streak: int, pre: bool, known: Optional[Availability] = None) -> int:
+    """The return curve a player is on. One ruled out of the next game is on that of a player who
+    has missed one more, and one a note has out before the box scores can on that of one missed."""
+    if pre:
+        return PRE_DEBUT
+    if known is not None and known.out_next:
+        return bucket(streak + 1)
+    if known is not None and known.out_now:
+        return bucket(max(streak, 1))
+    return bucket(streak)
+
+
+def once_back(b: int, lean: float, coeffs: Coefficients, share: float = 1.0) -> float:
+    """The share of his team's games a player on curve `b` plays once he is back."""
+    return min(coeffs.played_once_back[b] * lean, MAX_PLAY_CHANCE) * share
+
+
+def games_missed(streak: int, pre: bool, known: Optional[Availability] = None) -> Optional[int]:
+    """How many of his team's games in a row he has missed going into the next one; None when he is
+    not out: he played the last one, and nothing says he is out now or ruled out of the next."""
+    if pre or streak > 0:
+        return streak
+    if known is not None and known.out_now:
+        return 1
+    return 0 if known is not None and known.out_next else None
 
 
 def word_chance(b: int, word: Optional[Word], coeffs: Coefficients) -> Optional[float]:
@@ -710,22 +786,13 @@ def play_chances(
     """
     if known is not None and known.out_for_season:
         return [0.0] * len(days)
-    b = PRE_DEBUT if pre else bucket(streak)
-    out_now = pre or streak > 0
-    if known is not None and known.out_now and not out_now:
-        out_now = True
-        b = bucket(1)
-    shift = 0
-    if known is not None and known.out_next and days:
-        shift = 1
-        out_now = True
-        if not pre:
-            b = bucket(streak + 1)
+    b = absence_bucket(streak, pre, known)
+    out_now = games_missed(streak, pre, known) is not None
+    shift = 1 if known is not None and known.out_next and days else 0
     back_on = known.return_date if (known is not None and known.return_date is not None and out_now) else None
     if back_on is not None and as_of is not None and back_on < as_of:
         back_on = None
     curve = coeffs.plays[b]
-    once_back = min(coeffs.played_once_back[b] * lean, MAX_PLAY_CHANCE) * share
     fitted = status_games(status, days, as_of)
     # the next game's chance where something nearer than the curve gives it, and how far the games
     # after it follow
@@ -748,7 +815,7 @@ def play_chances(
         elif k - 1 in fitted:
             chances.append(min(fitted[k - 1], MAX_PLAY_CHANCE))
         elif back_on is not None:
-            chances.append(once_back)
+            chances.append(once_back(b, lean, coeffs, share))
         elif k == 1 and first is not None:
             chances.append(first)
         else:
@@ -804,6 +871,11 @@ class Role:
     own: Optional[tuple[float, float]] = None   # his own games' covariance and variance, when they count
     ridge: float = 0.0          # how long the pooled slope outweighs them
 
+    @property
+    def usual(self) -> float:
+        """The minutes he usually plays: his recent ones, with the projection's worth five games more."""
+        return (self.base * self.weight + ESTABLISHED_GAMES * self.prior) / (self.weight + ESTABLISHED_GAMES)
+
     def slope_at(self, pooled: float) -> float:
         """His slope at a pooled slope of `pooled` (`game_slope`): the season's gives `slope`."""
         if not pooled:
@@ -858,6 +930,60 @@ def minutes_for(
     moved = slope * (missing - role.seen) if (missing is not None and slope) else 0.0
     k = game_prior_games(coeffs, game)
     return min(max(((role.base + moved) * role.weight + k * role.prior) / (role.weight + k), 0.0), MAX_MINUTES)
+
+
+def return_depth(minutes: float, missed: int, pre: bool, coeffs: Coefficients) -> float:
+    """The share of his minutes a player is short of in his first game back, by the minutes he
+    usually plays and the team games he has missed. One missed game costs a starter next to nothing
+    and a long absence about a quarter of his night; a player off the bench loses more to either,
+    because for him a missed game is as often his coach's choice as an injury. `pre`: he has not
+    played this season, and what he is short of does not depend on how many games that is."""
+    if not coeffs.return_minutes or missed < 1:
+        return 0.0
+    if pre:
+        return _between(coeffs.return_minutes, coeffs.debut_short, minutes)
+    one = _between(coeffs.return_minutes, coeffs.return_one, minutes)
+    long = _between(coeffs.return_minutes, coeffs.return_long, minutes)
+    return long + (one - long) * 0.5 ** ((missed - 1) / coeffs.return_half_life)
+
+
+def return_ramp(
+    state: PlayerState, role: Optional[Role], chances: Sequence[float], missed: Optional[int], again: float,
+    coeffs: Coefficients,
+) -> list[float]:
+    """The share of his minutes he is expected to be short of in each of his team's remaining games,
+    if he plays it, because he is coming back from an absence.
+
+    `missed` is the games he has missed going into the next one (`games_missed`) and `again` the
+    share he plays once back (`once_back`). While he is out nobody knows which game is his first
+    back, so each game is every return the chances allow, weighed by how likely it is: he comes back
+    in that game, after one more missed for every game until then (`return_depth`), or he came back
+    in an earlier one and has played some since, each of which leaves `return_fade` of it. A game he
+    is less likely to play than a player who is back (a status says so) wears off that much less. A
+    player who is back already (`missed` None) has what is left of his latest absence. His first games of
+    the season after missing its opening are not one: the minutes he got in them are the role he
+    has, and the ones a projection gave him are not. A game he has no chance of playing is nobody's
+    first back: it is short of nothing, and he is as far from his usual minutes after it as before.
+    """
+    if not coeffs.return_minutes:
+        return [0.0] * len(chances)
+    usual = role.usual if role is not None else (state.prior.minutes if state.prior is not None else 0.0)
+    fade = coeffs.debut_fade if state.pre else coeffs.return_fade
+    came = owed = 0.0           # the chance he came back in an earlier game, and what he would still be short of
+    if missed is None:
+        missed, again, came = 0, 1.0, 1.0
+        owed = return_depth(usual, state.gap, False, coeffs) * fade ** state.back
+    out: list[float] = []
+    for i, chance in enumerate(chances):
+        depth = return_depth(usual, missed + i, state.pre, coeffs)
+        plays_on = again if again * came <= chance else chance / came       # the share he plays of this game once back
+        first = min(max(chance - plays_on * came, 0.0), 1.0 - came)
+        plays = first + plays_on * came
+        short = first * depth + plays_on * owed
+        out.append(short / plays if plays > 0.0 else 0.0)
+        owed = short * fade + (1.0 - plays_on) * owed
+        came += first
+    return out
 
 
 def development_bucket(age: Optional[float]) -> Optional[str]:
@@ -1127,6 +1253,7 @@ class Outlook:
     chances: list[float]
     missing: list[float]
     missing_usage: list[float]
+    short: list[float]          # the share of his minutes he is short of in each, coming back (`return_ramp`)
 
     @property
     def games(self) -> float:
@@ -1185,12 +1312,16 @@ def outlooks(
         team_missing[team], team_usage[team] = total, usage
 
     raw: dict[int, tuple[list[float], list[float], list[float]]] = {}
+    short: dict[int, list[float]] = {}
     for pid, state in morning.players.items():
         days = morning.ahead.get(state.team, []) if state.team else []
         role = role_of(state, coeffs)
-        chances = play_chances(state.streak, state.pre, days, play_lean(state, coeffs), coeffs,
-                               known.get(pid), morning.as_of, statuses.get(pid), words.get(pid),
-                               play_share(role.base if role is not None else None, coeffs))
+        lean, share = play_lean(state, coeffs), play_share(role.base if role is not None else None, coeffs)
+        chances = play_chances(state.streak, state.pre, days, lean, coeffs, known.get(pid), morning.as_of,
+                               statuses.get(pid), words.get(pid), share)
+        short[pid] = return_ramp(state, role, chances, games_missed(state.streak, state.pre, known.get(pid)),
+                                 once_back(absence_bucket(state.streak, state.pre, known.get(pid)), lean, coeffs, share),
+                                 coeffs)
         missing = list(team_missing.get(state.team, [0.0] * len(days)))
         usage = list(team_usage.get(state.team, [0.0] * len(days)))
         mine = own.get(pid)
@@ -1226,6 +1357,7 @@ def outlooks(
             chances=chances,
             missing=[v - drift for v in missing],
             missing_usage=[u - drift_usage for u in usage],
+            short=short[pid],
         )
         for pid, (chances, missing, usage) in raw.items()
     }
@@ -1281,11 +1413,11 @@ def project_player(
     ahead = [
         GameAhead(
             day=day, chance=chance,
-            minutes=minutes_for(role, state, missing, coeffs, game=i),
+            minutes=minutes_for(role, state, missing, coeffs, game=i) * (1.0 - short),
             usage=usage_factor(state, missing_usage, coeffs),
         )
-        for i, (day, chance, missing, missing_usage)
-        in enumerate(zip(days, outlook.chances, outlook.missing, outlook.missing_usage))
+        for i, (day, chance, missing, missing_usage, short)
+        in enumerate(zip(days, outlook.chances, outlook.missing, outlook.missing_usage, outlook.short))
     ]
     held: list[float] = []
     if note is not None:
@@ -1344,7 +1476,8 @@ def average_line(
     answer whenever no single game's minutes hit a bound and neither the slope, the
     projection's weight nor the rates change with the game (`game_slope`, `game_prior_games`,
     `LiveProjection.rates_on`). The fit reads this one, thousands of times, at the season's
-    slope, weight and rates; what is published and what is scored is `project_player`."""
+    slope, weight and rates, with nothing off for a player coming back (`return_ramp`); what is
+    published and what is scored is `project_player`."""
     minutes = minutes_for(role_of(state, coeffs), state, outlook.average(outlook.missing), coeffs)
     usage = usage_factor(state, outlook.average(outlook.missing_usage), coeffs)
     rates = rates_of(state, coeffs, generic)

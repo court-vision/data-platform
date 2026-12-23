@@ -169,14 +169,16 @@ def test_a_note_tried_on_prices_the_morning_twice_and_writes_nothing(client, eng
     data = res.json()["data"]
     assert (data["player_id"], data["as_of"]) == (STAR, TODAY.isoformat())
     before, after = data["before"], data["after"]
-    # Healthy, he is one stretch of all six games; out until the fourth, he is two
+    # Healthy, he is one stretch of all six games; out until the fourth, the three he misses are one
     assert [(s["first"], s["last"], s["games"]) for s in before["stretches"]] == [
         (AHEAD[0].isoformat(), AHEAD[5].isoformat(), 6)]
     assert (after["stretches"][0]["last"], after["stretches"][0]["games"], after["stretches"][0]["chance"]) == (
         AHEAD[2].isoformat(), 3, 0.0)
     assert before["line"]["games"] > 5 and after["line"]["games"] < before["line"]["games"] - 3
-    # What he does in a game he plays is the same: the note took games
-    assert after["line"]["min"] == pytest.approx(before["line"]["min"], abs=1.0)
+    # The note took games, and a few minutes of the ones he comes back in
+    back = [s["minutes"] for s in after["stretches"][1:]]
+    assert back == sorted(back) and back[0] < before["line"]["min"] - 3
+    assert before["line"]["min"] - 3 < after["line"]["min"] < before["line"]["min"]
     assert data["standing"] == {"state": "in_force", "games": True, "role": False, "reasons": []}
     assert ProjectionAdjustment.select().count() == 0 and _live() == {}
 

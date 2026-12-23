@@ -174,7 +174,9 @@ def test_a_morning_stores_a_line_per_game_left_for_everyone():
     assert star.projected_gp == round(star.raw["games"]) and 2 <= star.projected_gp <= 4
     assert star.raw["parts"]["known"] == {"out_next": True, "out_for_season": False,
                                           "return_date": AHEAD[2].isoformat()}
-    assert float(star.min) == pytest.approx(34.0, abs=1.5) and float(star.pts) > 15
+    # Short of his usual minutes in the first game back, and about at them by the last
+    assert games[2].minutes < games[3].minutes < games[-1].minutes == pytest.approx(34.0, abs=1.0)
+    assert games[2].minutes < float(star.min) < 34.0 and float(star.pts) > 15
 
     # The fill-in plays more while the star is out than after he is back
     bench = expand(rows[BENCH].raw["timeline"], AHEAD)
@@ -518,8 +520,8 @@ def test_a_notes_return_date_is_believed_over_the_feeds():
     assert [g.chance for g in games[:4]] == [0.0] * 4 and all(0.5 < g.chance < 1.0 for g in games[4:])
     assert star.raw["parts"]["known"] == {"out_next": True, "out_for_season": False,
                                           "return_date": AHEAD[4].isoformat(), "note": note.id}
-    # The line he plays when he plays is the one he had: the note took games
-    assert float(star.min) == pytest.approx(34.0, abs=1.5)
+    # The note took games, and the longer absence more of the first ones back
+    assert games[4].minutes < 30.0 and games[4].minutes < games[5].minutes < 34.0
     # The preseason adjustment that writes a season off is another scope, and still read
     assert _rows()[GONE].projected_gp == 0 and "note" not in _rows()[GONE].raw["parts"]["known"]
 
