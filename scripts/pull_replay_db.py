@@ -199,8 +199,10 @@ def plan(first: int, last: int, today: date) -> Iterator[tuple[str, list[Constra
         yield "nba.player_availability", [("game_date", ">=", since), ("game_date", "<=", until)], False
 
 
+INPUTS = "nba.morning_inputs"
+
 # Not in every database yet: what a route that does not know the table can't give is left alone
-NEW = {"nba.injury_reports", "nba.injury_report_lines", "nba.morning_inputs"}
+NEW = {"nba.injury_reports", "nba.injury_report_lines", INPUTS}
 
 
 def main() -> None:
@@ -252,9 +254,13 @@ def main() -> None:
         whole = day < today - timedelta(days=1)
         stored = [season, ("source", "=", "cv_live"), ("as_of_date", "=", day)]
         if not (whole and copy.whole("nba.player_projections", stored)):
-            rows, inputs = morning(read, stored, [season, ("as_of_date", "=", day)])
+            built_from = [season, ("as_of_date", "=", day)]
+            rows, inputs = morning(read, stored, built_from)
             if rows is not None:
-                copy.replace([part for part in (rows, inputs) if part is not None], whole=whole and inputs is not None)
+                parts = [rows]
+                if copy.columns(INPUTS):        # what is there of another run goes, even with nothing to put in its place
+                    parts.append(inputs or Part(INPUTS, built_from, {}, []))
+                copy.replace(parts, whole=whole and inputs is not None)
                 print("stored morning", day, len(rows.rows), "with" if inputs and inputs.rows else "without",
                       "what it was built from", flush=True)
         day += timedelta(days=1)
@@ -266,15 +272,15 @@ def main() -> None:
 
 def morning(read: Callable[[str, list[Constraint]], Optional[Part]], stored: list[Constraint],
             built_from: list[Constraint]) -> tuple[Optional[Part], Optional[Part]]:
-    """A stored morning's rows, and what they were built from. They are two calls, and the morning may
-    be built again between them, so both must be of one run; rows whose own run saved nothing come
-    without (a morning before the inputs were kept)."""
-    rows = inputs = None
+    """A stored morning's rows, and what they were built from: none for a morning from before the
+    inputs were kept. They are two calls, and the morning may be built again between them, so both
+    must be of one run. None for the inputs: they could not be had this time, so ask again another."""
+    rows = None
     for _ in range(3):
-        inputs, rows = read("nba.morning_inputs", built_from), read("nba.player_projections", stored)
+        inputs, rows = read(INPUTS, built_from), read("nba.player_projections", stored)
         if rows is None or inputs is None or not inputs.rows or runs(rows) == runs(inputs):
             return rows, inputs
-    return rows, Part(inputs.table, inputs.where, inputs.columns, []) if inputs else None
+    return rows, None
 
 
 def runs(part: Part) -> set[Any]:

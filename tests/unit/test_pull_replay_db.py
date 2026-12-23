@@ -10,7 +10,7 @@ from datetime import date
 import pytest
 from psycopg2.extensions import parse_dsn
 
-from scripts.pull_replay_db import Part, morning, on_this_machine, plan
+from scripts.pull_replay_db import INPUTS, Part, morning, on_this_machine, plan
 
 
 @pytest.mark.parametrize("url", (
@@ -66,7 +66,13 @@ def test_a_morning_built_again_between_the_two_calls_is_read_again():
 
 def test_rows_never_come_with_what_another_run_built_from():
     rows, inputs = morning(_Remote(["first"], ["second"]).read, STORED, [])
-    assert (rows.rows, inputs.rows) == ([["second"]], [])
+    assert rows.rows == [["second"]] and inputs is None         # not "it has none": it is asked again
+
+
+def test_a_route_that_does_not_know_the_inputs_leaves_the_rows_alone():
+    remote = _Remote([None], ["only"])
+    rows, inputs = morning(lambda table, where: None if table == INPUTS else remote.read(table, where), STORED, [])
+    assert rows.rows == [["only"]] and inputs is None
 
 
 def test_a_morning_from_before_the_inputs_were_kept_comes_with_none():
