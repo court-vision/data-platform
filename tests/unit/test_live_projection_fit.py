@@ -5,6 +5,7 @@ fit on three synthetic seasons in which one thing is known to be true: every
 player rebounds half again as well as he was projected to, and keeps doing it.
 """
 
+import json
 import random
 from dataclasses import replace
 from datetime import date, timedelta
@@ -27,7 +28,8 @@ from fits.live_projection_fit import (
     season_priors,
     seat_value,
 )
-from fits.live_projection_model import BUCKETS, HORIZON, PRE_DEBUT
+from fits.live_projection_model import BUCKETS, HORIZON, PRE_DEBUT, Coefficients
+from fits.live_projection_rows import COEFFICIENTS_PATH
 from services.live_projection_shapes import LINE_KEYS, BoxLine, Prior
 from services.projection_shapes import Coefficients as SeasonCoefficients
 
@@ -218,6 +220,15 @@ def test_where_this_seasons_games_tell_the_truth_the_fit_believes_them(seasons):
     assert len(coeffs.plays) == BUCKETS and 0.85 < coeffs.played_once_back[0] < 0.95
     # Every sample is left with its outlooks attached: what `records` and `score` read
     assert all(s.looks for s in samples) and len(records(samples)) > 60
+
+
+def test_a_full_fit_keeps_the_near_memory_the_replay_picked():
+    fitted = Coefficients.from_json(json.loads(COEFFICIENTS_PATH.read_text()))
+    bare = replace(fitted, near_memory=None, near_memory_half_life=0.0, near_memory_regular=None, minutes_half_life=4.0)
+    picked = replace(fitted, near_memory=1.5, near_memory_half_life=9.0, near_memory_regular=44.0)
+    assert fitting.remembering(bare, picked) == replace(picked, minutes_half_life=4.0)
+    # and a committed file without one leaves the fit without one
+    assert fitting.remembering(picked, bare) == replace(bare, minutes_half_life=fitted.minutes_half_life)
 
 
 def test_the_backtest_scores_each_season_with_coefficients_that_never_saw_it(seasons):
@@ -424,7 +435,7 @@ def test_where_the_projection_stays_wrong_the_near_weight_is_small():
     # at a fraction of a game, and the rest of the season keeps the pair in the running
     assert near < 1.0 and half > 0
     assert f"{near}/{half}" in table["within_tolerance"] and table["within_tolerance"][0] == "3.0/0.0"
-    assert table["minutes_mae_next_game"][f"{near}/{half}"] < table["minutes_mae_next_game"]["3.0/0.0"]
+    assert table["minutes_rms_next_game"][f"{near}/{half}"] < table["minutes_rms_next_game"]["3.0/0.0"]
     assert table["next_games_scored"] > 0 and table["season_players_scored"] == 36
     assert set(table["minutes_mae_rest_of_season"]) == {f"{n}/{h}" for n, h in grid}
 

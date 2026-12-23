@@ -462,11 +462,9 @@ def flat_coefficients(doc: dict) -> dict:
     out = json.loads(json.dumps(doc))
     out["version"] = "flat"
     out["minutes"].update(half_life=0.0, situation_slope=0.0, own_slope_ridge=0.0, position_lift=0.0)
-    out["minutes"].pop("near_slope", None)
-    out["minutes"].pop("near_half_life", None)
-    out["minutes"].pop("near_prior_games", None)
-    out["minutes"].pop("near_prior_half_life", None)
-    out["minutes"].pop("return", None)
+    for part in ("near_slope", "near_half_life", "near_prior_games", "near_prior_half_life", "near_memory",
+                 "near_memory_half_life", "near_memory_regular", "return"):
+        out["minutes"].pop(part, None)
     out["usage_slope"] = 0.0
     out["development"] = {}
     out.pop("near_rates", None)

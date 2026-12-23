@@ -73,6 +73,11 @@ fits/live_projection_returns.py), and kept only while the rest-of-season
 fantasy points a game of the published line stay as good. `--returns-only`
 fits it alone.
 
+How much more a player's newest games count for the games just ahead (the near
+memory) is not fitted here: it was picked on the engine's replay, which prices
+every night of eight seasons (features, engine/experiments/). A full fit carries
+it over from the committed file, and fits everything from the lift on beside it.
+
 The CSV directory holds one `pgs_<season>.csv` per season (player_id, team_id,
 game_id, game_date, min, the box score columns, oreb, dreb: regular season
 only), `player_history.csv` (player_id, season, age, from_year) and
@@ -374,7 +379,7 @@ def near_prior(lines: dict[int, list[BoxLine]], seasons: list[int], positions: d
     step 7) over `coeffs`, lift and near slope included, and their record."""
     inputs = season_inputs(lines, seasons, history, season_coeffs)
     grid = fitting.near_prior_grid(coeffs)
-    ahead = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.POSITION_DAYS]
+    ahead = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.LEVEL_DAYS]
     whole = [(season, days, coeffs, positions, grid) for season in seasons for days in fitting.CUTOFFS]
     with Pool(max(1, jobs), initializer=_share_inputs, initargs=(inputs,)) as pool:
         errors = pool.map(_ahead_prior_errors, ahead, chunksize=1)
@@ -384,7 +389,7 @@ def near_prior(lines: dict[int, list[BoxLine]], seasons: list[int], positions: d
         near = None                     # the season's weight everywhere won
     return near, half, {
         "seasons": [season_label(s) for s in seasons], "mornings": len(ahead),
-        "days_after_opening_night": [fitting.POSITION_DAYS[0], fitting.POSITION_DAYS[-1], 7],
+        "days_after_opening_night": list(fitting.LEVEL_DAYS),
         "games_ahead": fitting.NEAR_GAMES, "season_prior_games": coeffs.minutes_prior_games,
         "rest_of_season_mornings": len(whole), "rest_of_season_days_after_opening_night": list(fitting.CUTOFFS),
         **table,
@@ -680,6 +685,10 @@ def main() -> int:
         }
 
     coeffs = fitting.fit([s for season in seasons for s in _BY_SEASON[season]])
+    # the near memory is not fitted here: its values were picked on the engine's replay
+    # (features, engine/experiments/), and the steps below are fitted with it in the model
+    committed = json.loads(OUT.read_text())
+    coeffs = fitting.remembering(coeffs, Coefficients.from_json(committed))
     lift, position_fit = position_lift(lines, seasons, bio, positions, coeffs, history, season_coeffs, args.jobs)
     coeffs = replace(coeffs, position_lift=lift)
     near, half, near_fit = near_slope(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
@@ -689,7 +698,7 @@ def main() -> int:
     coeffs = replace(coeffs, near_prior_games=near_weight,
                      near_prior_half_life=weight_half if near_weight is not None else 0.0)
     coeffs, near_rates_fit = near_rates(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
-    coeffs, chance_fit = chances_or_committed(json.loads(OUT.read_text()), lines, seasons, names, args.reports, coeffs,
+    coeffs, chance_fit = chances_or_committed(committed, lines, seasons, names, args.reports, coeffs,
                                               history, season_coeffs, args.jobs)
     coeffs, return_fit = first_games_back(lines, seasons, positions, coeffs, history, season_coeffs, args.jobs)
     version = f"live-{season_label(seasons[-1] + 1)}-{date.today().isoformat()}"
@@ -707,6 +716,7 @@ def main() -> int:
         "near_fit": near_fit,
         "near_prior_fit": near_prior_fit,
         "near_rates_fit": near_rates_fit,
+        "near_memory_fit": committed.get("near_memory_fit"),
         "chance_fit": chance_fit,
         "return_fit": return_fit,
         "backtest": backtest,

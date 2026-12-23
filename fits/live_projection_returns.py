@@ -47,6 +47,7 @@ from typing import Iterable, Mapping, Optional, Sequence
 
 from fits.live_projection_fit import TOLERANCE
 from fits.live_projection_model import (
+    BenchShare,
     Coefficients,
     PlayerState,
     Positions,
@@ -58,7 +59,6 @@ from fits.live_projection_model import (
     once_back,
     outlooks,
     play_lean,
-    play_share,
     return_ramp,
     role_of,
 )
@@ -148,7 +148,9 @@ def returns(
             out.append(Return(
                 season=season, state=state, role=role, missed=missed,
                 again=once_back(absence_bucket(state.streak, state.pre, absent.get(pid)), play_lean(state, coeffs),
-                                coeffs, play_share(role.base if role is not None else None, coeffs)),
+                                coeffs, BenchShare.of(role.base if role is not None else None,
+                                                      role.near.base if role is not None and role.near is not None else None,
+                                                      coeffs).at(0)),
                 chances=tuple(look.chances[:len(days)]), played=played,
                 full=tuple(minutes_for(role, state, look.missing[i], coeffs, game=i) for i in range(len(days))),
             ))

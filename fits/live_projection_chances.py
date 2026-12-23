@@ -68,12 +68,12 @@ from fits.live_projection_model import (
     REGULAR_MINUTES,
     SECOND_NIGHT_AGE,
     WORDS,
+    BenchShare,
     Coefficients,
     bucket,
     build_morning,
     play_chances,
     play_lean,
-    play_share,
     role_of,
     second_night_share,
     second_nights,
@@ -147,6 +147,16 @@ class NextGames:
     second: tuple[bool, ...] = ()               # which of those games are the second night of a back-to-back
     age: Optional[float] = None
     nights: tuple[int, int] = (0, 0)            # `PlayerState.nights`
+    near: Optional[float] = None                # his minutes at the near memory (`Role.near`)
+
+    def share(self, coeffs: Coefficients) -> BenchShare:
+        return BenchShare.of(self.minutes, self.near, coeffs)
+
+    def minutes_at(self, game: int, coeffs: Coefficients) -> float:
+        """The minutes his share is read at in his team's `game`-th next game (0: the next)."""
+        if self.near is None:
+            return self.minutes
+        return self.minutes + (self.near - self.minutes) * 0.5 ** (game / coeffs.near_memory_half_life)
 
 
 def game_days(lines: Sequence[BoxLine]) -> list[date]:
@@ -192,25 +202,31 @@ def next_games(
                 did.append(upto > before)
                 before = upto
             role = role_of(state, coeffs)
-            out.append(NextGames(season=season, streak=state.streak, minutes=role.base, lean=play_lean(state, coeffs),
+            out.append(NextGames(season=season, streak=state.streak, minutes=role.base,
+                                 near=role.near.base if role.near is not None else None, lean=play_lean(state, coeffs),
                                  played=tuple(did), words=words, age=state.age, nights=state.nights,
                                  second=tuple(second_nights(played[i:i + AHEAD], last))))
     return out
 
 
 def fit_role_shares(rows: Sequence[NextGames], coeffs: Coefficients) -> Coefficients:
-    """`coeffs` with the shares: healthy players' next games played, over what the curve gave them."""
+    """`coeffs` with the shares: healthy players' next games played, over what the curve gave them. A
+    game counts at the minutes its share is read at, which the near memory moves (`NextGames.minutes_at`)."""
     curve = coeffs.plays[0]
     seen: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in ROLE_EDGES]        # players, minutes, given, played
     for r in rows:
-        k = bisect_left(ROLE_EDGES, r.minutes)
-        if r.streak or k >= len(ROLE_EDGES):
+        if r.streak:
             continue
-        at = seen[k]
-        at[0] += 1
-        at[1] += r.minutes
-        at[2] += sum(min(curve[j] * r.lean, MAX_PLAY_CHANCE) for j in range(1, len(r.played) + 1))
-        at[3] += sum(r.played)
+        for j, did in enumerate(r.played):
+            minutes = r.minutes_at(j, coeffs)
+            k = bisect_left(ROLE_EDGES, minutes)
+            if k >= len(ROLE_EDGES):
+                continue
+            at = seen[k]
+            at[0] += 1 / len(r.played)
+            at[1] += minutes / len(r.played)
+            at[2] += min(curve[j + 1] * r.lean, MAX_PLAY_CHANCE)
+            at[3] += did
     fitted = [(round(m / n, 1), round(min(did / given, 1.0), 3)) for n, m, given, did in seen if n >= MIN_PLAYERS]
     return replace(coeffs, role_minutes=(*(m for m, _s in fitted), REGULAR_MINUTES), role_shares=(*(s for _m, s in fitted), 1.0))
 
@@ -219,7 +235,7 @@ def fit_words(rows: Sequence[NextGames], coeffs: Coefficients) -> Coefficients:
     """`coeffs` with the chances behind each word, for a regular, at the shares already in them."""
     sums = {name: [[0, 0.0, 0.0] for _ in range(PRE_DEBUT)] for name in WORDS}
     for r in rows:
-        b, share = bucket(r.streak), play_share(r.minutes, coeffs)
+        b, share = bucket(r.streak), r.share(coeffs).at(0)
         for w in r.words:
             if w.available:
                 name = "available"
@@ -276,7 +292,7 @@ def errors(rows: Iterable[NextGames], coeffs: Coefficients) -> tuple[Error, Erro
     """How far the chances sit from what happened: over each player's next game, and over the games after it."""
     first, after = Error(), Error()
     for r in rows:
-        share = play_share(r.minutes, coeffs)
+        share = r.share(coeffs)
         night = second_night_share(r.minutes, r.lean, r.age, r.streak > 0, r.nights, coeffs)
         for w in r.words:
             chances = play_chances(r.streak, False, _DAYS[:len(r.played)], r.lean, coeffs, word=w, share=share,
@@ -300,7 +316,7 @@ def _second_games(rows: Iterable[NextGames], coeffs: Coefficients) -> Iterator[t
     for r in rows:
         if True not in r.second:
             continue
-        share = play_share(r.minutes, coeffs)
+        share = r.share(coeffs)
         for w in r.words:
             said = word_chance(bucket(r.streak), w, coeffs) is not None
             chances = play_chances(r.streak, False, _DAYS[:len(r.played)], r.lean, coeffs, word=w, share=share)
