@@ -1,0 +1,90 @@
+"""
+The jobs that come round on the calendar, as a durable flow on Restate (Backboard row `restate-flows`): what
+one look at a job does, by its name.
+
+    day-turn          3:05 AM ET: the fantasy day has turned. The pricing engine prices the new day, and the
+                      day's morning and night get their times
+    data-quality      7:00 AM ET: the morning check, once last night's tables are due
+    preseason-market  11:00 UTC each day of the draft-prep window: ESPN's draft market, then our projection
+    playoffs          06:00 UTC each postseason morning: the bracket, then the postseason's box scores
+
+Each answers when it comes round next, which for a job with a season is the day that opens
+(services/calendar_looks.py), so no look finds that it has nothing to do. What a look runs is decided by the
+time it was for, so one that comes late does the work of its own day.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timezone
+
+from core.eastern import at_et
+from core.logging import get_logger
+from core.nba_calendar import EASTERN, fantasy_day, nba_date_et
+from db.base import run_in_db_thread
+from db.models.data_quality_run import DataQualityRun
+from pipelines import run_pipeline
+from pipelines.gates import preseason_market_window
+from schemas.flows import CalendarJob, Look, LookAnswer
+from services import calendar_looks, flow_timers
+from services.data_quality_service import DataQualityService
+
+log = get_logger("calendar_flow")
+
+TRIGGERED_BY = "gofer"              # the morning's own quality run: one a person asks for doesn't count for it
+
+
+async def look(job: CalendarJob, req: Look) -> LookAnswer:
+    """Run a job of the calendar whose time has come."""
+    now = datetime.now(timezone.utc)
+    return await _JOBS[job](min(req.due_at or now, now), now)
+
+
+async def _day_turn(due: datetime, now: datetime) -> LookAnswer:
+    day = fantasy_day(now)
+    return LookAnswer(did=f"{day} has begun", due_at=await run_in_db_thread(flow_timers.next_day_turn, now),
+                      reprice=True, timed=await run_in_db_thread(flow_timers.day_timers, day, now))
+
+
+async def _data_quality(due: datetime, now: datetime) -> LookAnswer:
+    next_at = calendar_looks.next_quality_look(now)
+    if await run_in_db_thread(_checked_since, at_et(due.astimezone(EASTERN).date(), time(0))):
+        return LookAnswer(did="this morning's check has run", due_at=next_at, timed=[])
+    run = await run_in_db_thread(DataQualityService().run_checks, None, TRIGGERED_BY)
+    return LookAnswer(did=f"{run.passed_checks} of {run.total_checks} checks passed", due_at=next_at, timed=[])
+
+
+def _checked_since(since: datetime) -> bool:
+    """Whether the morning's check has run (a look whose answer was lost is taken again). Blocking DB."""
+    return (DataQualityRun.select()
+            .where((DataQualityRun.triggered_by == TRIGGERED_BY)
+                   & (DataQualityRun.started_at >= since.astimezone(timezone.utc).replace(tzinfo=None)))
+            .exists())
+
+
+async def _preseason_market(due: datetime, now: datetime) -> LookAnswer:
+    next_at = calendar_looks.next_preseason_look(now)
+    if not preseason_market_window(nba_date_et(due)).run:
+        return LookAnswer(did="outside the draft-prep window", due_at=next_at, timed=[])
+    # Player profiles have run on their own clock, five minutes before
+    market = await run_pipeline("preseason_market")
+    projection = await run_pipeline("cv_projection")
+    return LookAnswer(did=f"preseason_market: {market.status}, cv_projection: {projection.status}", due_at=next_at,
+                      reprice=True, timed=[])
+
+
+async def _playoffs(due: datetime, now: datetime) -> LookAnswer:
+    last_regular = await run_in_db_thread(flow_timers.last_regular_night)
+    next_at = calendar_looks.next_playoffs_look(last_regular, now)
+    if not calendar_looks.in_postseason(last_regular, due):
+        return LookAnswer(did="not a postseason morning", due_at=next_at, timed=[])
+    bracket = await run_pipeline("playoff_bracket")
+    history = await run_pipeline("game_history")
+    return LookAnswer(did=f"playoff_bracket: {bracket.status}, game_history: {history.status}", due_at=next_at, timed=[])
+
+
+_JOBS = {
+    "day-turn": _day_turn,
+    "data-quality": _data_quality,
+    "preseason-market": _preseason_market,
+    "playoffs": _playoffs,
+}

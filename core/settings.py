@@ -124,6 +124,11 @@ class Settings(BaseSettings):
     # networking only (validator below): production http://features.railway.internal:8080.
     features_server_endpoint: Optional[str] = None
     features_token: Optional[SecretStr] = None
+    # Restate's ingress, where a change made by hand (a forced post-game run, a backfill, the
+    # dashboard's "Reprice now") tells the durable flows to have the engine price again
+    # (services/flows_client.py; Backboard row restate-flows). Unset, nothing is told. Railway
+    # private networking only (validator below): production http://restate.railway.internal:8080.
+    restate_ingress_url: Optional[str] = None
     # The live rankings' analyst (pipelines/analyst.py): at most this many reads a
     # run, the strongest reasons first. Each is one model call on the backend,
     # which holds the switch (ANALYST_ENABLED, with AI_ENABLED) and the month's budget;
@@ -269,14 +274,22 @@ class Settings(BaseSettings):
     alert_cron_streak_thresholds: dict[str, int] = {
         "live-stats": 9,          # five-second cadence while games are on: nine misses is 45 s, as three were at 15 s
         "pre-game": 2,
-        "post-game": 2,
-        "playoffs": 2,
+        # The durable flows' looks (one run a look): one that isn't answered is tried again after 30 s,
+        # then a minute, two, four and every five, so three in a row is a minute and a half.
+        "post-game": 3,
+        "daily-rankings": 3,
+        "engine-rerun": 3,
+        "day-turn": 3,
+        "data-quality": 3,
+        "preseason-market": 3,
+        "playoffs": 3,
         "schedule-sync": 1,
         "deploy": 1,
-        "scheduled-pickups": 5,   # runs when a pickup falls due; a failed run's are retried a minute later
+        "scheduled-pickups": 5,   # one run per attempt at a pickup; a failed one is tried again within minutes
         "availability": 3,        # two-minute cadence: three misses is six minutes
         "dime-checkins": 3,       # runs when a check-in falls due; a failed run's are retried a minute later
-        "dime-asks": 5,           # runs when an ask falls due; a failed run's are retried a minute later
+        "stream-lanes": 5,        # one run per decision; a failed one is tried again within minutes
+        "dime-asks": 5,           # one run per ask; a failed one is tried again within minutes
         "live-plays": 18,         # beside live-stats, on its beat: a minute and a half or more without a play read, not a slow file
         "night-prices": 10,       # after each rerun of the engine; a miss costs the Model page one bar
     }
@@ -355,6 +368,19 @@ class Settings(BaseSettings):
         if parsed.scheme != "http" or not hostname.endswith(".railway.internal"):
             raise ValueError(
                 "FEATURES_SERVER_ENDPOINT must use an http://*.railway.internal private domain on Railway"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_private_restate_on_railway(self) -> "Settings":
+        """Restate's ingress is open to the private network and to nothing else: a command goes there on it."""
+        if not self.railway_environment_name or not self.restate_ingress_url:
+            return self
+        parsed = urlsplit(self.restate_ingress_url)
+        hostname = parsed.hostname or ""
+        if parsed.scheme != "http" or not hostname.endswith(".railway.internal"):
+            raise ValueError(
+                "RESTATE_INGRESS_URL must use an http://*.railway.internal private domain on Railway"
             )
         return self
 

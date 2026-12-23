@@ -74,6 +74,7 @@ class TestDashboardRoutesHaveConcreteSchemas:
         ("/v1/internal/quality/run", "post", "DataQualityRunResponse"),
         ("/v1/internal/quality/runs", "get", "DataQualityRunListResponse"),
         ("/v1/internal/quality/runs/{run_id}", "get", "DataQualityRunResponse"),
+        ("/v1/internal/engine/reprice", "post", "BaseResponse"),
         ("/v1/internal/pipelines/jobs", "get", "JobListResponse"),
     ])
     def test_declares_its_response_model(self, paths, path, method, ref):

@@ -16,6 +16,7 @@ from api.v1 import pipelines as pipelines_api
 from pipelines.daily_rankings import Stored
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
+from services import post_game
 
 PATH = "/v1/internal/pipelines/daily-rankings"
 TODAY = date(2026, 11, 16)
@@ -99,7 +100,7 @@ def gate(monkeypatch):
             raise state["game_logs_stored"]
         return state["game_logs_stored"]
 
-    monkeypatch.setattr(pipelines_api, "_last_nights_game_logs_stored", game_logs_stored)
+    monkeypatch.setattr(post_game, "last_nights_game_logs_stored", game_logs_stored)
     return state
 
 
