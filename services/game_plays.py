@@ -22,7 +22,7 @@ from __future__ import annotations
 import contextvars
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, Optional, Union
 
@@ -66,6 +66,11 @@ class Unread:
 # ---- which games ---------------------------------------------------------------------------
 
 
+# A final is read again on this many nights: a correction can come a day late, and a read that failed gets
+# another. An unchanged file costs a "not modified".
+_CORRECTED_FOR = timedelta(days=3)
+
+
 def plays_due(games: Iterable[LiveSheetGame]) -> list[str]:
     """The night's games whose plays are to be read now: in play, or over and not yet read to the end."""
     status = {game.game_id: game.game_status for game in games}
@@ -79,15 +84,15 @@ def plays_due(games: Iterable[LiveSheetGame]) -> list[str]:
 
 
 def games_to_settle(night: date, season: str) -> list[tuple[str, date]]:
-    """After a night: its finals, for what the NBA has corrected since, and any earlier game of the season
-    whose plays are missing or stop short. Newest first. Only games whose box scores are kept too: what a
+    """After a night: its finals and those of the nights just before, for what the NBA has corrected since, and
+    any earlier game of the season whose plays are missing or stop short. Newest first. Only games whose box scores are kept too: what a
     preseason game had while it was on is all it gets."""
     rows = (
         Game.select(Game.game_id, Game.game_date)
         .left_outer_join(GamePlayFeed, on=(GamePlayFeed.game_id == Game.game_id))
         .where(
             (Game.season == season) & (Game.status == "final") & (Game.game_date <= night)
-            & ((Game.game_date == night) | GamePlayFeed.final.is_null() | ~GamePlayFeed.final)
+            & ((Game.game_date > night - _CORRECTED_FOR) | GamePlayFeed.final.is_null() | ~GamePlayFeed.final)
         )
         .order_by(Game.game_date.desc(), Game.game_id)
     )

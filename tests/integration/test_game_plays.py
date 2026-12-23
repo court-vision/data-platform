@@ -149,6 +149,13 @@ def test_settled_are_the_nights_finals_and_the_seasons_gaps(season):
     assert [game_id for game_id, _ in game_plays.games_to_settle(NIGHT, "2026-27")] == TO_SETTLE
 
 
+def test_a_final_is_read_again_on_three_nights(season):
+    """So one correction read that fails is not the last."""
+    for nights_on, again in [(1, True), (2, True), (3, False)]:
+        games = [game_id for game_id, _ in game_plays.games_to_settle(NIGHT + timedelta(days=nights_on), "2026-27")]
+        assert ("0022600400" in games) is again
+
+
 def run(monkeypatch, read):
     asked = []
 

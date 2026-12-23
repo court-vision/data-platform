@@ -3,7 +3,8 @@ Game Plays Pipeline: the night's plays once more, and any the season is missing.
 
 While a game is on its plays are read every few seconds (gofer asks POST
 /v1/internal/live-plays for the games in play). The NBA goes on correcting a game
-after that, so each of the night's finals is read once more when the night is over.
+after that, so each final is read again when its night is over and on the two nights
+after it, which also makes up for a read that failed.
 
 The same run fills in what is missing: a finished game of this season that has no
 plays, or whose plays stop short of the end (the live reads failed, or it was played

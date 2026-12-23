@@ -414,7 +414,7 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 |---|---|---|
 | `POST` | `/v1/internal/live-plays` | Read the play-by-play of the games named (`{"game_date", "games"}`), keep it (`nba.game_plays`, `services/game_plays.py`), and answer what changed since the last read: new plays, corrected ones and the ones the NBA took back, each game under the revision it leads to (`schemas/live_plays.py`, part of this service's contract). gofer asks for the games a live-stats answer named in `plays_due`, beside that call's own beat, and hands the changes to the live wire. A game whose file can't be read is named in `unread`; the status is `error` only when that is all of them |
 
-After a night the `game-plays` pipeline reads each of its finals once more for the NBA's corrections, and fills in any finished game of the season whose plays are missing or stop short.
+After a night the `game-plays` pipeline reads each of its finals again for the NBA's corrections (and on the two nights after it), and fills in any finished game of the season whose plays are missing or stop short.
 
 ### Night prices
 
