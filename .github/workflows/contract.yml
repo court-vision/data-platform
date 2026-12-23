@@ -37,8 +37,15 @@ jobs:
         run: python scripts/export_contract.py > "$RUNNER_TEMP/data-platform.json"
 
       - name: Publish it
-        uses: court-vision/typestry@dfe90151a5a36414fa77fc1b3a16958af1194e3c
+        uses: court-vision/typestry@6c388b96679b12578e0b1ec7bc55d861b261f20a
         with:
           service: data-platform
           document: ${{ runner.temp }}/data-platform.json
+          key: ${{ secrets.TYPESTRY_DEPLOY_KEY }}
+
+      # Who reads which message is found in the readers' code, for the Messages page (dashboard/)
+      - name: Say which of the features service's messages are used here
+        uses: court-vision/typestry/uses@6c388b96679b12578e0b1ec7bc55d861b261f20a
+        with:
+          reader: data-platform
           key: ${{ secrets.TYPESTRY_DEPLOY_KEY }}

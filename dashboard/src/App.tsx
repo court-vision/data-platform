@@ -9,6 +9,9 @@ import { Availability } from "@/routes/Availability"
 import { Freshness } from "@/routes/Freshness"
 import { Latency } from "@/routes/Latency"
 import { LatencyRoute } from "@/routes/LatencyRoute"
+import { Message } from "@/routes/Message"
+import { MessageCall } from "@/routes/MessageCall"
+import { Messages } from "@/routes/Messages"
 import { Model } from "@/routes/Model"
 import { NotFound } from "@/routes/NotFound"
 import { Overview } from "@/routes/Overview"
@@ -40,6 +43,9 @@ const router = createBrowserRouter([
       { path: "latency/route", element: <LatencyRoute /> },
       { path: "availability", element: <Availability /> },
       { path: "ai-spend", element: <AiSpend /> },
+      { path: "messages", element: <Messages /> },
+      { path: "messages/:document/:name", element: <Message /> },
+      { path: "messages/:document/calls/*", element: <MessageCall /> },
       { path: "*", element: <NotFound /> },
     ],
   },
