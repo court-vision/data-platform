@@ -32,6 +32,7 @@ from fits.live_projection_model import (
     expand,
     game_prior_games,
     game_slope,
+    games_missed,
     league_level,
     minutes_for,
     outlooks,
@@ -43,10 +44,13 @@ from fits.live_projection_model import (
     prior_usage,
     project,
     rates_of,
+    return_depth,
+    return_ramp,
     role_of,
     usage_of,
 )
 from fits.live_projection_rows import COEFFICIENTS_PATH, RATE_DECIMALS, row_of
+from services.live_notes import RoleNote
 from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word
 
 pytestmark = pytest.mark.unit
@@ -603,6 +607,140 @@ class TestNearPriorGames:
             bad["minutes"][key] = -1.0
             with pytest.raises(ValueError):
                 Coefficients.from_json(bad)
+
+
+class TestComingBack:
+    """At 28 minutes and up a player is short of a tenth of them after one game missed and three
+    tenths after many; at 12, of two tenths and four. Half of the way is gone every two games more."""
+
+    RAMP = dict(return_minutes=(12.0, 28.0), return_one=(0.2, 0.1), return_long=(0.4, 0.3), return_half_life=2.0,
+                return_fade=0.5, debut_short=(0.5, 0.3), debut_fade=0.8)
+    COEFFS = _coeffs(**RAMP)
+
+    def _state(self, minutes=30.0, **over) -> PlayerState:
+        return PlayerState(**(dict(player_id=STAR, team="AAA", minutes=[minutes] * 6, vacated=[0.0] * 6,
+                                   vacated_usage=[0.0] * 6, current=[True] * 6, prior=_prior(minutes)) | over))
+
+    def _ramp(self, state, chances, missed, again=1.0, coeffs=None):
+        coeffs = coeffs or self.COEFFS
+        return return_ramp(state, role_of(state, coeffs), chances, missed, again, coeffs)
+
+    def test_a_longer_absence_costs_more_and_a_bench_player_more_than_a_starter(self):
+        def depth(minutes, missed):
+            return return_depth(minutes, missed, False, self.COEFFS)
+
+        assert depth(34.0, 1) == pytest.approx(0.1) and depth(8.0, 1) == pytest.approx(0.2)
+        assert depth(34.0, 3) == pytest.approx(0.2) and depth(34.0, 5) == pytest.approx(0.25)
+        assert depth(34.0, 60) == pytest.approx(0.3) and depth(20.0, 1) == pytest.approx(0.15)
+        assert depth(34.0, 0) == 0.0
+        # a season's first game does not count the games missed
+        assert return_depth(34.0, 1, True, self.COEFFS) == return_depth(34.0, 40, True, self.COEFFS) == 0.3
+        assert return_depth(34.0, 5, False, _coeffs()) == 0.0
+
+    def test_the_morning_knows_his_latest_absence_and_the_games_since(self):
+        def star(games):
+            return build_morning(_aaa(star_games=games), PRIORS, AHEAD, AS_OF).players[STAR]
+
+        assert (star((0, 1, 3)).gap, star((0, 1, 3)).back) == (1, 1)
+        assert (star((0, 3)).gap, star((0, 3)).back) == (2, 1)
+        assert (star((0, 2, 3)).gap, star((0, 2, 3)).back) == (1, 2)
+        assert (star((0, 1, 2, 3)).gap, star((0, 1, 2, 3)).back) == (0, 0)
+        # out this morning, he has not come back; and a season's late start is not an absence he came back from
+        assert (star((0, 1)).gap, star((0, 1)).streak) == (0, 2)
+        assert star((1, 2, 3)).gap == 0
+
+    def test_a_traded_players_absence_is_his_old_teams(self):
+        lines = _aaa(star_games=(0, 1, 2, 3)) + [_line(MOVED, "AAA", "a0", _day(0), 26.0)]
+        lines += [_line(STAR + 50, "BBB", f"b{g}", _day(2 * g + 1), 30.0) for g in range(4)]
+        lines.append(_line(MOVED, "BBB", "b2", _day(5), 26.0))
+        moved = build_morning(lines, PRIORS, AHEAD | {"BBB": AHEAD["AAA"]}, AS_OF).players[MOVED]
+        assert (moved.team, moved.gap, moved.back, moved.streak) == ("BBB", 2, 1, 1)
+
+    def test_who_is_out_and_for_how_many_games(self):
+        assert games_missed(0, False) is None and games_missed(0, False, Availability()) is None
+        assert games_missed(3, False) == 3 and games_missed(3, False, Availability(out_next=True)) == 3
+        assert games_missed(0, False, Availability(out_next=True)) == 0
+        assert games_missed(0, False, Availability(out_now=True)) == 1
+        assert games_missed(0, True) == 0 and games_missed(12, True) == 12
+
+    def test_a_player_who_is_back_has_what_is_left_of_his_absence(self):
+        # three missed, 0.2 off his first game, and he has played it
+        state = self._state(gap=3, back=1)
+        assert self._ramp(state, [0.9] * 3, None) == pytest.approx([0.1, 0.05, 0.025])
+        assert self._ramp(self._state(), [0.9] * 3, None) == [0.0] * 3
+
+    def test_out_until_a_known_day_the_ramp_starts_on_it(self):
+        # one missed, out two more: the first game back comes after three, and he plays every one from it
+        # and the games before it, which he cannot play, are short of nothing
+        assert self._ramp(self._state(streak=1), [0.0, 0.0, 1.0, 1.0, 1.0], 1) == pytest.approx([0.0, 0.0, 0.2, 0.1, 0.05])
+
+    def test_not_knowing_the_day_each_game_is_short_by_how_likely_it_is_his_first(self):
+        # even money to be back tonight after one missed (0.1 off), three in four by the next (two missed: 0.1586)
+        short = self._ramp(self._state(streak=1), [0.5, 0.75], 1)
+        two = 0.3 - 0.2 * 0.5 ** 0.5
+        assert short == pytest.approx([0.1, (0.25 * two + 0.5 * 0.1 * 0.5) / 0.75])
+
+    def test_a_game_he_sits_out_once_back_leaves_what_he_is_short_of(self):
+        # back tonight for certain and playing half of the games after: half the time the next one is still his second
+        short = self._ramp(self._state(streak=1), [1.0, 0.5, 0.5], 1, again=0.5)
+        assert short == pytest.approx([0.1, 0.05, 0.5 * 0.05 + 0.5 * 0.025])
+
+    def test_a_season_not_begun_has_a_ramp_of_its_own(self):
+        waiting = PlayerState(player_id=LATE, team="AAA", prior=_prior(28.0), pre=True, streak=4)
+        assert self._ramp(waiting, [0.0, 1.0, 1.0], 4)[1:] == pytest.approx([0.3, 0.24])
+        # opening night itself is nobody's return
+        opening = replace(waiting, streak=0)
+        assert self._ramp(opening, [1.0, 1.0], 0) == [0.0, 0.0]
+
+    def test_the_line_is_shorter_by_it_and_says_so(self):
+        morning, days = _fill_in_morning()
+        known = {STAR: Availability(out_next=True, return_date=days[2])}
+        flat, ramp = project(morning, _coeffs(), known), project(morning, self.COEFFS, known)
+        short = [1 - r.minutes / f.minutes for f, r in zip(flat[STAR].games_ahead, ramp[STAR].games_ahead)]
+        assert short[:2] == [0.0, 0.0] and short[2] > short[3] > short[4] > 0 and short[-1] < 0.01
+        # out of the next two and then on the ramp: the two are one run of the timeline still
+        assert ramp[STAR].timeline()[0][:4] == [days[0].isoformat(), days[1].isoformat(), 2, 0.0]
+        assert ramp[STAR].per_game["pts"] < flat[STAR].per_game["pts"] and ramp[STAR].games == flat[STAR].games
+        # nobody else's line moves, and a file without a ramp has every line as it was
+        assert ramp[BENCH] == flat[BENCH]
+
+    def test_a_player_nothing_speaks_of_is_short_tonight_by_the_games_he_has_missed(self):
+        morning, _days = _fill_in_morning()
+        # out four games, with a tenth of a chance to be back tonight: then it is his first
+        tonight = project(morning, self.COEFFS)[STAR].games_ahead[0]
+        assert tonight.chance == pytest.approx(0.1)
+        assert tonight.minutes == pytest.approx(34.0 * (1 - 0.3 + 0.2 * 0.5 ** 1.5))
+
+    def test_a_note_on_his_minutes_goes_before_it(self):
+        morning, days = _fill_in_morning()
+        known = {STAR: Availability(out_next=True, return_date=days[1])}
+        noted = project(morning, self.COEFFS, known, {STAR: RoleNote(1, "role", minutes=20.0, until_date=days[1])})[STAR]
+        assert noted.games_ahead[1].minutes == 20.0 and 20.0 < noted.games_ahead[2].minutes < 34.0
+
+    def test_a_player_with_no_game_left_keeps_his_line_as_it_stands(self):
+        assert self._ramp(self._state(streak=9), [0.0, 0.0], 9) == [0.0, 0.0]
+        morning, _days = _fill_in_morning()
+        gone = {STAR: Availability(out_for_season=True)}
+        assert project(morning, self.COEFFS, gone)[STAR].minutes == project(morning, _coeffs(), gone)[STAR].minutes
+
+    def test_it_is_read_from_the_coefficients(self):
+        doc = json.loads(json.dumps(self.COEFFS.to_json()))
+        assert replace(Coefficients.from_json(doc), plays=(), played_once_back=()) == replace(
+            self.COEFFS, plays=(), played_once_back=())
+        assert "return" not in _coeffs().to_json()["minutes"]
+        assert Coefficients.from_json(_coeffs().to_json()).return_minutes == ()
+        for key, bad in (("minutes", [28.0, 12.0]), ("one", [0.2]), ("long", [0.4, 1.0]), ("debut", [-0.1, 0.3]),
+                         ("half_life", 0.0), ("fade", 1.0), ("debut_fade", -0.1)):
+            broken = json.loads(json.dumps(doc))
+            broken["minutes"]["return"][key] = bad
+            with pytest.raises(ValueError):
+                Coefficients.from_json(broken)
+
+    def test_the_committed_ramp_takes_more_off_the_longer_he_was_out(self):
+        coeffs = Coefficients.from_json(json.loads(COEFFICIENTS_PATH.read_text()))
+        for minutes in (10.0, 20.0, 34.0):
+            depths = [return_depth(minutes, missed, False, coeffs) for missed in (1, 3, 8, 30)]
+            assert 0.0 <= depths[0] < depths[1] < depths[2] < depths[3] < return_depth(minutes, 8, True, coeffs)
 
 
 class TestSkill:

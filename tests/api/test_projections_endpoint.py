@@ -377,12 +377,14 @@ def test_a_note_tried_on_is_priced_by_the_engine_and_writes_nothing(season):
     assert body["message"] == "Preview computed; nothing was saved"
     data = body["data"]
     assert (data["player_id"], data["as_of"]) == (1, TODAY.isoformat())
-    # Out for the four games before the date, then two at 28 minutes, then his own
+    # Out for the four games before the date, then two at 28 minutes, then his own, all but the last
+    # of what the absence costs him
     first, limit, own = data["after"]["stretches"]
     assert (first["first"], first["last"], first["games"], first["chance"]) == (
         AHEAD[0].isoformat(), AHEAD[3].isoformat(), 4, 0.0)
     assert (limit["first"], limit["last"], limit["minutes"]) == (AHEAD[4].isoformat(), AHEAD[5].isoformat(), 28.0)
-    assert (own["first"], own["last"], own["minutes"]) == (AHEAD[6].isoformat(), AHEAD[7].isoformat(), 34.0)
+    assert (own["first"], own["last"]) == (AHEAD[6].isoformat(), AHEAD[7].isoformat())
+    assert 33.0 < own["minutes"] < 34.0
     assert [(s["first"], s["games"], s["minutes"]) for s in data["before"]["stretches"]] == [
         (AHEAD[0].isoformat(), 8, 34.0)]
     assert data["after"]["line"]["games"] < data["before"]["line"]["games"] - 3

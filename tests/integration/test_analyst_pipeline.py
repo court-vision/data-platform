@@ -1341,8 +1341,9 @@ def test_the_digest_is_the_morning_as_the_editor_shows_it(refs, monkeypatch):
     assert (star.note.return_date, star.note.return_earliest) == (AHEAD[4], AHEAD[3])
     assert [f"news:{e.id}" for e in star.note.evidence] == [refs[STAR]]
     assert star.note.standing.state == "in_force"
-    # What the note moved: fewer games on the second projection, and two places on its board
-    assert star.plain.games > star.noted.games and star.plain.minutes == star.noted.minutes
+    # What the note moved: fewer games on the second projection, a longer absence to come back from,
+    # and two places on its board
+    assert star.plain.games > star.noted.games and star.plain.minutes > star.noted.minutes
     assert (star.plain.points_rank, star.noted.points_rank) == (1, 3)
     assert (star.plain.categories_rank, star.noted.categories_rank) == (1, 3)
 
@@ -1378,7 +1379,7 @@ def test_the_digest_of_a_live_morning_has_the_notes_on_the_side_everybody_saw(re
     assert (digest.as_of, digest.second_as_of, digest.in_shadow, digest.notes_live) == (TODAY, TODAY, False, 1)
     star = next(r for r in digest.reads if r.player_id == STAR)
     # Without its note he plays more games and leads the board; with it, as everybody now sees him, he is third
-    assert star.plain.games > star.noted.games and star.plain.minutes == star.noted.minutes
+    assert star.plain.games > star.noted.games and star.plain.minutes > star.noted.minutes
     assert (star.plain.points_rank, star.noted.points_rank) == (1, 3)
     assert (star.noted.games, star.noted.points_rank) == (
         round(_rows(SOURCE)[STAR].raw["games"], 1), DailyRanking.ranks_on(TODAY, SOURCE_CV, BOARD_POINTS)[STAR])

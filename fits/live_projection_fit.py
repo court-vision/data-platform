@@ -84,6 +84,11 @@ the morning and ten after it:
    hand: a bench player's share of a regular's games, and what the reports say
    of a next game without putting him in doubt. It has its own module,
    fits/live_projection_chances.py. The backtest runs without it.
+10. *The first games back,* last: the part of his minutes a player is short of
+   when he comes back from an absence, by the minutes he usually plays and the
+   games he missed, and how fast it goes. It has its own module,
+   fits/live_projection_returns.py, and is kept only while the rest of the
+   season's points a game stay within `TOLERANCE`. The backtest runs without it.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -796,7 +801,8 @@ def next_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping
                 look = looks.get(pid)
                 if look is None or not look.missing:
                     continue
-                error = abs(minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs) - actual)
+                minutes = minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs) * (1.0 - look.short[0])
+                error = abs(minutes - actual)
                 every += error
                 every_n += 1
                 if missing_regular:
@@ -858,7 +864,7 @@ def ahead_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mappin
     # with no slope at all `role_of` leaves out what a slope is worked from, and every pair would
     # tie the season's: the roles are read with one in, which leaves the season's slope (0) as it is
     shaped = coeffs if (coeffs.situation_slope or coeffs.near_slope) else replace(coeffs, near_slope=1.0)
-    rows: list[tuple[int, object, PlayerState, float, float]] = []      # game, role, state, missing, actual
+    rows: list[tuple[int, object, PlayerState, float, float, float]] = []   # game, role, state, missing, short, actual
     for team, games in sample.ahead_played.items():
         for game, minutes in enumerate(games):
             for pid, actual in minutes.items():
@@ -868,14 +874,14 @@ def ahead_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mappin
                 look = looks.get(pid)
                 if look is None or len(look.missing) <= game:
                     continue
-                rows.append((game, role_of(state, shaped), state, look.missing[game], actual))
+                rows.append((game, role_of(state, shaped), state, look.missing[game], look.short[game], actual))
     out = []
     for near, half in grid:
         c = replace(coeffs, near_slope=near, near_half_life=half)
         every = first = 0.0
         every_n = first_n = 0
-        for game, role, state, missing, actual in rows:
-            error = abs(minutes_for(role, state, missing, c, game=game) - actual)
+        for game, role, state, missing, short, actual in rows:
+            error = abs(minutes_for(role, state, missing, c, game=game) * (1.0 - short) - actual)
             every += error
             every_n += 1
             if game == 0:
@@ -935,7 +941,7 @@ def ahead_prior_errors(sample: NextGames, coeffs: Coefficients, positions: Mappi
     weight, so it is worked out once."""
     morning = sample.morning(Positions(positions, coeffs.position_lift))
     looks = outlooks(morning, coeffs, sample.out)
-    rows: list[tuple[int, object, PlayerState, float, float]] = []      # game, role, state, missing, actual
+    rows: list[tuple[int, object, PlayerState, float, float, float]] = []   # game, role, state, missing, short, actual
     for team, games in sample.ahead_played.items():
         for game, minutes in enumerate(games):
             for pid, actual in minutes.items():
@@ -945,14 +951,14 @@ def ahead_prior_errors(sample: NextGames, coeffs: Coefficients, positions: Mappi
                 look = looks.get(pid)
                 if look is None or len(look.missing) <= game:
                     continue
-                rows.append((game, role_of(state, coeffs), state, look.missing[game], actual))
+                rows.append((game, role_of(state, coeffs), state, look.missing[game], look.short[game], actual))
     out = []
     for near, half in grid:
         c = replace(coeffs, near_prior_games=near, near_prior_half_life=half)
         every = first = 0.0
         every_n = first_n = 0
-        for game, role, state, missing, actual in rows:
-            error = abs(minutes_for(role, state, missing, c, game=game) - actual)
+        for game, role, state, missing, short, actual in rows:
+            error = abs(minutes_for(role, state, missing, c, game=game) * (1.0 - short) - actual)
             every += error
             every_n += 1
             if game == 0:
@@ -966,9 +972,9 @@ def published_minutes(state: PlayerState, look: Outlook, days: Sequence[date], c
     """The minutes a game of the line `project_player` publishes for the rest of the season:
     each remaining game's minutes, weighted by the chance he plays it."""
     role = role_of(state, coeffs)
-    games = [minutes_for(role, state, missing, coeffs, game=i)
-             for i, (_day, _chance, missing, _usage)
-             in enumerate(zip(days, look.chances, look.missing, look.missing_usage))]
+    games = [minutes_for(role, state, missing, coeffs, game=i) * (1.0 - short)
+             for i, (_day, _chance, missing, _usage, short)
+             in enumerate(zip(days, look.chances, look.missing, look.missing_usage, look.short))]
     weights = look.chances if look.games > 0 else [1.0] * len(games)
     total = sum(weights)
     if games and total > 0:
@@ -1090,7 +1096,8 @@ def games_played(sample: NextGames, coeffs: Coefficients, positions: Mapping[int
                     continue
                 out.append(GamePlayed(
                     game=game, day=days[game], state=state, actual=actual,
-                    minutes=minutes_for(role_of(state, coeffs), state, look.missing[game], coeffs, game=game),
+                    minutes=minutes_for(role_of(state, coeffs), state, look.missing[game], coeffs, game=game)
+                    * (1.0 - look.short[game]),
                     usage=usage_factor(state, look.missing_usage[game], coeffs),
                 ))
     return morning, out

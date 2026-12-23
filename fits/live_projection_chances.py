@@ -1,6 +1,6 @@
 """
 Fitting how sure a chance to play may be (step 9 of the live projection's fit,
-fits/live_projection_fit.py says the other eight).
+fits/live_projection_fit.py says the others).
 
 The return curves (step 1) are fitted on regulars, on box scores alone. Two
 things they cannot know decide most of whether a player plays his team's next
