@@ -1,5 +1,4 @@
 import { Loader2, RefreshCw, Upload } from "lucide-react"
-import { useSearchParams } from "react-router"
 
 import { AnalystDigestView } from "@/components/AnalystDigest"
 import { Block, Choice, Head, Notice, Page, Rail, SearchBox, Sep, SheetSkeleton, Tiles, type Tone } from "@/components/blocks"
@@ -7,6 +6,7 @@ import { ProjectionsTable } from "@/components/ProjectionsTable"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
 import { useAnalystDigest, useProjections, useRepublish } from "@/hooks/useProjections"
+import { useViewParams } from "@/hooks/useViewParams"
 import { READ_FILTERS, VIEWS, type ReadFilter, type View } from "@/lib/analyst"
 import {
   defaultEditMode,
@@ -51,7 +51,7 @@ function dayIn(value: string | null): string | null {
  */
 export function Projections() {
   usePageContext("Projections")
-  const [params, setParams] = useSearchParams()
+  const [params, update] = useViewParams()
   const view = oneOf(VIEWS, params.get("view"), "players")
   const onAnalyst = view === "analyst"
   // Each view asks only for its own data: the players' read rebuilds the whole projection
@@ -71,19 +71,6 @@ export function Projections() {
   // In season a row opens on its note; before the first live projection, on its adjustment
   const firstMode: EditMode = data ? defaultEditMode(data) : "adjustment"
   const mode = oneOf(EDIT_MODES, params.get("edit"), firstMode)
-
-  /** Change one part of the view; a default is left out of the URL. */
-  function update(name: string, value: string | null, fallback: string) {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (!value || value === fallback) next.delete(name)
-        else next.set(name, value)
-        return next
-      },
-      { replace: true },
-    )
-  }
 
   /** A player's row among the players, opened on his season note: where a read is acted on. */
   function playerLink(playerId: number): string {

@@ -18,7 +18,7 @@ name: Deploy Data Platform
 
 on:
   repository_dispatch:
-    types: [nightly-deploy]  # triggered by data-platform cron at 2AM CST
+    types: [nightly-deploy]
   workflow_dispatch:
 
 jobs:

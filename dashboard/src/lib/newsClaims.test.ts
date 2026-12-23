@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 
 import {
   decided,
-  formatChance,
   formatUsd,
   newsSourceLabel,
   parseReadingsShow,
@@ -10,6 +9,7 @@ import {
   worthALook,
   type NewsClaimCall,
 } from "@/lib/newsClaims"
+import { formatChance } from "@/lib/statusChances"
 
 function reading(overrides: Partial<NewsClaimCall>): NewsClaimCall {
   return {

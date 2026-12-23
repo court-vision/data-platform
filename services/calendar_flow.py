@@ -20,7 +20,6 @@ from datetime import datetime, time, timezone
 from typing import Optional
 
 from core.eastern import at_et
-from cv_core.logging import get_logger
 from cv_core.nba_calendar import EASTERN, fantasy_day, nba_date_et
 from db.base import run_in_db_thread
 from db.models.data_quality_run import DataQualityRun
@@ -29,8 +28,6 @@ from pipelines.gates import preseason_market_window
 from schemas.flows import CalendarJob, Look, LookAnswer
 from services import calendar_looks, flow_timers, pre_game_flow, schedule_change
 from services.data_quality_service import DataQualityService
-
-log = get_logger("calendar_flow")
 
 TRIGGERED_BY = "gofer"              # the morning's own quality run: one a person asks for doesn't count for it
 

@@ -26,7 +26,6 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
 from core.eastern import at_et, clock_et
-from cv_core.logging import get_logger
 from cv_core.nba_calendar import EASTERN
 from core.settings import settings
 from db.base import run_in_db_thread
@@ -38,8 +37,6 @@ from schemas.flows import Look, LookAnswer, Timer
 from schemas.pipeline import PipelineResult
 from services import post_game
 from cv_core.schedule_service import get_season_phase
-
-log = get_logger("morning_flow")
 
 STARTS_AT_ET = time(3, 15)                  # after the fantasy day's turn at 3 AM ET, and the engine's rerun for it
 LAST_TRY_AT_ET = time(23, 0)                # nothing is timed later than this: the next day starts fresh

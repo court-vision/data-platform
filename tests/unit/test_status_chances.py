@@ -25,6 +25,8 @@ from services.status_chances import (
     team_on,
 )
 
+pytestmark = pytest.mark.unit
+
 FIXED = {"out": 0.0, "questionable": 0.15, "probable": 0.9}
 DAY = date(2026, 11, 10)
 

@@ -31,6 +31,8 @@ from fits.live_projection_chances import (
 from fits.live_projection_model import BUCKETS, HORIZON, PRE_DEBUT, VOLUME_KEYS, Coefficients
 from services.live_projection_shapes import LINE_KEYS, BoxLine, Word
 
+pytestmark = pytest.mark.unit
+
 OPENING = date(2025, 10, 22)
 OUT, FILED = Word(was_out=True), Word(filed=True)
 

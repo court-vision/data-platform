@@ -1,5 +1,6 @@
-import { useCallback, useState, type KeyboardEvent } from "react"
+import type { KeyboardEvent } from "react"
 
+import { useBarFocus } from "@/hooks/useBarFocus"
 import { chartGeometry, columnPath, roveIndex, tickLabel, ticks, type Bar, type PipelineRun } from "@/lib/runs"
 import { formatCentralLong, formatDuration } from "@/lib/time"
 import s from "./sheet.module.css"
@@ -18,33 +19,9 @@ const UNFINISHED = new Set(["running", "stuck"])
  * each colour and the hover line and the table carry the same facts in text.
  */
 export function DurationChart({ runs, now }: { runs: PipelineRun[]; now: number }) {
-  const [hovered, setHovered] = useState<string | null>(null)
-  // The chart is one tab stop, not one per run: Tab lands on this bar and the
-  // arrow keys move it. The newest run until then.
-  const [cursor, setCursor] = useState<string | null>(null)
+  const { hovered, setHovered, cursor, attach } = useBarFocus("run")
   const geometry = chartGeometry(runs, now, PLOT_WIDTH, PLOT_HEIGHT)
   const gridlines = ticks(geometry.top)
-
-  // Keyboard focus. React's onFocus listens for `focusin`, which Chrome does
-  // not dispatch when an SVG element takes focus, so the native `focus` and
-  // `blur` events are caught on the way down instead. From a ref callback, not
-  // a mount effect: a pipeline with no runs yet renders no svg, and the
-  // listeners have to arrive with the element when its first run does.
-  const attach = useCallback((svg: SVGSVGElement | null) => {
-    if (!svg) return
-    const onFocus = (event: FocusEvent) => {
-      const runId = (event.target as Element | null)?.closest<SVGGElement>("[data-run]")?.dataset.run ?? null
-      setHovered(runId)
-      if (runId) setCursor(runId)
-    }
-    const onBlur = () => setHovered(null)
-    svg.addEventListener("focus", onFocus, true)
-    svg.addEventListener("blur", onBlur, true)
-    return () => {
-      svg.removeEventListener("focus", onFocus, true)
-      svg.removeEventListener("blur", onBlur, true)
-    }
-  }, [])
 
   if (runs.length === 0) {
     return <p className={s.empty}>No runs recorded.</p>

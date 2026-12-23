@@ -1,5 +1,4 @@
 import type { ReactNode } from "react"
-import { useSearchParams } from "react-router"
 
 import { Block, Chip, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles, type Tone } from "@/components/blocks"
 import { NewsClaimsBlocks } from "@/components/NewsClaimsBlocks"
@@ -9,6 +8,7 @@ import { AVAILABILITY_REFETCH_MS, useAvailability } from "@/hooks/useAvailabilit
 import { useNewsClaims } from "@/hooks/useNewsClaims"
 import { useNow } from "@/hooks/useNow"
 import { useStatusChances } from "@/hooks/useStatusChances"
+import { useViewParams } from "@/hooks/useViewParams"
 import {
   DAYS,
   formatLead,
@@ -43,7 +43,7 @@ import s from "@/components/sheet.module.css"
  */
 export function Availability() {
   usePageContext("Availability")
-  const [params, setParams] = useSearchParams()
+  const [params, update] = useViewParams()
   const days = parseDays(params.get("days"))
   const show = parseShow(params.get("show"))
   const readings = parseReadingsShow(params.get("readings"))
@@ -52,18 +52,6 @@ export function Availability() {
   const chances = useStatusChances()
   const now = useNow()
   const data = query.data
-
-  function update(name: string, value: string, fallback: string) {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (value === fallback) next.delete(name)
-        else next.set(name, value)
-        return next
-      },
-      { replace: true },
-    )
-  }
 
   const daysChoice = <Choice label="Over" options={DAYS} value={days} onChange={(value: Days) => update("days", value, "7")} />
   const covered = data?.dates.filter((day) => day.covered).length ?? 0

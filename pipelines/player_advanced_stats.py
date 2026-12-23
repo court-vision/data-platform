@@ -5,7 +5,6 @@ Fetches advanced player statistics (efficiency, usage, impact) from NBA API.
 """
 
 from cv_core.season import season_for_date
-from core.settings import settings
 from cv_core.db.models.nba import Player, PlayerAdvancedStats
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 import pipelines.daily_rankings as daily_rankings
 from services.live_projection_inputs import (
     COACH,
@@ -21,6 +23,8 @@ from services.live_projection_inputs import (
 )
 from services.live_projection_shapes import BoxLine, Word
 from services.status_table import StatusTable
+
+pytestmark = pytest.mark.unit
 
 
 def line(pid: int, team: str, day: str, game_id: str = "") -> BoxLine:

@@ -61,7 +61,7 @@ from db.base import db
 from cv_core.db.models.nba import Game
 from pipelines.news_claims import month_spend, table_ready
 from pipelines.transformers.availability import ET
-from pipelines.transformers.news_claims import STATES_MIN, STATUS_MIN, STATUSES, Reading, claim_of, grade
+from pipelines.transformers.news_claims import STATES_MIN, STATUS_MIN, STATUSES, Reading, _clip, claim_of, grade
 from schemas.news_claims import (
     NewsClaimAgreementRow,
     NewsClaimCall,
@@ -72,6 +72,7 @@ from schemas.news_claims import (
     NewsClaimTally,
     NewsClaimWord,
 )
+from services.analyst_inputs import aware
 from services.availability_scorecard import MAX_DAYS, PLAYED_SQL, _players
 
 REPORT = "nba_report"
@@ -99,12 +100,6 @@ REPORT_SQL = """
     WHERE source = %s AND game_date >= %s
     ORDER BY observed_at, id
 """
-
-
-def _aware(value: Optional[datetime]) -> Optional[datetime]:
-    if value is None or value.tzinfo is not None:
-        return value
-    return value.replace(tzinfo=timezone.utc)
 
 
 # ------------------------------- the grading (pure) ------------------------------- #
@@ -157,11 +152,6 @@ def had_before_tip(fetched_at: datetime, tip: Optional[datetime]) -> bool:
     return tip is not None and fetched_at < tip
 
 
-def _clip(text: str, limit: int = HEADLINE_CHARS) -> str:
-    text = " ".join((text or "").split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
 def score_reading(
     stored: Stored,
     *,
@@ -193,7 +183,7 @@ def score_reading(
         game_id=stored.game_id,
         tip=tip.astimezone(timezone.utc) if tip else None,
         source=stored.source,
-        headline=_clip(stored.headline),
+        headline=_clip(stored.headline, HEADLINE_CHARS),
         url=stored.url,
         written_at=stored.written_at,
         read_at=stored.read_at,
@@ -312,7 +302,7 @@ def _stored(row: Sequence) -> Stored:
      probabilities, blurb_status, input_tokens, cost_usd, source, headline, url, fetched_at) = row
     return Stored(
         news_item_id=news_item_id, player_id=player_id, game_date=game_date, game_id=game_id,
-        written_at=_aware(claimed_at), read_at=_aware(created_at), fetched_at=_aware(fetched_at),
+        written_at=aware(claimed_at), read_at=aware(created_at), fetched_at=aware(fetched_at),
         reading=Reading(
             states_status=states_status, status=status, confidence=confidence,
             probabilities=dict(probabilities) if isinstance(probabilities, Mapping) else None,
@@ -365,7 +355,7 @@ def build_news_claims_scorecard(days: int = 7, now: Optional[datetime] = None) -
     report: dict[tuple[int, date], list[tuple[str, datetime]]] = defaultdict(list)
     report_dates: set[date] = set()
     for player_id, game_date, status, observed_at in db.execute_sql(REPORT_SQL, (REPORT, since)).fetchall():
-        report[(player_id, game_date)].append((status, _aware(observed_at)))
+        report[(player_id, game_date)].append((status, aware(observed_at)))
         report_dates.add(game_date)
 
     calls: list[NewsClaimCall] = []

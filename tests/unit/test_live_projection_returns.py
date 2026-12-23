@@ -42,6 +42,8 @@ from fits.live_projection_returns import (
 )
 from services.live_projection_shapes import LINE_KEYS, BoxLine, Prior
 
+pytestmark = pytest.mark.unit
+
 OPENING = date(2025, 10, 22)
 WEMBY, MATE, LATE, GONE = 1, 2, 3, 4
 

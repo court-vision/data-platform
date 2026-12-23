@@ -1,6 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryUnlessMissing, type Schemas } from "@/lib/api"
 import { useToken } from "@/lib/token"
 
 export const RUNS_REFETCH_MS = 30_000
@@ -24,9 +24,7 @@ export function pipelineRunsQuery(name: string, limit: number) {
     // are never a stand-in.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === name ? previous : undefined),
     // A 404 is "no such pipeline": retrying will not change it.
-    retry: (failures, error) =>
-      !(error instanceof Error && "status" in error && (error.status === 404 || (error as { unauthorized?: boolean }).unauthorized)) &&
-      failures < 2,
+    retry: retryUnlessMissing,
   })
 }
 

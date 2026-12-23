@@ -299,7 +299,7 @@ export function NoteEditor({ row, kinds, season }: { row: ProjectionRow; kinds: 
   )
 }
 
-function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: ReactNode }) {
+export function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: ReactNode }) {
   return (
     <div className={p.fieldBox}>
       <label htmlFor={id} className={p.fieldLabel}>

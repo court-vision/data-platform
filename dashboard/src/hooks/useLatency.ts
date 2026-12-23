@@ -1,6 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { LatencyWindow } from "@/lib/latency"
 import { useToken } from "@/lib/token"
 
@@ -10,9 +10,6 @@ export const LATENCY_REFETCH_MS = 60_000
 const KEY = ["dashboard", "latency"] as const
 const BASE = "/v1/dashboard/latency"
 
-const giveUpOn = (error: unknown, failures: number) =>
-  !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2
-
 export function latencyQuery(window: LatencyWindow) {
   return queryOptions({
     queryKey: [...KEY, window] as const,
@@ -21,7 +18,7 @@ export function latencyQuery(window: LatencyWindow) {
     // Another window's routes stay on screen while this one loads, so the
     // window buttons (and the focus on them) do not drop out under a skeleton.
     placeholderData: (previous) => previous,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
@@ -42,7 +39,7 @@ export function routeLatencyQuery(method: string, route: string, window: Latency
     // Only the same route's other window stands in while a window loads.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[3] === method && previousQuery?.queryKey[4] === route ? previous : undefined,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
@@ -58,7 +55,7 @@ export function shadowQuery(window: LatencyWindow) {
     queryFn: async () => (await apiFetch<Schemas["ShadowResponse"]>(`${BASE}/shadow?window=${window}`)).data,
     refetchInterval: LATENCY_REFETCH_MS,
     placeholderData: (previous) => previous,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
