@@ -1,19 +1,9 @@
-# Import all models to ensure they are registered with the database
-from .users import User
-from .teams import Team
-from .data_quality_run import DataQualityRun
+"""The tables only the data platform has a use for. The ones the backend reads or writes too are in cv_core.db.models."""
+
 from .data_quality_check import DataQualityCheck
-from .scheduled_pickups import ScheduledPickup
-from .lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
-from .move_outcomes import MoveOutcome
+from .data_quality_run import DataQualityRun
 
 __all__ = [
-    'User',
-    'Team',
     'DataQualityRun',
     'DataQualityCheck',
-    'ScheduledPickup',
-    'LineupSnapshot',
-    'LineupSnapshotPlayer',
-    'MoveOutcome',
 ]

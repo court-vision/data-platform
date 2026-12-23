@@ -27,6 +27,7 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.nba.team_stats import TeamStats
 from cv_core.db.models.nba.teams import NBATeam
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.leagues import League
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.pipeline_run import PipelineRun
 from cv_core.db.models.provider_connections import ProviderConnection
@@ -233,7 +234,7 @@ DIME_TEAMS_SQL = """
 @pytest.fixture
 def teams(integration_db):
     """No team yet, and the tables that hold them."""
-    db.create_tables([User, ProviderConnection, Team, NotificationPreference, NotificationTeamPreference,
+    db.create_tables([User, ProviderConnection, League, Team, NotificationPreference, NotificationTeamPreference,
                       NotificationLog], safe=True)
     (real,), = db.execute_sql("SELECT to_regprocedure('usr.dime_teams_of_news(bigint[])') IS NOT NULL").fetchall()
     if not real:

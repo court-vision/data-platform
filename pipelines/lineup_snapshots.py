@@ -85,7 +85,7 @@ from pipelines.transformers.lineup_snapshots import (
     parse_league_day,
     parse_league_discovery,
 )
-from services import credential_service
+from cv_core.db import credentials
 from cv_core import schedule_service
 from cv_core.espn_vocab import ACTIVE_SLOT_IDS
 
@@ -335,7 +335,7 @@ class MemberCookies:
         self.current = None
         for team, league_info in self._untried:
             try:
-                self.current = (team, credential_service.hydrate(team, dict(league_info)))
+                self.current = (team, credentials.hydrate(team, dict(league_info)))
                 break
             except CredentialDecryptionError:
                 self._ctx.log.warning("lineup_snapshots_credentials_unreadable", team_id=team.team_id)

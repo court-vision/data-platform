@@ -15,7 +15,7 @@ tests/integration/test_live_stats_box_score_state.py.
 from __future__ import annotations
 
 import threading
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -108,15 +108,20 @@ def test_a_field_the_box_score_lacks_stays_the_scoreboards() -> None:
     assert (state["home_team"], state["away_team"]) == ("NYK", "BOS")
 
 
+def _stored(status: int, period: int, score: int, clock: str | None = None) -> LatestSnapshot:
+    """A stored snapshot with `score` points on the board, all of them the home team's: only the sum counts here."""
+    return LatestSnapshot(status, period, clock, score, 0, datetime(2026, 3, 5, 1, 0))
+
+
 def test_a_snapshot_is_ahead_of_an_older_word_on_the_game() -> None:
-    stored = LatestSnapshot(game_status=2, period=2, score=100)
+    stored = _stored(2, 2, 100)
     assert stored.ahead_of(_listed(status=1, period=2, home=50, away=50))
     assert stored.ahead_of(_listed(status=2, period=1, home=50, away=50))
     assert stored.ahead_of(_listed(status=2, period=2, home=49, away=50))
     assert not stored.ahead_of(_listed(status=2, period=2, home=50, away=50))
     assert not stored.ahead_of(_listed(status=3, period=4, home=110, away=106))
     # Before the tip the scoreboard has no period and no score.
-    assert not LatestSnapshot(1, 0, 0).ahead_of({"game_status": 1, "period": 0, "home_score": None})
+    assert not _stored(1, 0, 0).ahead_of({"game_status": 1, "period": 0, "home_score": None})
 
 
 @pytest.mark.parametrize(
@@ -130,7 +135,7 @@ def test_a_game_clock_is_the_seconds_left_in_its_period(clock, seconds) -> None:
 
 def test_level_in_play_the_clock_says_which_word_is_the_older() -> None:
     """A stretch with no score: the scoreboard can match the stored period and points and still be minutes behind."""
-    stored = LatestSnapshot(game_status=2, period=3, score=150, game_clock="PT06M30.00S")
+    stored = _stored(2, 3, 150, "PT06M30.00S")
     level = {"status": 2, "period": 3, "home": 76, "away": 74}
 
     assert stored.ahead_of(_listed(clock="PT08M00.00S", **level))
@@ -138,9 +143,9 @@ def test_level_in_play_the_clock_says_which_word_is_the_older() -> None:
     assert not stored.ahead_of(_listed(clock="PT05M10.00S", **level))
     # A clock that cannot be read settles nothing, whichever side lacks it.
     assert not stored.ahead_of(_listed(clock="", **level))
-    assert not LatestSnapshot(2, 3, 150).ahead_of(_listed(clock="PT08M00.00S", **level))
+    assert not _stored(2, 3, 150).ahead_of(_listed(clock="PT08M00.00S", **level))
     # Nor does a final's: its snapshots have to keep coming for the game to settle.
-    final = LatestSnapshot(3, 4, 216, "PT00M00.00S")
+    final = _stored(3, 4, 216, "PT00M00.00S")
     assert not final.ahead_of(_listed(status=3, period=4, clock="PT00M01.20S", home=110, away=106))
 
 
@@ -370,7 +375,7 @@ def test_one_games_failed_read_still_stores_the_others_then_fails_the_run(poll, 
 
 def test_before_the_tip_a_game_with_no_box_score_keeps_its_scoreboard_snapshot(poll) -> None:
     poll.scoreboard = [_listed(KNICKS, 1, 0, "", 0, 0), _listed(LAKERS, 1, 0, "", 0, 0)]
-    poll.latest = {KNICKS: LatestSnapshot(1, 0, 0)}     # LAKERS has never been seen
+    poll.latest = {KNICKS: _stored(1, 0, 0)}     # LAKERS has never been seen
 
     ctx = poll.run()
 
@@ -383,7 +388,7 @@ def test_before_the_tip_a_game_with_no_box_score_keeps_its_scoreboard_snapshot(p
 def test_a_missed_box_score_never_puts_a_game_back_where_the_scoreboard_has_it(poll) -> None:
     """Its snapshot would run the margin line backward, or restart the settle margin after a final."""
     poll.scoreboard = [_listed(KNICKS, 2, 1, "PT00M00.00S", 28, 25), _listed(LAKERS, 1, 0, "", 0, 0)]
-    poll.latest = {KNICKS: LatestSnapshot(2, 2, 100), LAKERS: LatestSnapshot(2, 1, 10)}
+    poll.latest = {KNICKS: _stored(2, 2, 100), LAKERS: _stored(2, 1, 10)}
 
     ctx = poll.run()
 
@@ -394,7 +399,7 @@ def test_a_missed_box_score_never_puts_a_game_back_where_the_scoreboard_has_it(p
 
 def test_a_missed_box_score_takes_the_scoreboards_snapshot_once_it_has_caught_up(poll) -> None:
     poll.scoreboard = [_listed(KNICKS, 2, 2, "PT02M00.00S", 55, 53)]
-    poll.latest = {KNICKS: LatestSnapshot(2, 2, 100)}
+    poll.latest = {KNICKS: _stored(2, 2, 100)}
 
     ctx = poll.run()
 

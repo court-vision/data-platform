@@ -95,6 +95,7 @@ def main() -> int:
     parser.add_argument("--author", default=AUTHOR)
     args = parser.parse_args()
 
+    import db.base  # noqa: F401 (plugs this service's database into the tables)
     from cv_core.db.models.nba import Player, ProjectionAdjustment
 
     by_name: dict[str, list[int]] = {}

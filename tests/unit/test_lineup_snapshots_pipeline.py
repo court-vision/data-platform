@@ -107,7 +107,7 @@ def pipeline(monkeypatch):
     from core.settings import settings
 
     monkeypatch.setattr(settings, "espn_year", SEASON)
-    monkeypatch.setattr(module.credential_service, "hydrate", lambda team, payload: payload)
+    monkeypatch.setattr(module.credentials, "hydrate", lambda team, payload: payload)
     p = LineupSnapshotsPipeline()
     p.espn_extractor = FakeExtractor()
     p.store = FakeStore()
@@ -364,7 +364,7 @@ class TestLeaguesAndCredentials:
                 raise CredentialDecryptionError("bad key")
             return payload
 
-        monkeypatch.setattr(module.credential_service, "hydrate", hydrate)
+        monkeypatch.setattr(module.credentials, "hydrate", hydrate)
         teams(monkeypatch, team_row(1, connection=7), team_row(2))
         pipeline.store = FakeStore(stored_periods=range(46, 60))
         pipeline.espn_extractor = FakeExtractor(latest=61)

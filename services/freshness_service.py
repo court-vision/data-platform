@@ -114,10 +114,13 @@ POST_GAME_DEADLINE_HOUR_ET = 6
 
 EASTERN = pytz.timezone("US/Eastern")
 
-# Model modules that `db.models` itself does not import.
+# Between them these import every table a pipeline writes: this service's own, then the shared ones.
 _MODEL_MODULES = (
     "db.models",
     "db.models.nba",
+    "cv_core.db.models.nba",
+    "cv_core.db.models.lineup_snapshots",
+    "cv_core.db.models.move_outcomes",
     "cv_core.db.models.pipeline_run",
     "cv_core.db.models.notifications",
     "cv_core.db.models.stats.daily_matchup_score",

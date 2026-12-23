@@ -5,7 +5,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import engine
-from cv_core import pipeline_auth
 from core.settings import settings
 
 pytestmark = pytest.mark.api
@@ -15,7 +14,7 @@ TOKEN = {"Authorization": "Bearer shared"}
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(pipeline_auth, "PIPELINE_API_TOKEN", "shared")
+    monkeypatch.setenv("PIPELINE_API_TOKEN", "shared")
     monkeypatch.setattr(settings, "restate_ingress_url", "http://restate:8080")
     app = FastAPI()
     app.include_router(engine.router, prefix="/v1/internal")

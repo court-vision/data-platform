@@ -54,14 +54,14 @@ def _first_espn_league():
     """
     import json
     from cv_core.db.models.teams import Team
-    from services import credential_service
+    from cv_core.db import credentials
 
     for team in Team.select():
         try:
             stored = json.loads(team.league_info)
             if not _is_current_espn_season(stored):
                 continue
-            return team, credential_service.hydrate(team, stored)
+            return team, credentials.hydrate(team, stored)
         except Exception:
             continue
     return None, None

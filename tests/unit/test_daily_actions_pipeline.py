@@ -18,6 +18,7 @@ import requests
 from freezegun import freeze_time
 from peewee import SqliteDatabase
 
+from cv_core.db.models.leagues import League
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.provider_connections import ProviderConnection
 from cv_core.db.models.teams import Team
@@ -27,9 +28,10 @@ from pipelines.context import PipelineContext
 from pipelines.daily_actions import DailyActionsPipeline
 from services import backend_client as bc
 from services.backend_client import BackendClient, DailyActionsRun
-from services.notification_service import NotificationResult, NotificationService
+from cv_core.notifications import NotificationResult
+from services.notification_service import NotificationService
 
-MODELS = [User, ProviderConnection, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
+MODELS = [User, ProviderConnection, League, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
 
 TODAY = date(2026, 11, 24)
 FIRST_GAME = time(19, 30)
@@ -80,7 +82,8 @@ def sqlite_models():
     db = SqliteDatabase(":memory:")
     try:
         with db.bind_ctx(MODELS):
-            db.create_tables(MODELS)
+            # A team only names its league here, and SQLite has no index for that table's JSON columns
+            db.create_tables([model for model in MODELS if model is not League])
             yield db
     finally:
         for model, schema in saved.items():

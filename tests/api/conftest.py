@@ -38,8 +38,8 @@ def bus():
     """The bus's writes recorded instead of sent: no route test reaches a database through it.
 
     Its own MonkeyPatch, not the `monkeypatch` fixture: an autouse fixture that
-    requests `monkeypatch` changes the teardown order that
-    tests/api/test_pipeline_auth.py's module reload depends on.
+    requests `monkeypatch` undoes a test's patches after every other fixture's
+    teardown has run.
     """
     written = Bus()
     written.on_bus = []   # (kind, keys) already on the bus before the test, for emit_once

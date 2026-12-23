@@ -320,9 +320,9 @@ def owner_email(event: AlertEvent, now: datetime, footer: str) -> tuple[str, str
 
 def _owner_email_address(user_id: int) -> Optional[str]:
     from cv_core.db.models.users import User
-    from services.notification_service import _db
+    from cv_core.db.alerts import connection
 
-    with _db():
+    with connection():
         user = User.get_or_none(User.user_id == user_id)
     return getattr(user, "email", None) or None
 
@@ -332,10 +332,11 @@ def _deliver_to_owners(user_ids: list[int], event: AlertEvent, now: datetime, fo
     emails when no device took it (or they have none, no push key is set, or their devices couldn't
     be read); a warning emails. An email counts only when one can really go out (a sender with no
     Resend key only logs it). Raises when it reached nobody, so the caller logs the failure."""
-    from services.notification_service import NotificationService, PeeweeAlertStore
+    from cv_core.db.alerts import TableAlertStore
+    from services.notification_service import NotificationService
 
     sender = NotificationService()
-    store = PeeweeAlertStore()
+    store = TableAlertStore()
     log = get_logger("alerts")
     subject, body = owner_email(event, now, footer)
     reached = 0

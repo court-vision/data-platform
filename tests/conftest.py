@@ -30,8 +30,7 @@ def no_season_game_log():
 
     # Its own patcher, not the `monkeypatch` fixture: asking for that here would
     # set it up before every test module's own autouse fixtures, and so undo a
-    # test's patches after theirs have finished (tests/api/test_pipeline_auth.py
-    # reloads a module on the way out, and needs the environment back first).
+    # test's patches after theirs have finished.
     real = NBAApiExtractor.get_game_logs_between
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(NBAApiExtractor, "get_game_logs_between", lambda self, *_a, **_k: pd.DataFrame())
