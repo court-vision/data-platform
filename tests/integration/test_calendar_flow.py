@@ -39,8 +39,8 @@ def calendar(integration_db, monkeypatch):
                     status="scheduled", start_time_et=tip)
     ran = []
 
-    async def run_pipeline(name):
-        ran.append(name)
+    async def run_pipeline(name, nba_date=None):
+        ran.append((name, nba_date))
         return PipelineResult(status=ApiStatus.SUCCESS, message="ok", started_at="")
 
     monkeypatch.setattr(calendar_flow, "run_pipeline", run_pipeline)
@@ -87,7 +87,9 @@ def test_the_morning_check_runs_once_a_morning(calendar, monkeypatch):
 
     monkeypatch.setattr(calendar_flow, "DataQualityService", Service)
     with freeze_time(et(6, 50)):
-        DataQualityRun.start_run(triggered_by="manual")       # a person's run isn't the morning's
+        DataQualityRun.start_run(triggered_by="manual").mark_completed(40, 40, 0)    # a person's isn't the morning's
+    with freeze_time(et(6, 59)):
+        DataQualityRun.start_run(triggered_by="gofer")        # a restart cut this one short
     first = _look("data-quality", et(7), due_at=et(7))
     assert first.did == "39 of 40 checks passed" and first.due_at == et(7, day=6)
     again = _look("data-quality", et(7, 3), due_at=et(7))      # the answer was lost, or the clock's job ran too
@@ -99,21 +101,22 @@ def test_the_morning_check_runs_once_a_morning(calendar, monkeypatch):
 def test_the_preseason_market_runs_the_two_that_build_on_each_other(calendar):
     at = datetime(2026, 9, 1, 11, tzinfo=timezone.utc)
     answer = _look("preseason-market", at)
-    assert calendar == ["preseason_market", "cv_projection"] and answer.reprice
+    assert calendar == [("preseason_market", at.date()), ("cv_projection", at.date())] and answer.reprice
     assert answer.due_at == at + timedelta(days=1)
 
 
 def test_a_look_that_comes_late_is_for_the_morning_it_was_due(calendar):
     due = datetime(2026, 10, 31, 11, tzinfo=timezone.utc)      # the window's last day, taken two days on
     answer = _look("preseason-market", due + timedelta(days=2), due_at=due)
-    assert calendar == ["preseason_market", "cv_projection"]
+    assert calendar == [("preseason_market", due.date()), ("cv_projection", due.date())]
     assert answer.due_at == datetime(2027, 8, 15, 11, tzinfo=timezone.utc)
 
 
 def test_the_playoffs_run_the_bracket_and_then_the_box_scores(calendar):
     at = datetime(2026, 4, 20, 6, tzinfo=timezone.utc)
     answer = _look("playoffs", at)
-    assert calendar == ["playoff_bracket", "game_history"] and answer.due_at == at + timedelta(days=1)
+    # 2 AM ET is still the night before's, whose box scores these are
+    assert calendar == [("playoff_bracket", None), ("game_history", date(2026, 4, 19))] and answer.due_at == at + timedelta(days=1)
 
 
 def test_outside_its_stretch_a_job_only_says_when_that_opens(calendar):

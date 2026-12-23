@@ -54,20 +54,23 @@ async def _data_quality(due: datetime, now: datetime) -> LookAnswer:
 
 
 def _checked_since(since: datetime) -> bool:
-    """Whether the morning's check has run (a look whose answer was lost is taken again). Blocking DB."""
+    """Whether the morning's check has run to its end: a look whose answer was lost is taken again, and one
+    a restart cut short runs the checks again. Blocking DB."""
     return (DataQualityRun.select()
             .where((DataQualityRun.triggered_by == TRIGGERED_BY)
+                   & DataQualityRun.completed_at.is_null(False)
                    & (DataQualityRun.started_at >= since.astimezone(timezone.utc).replace(tzinfo=None)))
             .exists())
 
 
 async def _preseason_market(due: datetime, now: datetime) -> LookAnswer:
     next_at = calendar_looks.next_preseason_look(now)
-    if not preseason_market_window(nba_date_et(due)).run:
+    morning = nba_date_et(due)              # the pipelines check the window for themselves, by the day they are given
+    if not preseason_market_window(morning).run:
         return LookAnswer(did="outside the draft-prep window", due_at=next_at, timed=[])
     # Player profiles have run on their own clock, five minutes before
-    market = await run_pipeline("preseason_market")
-    projection = await run_pipeline("cv_projection")
+    market = await run_pipeline("preseason_market", nba_date=morning)
+    projection = await run_pipeline("cv_projection", nba_date=morning)
     return LookAnswer(did=f"preseason_market: {market.status}, cv_projection: {projection.status}", due_at=next_at,
                       reprice=True, timed=[])
 
@@ -78,7 +81,7 @@ async def _playoffs(due: datetime, now: datetime) -> LookAnswer:
     if not calendar_looks.in_postseason(last_regular, due):
         return LookAnswer(did="not a postseason morning", due_at=next_at, timed=[])
     bracket = await run_pipeline("playoff_bracket")
-    history = await run_pipeline("game_history")
+    history = await run_pipeline("game_history", nba_date=nba_date_et(due))    # it checks for itself too
     return LookAnswer(did=f"playoff_bracket: {bracket.status}, game_history: {history.status}", due_at=next_at, timed=[])
 
 

@@ -72,7 +72,21 @@ def test_a_morning_whose_box_scores_are_in(morning):
     answer = morning["run"](et(3, 15))
     assert morning["ran"] == ["live_projection", "daily_rankings", "model_score", "analyst"]
     assert answer.did == "nothing is left to do" and answer.due_at is None
-    assert [a.reprice for a in morning["answers"]] == [True, False, True, False]
+    # Once the boards are in, and once the analyst's notes are
+    assert [a.reprice for a in morning["answers"]] == [True, False, False, True]
+
+
+def test_a_look_whose_answer_was_lost_has_the_engine_poked_by_the_next(morning):
+    with freeze_time(et(3, 15)):
+        for _ in range(3):                             # the boards, the scores and the analyst, none of them heard
+            asyncio.run(morning_flow.look(DAY, Look()))
+        assert [asyncio.run(morning_flow.look(DAY, Look())).reprice for _ in range(2)] == [True, True]
+
+
+def test_a_morning_that_stored_nothing_pokes_nobody(morning):
+    morning["outcomes"] = {"live_projection": ApiStatus.ERROR}
+    morning["run"](et(3, 15))
+    assert not any(a.reprice for a in morning["answers"])
 
 
 def test_it_waits_for_the_box_scores_until_10_and_then_builds_on_what_there_is(morning):
@@ -111,7 +125,7 @@ def test_what_follows_the_boards_does_not_wait_for_espns_ranks(morning):
     morning["outcomes"] = {"daily_rankings": ApiStatus.ERROR, "espn_only": True}
     answer = morning["run"](et(3, 15))
     assert morning["ran"] == ["live_projection", "daily_rankings", "model_score", "analyst"]
-    assert answer.due_at == et(3, 45)
+    assert answer.due_at == et(3, 45) and answer.reprice     # the run that failed over the ranks said nothing
     morning["outcomes"] = {}
     assert morning["run"](et(3, 45)).due_at is None
     assert morning["ran"][4:] == ["live_projection", "daily_rankings"]

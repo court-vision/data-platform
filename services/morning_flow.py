@@ -13,6 +13,10 @@ One of them a look, in that order, each a step of its own in Restate's journal. 
 the database every time, so a look taken again does what is still to do and no more.
 
 The boards wait for the night's box scores until 10 AM ET, and are then built on what there is.
+
+The pricing engine is poked as soon as the boards are in, and again when the morning comes to rest with
+something stored: that covers the analyst's notes, and a look whose answer never arrived. (A look that finds
+nothing to run says the same however often it is asked. One that ran a pipeline can say so only once.)
 """
 
 from __future__ import annotations
@@ -47,6 +51,8 @@ ANALYST_RUNNING_WAIT = timedelta(minutes=10)
 ANALYST_RETRY = timedelta(hours=1)
 ANALYST_TRIES = 3
 
+ENGINE_READS = ("live_projection", "daily_rankings", analyst.NAME)     # what each stores moves the engine's prices
+
 
 def timer(day: date, now: datetime) -> Timer:
     """The morning's time: when the day starts, or now once it has."""
@@ -65,15 +71,15 @@ async def look(day: date, req: Look) -> LookAnswer:
     """One look at a day's rankings: run its next step, or say when there is one."""
     now = datetime.now(timezone.utc)
     step = await run_in_db_thread(next_step, day, now)
-    if step is None:
-        return LookAnswer(did="nothing is left to do", timed=[])
-    if step.at > now:
-        return LookAnswer(did=f"nothing to run until {clock_et(step.at)} ({step.what})", due_at=step.at, timed=[])
+    if step is None or step.at > now:
+        did = f"nothing to run until {clock_et(step.at)} ({step.what})" if step else "nothing is left to do"
+        return LookAnswer(did=did, due_at=step.at if step else None, timed=[],
+                          reprice=await run_in_db_thread(_stored_any, day, now))
     result = await _RUNS[step.what]()
     # The next look says what follows, a failure included; a run that lost the lock left no trace to go by
     due_at = datetime.now(timezone.utc) + (LOCK_WAIT if result.status == ApiStatus.SKIPPED else timedelta(0))
     return LookAnswer(did=f"{step.what}: {result.status} ({result.message})", due_at=due_at, timed=[],
-                      reprice=step.what != "scores" and result.status == ApiStatus.SUCCESS)
+                      reprice=step.what == "boards" and result.status == ApiStatus.SUCCESS)
 
 
 def next_step(day: date, now: datetime) -> Optional[Step]:
@@ -97,6 +103,17 @@ def next_step(day: date, now: datetime) -> Optional[Step]:
     # What follows the boards doesn't wait for ESPN's ranks
     left = [step for step in (_analyst(day, now, since), ranks) if step is not None]
     return min(left, key=lambda step: step.at, default=None)
+
+
+def _stored_any(day: date, now: datetime) -> bool:
+    """Whether the morning has stored anything the engine reads. Blocking DB."""
+    since = at_et(day, STARTS_AT_ET).astimezone(timezone.utc).replace(tzinfo=None)
+    return day == now.astimezone(EASTERN).date() and (
+        PipelineRun.select()
+        .where(PipelineRun.pipeline_name.in_(ENGINE_READS) & (PipelineRun.status == "success")
+               & (PipelineRun.started_at >= since))
+        .exists()
+    )
 
 
 def _boards(day: date, now: datetime, since: datetime) -> Optional[Step]:
