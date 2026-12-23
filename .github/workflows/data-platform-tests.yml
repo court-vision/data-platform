@@ -53,6 +53,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Check what is sent to features and read from it (pyrightconfig.json)
+        run: pyright
+
       - name: Run unit and API tests
         run: |
           python -m pytest -m "unit or api" --cov=. --cov-report=term-missing --cov-report=xml

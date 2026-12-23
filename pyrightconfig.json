@@ -1,0 +1,29 @@
+{
+  // The modules that ask the features service something, or pass its answers on: each body and each
+  // field read is held to the service's contract (typestry.features). CI runs it: `pyright`.
+  // Peewee is untyped, see typings/peewee.pyi.
+  "include": [
+    "api/v1/night_prices.py",
+    "api/v1/projections.py",
+    "pipelines/analyst.py",
+    "pipelines/cv_projection.py",
+    "pipelines/daily_rankings.py",
+    "pipelines/live_projection.py",
+    "pipelines/model_score.py",
+    "pipelines/move_ledger.py",
+    "services/analyst_inputs.py",
+    "services/board_facts.py",
+    "services/engine_client.py",
+    "services/features_client.py",
+    "services/ledger_rebuild.py",
+    "services/model_scores.py",
+    "services/night_prices.py",
+    "services/projection_editor.py",
+    "services/projection_inputs.py",
+    "services/projection_notes.py",
+    "services/projection_shapes.py",
+    "services/valuation_client.py"
+  ],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "basic"
+}
