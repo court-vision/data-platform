@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router"
+import { Link, useSearchParams } from "react-router"
 
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton } from "@/components/blocks"
 import { ChanceBlock, FindingsBlock, GroupsBlock, ModelTiles, NightBlock, NightsBlock, StatsBlock } from "@/components/ModelBlocks"
@@ -66,6 +66,10 @@ export function Model() {
               </span>
               <Sep />
               <span>scored {formatCentral(data.scored_at)}</span>
+              <Sep />
+              <Link to="/model/ideas" className={s.textLink}>
+                Ideas and how they scored
+              </Link>
             </>
           )
         }

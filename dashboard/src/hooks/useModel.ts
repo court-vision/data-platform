@@ -49,3 +49,19 @@ export function useModelNight(night: string | null) {
   const token = useToken()
   return useQuery({ ...modelNightQuery(night ?? ""), enabled: token !== null && night !== null })
 }
+
+export function modelIdeasQuery() {
+  return queryOptions({
+    queryKey: [...KEY, "ideas"] as const,
+    queryFn: async () => (await apiFetch<Schemas["ModelIdeasResponse"]>("/v1/dashboard/model/ideas")).data,
+    // The engine's build carries the list: it changes with a deploy.
+    refetchInterval: MODEL_REFETCH_MS,
+    retry: (failures, error) => giveUpOn(error, failures),
+  })
+}
+
+/** Every idea for the model, and how each did on past seasons. */
+export function useModelIdeas() {
+  const token = useToken()
+  return useQuery({ ...modelIdeasQuery(), enabled: token !== null })
+}

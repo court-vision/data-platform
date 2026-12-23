@@ -1,7 +1,8 @@
 """
 /v1/dashboard/model: token-gated, the window and the days ahead passed through
-and bounded, and a night nobody scored is a 404. The service is stubbed; its
-arithmetic is held in tests/unit/test_model_scores.py and its reads in
+and bounded, a night nobody scored a 404, and the ideas a 503 when the engine
+can't be asked. The services are stubbed; their arithmetic is held in
+tests/unit/test_model_scores.py and test_model_ideas.py, and the reads in
 tests/integration/test_model_score_pipeline.py.
 """
 
@@ -13,8 +14,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import model_scores as model_scores_api
+from schemas.model_ideas import ModelIdea, ModelIdeas
 from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
-from services import model_scores
+from services import model_ideas, model_scores
 from tests.unit.test_model_scores import _night
 
 pytestmark = pytest.mark.api
@@ -96,3 +98,21 @@ def test_one_night_player_by_player(client):
     assert body["data"]["players"][0]["name"] == "Victor Wembanyama"
     assert client.get(f"{PATH}/nights/2026-12-19", headers=_AUTH).status_code == 404
     assert client.get(f"{PATH}/nights/tonight", headers=_AUTH).status_code == 422
+
+
+def test_the_ideas_are_the_engines(client, monkeypatch):
+    found = ModelIdeas(model="live-1", earlier=[], ideas=[
+        ModelIdea(id="recent-minutes", name="Lean on his last few games", why="They say more about tonight.", kind="new",
+                  since=None, aim="points", needs=None, runs=[]),
+    ])
+    monkeypatch.setattr(model_ideas, "ask", lambda: (found, None))
+    assert client.get(f"{PATH}/ideas").status_code in (401, 403)
+    res = client.get(f"{PATH}/ideas", headers=_AUTH)
+    assert res.status_code == 200 and res.json()["message"] == "1 ideas, 0 runs"
+    assert res.json()["data"]["ideas"][0]["id"] == "recent-minutes"
+
+
+def test_no_ideas_when_the_engine_cannot_be_asked(client, monkeypatch):
+    monkeypatch.setattr(model_ideas, "ask", lambda: (None, "features_unreachable"))
+    res = client.get(f"{PATH}/ideas", headers=_AUTH)
+    assert res.status_code == 503 and "features_unreachable" in res.json()["detail"]

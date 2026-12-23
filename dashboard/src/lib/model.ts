@@ -99,11 +99,12 @@ export function orderedStats(stats: readonly ModelMeasure[]): ModelMeasure[] {
   return [...stats].sort((a, b) => at(a.key) - at(b.key))
 }
 
+const MINUTES = { "30_up": "30 or more", "20_to_30": "20 to 30", "10_to_20": "10 to 20", under_10: "Under 10" }
+
 const GROUPS: Record<string, { label: string; keys: Record<string, string> }> = {
-  minutes: {
-    label: "Minutes we said",
-    keys: { "30_up": "30 or more", "20_to_30": "20 to 30", "10_to_20": "10 to 20", under_10: "Under 10" },
-  },
+  minutes: { label: "Minutes we said", keys: MINUTES },
+  // the Ideas page's: what he has played, where two models can't differ on it
+  average_minutes: { label: "Minutes he averages", keys: MINUTES },
   age: {
     label: "Age",
     keys: { "22_under": "22 and under", "23_to_24": "23 and 24", "25_to_29": "25 to 29", "30_up": "30 and over" },
@@ -118,6 +119,12 @@ const GROUPS: Record<string, { label: string; keys: Record<string, string> }> = 
   },
 }
 
+/** A group's heading and its own name, as the page has them. */
+export function groupLabel(by: string, key: string): { heading: string; label: string } {
+  const known = GROUPS[by]
+  return { heading: known?.label ?? by, label: known?.keys[key] ?? key }
+}
+
 export interface GroupSection {
   by: string
   label: string
@@ -128,13 +135,13 @@ export interface GroupSection {
 export function groupSections(groups: readonly ModelGroup[]): GroupSection[] {
   const sections: GroupSection[] = []
   for (const group of groups) {
-    const known = GROUPS[group.by]
+    const { heading, label } = groupLabel(group.by, group.key)
     let section = sections.find((s) => s.by === group.by)
     if (!section) {
-      section = { by: group.by, label: known?.label ?? group.by, rows: [] }
+      section = { by: group.by, label: heading, rows: [] }
       sections.push(section)
     }
-    section.rows.push({ key: group.key, label: known?.keys[group.key] ?? group.key, group })
+    section.rows.push({ key: group.key, label, group })
   }
   return sections
 }

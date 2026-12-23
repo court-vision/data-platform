@@ -998,6 +998,111 @@ export interface ModelMeasure {
   said: number;
 }
 
+export interface ModelIdeasResponse {
+  data: ModelIdeas;
+  message: string;
+  status: ApiStatus;
+}
+
+export interface ModelIdeas {
+  earlier: ModelIdeaEarlier[];
+  ideas: ModelIdea[];
+  /** The weights the engine prices on */
+  model: string;
+}
+
+/** An idea measured before the scoreboard, on the next game's line alone. */
+export interface ModelIdeaEarlier {
+  /** How much smaller the typical miss was with it, as a share */
+  gain: number;
+  group: string;
+  /** Told apart from luck, and enough to matter */
+  helps: boolean;
+  high: number;
+  low: number;
+  name: string;
+}
+
+export interface ModelIdea {
+  /** What it is meant to move: its values are picked on this */
+  aim: "points" | "minutes" | "chance";
+  id: string;
+  /** live: a part of the model, tried by taking it away */
+  kind: "new" | "live";
+  name: string;
+  /** What the engine has to learn before it can be tried */
+  needs: string | null;
+  /** The newest first */
+  runs: ModelIdeaRun[];
+  /** The day a live part went live, when it is known (YYYY-MM-DD) */
+  since: string | null;
+  why: string;
+}
+
+/** One run of an idea over past seasons. */
+export interface ModelIdeaRun {
+  /** The seasons whose values, picked on all the others, were those too */
+  agreed: number;
+  board: ModelIdeaMark[];
+  /** It was held to the model that is live now */
+  current: boolean;
+  groups: ModelIdeaGroup[];
+  lines: number;
+  nights: number;
+  /** (YYYY-MM-DD) */
+  on: string;
+  seasons: string[];
+  /** The best of them over every season: what would go live, or what takes a live part away */
+  values: { [key: string]: number };
+  /** The sets of values it was tried with */
+  variants: number;
+  verdict: "better" | "mixed" | "same" | "worse";
+}
+
+/** One line of the scoreboard. */
+export interface ModelIdeaMark {
+  /** The seasons it is better in */
+  better: number;
+  figure: "points" | "minutes" | "points_at_his_minutes" | "chance" | "games" | "pickups" | "close_calls";
+  /** How much better the model is with it, as a share: under 0 is worse */
+  gain: number;
+  /** How far luck alone moves that share (one standard error) */
+  noise: number;
+  /**
+   * better or worse: three times the noise, in three seasons of four; maybe: twice; same: neither, or
+   * too small to matter
+   */
+  reads: "better" | "maybe_better" | "same" | "maybe_worse" | "worse";
+  seasons: number;
+  /** tonight: priced that morning; tipoff: the same nights as the lineups lock */
+  when: "tonight" | "tipoff" | "week" | "month" | "rest_of_season";
+  with_it: number;
+  /** A typical miss, Brier's score for a chance, points a pickup, or a share of calls */
+  without: number;
+}
+
+/** Tonight's points for the players alike in one way. */
+export interface ModelIdeaGroup {
+  /** The seasons it is better in */
+  better: number;
+  /** average_minutes, age, games (played this season) or missed (in a row) */
+  by: string;
+  /** How much better the model is with it, as a share: under 0 is worse */
+  gain: number;
+  key: string;
+  /** How far luck alone moves that share (one standard error) */
+  noise: number;
+  /**
+   * better or worse: three times the noise, in three seasons of four; maybe: twice; same: neither, or
+   * too small to matter
+   */
+  reads: "better" | "maybe_better" | "same" | "maybe_worse" | "worse";
+  seasons: number;
+  with_it: number;
+  /** A typical miss, Brier's score for a chance, points a pickup, or a share of calls */
+  without: number;
+}
+
 /** Response for GET /v1/dashboard/model/nights/{game_date}. */
 export interface ModelNightResponse {
   data: ModelNightDetail;
@@ -2164,6 +2269,14 @@ export interface components {
     "ModelFinding": ModelFinding;
     "ModelGroup": ModelGroup;
     "ModelMeasure": ModelMeasure;
+    "ModelIdeasResponse": ModelIdeasResponse;
+    "ModelIdeas": ModelIdeas;
+    "ModelIdeaEarlier": ModelIdeaEarlier;
+    "ModelIdea": ModelIdea;
+    "ModelIdeaRun": ModelIdeaRun;
+    "ModelIdeaMark": ModelIdeaMark;
+    "ModelIdeaGroup": ModelIdeaGroup;
+    "ApiStatus": ApiStatus;
     "ModelNightResponse": ModelNightResponse;
     "ModelNightDetail": ModelNightDetail;
     "ModelNightPlayer": ModelNightPlayer;
@@ -2204,7 +2317,6 @@ export interface components {
     "AdjustmentSavedResponse": AdjustmentSavedResponse;
     "AdjustmentSaved": AdjustmentSaved;
     "PipelineResult": PipelineResult;
-    "ApiStatus": ApiStatus;
     "AdjustmentHistoryResponse": AdjustmentHistoryResponse;
     "AdjustmentHistory": AdjustmentHistory;
     "PlayerNewsResponse": PlayerNewsResponse;
@@ -2417,6 +2529,16 @@ export interface routes {
     };
     takes: undefined;
     answers: ModelScorecardResponse;
+  };
+  /**
+   * What has been tried on the model: every idea with its runs over past seasons, each held to the
+   * live model on the one scoreboard, and what was measured before there was one. The engine keeps the
+   * list, so when it can't be asked the answer is 503.
+   */
+  "GET /v1/dashboard/model/ideas": {
+    query: undefined;
+    takes: undefined;
+    answers: ModelIdeasResponse;
   };
   /** Every player of one night: what that morning's row said of him, and what he did. */
   "GET /v1/dashboard/model/nights/{game_date}": {
