@@ -24,6 +24,13 @@ def test_second_nights_count_in_the_stretch_they_fall_in():
     assert stretches([]) == []
 
 
+def test_a_second_night_tomorrow_stays_its_own():
+    # listed as questionable for the second night: his chance there is the report's word
+    tomorrow = [["2026-11-10", "2026-11-10", 1, 0.9, 32.0, 1.0], ["2026-11-11", "2026-11-11", 1, 0.5, 32.0, 1.0],
+                ["2026-11-13", "2027-04-11", 60, 0.9, 32.0, 1.0]]
+    assert stretches(tomorrow) == tomorrow
+
+
 def test_runs_that_differ_for_another_reason_stay_apart():
     coming_back = [
         ["2026-11-10", "2026-11-10", 1, 0.45, 28.0, 1.0],
