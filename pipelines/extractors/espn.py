@@ -5,7 +5,8 @@ Fetches data from ESPN Fantasy Basketball API.
 """
 
 import json
-from typing import Any, Optional, Sequence
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional, Sequence
 
 import requests
 
@@ -32,6 +33,14 @@ ESPN_FANTASY_ENDPOINT = (
 
 class ProviderAuthError(ClientError):
     """ESPN answered 401/403: the cookies are wrong or expired for this league."""
+
+
+@dataclass(frozen=True)
+class LeagueAnswer:
+    """What ESPN said when asked for a league."""
+
+    payload: Optional[dict]     # None: it is as it was when `etag` was given out
+    etag: Optional[str]         # its fingerprint, to ask with next time
 
 
 def _int_or_none(value) -> int | None:
@@ -454,7 +463,7 @@ class ESPNExtractor(BaseExtractor):
         max_delay=settings.retry_max_delay,
     )
     @espn_api_circuit
-    def get_league(
+    def ask_league(
         self,
         league_id: int,
         espn_s2: str,
@@ -462,9 +471,13 @@ class ESPNExtractor(BaseExtractor):
         year: int,
         views: Sequence[str],
         scoring_period_id: Optional[int] = None,
-    ) -> dict:
+        *,
+        etag: Optional[str] = None,
+        headers: Optional[Mapping[str, str]] = None,
+    ) -> LeagueAnswer:
         """
-        One raw league read (`?view=...`), optionally for a specific ESPN day.
+        One raw league read (`?view=...`), optionally for a specific ESPN day, and
+        optionally only if it has changed since the read that gave `etag`.
 
         `scoring_period_id` asks for the league as of that day: with `mRoster`
         ESPN answers with every team's roster AS OF day N — membership and
@@ -487,6 +500,7 @@ class ESPNExtractor(BaseExtractor):
                 endpoint,
                 params=params,
                 cookies=cookies,
+                headers={**(headers or {}), **({"If-None-Match": etag} if etag else {})},
                 timeout=settings.http_timeout,
             )
         except requests.exceptions.Timeout:
@@ -494,6 +508,8 @@ class ESPNExtractor(BaseExtractor):
         except requests.exceptions.ConnectionError:
             raise NetworkError("ESPN connection failed")
 
+        if etag and response.status_code == 304:
+            return LeagueAnswer(payload=None, etag=etag)
         if response.status_code in (401, 403):
             raise ProviderAuthError("ESPN refused the credentials", status_code=response.status_code)
         if response.status_code == 429:
@@ -502,4 +518,18 @@ class ESPNExtractor(BaseExtractor):
         if response.status_code >= 500:
             raise ServerError("ESPN server error", status_code=response.status_code)
         response.raise_for_status()
-        return response.json()
+        return LeagueAnswer(payload=response.json(), etag=response.headers.get("ETag"))
+
+    def get_league(
+        self,
+        league_id: int,
+        espn_s2: str,
+        swid: str,
+        year: int,
+        views: Sequence[str],
+        scoring_period_id: Optional[int] = None,
+    ) -> dict:
+        """`ask_league`, whether it has changed or not: ESPN's answer."""
+        payload = self.ask_league(league_id, espn_s2, swid, year, views, scoring_period_id).payload
+        assert payload is not None      # only a read with a fingerprint can come back without one
+        return payload
