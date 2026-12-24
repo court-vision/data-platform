@@ -125,16 +125,22 @@ class Copied:
 # ------------------------------- which leagues ------------------------------- #
 
 
+# The season's last period, as the copy has it
+LAST_PERIOD = fn.jsonb_extract_path_text(LeagueCopy.answer, "status", "finalScoringPeriod").cast("integer")
+
+
 def _ours():
     """This season's ESPN leagues that somebody here has a team in."""
     return (League.provider == "espn") & (League.sport == "nba") & (League.season == settings.espn_year)
 
 
 def leagues() -> list[tuple[int, Optional[datetime]]]:
-    """Every league there is to keep, with when its copy was last checked. Blocking DB."""
+    """Every league there is to keep, with when its copy was last checked. One whose season is over has nothing
+    left to ask about. Blocking DB."""
+    over = fn.COALESCE(LeagueCopy.scoring_period_id > LAST_PERIOD, False)
     rows = (League.select(League.id, LeagueCopy.checked_at)
             .join(LeagueCopy, JOIN.LEFT_OUTER, on=(LeagueCopy.league == League.id))
-            .where(_ours() & League.id.in_(Team.select(Team.league).where(Team.league.is_null(False))))
+            .where(_ours() & ~over & League.id.in_(Team.select(Team.league).where(Team.league.is_null(False))))
             .order_by(League.id))
     return list(rows.tuples())
 
@@ -146,8 +152,7 @@ def _load(league_id: int) -> Optional[Known]:
     copy = (LeagueCopy
             .select(LeagueCopy.version, LeagueCopy.scoring_period_id, LeagueCopy.etag, LeagueCopy.read_as,
                     LeagueCopy.days_checked_at,
-                    fn.jsonb_extract_path_text(LeagueCopy.answer, "status", "finalScoringPeriod").cast("integer")
-                    .alias("last_period"))
+                    LAST_PERIOD.alias("last_period"))
             .where(LeagueCopy.league == league_id).namedtuples().first())
     teams = sorted(Team.select().where(Team.league == league_id).order_by(Team.team_id),
                    key=lambda team: copy is None or team.team_id != copy.read_as)

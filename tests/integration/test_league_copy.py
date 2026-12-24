@@ -106,7 +106,7 @@ def test_it_reads_back_as_espn_answers_it(league, espn):
             del team["watchList"]       # one manager's own
         assert read["teams"] == live["teams"] and read["scoringPeriodId"] == live["scoringPeriodId"]
         assert (read["status"], read["settings"]) == (live["status"], live["settings"])
-    assert copies.read(league, 90) is None and copies.read(league + 1) is None
+    assert copies.read(league, 90) is None and copies.read(league, 0) is None and copies.read(league + 1) is None
 
 
 def test_a_league_that_stands_is_one_empty_answer(league, espn):
@@ -260,8 +260,10 @@ def test_the_beat_is_quick_while_somebody_has_it_open(league, espn):
 
 
 def test_a_season_that_is_over_is_not_asked_about_again(league, espn):
-    espn.period, espn.last = 175, 174
-    assert look(league).due_at is None
+    espn.period, espn.last = 174, 174
+    assert look(league).due_at == NOW + timedelta(minutes=15) and league_flow.timers(NOW)
+    espn.turn()
+    assert look(league).due_at is None and league_flow.timers(NOW) == []
     assert look(league, open_until=NOW + timedelta(minutes=1)).due_at == NOW + timedelta(seconds=10)
 
 
