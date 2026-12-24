@@ -300,7 +300,7 @@ def _season_returns_errors(job: tuple) -> list:
 
 def versioned(version: str, part: str) -> str:
     """`version` with its `+<part>-<date>` segment set to today's, the others kept. A second fit of
-    the same day ends in `.2`: two files never share a version."""
+    the same day ends in `.2`: a file that replaces another never has its version."""
     base, *parts = version.split("+")
     kept = [p for p in parts if not p.startswith(f"{part}-")]
     today = f"{part}-{date.today().isoformat()}"

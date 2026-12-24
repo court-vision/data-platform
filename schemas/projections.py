@@ -396,7 +396,7 @@ class LiveStretch(ApiModel):
     first: date
     last: date
     games: int = Field(description="His team's games in the stretch")
-    chance: float = Field(description="That he plays each")
+    chance: float = Field(description="That he plays each, on average: a second night's own is lower")
     minutes: float
     usage: float = Field(description="His share of the offense against his usual one")
 

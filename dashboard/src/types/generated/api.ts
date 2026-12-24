@@ -1551,7 +1551,7 @@ export interface LiveSide {
 
 /** A run of his team's remaining games he is expected to play alike. */
 export interface LiveStretch {
-  /** That he plays each */
+  /** That he plays each, on average: a second night's own is lower */
   chance: number;
   /** (YYYY-MM-DD) */
   first: string;
