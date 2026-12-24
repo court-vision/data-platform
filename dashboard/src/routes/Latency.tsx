@@ -73,7 +73,7 @@ export function Latency() {
     <Page>
       <Head
         title="Latency"
-        sub="Every backend request, timed and split into where its time went: ESPN, Yahoo, the NBA, Claude, Postgres, our own services, waiting for a free slot, and our own code."
+        sub="Every backend request but the app map crawler's, timed and split into where its time went: ESPN, Yahoo, the NBA, Claude, Postgres, our own services, waiting for a free slot, and our own code."
         meta={
           data && (
             <>
