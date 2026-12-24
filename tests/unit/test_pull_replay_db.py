@@ -12,6 +12,8 @@ from psycopg2.extensions import parse_dsn
 
 from scripts.pull_replay_db import INPUTS, Part, morning, on_this_machine, plan
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.mark.parametrize("url", (
     "postgresql://localhost/cv_replay",

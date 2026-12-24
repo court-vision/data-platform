@@ -4,7 +4,11 @@ A player's games ahead in the stretches a reader takes in (services/stretches.py
 
 from __future__ import annotations
 
+import pytest
+
 from services.stretches import stretches
+
+pytestmark = pytest.mark.unit
 
 NOV_REGULAR = [
     ["2026-11-10", "2026-11-12", 2, 0.94, 32.0, 1.0],

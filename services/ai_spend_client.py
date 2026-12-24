@@ -21,14 +21,13 @@ from typing import Any, Mapping, Optional
 import requests
 
 from cv_core.logging import get_logger
+from services.analyst_client import _excerpt
 
 SPEND_PATH = "/v1/internal/jobs/ai/spend"
 CAPS_PATH = "/v1/internal/jobs/ai/caps"
 BILL_PATH = "/v1/internal/jobs/ai/bill"
 CONNECT_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 20.0
-
-_EXCERPT_CHARS = 300
 
 
 class BackendUnavailable(Exception):
@@ -47,11 +46,6 @@ class BackendRefused(Exception):
         self.status_code = status_code
         self.message = message
         self.error_code = error_code
-
-
-def _excerpt(text: Optional[str]) -> str:
-    text = (text or "").strip()
-    return text if len(text) <= _EXCERPT_CHARS else text[: _EXCERPT_CHARS - 1] + "…"
 
 
 def _refusal(response: requests.Response) -> BackendRefused:

@@ -22,8 +22,8 @@ Behaviour:
   it; a warning emails. A push carries the alert's key as its tag, so the
   "recovered" note replaces the alert on the phone. `ALERT_WEBHOOK_URL` posts
   every alert to Discord or Slack.
-- **No-op with neither.** Both are set on production only; locally, in tests
-  and on staging nothing is sent. `ALERTS_ENABLED=false` silences both.
+- **No-op with neither.** Both are set on production only; locally and in tests
+  nothing is sent. `ALERTS_ENABLED=false` silences both.
 - **Never raises.** A failed POST or send is one `alert_send_failed` warning;
   callers (pipeline threads, request handlers, the health endpoint) are never
   affected, and one destination failing doesn't stop the other.

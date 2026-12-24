@@ -6,6 +6,7 @@ import { ShadowBlocks } from "@/components/ShadowBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
 import { LATENCY_REFETCH_MS, useLatency, useShadow } from "@/hooks/useLatency"
+import { useViewParams } from "@/hooks/useViewParams"
 import {
   defaultDirection,
   drawnParts,
@@ -41,7 +42,8 @@ import l from "@/components/latency.module.css"
  */
 export function Latency() {
   usePageContext("Latency")
-  const [params, setParams] = useSearchParams()
+  const [, setParams] = useSearchParams()
+  const [params, update] = useViewParams()
   const window = parseWindow(params.get("window"))
   const sort = parseSort(params.get("sort"))
   const direction = parseDirection(params.get("dir"), sort)
@@ -49,18 +51,6 @@ export function Latency() {
   const shadow = useShadow(window)
   const now = useNow()
   const data = query.data
-
-  function update(name: string, value: string, fallback: string) {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (value === fallback) next.delete(name)
-        else next.set(name, value)
-        return next
-      },
-      { replace: true },
-    )
-  }
 
   /** A head's click: its column, biggest first (routes A to Z); the column in use turns round. */
   function orderBy(column: Sort) {

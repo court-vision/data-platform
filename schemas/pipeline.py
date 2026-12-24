@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 from typing import Optional
-from enum import Enum
+
+from core.job_manager import JobStatus, PipelineJobResult
 
 from .common import ApiModel, ApiStatus
 
@@ -46,15 +47,6 @@ class AllPipelinesResponse(BaseModel):
 # ---------------------- Job-based Pipeline Responses ---------------------- #
 
 
-class JobStatus(str, Enum):
-    """Status of a pipeline job."""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-
-
 class PipelineJobInfo(ApiModel):
     """Summary info for a pipeline job."""
 
@@ -70,19 +62,6 @@ class PipelineJobInfo(ApiModel):
     current_pipeline: Optional[str] = None
 
     model_config = ConfigDict(use_enum_values=True)
-
-
-class PipelineJobResult(BaseModel):
-    """Result of a single pipeline within a job."""
-
-    pipeline_name: str
-    status: str
-    message: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    duration_seconds: Optional[float] = None
-    records_processed: Optional[int] = None
-    error: Optional[str] = None
 
 
 class PipelineJobDetail(PipelineJobInfo):

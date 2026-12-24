@@ -39,7 +39,7 @@ class PipelineContext:
     - Free-form run options from the trigger (e.g. {"source": "cdn"})
 
     Usage:
-        ctx = PipelineContext("daily_player_stats")
+        ctx = PipelineContext("player_ownership")
         ctx.start_tracking()
         try:
             # Do work

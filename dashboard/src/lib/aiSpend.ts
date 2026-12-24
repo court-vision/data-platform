@@ -5,10 +5,8 @@ export type AiSpendReport = Schemas["AiSpendReport"]
 export type SpendLine = Schemas["AiSpendLine"]
 export type SpendRow = Schemas["AiSpendRow"]
 export type UsageRow = Schemas["AiUsageRow"]
-export type SpendUser = Schemas["AiSpendUser"]
 export type UserLine = Schemas["AiUserLine"]
 export type LineKey = SpendLine["line"]
-export type SpendApp = Schemas["AiSpendApp"]
 /** What a cap can be set on: a line, or "app", the whole app's spend on every line together. */
 export type CapLineKey = Schemas["AiCapRequest"]["line"]
 export type FeatureKey = SpendRow["feature"]
@@ -127,11 +125,6 @@ export function capShare(spent: number, cap: number | null | undefined): { share
   if (cap <= 0) return { share: spent > 0 ? 1 : 0, tone: "down" }
   const share = spent / cap
   return { share, tone: share >= 1 ? "down" : share >= 0.8 ? "warn" : undefined }
-}
-
-export function formatShare(share: number | null): string {
-  if (share == null) return "—"
-  return `${Math.round(share * 100)}%`
 }
 
 // ---------------------------------------------------------------- by day
@@ -326,7 +319,6 @@ export function niceTop(micros: number): number {
 export type AiBill = Schemas["AiBill"]
 export type BillMonth = Schemas["AiBillMonth"]
 export type BillDay = Schemas["AiBillDay"]
-export type BillKey = Schemas["AiBillKey"]
 
 /** Why the bill check couldn't read Anthropic, in a sentence; null when it did. */
 export function billProblem(bill: Pick<AiBill, "state" | "message">): string | null {

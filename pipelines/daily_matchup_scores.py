@@ -8,8 +8,6 @@ import json
 from datetime import time
 from typing import Optional
 
-import pytz
-
 from core.settings import settings
 from cv_core.db.models.teams import Team
 from cv_core.db import credentials
@@ -214,7 +212,6 @@ class DailyMatchupScoresPipeline(BasePipeline):
 
     def execute(self, ctx: PipelineContext) -> None:
         """Execute the daily matchup scores pipeline."""
-        central_tz = pytz.timezone("US/Central")
         today = ctx.started_at.date()
 
         # Get current matchup info

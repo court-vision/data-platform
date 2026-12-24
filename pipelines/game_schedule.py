@@ -29,10 +29,7 @@ would fail every poll until the night's window closed.
 from datetime import date, datetime, timedelta
 from typing import Mapping, Optional
 
-import pytz
-
 from cv_core.season import season_for_date
-from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import Game
 from pipelines.base import BasePipeline, DataNotReady
@@ -158,8 +155,6 @@ class GameSchedulePipeline(BasePipeline):
 
     def execute(self, ctx: PipelineContext) -> None:
         """Execute the game schedule pipeline."""
-        central_tz = pytz.timezone("US/Central")
-
         season = season_for_date(ctx.started_at.date())
         # The night this run is for: its games are the ones the log can still
         # be behind on, and the ones a later poll has to come back for.

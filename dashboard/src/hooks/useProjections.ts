@@ -1,7 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { AdjustmentChange, AdjustmentSave, NoteChange, NoteSave } from "@/lib/projections"
 import { useToken } from "@/lib/token"
 
@@ -9,9 +9,6 @@ export const PROJECTIONS_KEY = ["dashboard", "projections"] as const
 const BASE = "/v1/dashboard/projections"
 /** The pipeline a save re-runs, and the page's Republish button runs by hand. */
 const REPUBLISH = "/v1/internal/pipelines/cv-projection?force=true"
-
-const giveUpOn = (error: unknown, failures: number) =>
-  !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2
 
 export function projectionsQuery() {
   return queryOptions({
@@ -22,7 +19,7 @@ export function projectionsQuery() {
     // timer or every time the window regains focus.
     staleTime: Infinity,
     refetchOnWindowFocus: false,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
@@ -42,7 +39,7 @@ export function adjustmentHistoryQuery(playerId: number) {
       (await apiFetch<Schemas["AdjustmentHistoryResponse"]>(`${BASE}/${playerId}/adjustments`)).data,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
@@ -110,7 +107,7 @@ export function playerNewsQuery(playerId: number) {
     // The feed moves every few minutes; a form left open should not cite from an old list
     staleTime: 60_000,
     refetchOnWindowFocus: false,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
@@ -183,7 +180,7 @@ export function analystDigestQuery(day: string | null) {
     // every time the window regains focus.
     staleTime: 0,
     refetchOnWindowFocus: false,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 

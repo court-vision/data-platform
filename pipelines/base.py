@@ -54,12 +54,12 @@ class BasePipeline(ABC):
     - execute(): The actual pipeline logic (synchronous)
 
     Example:
-        class DailyPlayerStatsPipeline(BasePipeline):
+        class PlayerOwnershipPipeline(BasePipeline):
             config = PipelineConfig(
-                name="daily_player_stats",
-                display_name="Daily Player Stats",
-                description="Fetches yesterday's game stats from NBA API",
-                target_table="nba.player_game_stats",
+                name="player_ownership",
+                display_name="Player Ownership",
+                description="Fetches ESPN fantasy ownership percentages for all players",
+                target_table="nba.player_ownership",
             )
 
             def execute(self, ctx: PipelineContext) -> None:
@@ -260,11 +260,6 @@ class BasePipeline(ABC):
         Override for cleanup tasks.
         """
         pass
-
-    @classmethod
-    def get_name(cls) -> str:
-        """Get the pipeline name from config."""
-        return cls.config.name
 
     @classmethod
     def get_info(cls) -> dict:

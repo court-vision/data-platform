@@ -1,7 +1,9 @@
-import { useCallback, useState, type KeyboardEvent } from "react"
+import type { KeyboardEvent } from "react"
 
+import { useBarFocus } from "@/hooks/useBarFocus"
 import { featureLabel, featuresUsed, formatUsd, niceTop, type Day, type FeatureKey } from "@/lib/aiSpend"
-import { roveIndex } from "@/lib/runs"
+import { columnPath, roveIndex } from "@/lib/runs"
+import { formatDay } from "@/lib/time"
 import s from "./sheet.module.css"
 import c from "./chart.module.css"
 import a from "./aiSpend.module.css"
@@ -13,25 +15,14 @@ const HEIGHT = PLOT_TOP + PLOT_HEIGHT + 4
 const GAP = 2 // the surface between stacked segments
 const RADIUS = 2
 
-/** "Nov 20" from "2026-11-20", read as the UTC day it is. */
-export function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
-}
-
 export function describeDay(day: Day): string {
-  if (day.total === 0) return `${dayLabel(day.day)} · nothing spent`
+  if (day.total === 0) return `${formatDay(day.day)} · nothing spent`
   const parts = (Object.entries(day.parts) as [FeatureKey, number][])
     .filter(([, cost]) => cost > 0)
     .sort((x, y) => y[1] - x[1])
     .map(([feature, cost]) => `${featureLabel(feature)} ${formatUsd(cost)}`)
   const open = day.open > 0 ? ` (${formatUsd(day.open)} still open)` : ""
-  return `${dayLabel(day.day)} · ${formatUsd(day.total)}${open} · ${parts.join(" · ")}`
-}
-
-/** A column's top segment: square at the bottom, rounded at the data end. */
-function topPath(x: number, y: number, width: number, height: number): string {
-  const r = Math.min(RADIUS, width / 2, height)
-  return `M${x} ${y + height}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + width - r}Q${x + width} ${y} ${x + width} ${y + r}V${y + height}Z`
+  return `${formatDay(day.day)} · ${formatUsd(day.total)}${open} · ${parts.join(" · ")}`
 }
 
 /**
@@ -40,26 +31,7 @@ function topPath(x: number, y: number, width: number, height: number): string {
  * caption and the tables under the chart carry the same numbers in text.
  */
 export function SpendChart({ days }: { days: Day[] }) {
-  const [hovered, setHovered] = useState<string | null>(null)
-  const [cursor, setCursor] = useState<string | null>(null)
-
-  // As in DurationChart: Chrome sends no `focusin` for SVG elements, so focus
-  // is caught on the way down with the native events.
-  const attach = useCallback((svg: SVGSVGElement | null) => {
-    if (!svg) return
-    const onFocus = (event: FocusEvent) => {
-      const day = (event.target as Element | null)?.closest<SVGGElement>("[data-day]")?.dataset.day ?? null
-      setHovered(day)
-      if (day) setCursor(day)
-    }
-    const onBlur = () => setHovered(null)
-    svg.addEventListener("focus", onFocus, true)
-    svg.addEventListener("blur", onBlur, true)
-    return () => {
-      svg.removeEventListener("focus", onFocus, true)
-      svg.removeEventListener("blur", onBlur, true)
-    }
-  }, [])
+  const { hovered, setHovered, cursor, attach } = useBarFocus("day")
 
   if (days.length === 0 || days.every((day) => day.total === 0)) {
     return <p className={s.empty}>Nothing spent in this window.</p>
@@ -134,7 +106,7 @@ export function SpendChart({ days }: { days: Day[] }) {
                     base = segmentTop
                     const last = i === stack.length - 1
                     return last ? (
-                      <path key={feature.key} data-feature={feature.key} className={a.segment} d={topPath(x, segmentTop, width, height)} />
+                      <path key={feature.key} data-feature={feature.key} className={a.segment} d={columnPath(x, segmentTop, width, height, segmentTop + height, RADIUS)} />
                     ) : (
                       <rect key={feature.key} data-feature={feature.key} className={a.segment} x={x} y={segmentTop} width={width} height={height} />
                     )
@@ -150,7 +122,7 @@ export function SpendChart({ days }: { days: Day[] }) {
         <span>
           {hoveredDay
             ? describeDay(hoveredDay)
-            : `${dayLabel(days[0].day)} → ${dayLabel(days[days.length - 1].day)} · ${formatUsd(total)} in all`}
+            : `${formatDay(days[0].day)} → ${formatDay(days[days.length - 1].day)} · ${formatUsd(total)} in all`}
         </span>
         <ul className={s.legend} aria-label="Key">
           {used.map((feature) => (

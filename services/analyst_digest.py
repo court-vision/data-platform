@@ -28,7 +28,7 @@ from typing import Mapping, Optional
 from peewee import fn
 
 from core.settings import settings
-from cv_core.db.models.nba import AnalystRead, DailyRanking, Player, PlayerProjection, ProjectionAdjustment
+from cv_core.db.models.nba import AnalystRead, DailyRanking, PlayerProjection, ProjectionAdjustment
 from cv_core.db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS, SOURCE_CV
 from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
 from schemas.analyst import AnalystDigest, DigestMove, DigestRead, DigestReason, DigestSide, DigestSpend

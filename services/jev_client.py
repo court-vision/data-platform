@@ -45,18 +45,11 @@ import requests
 
 from cv_core.logging import get_logger
 from core.settings import settings as default_settings
+from services.analyst_client import _excerpt
 
 DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
 CONNECT_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 20.0
-
-_ERROR_EXCERPT_CHARS = 300
-
-
-def _excerpt(text: Optional[str]) -> str:
-    text = (text or "").strip()
-    return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
-
 
 # The largest count nba.news_claims.input_tokens (an integer column) can hold
 _MAX_TOKENS = 2_147_483_647

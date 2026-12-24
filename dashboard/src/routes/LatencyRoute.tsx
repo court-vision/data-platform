@@ -1,11 +1,10 @@
-import { useSearchParams } from "react-router"
-
 import { AnatomyBar, AnatomyKey } from "@/components/Anatomy"
 import { Block, Choice, Head, Lost, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tag } from "@/components/blocks"
 import { AnatomyColumns, PercentileChart } from "@/components/LatencyCharts"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
 import { LATENCY_REFETCH_MS, useRouteLatency } from "@/hooks/useLatency"
+import { useViewParams } from "@/hooks/useViewParams"
 import {
   bucketLabel,
   bucketRows,
@@ -32,7 +31,7 @@ import l from "@/components/latency.module.css"
 
 /** One backend route: its times over the window, where they went, and its slowest requests. */
 export function LatencyRoute() {
-  const [params, setParams] = useSearchParams()
+  const [params, update] = useViewParams()
   const route = params.get("route") ?? ""
   const method = (params.get("method") ?? "GET").toUpperCase()
   const window = parseWindow(params.get("window"))
@@ -51,17 +50,7 @@ export function LatencyRoute() {
       label="Over"
       options={WINDOWS}
       value={window}
-      onChange={(value: LatencyWindow) =>
-        setParams(
-          (current) => {
-            const next = new URLSearchParams(current)
-            if (value === "24h") next.delete("window")
-            else next.set("window", value)
-            return next
-          },
-          { replace: true },
-        )
-      }
+      onChange={(value: LatencyWindow) => update("window", value, "24h")}
     />
   )
 

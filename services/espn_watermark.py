@@ -163,12 +163,12 @@ def probe_espn_watermark() -> Optional[EspnObservation]:
     read path drops a day.
 
     The measurement is Δ = t(totalPoints changes) − t(latestScoringPeriod changes),
-    taken across a night of these log lines. **Δ ≤ 0 means the assumption holds**
-    and `live_window_from_watermark` is safe to enable. See
+    taken across a night of these log lines. **Δ ≤ 0 means the assumption holds**,
+    and with it the backend's `live_window_from_watermark` (on by default). See
     docs/PENDING_PROD_CHECKS.md #4.
 
-    `latestScoringPeriod` is undefined or 0 before opening night, so this produces
-    nothing useful until 2026-10-20 — which is why it has to be deployed first.
+    `latestScoringPeriod` is undefined or 0 before opening night, so a preseason
+    reading says nothing.
 
     Instrumentation only: never raises, never affects whether a pipeline runs.
     Returns the observation so the gate can reuse this request instead of

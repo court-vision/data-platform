@@ -14,8 +14,6 @@ from typing import Any, Optional
 from cv_core.espn_vocab import espn_scoring_format as format_of_scoring_type
 from cv_core.scoring_vocab import ESPN_ID_TO_KEY, STATS, YAHOO_COMPOSITE_IDS, YAHOO_ID_TO_KEY
 
-RAW_KEYS = ("fgm", "fga", "ftm", "fta", "fg3m", "fg3a")
-
 
 def espn_scoring_format(league_settings: dict) -> str:
     """points | categories | roto, by cv-core's scoring-type table (the backend's too)."""
