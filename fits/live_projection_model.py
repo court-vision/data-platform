@@ -37,7 +37,10 @@ the rest of the season in three parts that are updated separately:
   in at a weight in games, small for his team's next game and growing back to
   the season's over the games after it (`game_prior_games`): what he has been
   playing says more about tonight than the projection does, and the projection
-  says more about March than this month's rotation does. In his first games
+  says more about March than this month's rotation does. For the same reason
+  his own newest games count for more in that next game than in the season's
+  (`Role.recent`), and by less for a regular, whose night off or short night
+  says little about the next one. In his first games
   back from an absence he gets a part of those minutes (`return_ramp`), a
   smaller one the more games he missed and most of them again by his third
   game; while he is still out, each game ahead is short by as much as it is
@@ -51,7 +54,8 @@ the rest of the season in three parts that are updated separately:
   long. The whole curve is leaned on his projected games and on how many of
   this season's he has played, and it is a regular's: a player further down the
   bench sits more games that nothing announces, so his chances are a share of
-  it, read off the minutes he has been playing (`play_share`). On the second
+  it, read off the minutes he has been playing (`play_share`), his newest games
+  first for the games just ahead (`BenchShare`). On the second
   night of a back-to-back they are a share again (`second_night_share`): lower
   the more he plays, the older he is and the more of them he has sat this
   season, and above 1 at the end of the bench, who play when others rest. A known return
@@ -232,6 +236,9 @@ class Coefficients:
     near_half_life: float = 0.0                 # games ahead after which the near slope's extra counts half
     near_prior_games: Optional[float] = None    # the projection's weight on minutes for his team's next game (None: as the rest)
     near_prior_half_life: float = 0.0           # games ahead after which half of the gap to the season's weight is closed
+    near_memory: Optional[float] = None         # as `minutes_half_life`, for his team's next game (None: as the rest)
+    near_memory_half_life: float = 0.0          # games ahead after which the near memory counts half
+    near_memory_regular: Optional[float] = None     # usual minutes at which it counts nothing (None: the same for everyone)
     near_development: Mapping[str, float] = field(default_factory=dict)     # bucket -> the growth already there tonight
     near_level_minutes: float = 0.0             # league minutes at which its level so far counts half
     near_rates_half_life: float = 0.0           # days ahead after which the near rates count half (0: no near rates)
@@ -276,6 +283,17 @@ class Coefficients:
             raise ValueError(f"near_prior_games {near_prior} is below 0")
         if not near_prior_half_life >= 0.0:
             raise ValueError(f"near_prior_half_life {near_prior_half_life} is below 0")
+        near_memory = minutes.get("near_memory")
+        near_memory = None if near_memory is None else float(near_memory)
+        if near_memory is not None and not 0.0 < near_memory < math.inf:
+            raise ValueError(f"near_memory {near_memory} is not above 0")
+        near_memory_half_life = float(minutes.get("near_memory_half_life", 0.0))
+        if not 0.0 <= near_memory_half_life < math.inf:
+            raise ValueError(f"near_memory_half_life {near_memory_half_life} is below 0 or not a number")
+        near_memory_regular = minutes.get("near_memory_regular")
+        near_memory_regular = None if near_memory_regular is None else float(near_memory_regular)
+        if near_memory_regular is not None and not 0.0 < near_memory_regular < math.inf:
+            raise ValueError(f"near_memory_regular {near_memory_regular} is not above 0")
         near_rates = doc.get("near_rates") or {}
         near_development = {k: float(v) for k, v in (near_rates.get("development") or {}).items()}
         if not all(-1.0 < v < math.inf for v in near_development.values()):
@@ -349,6 +367,9 @@ class Coefficients:
             near_half_life=near_half_life,
             near_prior_games=near_prior,
             near_prior_half_life=near_prior_half_life,
+            near_memory=near_memory,
+            near_memory_half_life=near_memory_half_life,
+            near_memory_regular=near_memory_regular,
             near_development=near_development,
             near_level_minutes=level_minutes,
             near_rates_half_life=rates_half_life,
@@ -399,6 +420,9 @@ class Coefficients:
                    if self.near_slope is not None else {}),
                 **({"near_prior_games": self.near_prior_games, "near_prior_half_life": self.near_prior_half_life}
                    if self.near_prior_games is not None else {}),
+                **({"near_memory": self.near_memory, "near_memory_half_life": self.near_memory_half_life,
+                    **({"near_memory_regular": self.near_memory_regular} if self.near_memory_regular is not None else {})}
+                   if self.near_memory is not None else {}),
                 **({"return": {"minutes": list(self.return_minutes), "one": list(self.return_one),
                                "long": list(self.return_long), "half_life": self.return_half_life,
                                "fade": self.return_fade, "debut": list(self.debut_short),
@@ -747,6 +771,29 @@ def play_share(minutes: Optional[float], coeffs: Coefficients) -> float:
     return _between(coeffs.role_minutes, coeffs.role_shares, minutes)
 
 
+@dataclass(frozen=True)
+class BenchShare:
+    """`play_share` in each of his team's remaining games. Whether he is in the rotation tonight is
+    read off his newest games when there is a near memory (`Role.near`), and off the season's further
+    out, the near share's part halving every `half_life` games."""
+
+    season: float = 1.0
+    near: Optional[float] = None
+    half_life: float = 0.0
+
+    @classmethod
+    def of(cls, minutes: Optional[float], near: Optional[float], coeffs: Coefficients) -> "BenchShare":
+        """`minutes` and `near` are his recent minutes a game at the season's memory and at the near one."""
+        return cls(season=play_share(minutes, coeffs), near=None if near is None else play_share(near, coeffs),
+                   half_life=coeffs.near_memory_half_life)
+
+    def at(self, game: int) -> float:
+        """In his team's `game`-th remaining game (0: the next)."""
+        if self.near is None:
+            return self.season
+        return self.season + (self.near - self.season) * 0.5 ** (game / self.half_life)
+
+
 def second_nights(days: Sequence[date], last: Optional[date]) -> list[bool]:
     """Which of a team's remaining games are the second night of a back-to-back. `last` is the day
     of its latest game."""
@@ -837,14 +884,14 @@ def play_chances(
     as_of: Optional[date] = None,
     status: Optional[Status] = None,
     word: Optional[Word] = None,
-    share: float = 1.0,
+    share: BenchShare = BenchShare(),
     second: Sequence[bool] = (),
     night: float = 1.0,
 ) -> list[float]:
     """The chance he plays each of his team's remaining games.
 
     `lean` scales his bucket's curve (1.0: the bucket's own), and `share` is
-    his part of a regular's chances (`play_share`). A player ruled
+    his part of a regular's chances in each (`play_share`). A player ruled
     out of the next game misses it for certain, and from the one after is a
     player who has missed one more. A known return date replaces the curve for
     a player who is out: nothing before it, the share he plays once back from
@@ -885,11 +932,11 @@ def play_chances(
     if first is None and not shift and not (known is not None and known.out_now):
         said = word_chance(b, word, coeffs)
         if said is not None:
-            first = min(said, MAX_PLAY_CHANCE) * share
+            first = min(said, MAX_PLAY_CHANCE) * share.at(0)
             follow = b > 0
     gap = 0.0
     if follow and coeffs.word_half_life:
-        gap = first - min(curve[1] * lean, MAX_PLAY_CHANCE) * share
+        gap = first - min(curve[1] * lean, MAX_PLAY_CHANCE) * share.at(0)
     chances: list[float] = []
     for k, day in enumerate(days, start=1):
         if shift and k == 1:
@@ -902,9 +949,9 @@ def play_chances(
             chances.append(first)
         else:
             if back_on is not None:
-                chance = once_back(b, lean, coeffs, share)
+                chance = once_back(b, lean, coeffs, share.at(k - 1))
             else:
-                chance = min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE) * share
+                chance = min(curve[min(k - shift, HORIZON)] * lean, MAX_PLAY_CHANCE) * share.at(k - 1)
                 if gap:
                     chance = min(max(chance + gap * 0.5 ** ((k - 1) / coeffs.word_half_life), 0.0), MAX_PLAY_CHANCE)
             if second and second[k - 1]:
@@ -946,6 +993,36 @@ def game_prior_games(coeffs: "Coefficients", game: Optional[int]) -> float:
 
 
 @dataclass(frozen=True)
+class Recent:
+    """His minutes over the games he has played, the newer ones counting for more."""
+
+    base: float                 # minutes a game
+    weight: float               # how many games that is worth
+    seen: float                 # vacated minutes in the games it came from for his current team, weighted the same
+    here: float                 # how many games that is worth
+
+    def beside(self, other: "Recent", share: float) -> "Recent":
+        """The two read as one, `share` of it this one's: each game counts what the two make of it."""
+        ours, theirs = share * self.weight, (1.0 - share) * other.weight
+        here, there = share * self.here, (1.0 - share) * other.here
+        weight = ours + theirs
+        seen = (here * self.seen + there * other.seen) / (here + there) if here + there > 0.0 else 0.0
+        return Recent(base=(ours * self.base + theirs * other.base) / weight, weight=weight, seen=seen, here=here + there)
+
+
+def recent_games(state: PlayerState, half: float) -> Recent:
+    """The minutes of a player with a game this season, a game counting half as much every `half` games
+    after it (0: every game the same)."""
+    n = state.n
+    weights = [0.5 ** ((n - 1 - j) / half) for j in range(n)] if half else [1.0] * n
+    weight = sum(weights)
+    base = sum(w * m for w, m in zip(weights, state.minutes)) / weight
+    current = [(w, v) for w, v, c in zip(weights, state.vacated, state.current) if c]
+    here = sum(w for w, _v in current)
+    return Recent(base=base, weight=weight, seen=sum(w * v for w, v in current) / here if current else 0.0, here=here)
+
+
+@dataclass(frozen=True)
 class Role:
     """His minutes this season, as the role part reads them."""
 
@@ -957,11 +1034,27 @@ class Role:
     shape: float = 0.0          # his share of the pooled slope (`situation_slope` at 1)
     own: Optional[tuple[float, float]] = None   # his own games' covariance and variance, when they count
     ridge: float = 0.0          # how long the pooled slope outweighs them
+    here: float = 0.0           # `Recent.here` of the games `seen` came from
+    near: Optional[Recent] = None       # the same games as his team's next one reads them (`near_memory`)
 
     @property
     def usual(self) -> float:
         """The minutes he usually plays: his recent ones, with the projection's worth five games more."""
         return (self.base * self.weight + ESTABLISHED_GAMES * self.prior) / (self.weight + ESTABLISHED_GAMES)
+
+    def recent(self, coeffs: Coefficients, game: Optional[int]) -> Recent:
+        """His games as his team's `game`-th remaining game reads them (0: the next; None: the
+        season's). The next leans on the newest ones (`near_memory`), and the lean halves every
+        `near_memory_half_life` games: his last nights say more about tonight than about March. It is
+        smaller the more he usually plays, down to nothing at `near_memory_regular` minutes. A
+        regular's minutes come back to his usual ones after an odd night, where one off the bench is
+        in the rotation or out of it."""
+        season = Recent(base=self.base, weight=self.weight, seen=self.seen, here=self.here)
+        if game is None or self.near is None:
+            return season
+        regular = coeffs.near_memory_regular
+        his = 1.0 if regular is None else min(max(1.0 - self.usual / regular, 0.0), 1.0)
+        return self.near.beside(season, his * 0.5 ** (game / coeffs.near_memory_half_life))
 
     def slope_at(self, pooled: float) -> float:
         """His slope at a pooled slope of `pooled` (`game_slope`): the season's gives `slope`."""
@@ -976,29 +1069,28 @@ class Role:
 
 def role_of(state: PlayerState, coeffs: Coefficients) -> Optional[Role]:
     """None for a player with no game this season."""
-    n = state.n
-    if n == 0:
+    if state.n == 0:
         return None
-    half = coeffs.minutes_half_life
-    weights = [0.5 ** ((n - 1 - j) / half) for j in range(n)] if half else [1.0] * n
-    weight = sum(weights)
-    base = sum(w * m for w, m in zip(weights, state.minutes)) / weight
+    season = recent_games(state, coeffs.minutes_half_life)
+    near = None
+    if coeffs.near_memory is not None and coeffs.near_memory_half_life:
+        near = recent_games(state, coeffs.near_memory)
+    base, weight = season.base, season.weight
     prior = state.prior.minutes if state.prior is not None else base
-    here = [(w, v) for w, v, c in zip(weights, state.vacated, state.current) if c]
-    if not here or not (coeffs.situation_slope or coeffs.near_slope):
-        return Role(base=base, weight=weight, seen=0.0, slope=0.0, prior=prior)
-    seen = sum(w * v for w, v in here) / sum(w for w, _v in here)
+    games_here = sum(1 for c in state.current if c)
+    if not games_here or not (coeffs.situation_slope or coeffs.near_slope):
+        return Role(base=base, weight=weight, seen=0.0, slope=0.0, prior=prior, here=season.here, near=near)
     shape = situation_slope((base * weight + ESTABLISHED_GAMES * prior) / (weight + ESTABLISHED_GAMES), 1.0)
     own = None
-    if coeffs.own_slope_ridge and len(here) >= 6:
+    if coeffs.own_slope_ridge and games_here >= 6:
         vs = [v for v, c in zip(state.vacated, state.current) if c]
         ms = [m for m, c in zip(state.minutes, state.current) if c]
         v_mean, m_mean = sum(vs) / len(vs), sum(ms) / len(ms)
         cov = sum((v - v_mean) * (m - m_mean) for v, m in zip(vs, ms))
         var = sum((v - v_mean) ** 2 for v in vs)
         own = (cov, var)
-    role = Role(base=base, weight=weight, seen=seen, slope=0.0, prior=prior, shape=shape, own=own,
-                ridge=coeffs.own_slope_ridge)
+    role = Role(base=base, weight=weight, seen=season.seen, slope=0.0, prior=prior, shape=shape, own=own,
+                ridge=coeffs.own_slope_ridge, here=season.here, near=near)
     return replace(role, slope=role.slope_at(coeffs.situation_slope))
 
 
@@ -1009,14 +1101,16 @@ def minutes_for(
     """His minutes in a game where `missing` minutes of the team's other regulars are
     expected to be out (net of the league-wide drift; None for "as in his games so far").
     `game` is which of his team's remaining games it is (0: the next), for the slope that
-    fades from the near one (`game_slope`) and the projection's weight that grows back from
-    the near one (`game_prior_games`); None reads the season's of both."""
+    fades from the near one (`game_slope`), the projection's weight that grows back from
+    the near one (`game_prior_games`) and the memory that lengthens from the near one
+    (`Role.recent`); None reads the season's of all three."""
     if role is None:
         return state.prior.minutes if state.prior is not None else 0.0
     slope = role.slope if game is None else role.slope_at(game_slope(coeffs, game))
-    moved = slope * (missing - role.seen) if (missing is not None and slope) else 0.0
+    recent = role.recent(coeffs, game)
+    moved = slope * (missing - recent.seen) if (missing is not None and slope) else 0.0
     k = game_prior_games(coeffs, game)
-    return min(max(((role.base + moved) * role.weight + k * role.prior) / (role.weight + k), 0.0), MAX_MINUTES)
+    return min(max(((recent.base + moved) * recent.weight + k * role.prior) / (recent.weight + k), 0.0), MAX_MINUTES)
 
 
 def return_depth(minutes: float, missed: int, pre: bool, coeffs: Coefficients) -> float:
@@ -1408,7 +1502,8 @@ def outlooks(
     for pid, state in morning.players.items():
         days = morning.ahead.get(state.team, []) if state.team else []
         role = role_of(state, coeffs)
-        lean, share = play_lean(state, coeffs), play_share(role.base if role is not None else None, coeffs)
+        lean, near = play_lean(state, coeffs), role.near if role is not None else None
+        share = BenchShare.of(role.base if role is not None else None, near.base if near is not None else None, coeffs)
         second = second_nights(days, morning.last.get(state.team or ""))
         missed = games_missed(state.streak, state.pre, known.get(pid))
         night = second_night_share(role.base if role is not None else None, lean, state.age, missed is not None,
@@ -1416,7 +1511,7 @@ def outlooks(
         chances = play_chances(state.streak, state.pre, days, lean, coeffs, known.get(pid), morning.as_of,
                                statuses.get(pid), words.get(pid), share, second, night)
         short[pid] = return_ramp(state, role, chances, missed,
-                                 once_back(absence_bucket(state.streak, state.pre, known.get(pid)), lean, coeffs, share),
+                                 once_back(absence_bucket(state.streak, state.pre, known.get(pid)), lean, coeffs, share.at(0)),
                                  coeffs)
         missing = list(team_missing.get(state.team, [0.0] * len(days)))
         usage = list(team_usage.get(state.team, [0.0] * len(days)))

@@ -5,6 +5,7 @@ fit on three synthetic seasons in which one thing is known to be true: every
 player rebounds half again as well as he was projected to, and keeps doing it.
 """
 
+import json
 import random
 from dataclasses import replace
 from datetime import date, timedelta
@@ -27,7 +28,8 @@ from fits.live_projection_fit import (
     season_priors,
     seat_value,
 )
-from fits.live_projection_model import BUCKETS, HORIZON, PRE_DEBUT
+from fits.live_projection_model import BUCKETS, HORIZON, PRE_DEBUT, Coefficients
+from fits.live_projection_rows import COEFFICIENTS_PATH
 from services.live_projection_shapes import LINE_KEYS, BoxLine, Prior
 from services.projection_shapes import Coefficients as SeasonCoefficients
 
@@ -220,6 +222,15 @@ def test_where_this_seasons_games_tell_the_truth_the_fit_believes_them(seasons):
     assert all(s.looks for s in samples) and len(records(samples)) > 60
 
 
+def test_a_full_fit_keeps_the_near_memory_the_replay_picked():
+    fitted = Coefficients.from_json(json.loads(COEFFICIENTS_PATH.read_text()))
+    bare = replace(fitted, near_memory=None, near_memory_half_life=0.0, near_memory_regular=None, minutes_half_life=4.0)
+    picked = replace(fitted, near_memory=1.5, near_memory_half_life=9.0, near_memory_regular=44.0)
+    assert fitting.remembering(bare, picked) == replace(picked, minutes_half_life=4.0)
+    # and a committed file without one leaves the fit without one
+    assert fitting.remembering(picked, bare) == replace(bare, minutes_half_life=fitted.minutes_half_life)
+
+
 def test_the_backtest_scores_each_season_with_coefficients_that_never_saw_it(seasons):
     result = leave_one_out(seasons)
 
@@ -310,6 +321,17 @@ def test_the_lift_follows_whether_a_missing_guards_minutes_go_to_the_guard():
     assert lift >= 0.75 and table["players_scored"] > 0
     even, _ = fitting.fit_position_lift(_lift_errors(4.0, 4.0))
     assert even < lift
+
+
+def test_the_lift_is_scored_on_the_next_games_own_minutes():
+    # the bench guard's minutes doubled five games before the morning: the near memory has seen most of it
+    lines, priors, where = _lift_season(0.0, 0.0, random.Random(5))
+    lines = [replace(l, minutes=24.0) if l.player_id == 13 and int(l.game_id[1:]) >= 20 else l for l in lines]
+    sample = fitting.build_next_games(2025, 50, lines, priors)      # his team's game 25 is next
+    near = replace(_flat_coefficients(), minutes_half_life=6.0, near_memory=1.0, near_memory_half_life=20.0)
+    (_, _, season, scored), = fitting.next_game_errors(sample, replace(near, near_memory=None), where, [0.0])
+    (_, _, leaning, _), = fitting.next_game_errors(sample, near, where, [0.0])
+    assert scored >= 3 and leaning < season - 3.0
 
 
 def test_coverage_counts_minutes_by_players_with_a_position():
@@ -424,7 +446,7 @@ def test_where_the_projection_stays_wrong_the_near_weight_is_small():
     # at a fraction of a game, and the rest of the season keeps the pair in the running
     assert near < 1.0 and half > 0
     assert f"{near}/{half}" in table["within_tolerance"] and table["within_tolerance"][0] == "3.0/0.0"
-    assert table["minutes_mae_next_game"][f"{near}/{half}"] < table["minutes_mae_next_game"]["3.0/0.0"]
+    assert table["minutes_rms_next_game"][f"{near}/{half}"] < table["minutes_rms_next_game"]["3.0/0.0"]
     assert table["next_games_scored"] > 0 and table["season_players_scored"] == 36
     assert set(table["minutes_mae_rest_of_season"]) == {f"{n}/{h}" for n, h in grid}
 

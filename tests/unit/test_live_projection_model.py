@@ -20,6 +20,7 @@ from fits.live_projection_model import (
     MAX_PLAY_CHANCE,
     PRE_DEBUT,
     VOLUME_KEYS,
+    BenchShare,
     Coefficients,
     GameAhead,
     Level,
@@ -378,7 +379,7 @@ class TestTheWordOnHisNextGame:
 
     def _chances(self, streak, known=None, status=None, word=None, share=1.0) -> list[float]:
         return play_chances(
-            streak, False, self.DAYS, 1.0, self._coeffs(), known, self.DAYS[0], status, word=word, share=share)
+            streak, False, self.DAYS, 1.0, self._coeffs(), known, self.DAYS[0], status, word=word, share=BenchShare(share))
 
     def test_a_player_down_the_bench_has_a_share_of_a_regulars_chances(self):
         coeffs = self._coeffs()
@@ -628,6 +629,81 @@ class TestNearPriorGames:
             bad["minutes"][key] = -1.0
             with pytest.raises(ValueError):
                 Coefficients.from_json(bad)
+
+
+class TestTheNearMemory:
+    """The next game leans on his newest games and a far one on the season's (`Role.recent`), less for a
+    regular. The engine's `near_memory_tests` (features, engine/src/model.rs) hold the same cases."""
+
+    SEASON = _coeffs(minutes_prior_games=3.0, minutes_half_life=6.0, situation_slope=0.04, near_slope=0.1, near_half_life=1.0,
+                     near_prior_games=0.25, near_prior_half_life=5.0)
+    NEAR = replace(SEASON, near_memory=1.5, near_memory_half_life=5.0)
+
+    def _risen(self) -> PlayerState:
+        """Eight games at 20 minutes, then two at 30 with a teammate's 12 missing from them."""
+        return PlayerState(player_id=BENCH, team="AAA", minutes=[20.0] * 8 + [30.0] * 2, vacated=[0.0] * 8 + [12.0] * 2,
+                           vacated_usage=[0.0] * 10, current=[True] * 10, prior=_prior(20.0))
+
+    def _minutes(self, coeffs, missing=None, game=0):
+        state = self._risen()
+        return minutes_for(role_of(state, coeffs), state, missing, coeffs, game=game)
+
+    def test_the_next_game_leans_on_the_newest_and_a_far_one_on_the_season(self):
+        gaps = [self._minutes(self.NEAR, game=g) - self._minutes(self.SEASON, game=g) for g in range(60)]
+        assert gaps[0] > 1.0 and all(a > b > 0.0 for a, b in zip(gaps, gaps[1:]))
+        assert self._minutes(self.NEAR, game=80) == pytest.approx(self._minutes(self.SEASON, game=80), abs=1e-3)
+        # by hand: a memory of a game and a half
+        weights = [0.5 ** (j / 1.5) for j in range(10)]
+        recent = role_of(self._risen(), self.NEAR).recent(self.NEAR, 0)
+        assert recent.weight == pytest.approx(sum(weights))
+        assert recent.base == pytest.approx((30.0 * sum(weights[:2]) + 20.0 * sum(weights[2:])) / sum(weights))
+        # the season's own minutes, which no game ahead stands for, are as they were
+        assert self._minutes(self.NEAR, game=None) == self._minutes(self.SEASON, game=None)
+
+    def test_a_regular_leans_on_them_less(self):
+        def gap(regular):
+            return self._minutes(replace(self.NEAR, near_memory_regular=regular)) - self._minutes(self.SEASON)
+
+        assert role_of(self._risen(), self.NEAR).usual == pytest.approx(22.5, abs=1.0)
+        assert gap(None) > gap(46.0) > gap(30.0) > 0.1
+        assert gap(20.0) == pytest.approx(0.0, abs=1e-9)
+
+    def test_the_newest_games_are_read_with_who_was_missing_from_them(self):
+        recent = role_of(self._risen(), self.NEAR).recent(self.NEAR, 0)
+        assert recent.seen > 6.0 and recent.base > 25.0
+        # with the same teammate still out his thirty minutes stand; with him back they are partly his
+        assert self._minutes(self.NEAR, missing=0.0) < self._minutes(self.NEAR, missing=12.0)
+
+    def test_whether_he_is_in_the_rotation_tonight_is_read_off_the_newest_games(self):
+        coeffs = replace(self.NEAR, role_minutes=(20.0, 30.0), role_shares=(0.5, 1.0))
+        role = role_of(self._risen(), coeffs)
+        share = BenchShare.of(role.base, role.near.base, coeffs)
+        season = play_share(role.base, coeffs)
+        assert share.at(0) == play_share(role.near.base, coeffs) > season + 0.1
+        assert share.at(5) == pytest.approx((season + share.at(0)) / 2)
+        assert BenchShare.of(role.base, None, coeffs).at(0) == season and BenchShare().at(30) == 1.0
+        chances = play_chances(0, False, [_day(n) for n in range(1, 30)], 1.0, coeffs, share=share)
+        assert chances == [pytest.approx(0.9 * share.at(i)) for i in range(29)]
+
+    def test_a_near_memory_as_long_as_the_seasons_changes_nothing(self):
+        same = replace(self.SEASON, near_memory=6.0, near_memory_half_life=5.0)
+        for game in (0, 3, 30):
+            assert self._minutes(same, 8.0, game) == pytest.approx(self._minutes(self.SEASON, 8.0, game))
+        # and with no half-life to fade by there is none
+        assert role_of(self._risen(), replace(self.NEAR, near_memory_half_life=0.0)).near is None
+
+    def test_it_is_read_from_the_coefficients(self):
+        doc = self.SEASON.to_json()
+        assert "near_memory" not in doc["minutes"] and Coefficients.from_json(doc).near_memory is None
+        doc["minutes"] |= {"near_memory": 1.5, "near_memory_half_life": 5.0}
+        read = Coefficients.from_json(doc)
+        assert (read.near_memory, read.near_memory_half_life, read.near_memory_regular) == (1.5, 5.0, None)
+        assert "near_memory_regular" not in read.to_json()["minutes"]
+        doc["minutes"]["near_memory_regular"] = 50.0
+        assert Coefficients.from_json(doc).to_json()["minutes"] == doc["minutes"]
+        for key, bad in (("near_memory", 0.0), ("near_memory_half_life", -1.0), ("near_memory_regular", 0.0)):
+            with pytest.raises(ValueError, match=key):
+                Coefficients.from_json(doc | {"minutes": doc["minutes"] | {key: bad}})
 
 
 class TestTheSecondNight:

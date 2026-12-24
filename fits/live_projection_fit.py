@@ -53,11 +53,14 @@ the morning and ten after it:
    the rest of the season; game by game the best is a fraction of a game for
    the next one and reaches the season's some thirty games out, because the
    minutes a player has been getting say more about tonight than the
-   projection does. The mornings are steps 5 and 6's days in every season, and
-   the players every projected one with a game this season, since the weight
-   moves the ones with few games most. The near weight is the one with the
-   smallest error in minutes in the next game, where it is the whole weight.
-   The half-life is the one with the smallest error over the next ten games.
+   projection does. The mornings are steps 5 and 6's days in every season and
+   the season's first two weeks beside them (`LEVEL_DAYS`), and the players
+   every projected one with a game this season, since the weight moves the ones
+   with few games most. The near weight is the one with the smallest error in
+   minutes in the next game, where it is the whole weight. The half-life is the
+   one with the smallest error over the next ten games. Both errors are
+   squared, because a price needs the minutes he plays on average: the smallest
+   plain error leaves his odd nights out, and picks half the weight or less.
    Both are picked among the pairs the rest of the season cannot tell from the
    season's weight: the published line's minutes, on the mornings and players
    of steps 2 to 4 with the lift and the near slope in as they are published,
@@ -89,6 +92,13 @@ the morning and ten after it:
    games he missed, and how fast it goes. It has its own module,
    fits/live_projection_returns.py, and is kept only while the rest of the
    season's points a game stay within `TOLERANCE`. The backtest runs without it.
+
+**One part of the model is not fitted here:** how much more his newest games
+count for the games just ahead (`near_memory` and the two beside it). Its values
+were picked on the engine's replay, every night of eight seasons priced twice
+(features, engine/experiments/). A full fit carries the committed ones over
+(`remembering`), and every step from the minutes' lift on measures the model
+with them in.
 
 **The backtest** (`leave_one_out`) refits everything on seven seasons and scores
 the eighth, for each season in turn, against the blend it replaces: the same
@@ -547,6 +557,12 @@ def fit(samples: Sequence[Sample]) -> Coefficients:
 # ---- the backtest -------------------------------------------------------------------------------------
 
 
+def remembering(coeffs: Coefficients, committed: Coefficients) -> Coefficients:
+    """`coeffs` with the near memory as `committed` has it: it is picked on the engine's replay, not fitted here."""
+    return replace(coeffs, near_memory=committed.near_memory, near_memory_half_life=committed.near_memory_half_life,
+                   near_memory_regular=committed.near_memory_regular)
+
+
 def blend_line(state: PlayerState, games: float = BLEND_GAMES) -> dict[str, float]:
     """The line this model replaces: the projection and this season's per-game
     line, the projection worth `games` games."""
@@ -705,6 +721,8 @@ def combine(folds: Sequence[Mapping]) -> dict:
 GRID_POSITION_LIFT = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
 NEAR_GAMES = 10                             # each team's games after the morning the near slope is scored on
 POSITION_DAYS = tuple(range(14, 155, 7))    # mornings, in days after opening night
+# and from the first ones, when a player has few games to read and the league's level is youngest
+LEVEL_DAYS = (3, 5, 7, 10, *POSITION_DAYS)
 POSITION_COVERAGE = 0.85                    # share of a season's minutes by players with a known position
 
 
@@ -801,7 +819,7 @@ def next_game_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping
                 look = looks.get(pid)
                 if look is None or not look.missing:
                     continue
-                minutes = minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs) * (1.0 - look.short[0])
+                minutes = minutes_for(role_of(state, coeffs), state, look.missing[0], coeffs, game=0) * (1.0 - look.short[0])
                 error = abs(minutes - actual)
                 every += error
                 every_n += 1
@@ -933,7 +951,7 @@ def near_prior_grid(coeffs: Coefficients) -> list[tuple[float, float]]:
 
 def ahead_prior_errors(sample: NextGames, coeffs: Coefficients, positions: Mapping[int, str],
                        grid: Sequence[tuple[float, float]]) -> list[tuple[float, float, int, int]]:
-    """For each (near weight, half-life) on `grid`: the summed absolute error in minutes over
+    """For each (near weight, half-life) on `grid`: the summed squared error in minutes over
     each team's next `NEAR_GAMES` games, the same for its next game alone, and how many player
     games each is over. Scored: every projected player with a game this season, in the games he
     played for the team he was on that morning. No floor of five games here: a player a few games
@@ -958,7 +976,7 @@ def ahead_prior_errors(sample: NextGames, coeffs: Coefficients, positions: Mappi
         every = first = 0.0
         every_n = first_n = 0
         for game, role, state, missing, short, actual in rows:
-            error = abs(minutes_for(role, state, missing, c, game=game) * (1.0 - short) - actual)
+            error = (minutes_for(role, state, missing, c, game=game) * (1.0 - short) - actual) ** 2
             every += error
             every_n += 1
             if game == 0:
@@ -1040,8 +1058,8 @@ def fit_near_prior(errors: Sequence[Sequence[tuple[float, float, int, int]]],
         "next_games_scored": first_n,
         "season_players_scored": season_n,
         "rest_of_season_tolerance": TOLERANCE,
-        "minutes_mae_next_ten": {name: round(v / every_n, 4) for name, v in zip(names, every)},
-        "minutes_mae_next_game": {name: round(v / first_n, 4) for name, v in zip(names, first)},
+        "minutes_rms_next_ten": {name: round((v / every_n) ** 0.5, 4) for name, v in zip(names, every)},
+        "minutes_rms_next_game": {name: round((v / first_n) ** 0.5, 4) for name, v in zip(names, first)},
         "minutes_mae_rest_of_season": {name: round(v / season_n, 4) for name, v in zip(names, season)},
         "within_tolerance": [names[i] for i in kept],
     }
@@ -1055,7 +1073,6 @@ GRID_NEAR_DEVELOPMENT = (0.0, 0.01, 0.02, 0.03, 0.04, 0.06)
 # about 590,000); the last is as good as no level at all
 GRID_LEVEL_MINUTES = (0.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 1e9)
 GRID_RATES_HALF_LIFE = (0.0, 3.0, 5.0, 7.0, 10.0, 14.0, 21.0, 28.0)     # days; 0: the season's rates everywhere
-LEVEL_DAYS = (3, 5, 7, 10, *POSITION_DAYS)  # the level is youngest, and least sure, in the first mornings
 
 
 @dataclass(frozen=True)

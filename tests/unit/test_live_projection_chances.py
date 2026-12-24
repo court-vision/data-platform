@@ -138,6 +138,18 @@ def test_the_shares_are_what_the_bench_played_of_what_the_curve_gave_it():
     assert coeffs.role_shares == (0.5, 0.8, 1.0, 1.0)
 
 
+def test_a_game_counts_at_the_minutes_its_share_is_read_at():
+    # ten minutes a night this season and four of late: the next game is read at the four, a far one at the ten
+    near = _coeffs(near_memory=1.0, near_memory_half_life=1.0)
+    rows = [replace(r, near=4.0, played=(i < 45, i < 72)) for i, r in enumerate(_rows(100, 0, minutes=10.0, games=2))]
+    assert [r.minutes_at(game, near) for r in rows[:1] for game in (0, 1, 60)] == [4.0, 7.0, pytest.approx(10.0)]
+    coeffs = fit_role_shares(rows, near)
+    assert (coeffs.role_minutes, coeffs.role_shares) == ((4.0, 7.0, 20.0), (0.5, 0.8, 1.0))
+    assert rows[0].share(coeffs).at(0) == 0.5
+    # with no near memory every game is read at the season's
+    assert fit_role_shares([replace(r, near=None) for r in rows], _coeffs()).role_minutes == (10.0, 20.0)
+
+
 def test_each_word_is_the_share_who_played_and_too_few_take_the_bucket_before():
     rows = [
         *_rows(100, 97, word=FILED), *_rows(100, 90),
