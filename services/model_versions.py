@@ -1,0 +1,114 @@
+"""
+Model versions: the refits of the pricing model that are stored
+(nba.model_versions, written by pipelines/model_refit.py), and which one the
+engine prices from. For the dashboard's /model/versions page.
+
+A version is a refit of one file, the coefficients a build of the engine
+carries. When a build comes with a new file (the model gained a part), the
+versions of the old one stop counting, here as in the engine. Which file it
+carries now is the engine's to say, so without the engine this page has no
+answer, and nothing can be adopted.
+
+Adopting and dropping are the only changes ever made to a stored version. Who
+makes one pokes the engine afterwards (`services.flows_client.poke_engine`):
+it reads the table again at its next build, and that asks it for one.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Optional
+
+from db.base import db
+from db.models.nba import ModelVersion
+from schemas.model_versions import ModelVersionEntry, ModelVersionMoved, ModelVersions
+from services import model_ideas
+from services.engine_client import EngineClient, engine_client_from_settings
+
+# How the engine names version 3 of its file: `<the file's version>+fit-3`
+_REFIT = re.compile(r"\+fit-(\d+)$")
+DASHBOARD = "dashboard"
+
+
+class EngineSilent(RuntimeError):
+    """The engine did not say which file it carries."""
+
+
+class NoSuchVersion(LookupError):
+    """There is no version by that number."""
+
+
+class NotNow(RuntimeError):
+    """The version can't be adopted, or dropped, as things stand. The message says why."""
+
+
+def engine_file(client: Optional[EngineClient] = None) -> str:
+    """The version of the file the engine carries."""
+    found = (client or engine_client_from_settings()).experiments()
+    if not found.available:
+        raise EngineSilent(found.reason or "no answer")
+    return found.model
+
+
+def _entry(row: ModelVersion, file: str, in_force: Optional[int]) -> ModelVersionEntry:
+    held_to = _REFIT.search(row.held_to)
+    return ModelVersionEntry(
+        id=row.id, created_at=row.created_at, held_to=int(held_to[1]) if held_to else None,
+        of_this_file=row.base == file, in_force=row.id == in_force, adopted_at=row.adopted_at,
+        dropped_at=row.dropped_at, seasons=row.seasons, nights=row.nights, lines=row.lines, verdict=row.verdict,
+        passes=row.passes, board=[model_ideas.mark(m) for m in row.board],
+        groups=[model_ideas.group(g) for g in row.groups], moved=[ModelVersionMoved(**m) for m in row.moved],
+    )
+
+
+def listing(file: str) -> ModelVersions:
+    """Every version stored, the newest first, for an engine that carries `file`."""
+    V = ModelVersion
+    if not V.table_exists():
+        # the backend's migration 0086 has not been applied yet
+        return ModelVersions(file=file, in_force=None, before=None, versions=[])
+    now, before = (_standing(file) + [None, None])[:2]
+    rows = V.select(*(field for name, field in V._meta.fields.items() if name != "weights")).order_by(V.id.desc())
+    return ModelVersions(file=file, in_force=now, before=before, versions=[_entry(row, file, now) for row in rows])
+
+
+def _standing(file: str) -> list[int]:
+    """The versions of `file` that are adopted and not dropped, the one in force first."""
+    return [row.id for row in ModelVersion.standing(file)]
+
+
+def adopt(version_id: int, file: str, by: str = DASHBOARD) -> None:
+    """Have the engine price from a version from its next build on."""
+    with db.atomic():
+        row = _version(version_id)
+        if not row.passes:
+            raise NotNow(f"Version {version_id} did no better on past seasons, or worse at something")
+        if row.base != file:
+            raise NotNow(f"Version {version_id} is a refit of an older file than the one the engine carries now")
+        if _standing(file)[:1] == [version_id]:
+            raise NotNow(f"Version {version_id} is in force already")
+        _write(version_id, adopted_at=datetime.now(timezone.utc), adopted_by=by, dropped_at=None)
+
+
+def drop(version_id: int, file: str) -> Optional[int]:
+    """Go back from the version in force to the one adopted before it, which is returned; None: the
+    engine's own file."""
+    with db.atomic():
+        _version(version_id)
+        standing = _standing(file)
+        if standing[:1] != [version_id]:
+            raise NotNow(f"Version {version_id} is not the one in force")
+        _write(version_id, dropped_at=datetime.now(timezone.utc))
+        return standing[1] if len(standing) > 1 else None
+
+
+def _version(version_id: int) -> ModelVersion:
+    row = ModelVersion.get_or_none(ModelVersion.id == version_id) if ModelVersion.table_exists() else None
+    if row is None:
+        raise NoSuchVersion(f"There is no version {version_id}")
+    return row
+
+
+def _write(version_id: int, **values) -> None:
+    ModelVersion.update(values).where(ModelVersion.id == version_id).execute()

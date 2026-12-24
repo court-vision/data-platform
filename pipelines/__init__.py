@@ -39,6 +39,7 @@ from pipelines.news_feed import NewsFeedPipeline
 from pipelines.news_claims import NewsClaimsPipeline
 from pipelines.daily_rankings import DailyRankingsPipeline
 from pipelines.live_projection import LiveProjectionPipeline
+from pipelines.model_refit import ModelRefitPipeline
 from pipelines.model_score import ModelScorePipeline
 from pipelines.analyst import AnalystPipeline
 from schemas.pipeline import PipelineResult
@@ -101,6 +102,8 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     # How the stored lines did on the nights since (started in the background by the
     # daily-rankings trigger once the day's boards are stored).
     "model_score": ModelScorePipeline,
+    # The pricing model's numbers fitted again on past seasons (by hand).
+    "model_refit": ModelRefitPipeline,
     # The live rankings' analyst: the morning's reads, then the day's projection and
     # boards again with its notes applied, and a second pair without them (started in
     # the background by the daily-rankings trigger once the day's boards are stored).

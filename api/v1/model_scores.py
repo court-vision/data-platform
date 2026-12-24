@@ -4,20 +4,24 @@ Model scores
 The API behind the dashboard's /model page: how the pricing model's stored
 lines did against what happened, from nba.model_scores (written each morning
 by pipelines/model_score.py, read by services/model_scores.py), and what has
-been tried on it (/model/ideas, which the engine keeps: services/model_ideas.py).
+been tried on it (/model/ideas, which the engine keeps: services/model_ideas.py)
+and its refits (/model/versions, from nba.model_versions: services/model_versions.py).
 Takes the pipeline bearer token.
 
 Routes:
     GET /v1/dashboard/model                       — a stretch of nights: misses, chances, groups, night by night
     GET /v1/dashboard/model/nights/{game_date}    — one night, player by player
     GET /v1/dashboard/model/ideas                 — every idea for the model, and how each did on past seasons
+    GET /v1/dashboard/model/versions              — its numbers fitted again: each refit, and which one is priced from
+    POST /v1/dashboard/model/versions/{id}/adopt  — have the engine price from a version
+    POST /v1/dashboard/model/versions/{id}/drop   — go back from the version in force to the one before it
 """
 
 from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Optional
+from typing import Callable, Optional, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, Security
 
@@ -25,7 +29,11 @@ from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.model_ideas import ModelIdeasResponse
 from schemas.model_scores import ModelNightResponse, ModelScorecardResponse
-from services import model_ideas, model_scores
+from schemas.model_versions import ModelVersions, ModelVersionsResponse
+from services import model_ideas, model_scores, model_versions
+from services.flows_client import poke_engine
+
+Got = TypeVar("Got")
 
 router = APIRouter(
     prefix="/dashboard/model",
@@ -82,3 +90,64 @@ async def get_model_ideas() -> ModelIdeasResponse:
         raise HTTPException(503, f"The pricing engine did not tell its ideas: {why}")
     runs = sum(len(idea.runs) for idea in data.ideas)
     return ModelIdeasResponse(status="success", message=f"{len(data.ideas)} ideas, {runs} runs", data=data)
+
+
+async def _engine_file() -> str:
+    """The version of the file the engine carries, which its refits are read against; 503 without it."""
+    try:
+        return await asyncio.to_thread(model_versions.engine_file)
+    except model_versions.EngineSilent as silent:
+        raise HTTPException(503, f"The pricing engine did not say which model it carries: {silent}") from silent
+
+
+async def _versions(file: str, message: str) -> ModelVersionsResponse:
+    data: ModelVersions = await run_in_db_thread(model_versions.listing, file)
+    return ModelVersionsResponse(status="success", message=message, data=data)
+
+
+@router.get("/versions", response_model=ModelVersionsResponse)
+async def get_model_versions() -> ModelVersionsResponse:
+    """
+    The model's numbers fitted again on past seasons: every refit stored, how
+    it did against the version that was in force, what it moved, and which one
+    the engine prices from. A refit counts only for the file the engine
+    carries, so when it can't be asked for that the answer is 503.
+    """
+    return await _versions(await _engine_file(), "The model's versions")
+
+
+async def _changed(change: Callable[..., Got], version_id: int, file: str, said: Callable[[Got], str]) -> str:
+    """Make a change to which version is in force, and have the engine price again on it."""
+    try:
+        now = said(await run_in_db_thread(change, version_id, file))
+    except model_versions.NoSuchVersion as none:
+        raise HTTPException(404, str(none)) from none
+    except model_versions.NotNow as refused:
+        raise HTTPException(409, str(refused)) from refused
+    if await poke_engine(f"model version {version_id}"):
+        return f"{now}. New prices are out in a few seconds."
+    return f"{now}. The engine could not be told, so it starts at its next build: press Reprice now on the Model page."
+
+
+@router.post("/versions/{version_id}/adopt", response_model=ModelVersionsResponse)
+async def adopt_model_version(version_id: int) -> ModelVersionsResponse:
+    """
+    Have the pricing engine price from a version. 409 for one that did not
+    pass on past seasons, one of an older model, or the one in force.
+    """
+    file = await _engine_file()
+    done = await _changed(model_versions.adopt, version_id, file, lambda _: f"The engine prices from version {version_id}")
+    return await _versions(file, done)
+
+
+@router.post("/versions/{version_id}/drop", response_model=ModelVersionsResponse)
+async def drop_model_version(version_id: int) -> ModelVersionsResponse:
+    """
+    Go back from the version in force to the one adopted before it, or to the
+    file the engine carries. 409 when it is not the one in force.
+    """
+    file = await _engine_file()
+    done = await _changed(model_versions.drop, version_id, file, lambda before: (
+        f"Back to version {before}" if before else "Back to the numbers the engine carries"
+    ))
+    return await _versions(file, done)

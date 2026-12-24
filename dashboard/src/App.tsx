@@ -14,6 +14,7 @@ import { MessageCall } from "@/routes/MessageCall"
 import { Messages } from "@/routes/Messages"
 import { Model } from "@/routes/Model"
 import { ModelIdeas } from "@/routes/ModelIdeas"
+import { ModelVersions } from "@/routes/ModelVersions"
 import { NotFound } from "@/routes/NotFound"
 import { Overview } from "@/routes/Overview"
 import { PipelineDetail } from "@/routes/PipelineDetail"
@@ -41,6 +42,7 @@ const router = createBrowserRouter([
       { path: "projections", element: <Projections /> },
       { path: "model", element: <Model /> },
       { path: "model/ideas", element: <ModelIdeas /> },
+      { path: "model/versions", element: <ModelVersions /> },
       { path: "latency", element: <Latency /> },
       { path: "latency/route", element: <LatencyRoute /> },
       { path: "availability", element: <Availability /> },

@@ -2534,6 +2534,20 @@ async def trigger_model_score(
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
+@router.post("/model-refit", response_model=PipelineResponse)
+async def trigger_model_refit(_: str = Security(verify_pipeline_token)) -> PipelineResponse:
+    """
+    Trigger the model-refit pipeline: the pricing model's numbers fitted again
+    on every season stored, into nba.model_versions with how they did on
+    seasons they had not seen.
+
+    By hand, and two or three minutes. It changes no price: a version is
+    priced from once it is adopted (`POST /v1/dashboard/model/versions/{id}/adopt`).
+    """
+    result = await run_pipeline("model_refit")
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
 # How soon the morning's boards are due again after a call that could not build them.
 DAILY_RANKINGS_LOCK_RETRY = timedelta(minutes=5)      # another run holds the projection's lock
 DAILY_RANKINGS_WAIT_RETRY = timedelta(minutes=15)     # waiting, with the night's box scores in
