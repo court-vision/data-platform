@@ -27,6 +27,7 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.nba.team_stats import TeamStats
 from cv_core.db.models.nba.teams import NBATeam
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
 from cv_core.db.models.leagues import League
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.pipeline_run import PipelineRun
@@ -76,6 +77,14 @@ INTEGRATION_MODELS = [
     # The NBA's own reports, an evening at a time (tests/integration/test_injury_report_history_pipeline.py).
     InjuryReport,
     InjuryReportLine,
+    # The leagues of the accounts' teams, and our copy of each: read whenever the flows' timers are
+    # (tests/integration/test_league_copy.py, test_calendar_flow.py).
+    User,
+    ProviderConnection,
+    League,
+    Team,
+    LeagueCopy,
+    LeagueCopyDay,
 ]
 
 
@@ -234,8 +243,7 @@ DIME_TEAMS_SQL = """
 @pytest.fixture
 def teams(integration_db):
     """No team yet, and the tables that hold them."""
-    db.create_tables([User, ProviderConnection, League, Team, NotificationPreference, NotificationTeamPreference,
-                      NotificationLog], safe=True)
+    db.create_tables([NotificationPreference, NotificationTeamPreference, NotificationLog], safe=True)
     (real,), = db.execute_sql("SELECT to_regprocedure('usr.dime_teams_of_news(bigint[])') IS NOT NULL").fetchall()
     if not real:
         db.execute_sql(DIME_TEAMS_SQL)

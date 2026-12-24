@@ -1,0 +1,307 @@
+"""Our copy of a fantasy league (services/league_copy.py and what looks at it), against Postgres and a made-up ESPN."""
+
+import asyncio
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+from freezegun import freeze_time
+
+from core.settings import settings
+from cv_core.db import league_copy as copies
+from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
+from cv_core.db.models.leagues import League
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
+from cv_core.resilience import NetworkError
+from db.base import db
+from schemas.flows import Look
+from services import league_copy, league_copy_check, league_flow
+from tests.espn_league import EspnLeague
+
+pytestmark = pytest.mark.integration
+
+NOW = datetime(2026, 12, 24, 17, 0, tzinfo=timezone.utc)       # ESPN's period 66 of 2026-27
+
+
+@pytest.fixture
+def espn(integration_db, teams, monkeypatch):
+    db.execute_sql("TRUNCATE usr.leagues RESTART IDENTITY CASCADE")
+    monkeypatch.setattr(settings, "espn_year", 2027)
+    league = EspnLeague()
+    monkeypatch.setattr(league_flow, "_espn", league)
+    yield league
+    db.execute_sql("TRUNCATE usr.leagues RESTART IDENTITY CASCADE")
+
+
+@pytest.fixture
+def league(espn) -> int:
+    return a_league(member(1))
+
+
+@pytest.fixture
+def said(monkeypatch) -> list[tuple[str, dict]]:
+    """What the check logs."""
+    lines: list[tuple[str, dict]] = []
+
+    class Log:
+        def __getattr__(self, level):
+            return lambda event, **more: lines.append((event, more))
+
+    monkeypatch.setattr(league_copy_check, "log", Log())
+    return lines
+
+
+def member(user: int, espn_s2: str = "") -> int:
+    User.insert(user_id=user, email=f"{user}@example.com").execute()
+    return Team.insert(team_id=user, user_id=user, team_identifier=str(user),
+                       league_info=json.dumps({"provider": "espn", "espn_s2": espn_s2, "swid": "{1}"})).execute()
+
+
+def a_league(*members: int, number: str = "555", **own) -> int:
+    row = League.create(**{"provider": "espn", "provider_league_id": number, "season": 2027, **own})
+    Team.update(league=row.id).where(Team.team_id.in_(members)).execute()
+    return row.id
+
+
+def look(league_id: int, at: datetime = NOW, **ask):
+    with freeze_time(at):
+        return asyncio.run(league_flow.look(league_id, Look(**{"mark": at.isoformat(), **ask})))
+
+
+def kept(league_id: int) -> LeagueCopy:
+    return LeagueCopy.get(LeagueCopy.league == league_id)
+
+
+def versions(league_id: int) -> dict[int, int]:
+    return dict(LeagueCopyDay.select(LeagueCopyDay.scoring_period_id, LeagueCopyDay.version)
+                .where(LeagueCopyDay.league == league_id).tuples())
+
+
+def lineup(league_id: int, period: int | None = None, team: int = 1) -> dict[int, tuple[int, str]]:
+    """{player: (slot, injury word)}, as whoever reads the copy sees it."""
+    [found] = [t for t in copies.read(league_id, period).answer["teams"] if t["id"] == team]
+    return {e["playerId"]: (e["lineupSlotId"], e["playerPoolEntry"]["player"]["injuryStatus"])
+            for e in found["roster"]["entries"]}
+
+
+# ---- the copy -------------------------------------------------------------------------------
+
+
+def test_the_first_look_keeps_the_league_and_the_two_weeks_ahead(league, espn):
+    answer = look(league)
+    copy = kept(league)
+    assert (copy.version, copy.scoring_period_id, copy.read_as_team_id) == (1, 66, 1)
+    assert versions(league) == dict.fromkeys(range(66, 81), 1)
+    assert LeagueCopyDay.get(LeagueCopyDay.scoring_period_id == 66).starts_on == date(2026, 12, 24)
+    assert "roster" not in copy.answer["teams"][0] and answer.due_at == NOW + timedelta(minutes=15)
+
+
+def test_it_reads_back_as_espn_answers_it(league, espn):
+    espn.locked = {1}
+    look(league)
+    for period in (66, 70):
+        read, live = copies.read(league, period).answer, espn.answer(league_copy.VIEWS, period)
+        for team in live["teams"]:
+            del team["watchList"]       # one manager's own
+        assert read["teams"] == live["teams"] and read["scoringPeriodId"] == live["scoringPeriodId"]
+        assert (read["status"], read["settings"]) == (live["status"], live["settings"])
+    assert copies.read(league, 90) is None and copies.read(league + 1) is None
+
+
+def test_a_league_that_stands_is_one_empty_answer(league, espn):
+    look(league)
+    espn.asked.clear()
+    espn.live += 1      # a live stat line isn't the copy's business
+    look(league, NOW + timedelta(seconds=10))
+    assert espn.asked == [(league_copy.VIEWS, None, False)]
+    assert (kept(league).version, kept(league).checked_at) == (1, NOW + timedelta(seconds=10))
+
+
+def test_a_lineup_set_for_a_later_day_changes_it_and_the_days_after(league, espn):
+    look(league)
+    espn.set_lineup(1, {1: 12, 3: 4}, 69)
+    look(league, NOW + timedelta(seconds=10))
+    changed = {period for period, version in versions(league).items() if version == 2}
+    assert changed == set(range(69, 81)) and kept(league).version == 2
+    assert lineup(league, 68)[1] == (4, "ACTIVE") and lineup(league, 69)[1] == (12, "ACTIVE")
+
+
+def test_an_injury_word_is_on_every_day_ahead_at_once(league, espn, monkeypatch):
+    look(league)
+    answer = espn.answer
+
+    def a_moment_late(views, period=None, headers=None):
+        """The days ahead still say what they did."""
+        espn.words[1] = "OUT" if period is None else "ACTIVE"
+        return answer(views, period, headers)
+
+    monkeypatch.setattr(espn, "answer", a_moment_late)
+    look(league, NOW + timedelta(seconds=10))
+    assert (versions(league)[66], versions(league)[70]) == (2, 1)
+    assert [lineup(league, period)[1] for period in (66, 67, 80)] == [(4, "OUT")] * 3
+
+
+def test_a_player_picked_up_for_tomorrow_is_there_from_tomorrow(league, espn):
+    look(league)
+    espn.set_lineup(1, {3: None, 7: 12}, 67, kind="FREEAGENT")
+    look(league, NOW + timedelta(seconds=10))
+    assert set(lineup(league, 66)) == {1, 2, 3} and set(lineup(league, 67)) == {1, 2, 7}
+    # Nobody has him today, so his word comes with the days that do, which are asked about every hour
+    espn.words[7] = "DAY_TO_DAY"
+    look(league, NOW + timedelta(minutes=30))
+    assert lineup(league, 67)[7] == (12, "ACTIVE")
+    look(league, NOW + timedelta(minutes=61))
+    assert lineup(league, 67)[7] == (12, "DAY_TO_DAY")
+
+
+def test_the_day_turns_and_the_one_that_ended_is_kept_as_it_ended(league, espn):
+    look(league)
+    espn.locked = {1, 2}
+    espn.set_lineup(1, {3: 11})     # after the last look at the day
+    espn.turn()
+    espn.asked.clear()
+    look(league, NOW + timedelta(hours=16))
+    assert (league_copy.AHEAD_VIEWS, 66, True) in espn.asked
+    copy = kept(league)
+    assert (copy.scoring_period_id, copy.answer["schedule"][0]["home"]["totalPoints"]) == (67, 140)
+    assert lineup(league, 66)[3] == (11, "ACTIVE") and set(versions(league)) == set(range(66, 82))
+    ended = versions(league)[66]
+    espn.words[3] = "OUT"
+    look(league, NOW + timedelta(hours=17))
+    assert lineup(league, 66)[3] == (11, "ACTIVE") and lineup(league, 67)[3] == (11, "OUT")
+    assert versions(league)[66] == ended
+
+
+def test_days_that_ended_while_nobody_looked_are_read_as_they_ended(league, espn):
+    look(league)
+    espn.set_lineup(1, {3: 11}, 67)
+    for _ in range(3):
+        espn.turn()
+    look(league, NOW + timedelta(days=3))
+    assert [lineup(league, period)[3][0] for period in (66, 67, 68, 69)] == [12, 11, 11, 11]
+
+
+def test_what_is_nobodys_or_one_managers_own_is_no_change(league, espn):
+    look(league)
+    espn.shuffled = True
+    look(league, NOW + timedelta(seconds=10))
+    espn.moves.append({"id": "claim", "type": "WAIVER", "status": "PENDING", "isPending": True, "teamId": 1,
+                       "scoringPeriodId": 66})
+    espn.asked.clear()
+    look(league, NOW + timedelta(seconds=20))
+    assert espn.asked[0] == (league_copy.VIEWS, None, True)     # ESPN said it had changed
+    # The first move of the day adds the (empty) list of moves; the claim itself is not in it
+    assert kept(league).answer["transactions"] == []
+    assert set(versions(league).values()) == {1}
+    assert "rosterForMatchupPeriod" not in kept(league).answer["schedule"][0]["home"]
+
+
+def test_the_season_s_last_days_are_the_last_kept(league, espn):
+    espn.period, espn.last = 172, 174
+    look(league)
+    assert set(versions(league)) == {172, 173, 174}
+
+
+# ---- who reads it ---------------------------------------------------------------------------
+
+
+def test_a_private_league_is_read_with_the_first_sign_in_espn_takes(espn):
+    espn.members = {"second"}
+    league = a_league(member(1, "expired"), member(2, "second"))
+    look(league)
+    assert kept(league).read_as_team_id == 2
+    # Whoever reads it, it isn't theirs alone
+    entries = LeagueCopyDay.get(LeagueCopyDay.scoring_period_id == 66).teams[0]["roster"]["entries"]
+    assert {entry["pendingTransactionIds"] for entry in entries} == {None}
+    answer = kept(league).answer
+    assert "members" not in answer and answer["teams"] == [
+        {"id": 1, "name": "Team 1", "owners": ["{1}"]}, {"id": 2, "name": "Team 2", "owners": ["{2}"]}]
+    espn.asked.clear()
+    look(league, NOW + timedelta(seconds=10))       # and with that one first from then on
+    assert espn.asked == [(league_copy.VIEWS, None, False)] and kept(league).read_as_team_id == 2
+
+
+def test_a_league_no_member_can_read_waits(espn):
+    espn.members = set()
+    league = a_league(member(1, "expired"))
+    answer = look(league, open_until=NOW + timedelta(minutes=2))
+    assert "refused all 1 sign-ins" in answer.did and answer.due_at == NOW + timedelta(minutes=15)
+    assert LeagueCopy.select().count() == 0
+
+
+def test_espn_down_leaves_the_copy_as_it_was(league, espn):
+    look(league)
+    espn.down = NetworkError("ESPN request timed out")
+    answer = look(league, NOW + timedelta(minutes=1), open_until=NOW + timedelta(minutes=5))
+    assert "didn't answer" in answer.did and answer.due_at == NOW + timedelta(minutes=2)
+    assert look(league, NOW + timedelta(minutes=1)).due_at == NOW + timedelta(minutes=16)
+    assert (kept(league).version, kept(league).checked_at) == (1, NOW)
+
+
+def test_a_look_that_was_overtaken_reads_again(league, espn):
+    look(league)
+    known = league_copy._load(league)
+    stale = league_copy._ask(known, NOW, espn)
+    espn.set_lineup(1, {3: 11})
+    look(league, NOW + timedelta(seconds=10))
+    assert league_copy.store(known, stale, NOW) is None
+    assert lineup(league)[3] == (11, "ACTIVE") and kept(league).version == 2
+
+
+# ---- when it is looked at -------------------------------------------------------------------
+
+
+def test_the_beat_is_quick_while_somebody_has_it_open(league, espn):
+    open_until = NOW + timedelta(seconds=15)
+    assert look(league, open_until=open_until).due_at == NOW + timedelta(seconds=10)
+    later = NOW + timedelta(seconds=20)
+    assert look(league, later, open_until=open_until).due_at == later + timedelta(minutes=15)
+
+
+def test_a_season_that_is_over_is_not_asked_about_again(league, espn):
+    espn.period, espn.last = 175, 174
+    assert look(league).due_at is None
+    assert look(league, open_until=NOW + timedelta(minutes=1)).due_at == NOW + timedelta(seconds=10)
+
+
+def test_the_timers_are_this_season_s_espn_leagues_with_a_team(league, espn):
+    never = a_league(member(2), number="556")
+    a_league(number="557")
+    a_league(member(3), number="466.l.1", provider="yahoo")
+    a_league(member(4), number="558", season=2026)
+    look(league)
+    with freeze_time(NOW + timedelta(minutes=5)):
+        timers = league_flow.timers(datetime.now(timezone.utc))
+    assert [(t.object, t.key, t.due_at) for t in timers] == [
+        ("League", str(league), NOW + timedelta(minutes=15)), ("League", str(never), NOW + timedelta(minutes=5))]
+    assert look(99).due_at is None and "no league" in look(99).did
+
+
+# ---- the check ------------------------------------------------------------------------------
+
+
+def test_the_copy_is_held_against_a_live_read_every_half_hour(league, espn, said):
+    first = look(league, mark=None)
+    assert [event for event, _ in said] == ["league_copy_compared"] and first.mark == NOW.isoformat()
+    assert look(league, NOW + timedelta(minutes=29), mark=first.mark).mark is None and len(said) == 1
+    look(league, NOW + timedelta(minutes=31), mark=first.mark)
+    periods = [more["period"] for _, more in said]
+    assert len(said) == 2 and {*periods} < {*range(66, 73)} and periods[0] != periods[1]      # another day in turn
+
+
+def test_a_copy_that_is_off_says_so(league, espn, said):
+    look(league)
+    LeagueCopyDay.update(teams=[]).where(LeagueCopyDay.league == league).execute()
+    look(league, NOW + timedelta(minutes=5), mark=None)
+    [(event, more)] = said
+    assert event == "league_copy_off" and more["count"] == 6
+    assert more["first"][0]["copy"] is None
+
+
+def test_a_check_that_fails_costs_the_look_nothing(league, espn, said, monkeypatch):
+    def refuse(*args):
+        raise NetworkError("no")
+    monkeypatch.setattr(espn, "get_league", refuse)
+    answer = look(league, mark=None)
+    assert answer.due_at == NOW + timedelta(minutes=15) and [event for event, _ in said] == ["league_copy_not_compared"]
