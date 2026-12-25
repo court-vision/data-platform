@@ -1,5 +1,5 @@
 """
-nba.model_versions (migrations 0086, 0089): the pricing model's numbers fitted again,
+nba.model_versions (migrations 0086, 0090): the pricing model's numbers fitted again,
 and which of them the engine prices from.
 
 A row is what the engine answered to a refit (features, `engine/src/fit/`):
