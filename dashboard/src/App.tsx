@@ -13,6 +13,7 @@ import { Message } from "@/routes/Message"
 import { MessageCall } from "@/routes/MessageCall"
 import { Messages } from "@/routes/Messages"
 import { Model } from "@/routes/Model"
+import { ModelChance } from "@/routes/ModelChance"
 import { ModelIdeas } from "@/routes/ModelIdeas"
 import { ModelVersions } from "@/routes/ModelVersions"
 import { NotFound } from "@/routes/NotFound"
@@ -41,6 +42,7 @@ const router = createBrowserRouter([
       { path: "quality/runs/:runId", element: <QualityRun /> },
       { path: "projections", element: <Projections /> },
       { path: "model", element: <Model /> },
+      { path: "model/chance", element: <ModelChance /> },
       { path: "model/ideas", element: <ModelIdeas /> },
       { path: "model/versions", element: <ModelVersions /> },
       { path: "latency", element: <Latency /> },

@@ -1,8 +1,7 @@
 /*
- * The Model page. The chart's two marks differ in shape as well as colour (a
- * grey column per night, a blue line across them), so neither is read by hue
- * alone: the grey and the first hue of the palette the AI spend page uses,
- * validated there against every desk theme's ground.
+ * The Model page's findings and the tables of its Chance to play page. The two
+ * hues are the palette the AI spend page uses, validated there against every
+ * desk theme's ground.
  */
 
 .viz {
@@ -15,97 +14,45 @@
   --m-trailing: #3987e5;
 }
 
-.column {
-  outline: none;
-  cursor: pointer;
-}
-
-.columnBar {
-  fill: var(--m-night);
-  transition: opacity 120ms ease;
-}
-
-/* The night listed at the foot of the page. */
-.column[aria-pressed="true"] .columnBar {
-  fill: var(--text-2);
-}
-
-/* While one night is pointed at, the rest step back. */
-.plot[data-hovering="true"] .column:not([data-active="true"]) .columnBar {
-  opacity: 0.45;
-}
-
-.column:focus-visible .hit {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-
-.trailing {
-  fill: none;
-  stroke: var(--m-trailing);
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-  pointer-events: none;
-}
-
-.zero {
-  stroke: var(--line-2);
-}
-
-/* New weights from this night on. */
-.change {
-  stroke: var(--text-3);
-  stroke-width: 1.5;
-  stroke-dasharray: 6 4;
-  pointer-events: none;
-}
-
-.keyColumn,
-.keyLine,
-.keyChange {
-  display: inline-block;
-  width: 10px;
-}
-
-.keyColumn {
-  height: 10px;
-  border-radius: calc(2px * var(--round, 1));
-  background: var(--m-night);
-}
-
-.keyLine {
-  height: 0;
-  border-top: 2px solid var(--m-trailing);
-}
-
-.keyChange {
-  width: 0;
-  height: 12px;
-  border-left: 1.5px dashed var(--text-3);
-}
-
 /* ---------------------------------------------------------------- findings */
 
 .findings {
+  border-bottom: 1px solid var(--line);
+}
+
+.findings summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px var(--gutter);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.findings summary::-webkit-details-marker {
+  display: none;
+}
+
+.findings summary:hover {
+  color: var(--text);
+}
+
+.findings svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.findings ul {
   display: flex;
   flex-direction: column;
   gap: 10px;
   margin: 0;
-  padding: 0;
+  padding: 2px var(--gutter) 14px calc(var(--gutter) + 22px);
   list-style: none;
-}
-
-.finding {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.finding svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--warn);
 }
 
 .findingTitle {

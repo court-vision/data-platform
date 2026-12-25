@@ -1,0 +1,777 @@
+/*
+ * Projected against actual. Two marks run through every part of the view and differ in shape as well as colour: blue is
+ * what was projected (a line, a bar, a rule), the page's own ink is what happened (a dot, a bar). Orange is the miss
+ * between them: which side it is on says which way.
+ */
+
+.view {
+  --l-projected: #2a78d6;
+  --l-actual: var(--text);
+  --l-miss: #c2571a;
+  --l-up: #17784a;
+  --l-down: #c0322b;
+}
+
+[data-scheme="dark"] .view {
+  --l-projected: #4a94ec;
+  --l-miss: #e8834a;
+  --l-up: #4cc38a;
+  --l-down: #f2685a;
+}
+
+/* ---------------------------------------------------------------- where you are */
+
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: calc(5px * var(--round, 1));
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.crumb:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.crumb[aria-current="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-left: auto;
+}
+
+/* The search and what it finds. */
+.finder {
+  position: relative;
+}
+
+.found {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 260px;
+  max-height: 300px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border-radius: calc(8px * var(--round, 1));
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.found button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: calc(5px * var(--round, 1));
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.found button:hover,
+.found button:focus-visible {
+  background: var(--hover);
+}
+
+.found button span {
+  color: var(--text-3);
+}
+
+/* ---------------------------------------------------------------- the stats */
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 2px;
+  padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 1100px) {
+  .figures {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .figures .figure {
+    flex: 0 0 76px;
+  }
+}
+
+.figure {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 6px 4px;
+  min-width: 0;
+  padding: 8px 9px 9px;
+  border: 0;
+  border-radius: calc(6px * var(--round, 1));
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.figure:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.figure[aria-pressed="true"] {
+  background: var(--pill);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--l-projected);
+}
+
+.figureName {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figureOver {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.figureBar {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-3) 22%, transparent);
+}
+
+.figureBar::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  width: 1px;
+  height: 8px;
+  background: var(--text-3);
+}
+
+.figureBar > span {
+  position: absolute;
+  top: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--l-miss);
+}
+
+/* ---------------------------------------------------------------- the season */
+
+.panel {
+  min-width: 0;
+  padding: 14px var(--gutter) 16px;
+}
+
+.panelHead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 8px;
+}
+
+.headline {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.numbers b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.key {
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.key[data-key="projected"] {
+  width: 12px;
+  height: 0;
+  border-top: 2px solid var(--l-projected);
+  vertical-align: middle;
+}
+
+.key[data-key="actual"] {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--l-actual);
+}
+
+.panelRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.season {
+  border-bottom: 1px solid var(--line);
+}
+
+.chart,
+.map {
+  position: relative;
+  min-width: 0;
+}
+
+.chart svg,
+.map svg {
+  display: block;
+}
+
+.grid {
+  stroke: var(--line-2);
+  stroke-opacity: 0.35;
+}
+
+.zero {
+  stroke: var(--line-2);
+}
+
+.tick,
+.stripTitle,
+.axisName,
+.corner {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10px;
+  fill: var(--text-3);
+}
+
+.stripTitle,
+.axisName {
+  letter-spacing: 0.08em;
+}
+
+.corner {
+  font-size: 10.5px;
+}
+
+.night {
+  outline: none;
+  cursor: pointer;
+}
+
+.hit {
+  fill: transparent;
+}
+
+.night[aria-pressed="true"] .hit {
+  fill: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.night[data-active] .hit {
+  fill: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.night:focus-visible .hit {
+  stroke: var(--accent);
+}
+
+.stem {
+  stroke: var(--l-miss);
+  stroke-width: 2;
+  stroke-opacity: 0.8;
+  pointer-events: none;
+}
+
+.projectedLine,
+.trend {
+  fill: none;
+  stroke: var(--l-projected);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.trend {
+  stroke: var(--l-up);
+}
+
+.trendEnd {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 11px;
+  fill: var(--text);
+}
+
+.dots {
+  pointer-events: none;
+}
+
+.projectedDot {
+  fill: var(--l-projected);
+}
+
+.actualDot {
+  fill: var(--l-actual);
+  stroke: var(--bg);
+  stroke-width: 1.5;
+}
+
+.absent {
+  stroke: var(--text-3);
+  stroke-width: 1.25;
+}
+
+.flag {
+  pointer-events: none;
+}
+
+.flag line {
+  stroke: var(--text-3);
+  stroke-dasharray: 2 4;
+}
+
+.flag path {
+  fill: var(--text-2);
+}
+
+.flagName {
+  font-size: 11px;
+  fill: var(--text-2);
+}
+
+.tip {
+  position: absolute;
+  z-index: 5;
+  top: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 230px;
+  padding: 9px 11px;
+  border-radius: calc(7px * var(--round, 1));
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line-2), 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
+.tip strong {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tip dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 14px;
+  margin: 0;
+}
+
+.tip dt[data-key]::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--l-actual);
+}
+
+.tip dt[data-key="projected"]::before {
+  background: var(--l-projected);
+}
+
+.tip dd {
+  margin: 0;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text);
+}
+
+.tipNew {
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------- the night and the why */
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.pair > * + * {
+  border-left: 1px solid var(--line);
+}
+
+@media (max-width: 960px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pair > * + * {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+.map svg[data-on] {
+  cursor: pointer;
+}
+
+.diagonal {
+  stroke: var(--l-projected);
+  stroke-width: 1.5;
+}
+
+.player {
+  fill: var(--l-actual);
+  fill-opacity: 0.5;
+  stroke: var(--bg);
+  stroke-width: 1;
+}
+
+.player[data-on] {
+  fill-opacity: 1;
+  stroke: var(--l-projected);
+  stroke-width: 2;
+}
+
+.name {
+  font-size: 11.5px;
+  fill: var(--text-2);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.name[data-on] {
+  font-weight: 500;
+  fill: var(--text);
+}
+
+.list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 1.4fr) 86px 44px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: calc(5px * var(--round, 1));
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row[aria-pressed="true"] {
+  background: var(--surface-2);
+}
+
+.rowName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowName span {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.rowBars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rowBars span {
+  height: 6px;
+  border-radius: 0 3px 3px 0;
+  background: var(--l-actual);
+}
+
+.rowBars span[data-key="projected"] {
+  background: var(--l-projected);
+}
+
+.rowNumbers,
+.rowMiss {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.rowMiss {
+  color: var(--text);
+}
+
+.more {
+  margin-top: 6px;
+  padding: 5px 6px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.empty {
+  margin: 0;
+  padding: 24px 0;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+/* ---------------------------------------------------------------- the steps */
+
+.ladderHead,
+.rung {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.9fr) minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 12px;
+}
+
+.ladder[data-learned] .ladderHead,
+.ladder[data-learned] .rung {
+  grid-template-columns: minmax(150px, 0.9fr) minmax(0, 1fr) 46px 52px;
+}
+
+.ladderHead {
+  height: 18px;
+}
+
+.ladderScale {
+  position: relative;
+  height: 100%;
+}
+
+.ladderScale span {
+  position: absolute;
+  bottom: 1px;
+  transform: translateX(-50%);
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.ladderScale span[data-side="end"] {
+  transform: translateX(-100%);
+}
+
+.ladderScale span[data-side="start"] {
+  transform: none;
+}
+
+.ladderCloser {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10px;
+  text-align: right;
+  color: var(--text-3);
+}
+
+.rung {
+  min-height: 42px;
+  border-top: 1px solid color-mix(in srgb, var(--line-2) 30%, transparent);
+}
+
+.rungName {
+  min-width: 0;
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.rungWhat {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-3);
+}
+
+/* The ideas that went live in this step. */
+.rungIdeas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 4px;
+  margin-top: 4px;
+}
+
+.rungIdeas > span {
+  padding: 1px 6px;
+  border-radius: calc(4px * var(--round, 1));
+  background: var(--surface-2);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  cursor: default;
+}
+
+.rung[data-still] .rungName,
+.rung[data-still] .rungMoved {
+  color: var(--text-3);
+}
+
+.track {
+  position: relative;
+  align-self: stretch;
+}
+
+.happened {
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  width: 0;
+  border-left: 1.5px dashed var(--l-actual);
+  opacity: 0.55;
+}
+
+.start {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 20px;
+  border-radius: 1.5px;
+  background: var(--l-projected);
+  transform: translate(-50%, -50%);
+}
+
+.move {
+  position: absolute;
+  top: 50%;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--l-projected);
+  transform: translateY(-50%);
+}
+
+.move[data-way="down"] {
+  background: color-mix(in srgb, var(--l-projected) 50%, var(--bg));
+}
+
+.rungMoved,
+.rungCloser {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text);
+}
+
+.rungCloser {
+  color: var(--text-3);
+}
+
+.rungCloser[data-good="yes"] {
+  color: var(--l-up);
+}
+
+.rungCloser[data-good="no"] {
+  color: var(--l-down);
+}
+
+.total {
+  border-top-color: var(--line-2);
+}
+
+.total .rungName {
+  font-weight: 500;
+}
+
+.explain {
+  margin: 10px 0 0;
+  max-width: 60ch;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+/* the older numbers stay on screen while the next ones load */
+.view[data-stale="true"] .pair {
+  opacity: 0.6;
+}
