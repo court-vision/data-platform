@@ -32,6 +32,7 @@ from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
 from pipelines.injury_report_history import FIRST_SEASON
 from pipelines.readiness import REGULAR_SEASON_PREFIX
+from services import model_tuning, model_versions
 from services.engine_client import engine_client_from_settings
 from services.projection_inputs import load_coefficients
 from services.projection_shapes import season_label
@@ -59,6 +60,9 @@ class ModelRefitPipeline(BasePipeline):
         self.engine = engine_client_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
+        if ctx.options.get("unasked") and not model_tuning.refit_due(model_versions.engine_file(self.engine)):
+            ctx.log.info("model_refit_not_due")     # another run made one between the look and this one's turn
+            return
         found = self.engine.refit(self._seasons(), DEFAULT_POINT_WEIGHTS, load_coefficients(),
                                   correlation_id=get_correlation_id())
         if found.refit is None:

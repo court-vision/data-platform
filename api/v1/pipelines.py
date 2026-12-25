@@ -26,7 +26,7 @@ from core.job_manager import (
     PipelineJobResult as JobResultInternal,
 )
 from cv_core.logging import get_logger
-from cv_core.nba_calendar import nba_date_et
+from cv_core.nba_calendar import fantasy_day, fantasy_day_start, nba_date_et
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from db.models.nba.pipeline_batch import (
@@ -2520,16 +2520,16 @@ async def trigger_daily_rankings(
 
 async def _score_and_tune() -> None:
     """How the lines did on the nights since, then the refit or the trial that those nights call for."""
-    since = datetime.now(timezone.utc)
+    morning = fantasy_day_start(fantasy_day())
     await run_pipeline("model_score")
-    if (name := await run_in_db_thread(model_tuning.next_run, since)) is not None:
-        await _tune(name)
+    if (name := await run_in_db_thread(model_tuning.next_run, morning)) is not None:
+        await _tune(name, options=model_tuning.UNASKED)
 
 
-async def _tune(name: str) -> PipelineResult:
+async def _tune(name: str, options: Optional[dict] = None) -> PipelineResult:
     """Run one of the model's two, and poke the engine when it put other numbers in force."""
     since = datetime.now(timezone.utc)
-    result = await run_pipeline(name)
+    result = await run_pipeline(name, options=options)
     if await run_in_db_thread(model_tuning.went_live, since):
         await poke_engine("a refit of the model went live")
     return result

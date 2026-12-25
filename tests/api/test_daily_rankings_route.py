@@ -13,11 +13,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from cv_core.nba_calendar import fantasy_day, fantasy_day_start
 from api.v1 import pipelines as pipelines_api
 from pipelines.daily_rankings import Stored
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
 from services import post_game
+from services.model_tuning import UNASKED
 
 PATH = "/v1/internal/pipelines/daily-rankings"
 TODAY = date(2026, 11, 16)
@@ -261,14 +263,18 @@ def test_the_model_is_scored_only_once_the_boards_are_stored(run_calls, gate, re
 @pytest.fixture
 def tuning(monkeypatch, results):
     """What the scores call for, whether it put other numbers in force, and the pokes sent."""
-    state = {"next": None, "live": False, "poked": []}
+    state = {"next": None, "live": False, "poked": [], "since": None}
     for name in ("model_score", "model_refit", "model_trial"):
         results[name] = PipelineResult(status=ApiStatus.SUCCESS, message=name, started_at="2026-11-16T06:00:00")
 
     async def poke(why):
         state["poked"].append(why)
 
-    monkeypatch.setattr(pipelines_api.model_tuning, "next_run", lambda since: state["next"])
+    def next_run(since):
+        state["since"] = since
+        return state["next"]
+
+    monkeypatch.setattr(pipelines_api.model_tuning, "next_run", next_run)
     monkeypatch.setattr(pipelines_api.model_tuning, "went_live", lambda since: state["live"])
     monkeypatch.setattr(pipelines_api, "poke_engine", poke)
     return state
@@ -280,7 +286,9 @@ def tuning(monkeypatch, results):
 def test_the_scores_are_followed_by_what_they_call_for(run_calls, gate, tuning, following, live, pokes):
     tuning.update(next=following, live=live)
     asyncio.run(pipelines_api._score_and_tune())
-    assert [name for name, _ in run_calls] == ["model_score", *([following] if following else [])]
+    assert run_calls == [("model_score", None), *([(following, UNASKED)] if following else [])]
+    # one a morning, whoever starts the morning's chain again after it
+    assert tuning["since"] == fantasy_day_start(fantasy_day())
     assert len(tuning["poked"]) == pokes
 
 

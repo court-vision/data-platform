@@ -75,7 +75,7 @@ async def look(day: date, req: Look) -> LookAnswer:
         did = f"nothing to run until {clock_et(step.at)} ({step.what})" if step else "nothing is left to do"
         return LookAnswer(did=did, due_at=step.at if step else None, timed=[],
                           reprice=await run_in_db_thread(_stored_any, day, now))
-    result = await (run_pipeline(step.runs) if step.runs else _RUNS[step.what]())
+    result = await (run_pipeline(step.runs, options=model_tuning.UNASKED) if step.runs else _RUNS[step.what]())
     # The next look says what follows, a failure included; a run that lost the lock left no trace to go by
     due_at = datetime.now(timezone.utc) + (LOCK_WAIT if result.status == ApiStatus.SKIPPED else timedelta(0))
     return LookAnswer(did=f"{step.what}: {result.status} ({result.message})", due_at=due_at, timed=[],

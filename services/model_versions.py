@@ -144,6 +144,7 @@ def adopt(version_id: int, file: str, by: str = DASHBOARD) -> None:
             raise NotNow(f"Version {version_id} did worse than the live numbers on new games")
         if _standing(file)[:1] == [version_id]:
             raise NotNow(f"Version {version_id} is in force already")
+        _end_trial(file, but=version_id)
         _write(version_id, adopted_at=datetime.now(timezone.utc), adopted_by=by, dropped_at=None)
 
 
@@ -155,8 +156,17 @@ def drop(version_id: int, file: str) -> Optional[int]:
         standing = _standing(file)
         if standing[:1] != [version_id]:
             raise NotNow(f"Version {version_id} is not the one in force")
+        _end_trial(file)
         _write(version_id, dropped_at=datetime.now(timezone.utc))
         return standing[1] if len(standing) > 1 else None
+
+
+def _end_trial(file: str, but: Optional[int] = None) -> None:
+    """Other numbers are about to come in force, which the refit on trial was not held to. Its trial ends
+    for good: it does not take up again when the numbers it was held to come back."""
+    trying = on_trial(file)
+    if trying is not None and trying.id != but:
+        _write(trying.id, trial_ended_at=datetime.now(timezone.utc))
 
 
 def _version(version_id: int) -> ModelVersion:

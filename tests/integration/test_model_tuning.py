@@ -192,6 +192,19 @@ def test_a_trial_ends_when_other_numbers_come_in_force(engine):
     trial = {"version": "", "held_to": FILE, "nights": [], "takes": 7, "lines": 0, "board": [], "outcome": "held"}
     assert model_versions.tried(second, FILE, trial) is False   # it changed between the question and the answer
     assert ModelVersion.get_by_id(second).trial is None
+    # nor does it take up again when the numbers it was held to come back
+    model_versions.drop(first, FILE)
+    assert model_versions.listing(FILE).in_force is None and model_versions.on_trial(FILE) is None
+
+
+def test_going_back_ends_a_trial_too(engine):
+    first = _version()
+    model_versions.adopt(first, FILE)
+    _version(held_to=f"{FILE}+fit-{first}")
+    assert model_versions.on_trial(FILE) is not None
+    model_versions.drop(first, FILE)
+    model_versions.adopt(first, FILE)                           # the numbers it was held to, again
+    assert model_versions.on_trial(FILE) is None
 
 
 def test_a_press_and_the_end_of_a_trial_wait_for_each_other(engine, monkeypatch):

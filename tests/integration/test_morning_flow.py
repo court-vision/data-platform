@@ -33,7 +33,7 @@ def morning(integration_db, monkeypatch):
     state = {"cv": 0, "espn": 0, "logs": True, "phase": "regular", "outcomes": {}, "ran": [], "analyst_ran": False,
              "tuning": None, "live": False}
 
-    async def run_pipeline(name):
+    async def run_pipeline(name, options=None):
         status = state["outcomes"].get(name, ApiStatus.SUCCESS)
         state["ran"].append(name)
         if status != ApiStatus.SKIPPED:

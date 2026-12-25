@@ -32,6 +32,8 @@ from services import model_versions
 from services.model_scores import findings, stored_nights
 
 REFIT, TRIAL = "model_refit", "model_trial"
+# What a run that nobody pressed is started with: it looks once more whether it is due, under its lock
+UNASKED = {"unasked": True}
 
 # Nights since the newest refit before the next: four weeks of games move the numbers by little, and a
 # finding is read off four weeks too, so half of them can already say a refit did not mend it.

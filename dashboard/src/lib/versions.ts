@@ -39,7 +39,7 @@ export function versionState(version: ModelVersion): VersionState {
     const why = "Priced beside the live numbers each new night. It goes live by itself after a week of them, unless it does harm"
     return { label: trial ? `On trial, ${trial.nights.length} of ${trial.takes}` : "On trial", tone: "live", why, adoptable: true }
   }
-  return { label: "Passes", tone: "up", why: "Better on past seasons, but the numbers it was held to are no longer the live ones", adoptable: true }
+  return { label: "Passes", tone: "up", why: "Better on past seasons, but not on trial any more: a newer refit was made since, or other numbers went live", adoptable: true }
 }
 
 /** The nights of a trial: "Dec 26 to Jan 1". */
