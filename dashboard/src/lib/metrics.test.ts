@@ -1,0 +1,52 @@
+import { describe, expect, test } from "bun:test"
+
+import { countTop, describeDay, describeRule, formatValue, metricHref, parseOutcome, parseWindow, type MetricRule } from "./metrics"
+
+const RULE: MetricRule = { kind: "in_a_row", count: 3, across: null, level: "warning", title: "Moves don't show", do: "Look." }
+
+describe("the URL", () => {
+  test("a window or a filter nobody knows reads as the default", () => {
+    expect([parseWindow("7d"), parseWindow("1y"), parseWindow(null)]).toEqual(["7d", "30d", "30d"])
+    expect([parseOutcome("failed"), parseOutcome("lost"), parseOutcome(null)]).toEqual(["failed", "all", "all"])
+  })
+
+  test("a metric's link keeps the window only when it isn't the default", () => {
+    const metric = { service: "backend", name: "espn.move" }
+    expect(metricHref(metric, "30d")).toBe("/metrics/backend/espn.move")
+    expect(metricHref(metric, "7d")).toBe("/metrics/backend/espn.move?window=7d")
+  })
+})
+
+describe("the scale of counts", () => {
+  test("is round, holds the most, and halves to a whole number", () => {
+    expect([0, 1, 2, 3, 5, 11, 34, 40, 41, 950].map(countTop)).toEqual([2, 2, 2, 4, 10, 20, 40, 40, 100, 1000])
+  })
+})
+
+describe("a value", () => {
+  test("wears its metric's unit", () => {
+    expect(formatValue(535, "ms")).toBe("535 ms")
+    expect(formatValue(1070, "ms")).toBe("1.07 s")
+    expect(formatValue(0.034, "usd")).toBe("$0.03")
+    expect(formatValue(1204.4, "rows")).toBe("1,204 rows")
+    expect(formatValue(7, "")).toBe("7")
+    expect(formatValue(null, "ms")).toBe("—")
+  })
+})
+
+describe("a rule", () => {
+  test("says when it is a problem", () => {
+    expect(describeRule({ ...RULE, level: "critical", across: "team" }, "")).toBe("Critical after 3 failures in a row, each from another team")
+    expect(describeRule(RULE, "source")).toBe("A warning after 3 failures in a row for one source")
+    expect(describeRule({ ...RULE, count: 1 }, "")).toBe("A warning at the first failure")
+  })
+
+  test("of a kind this page doesn't know yet is still named", () => {
+    expect(describeRule({ ...RULE, kind: "share_failed" }, "")).toBe("A warning, by the rule share_failed")
+  })
+})
+
+test("a day says only how its points ended", () => {
+  expect(describeDay({ day: "2026-12-20", parts: { ok: 1200, refused: 0, failed: 2 } })).toBe("Dec 20 · 1,200 ok · 2 failed")
+  expect(describeDay({ day: "2026-12-20", parts: { ok: 0, refused: 0, failed: 0 } })).toBe("Dec 20 · nothing")
+})

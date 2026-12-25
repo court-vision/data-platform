@@ -12,6 +12,8 @@ import { LatencyRoute } from "@/routes/LatencyRoute"
 import { Message } from "@/routes/Message"
 import { MessageCall } from "@/routes/MessageCall"
 import { Messages } from "@/routes/Messages"
+import { Metric } from "@/routes/Metric"
+import { Metrics } from "@/routes/Metrics"
 import { Model } from "@/routes/Model"
 import { ModelChance } from "@/routes/ModelChance"
 import { ModelIdeas } from "@/routes/ModelIdeas"
@@ -47,6 +49,8 @@ const router = createBrowserRouter([
       { path: "model/versions", element: <ModelVersions /> },
       { path: "latency", element: <Latency /> },
       { path: "latency/route", element: <LatencyRoute /> },
+      { path: "metrics", element: <Metrics /> },
+      { path: "metrics/:service/:name", element: <Metric /> },
       { path: "availability", element: <Availability /> },
       { path: "ai-spend", element: <AiSpend /> },
       { path: "messages", element: <Messages /> },
