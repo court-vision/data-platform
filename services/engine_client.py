@@ -84,6 +84,9 @@ from services.projection_shapes import (
 # Whose notes a build reads
 HAND: features.NotesRead = "hand"
 ANALYST: features.NotesRead = "analyst"
+# What a whole line holds as a list, in order: fantasy points, minutes, the stats. The engine says it with
+# every answer, and nba.night_lines holds its lists as they come
+FIGURES = ("points", "min", *LINE_KEYS)
 # The source every row of a built morning carries; who stores it decides what it is stored under
 SOURCE = "cv_live"
 # The games a reading carries a player's recent minutes over (the engine's `morning::RECENT_GAMES`)
@@ -98,6 +101,9 @@ MORNING_READ_TIMEOUT_SECONDS = 60.0
 TRY_READ_TIMEOUT_SECONDS = 20.0
 # A night takes the engine a few milliseconds; the background run that asks can wait
 SCORE_READ_TIMEOUT_SECONDS = 20.0
+# With the steps of its lines the morning is built seven times over, from a whole season's tables when its
+# inputs were not saved
+STEPS_READ_TIMEOUT_SECONDS = 60.0
 # The engine works a league out in a few milliseconds; a person is waiting on the editor's page
 PRESEASON_READ_TIMEOUT_SECONDS = 20.0
 # One night of a few hundred players, from a state already built
@@ -369,6 +375,8 @@ class ScoredNight(Outcome):
     played: int = 0
     score: Optional[features.NightScore] = None     # sums (services.model_scores.Score)
     nights: tuple[features.ScoredNight, ...] = ()   # every player sent, in the order sent
+    steps: Optional[features.NightSteps] = None     # the lines after each step of the model, summed
+    no_steps: Optional[str] = None                  # why there are none, when they were asked for
 
     @classmethod
     def from_answer(cls, answer: features.ScoreAnswer, request: features.ScoreRequest) -> "ScoredNight":
@@ -386,8 +394,16 @@ class ScoredNight(Outcome):
                 or (answer["players"], answer["played"]) != (len(nights), played)
                 or (score["chance"]["n"], score["points"]["n"]) != (len(nights), played)):
             raise NoAnswer("features_partial_answer")
+        steps = answer["steps"]
+        after = len(steps["steps"]) if steps else 0
+        if (tuple(answer["figures"]) != FIGURES
+                or any(len(line) != len(FIGURES) for player in nights
+                       for line in (player["line"], player["had"] or player["line"], *(player["steps"] or ())))
+                or any(len(player["steps"]) != after for player in nights if player["steps"] is not None)
+                or steps and not len(steps["said"]) == len(steps["squared"]) == after):
+            raise malformed("lines of other figures or steps")
         return cls(available=True, versions=tuple(answer["versions"]), players=len(nights), played=played, score=score,
-                   nights=tuple(nights))
+                   nights=tuple(nights), steps=steps, no_steps=answer["no_steps"])
 
 
 @dataclass(frozen=True)
@@ -529,20 +545,24 @@ class EngineClient(FeaturesClient):
         return tried
 
     def scored(self, as_of: date, game_date: date, weights: Mapping[str, float],
-               players: Sequence[features.ScoredPlayer], correlation_id: Optional[str] = None) -> ScoredNight:
+               players: Sequence[features.ScoredPlayer], steps_of: Optional[str] = None,
+               correlation_id: Optional[str] = None) -> ScoredNight:
         """How the rows stored on the morning of `as_of` did on the night of `game_date`. `players`
         is every player whose team played: his stored `line` and `raw`, his `age`, his `average`
-        so far, and what he `had` (None: he sat)."""
+        so far, and what he `had` (None: he sat). `steps_of`, the season, asks for the steps
+        behind every line too; a night the engine can't tell them of is scored without."""
         if not self.enabled:
             return ScoredNight.unavailable(NOT_CONFIGURED)
         body: features.ScoreRequest = {"as_of": as_of.isoformat(), "game_date": game_date.isoformat(),
                                        "weights": dict(weights), "players": list(players)}
+        if steps_of is not None:
+            body["steps"] = {"season": steps_of}
         scored, call = self._put(
             ScoredNight, features.MORNING_SCORE, lambda: body, lambda answer: ScoredNight.from_answer(answer, body),
-            SCORE_READ_TIMEOUT_SECONDS, correlation_id,
+            SCORE_READ_TIMEOUT_SECONDS if steps_of is None else STEPS_READ_TIMEOUT_SECONDS, correlation_id,
         )
         self._tell("engine_night_scored", scored, call, as_of=as_of.isoformat(), game_date=game_date.isoformat(),
-                   players=len(players), played=scored.played)
+                   players=len(players), played=scored.played, no_steps=scored.no_steps)
         return scored
 
     def night(self, day: date, players: Sequence[int], correlation_id: Optional[str] = None) -> PricedNight:

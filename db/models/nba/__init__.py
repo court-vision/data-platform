@@ -5,6 +5,7 @@ from db.models.nba.injury_reports import InjuryReport, InjuryReportLine
 from db.models.nba.model_scores import ModelScore
 from db.models.nba.model_versions import ModelVersion
 from db.models.nba.morning_inputs import MorningInputs
+from db.models.nba.night_lines import NightLine
 from db.models.nba.night_prices import NightPrice
 from db.models.nba.pipeline_batch import PipelineBatch
 from db.models.nba.playoff_series import PlayoffSeries
@@ -12,6 +13,7 @@ from db.models.nba.playoff_series import PlayoffSeries
 __all__ = [
     # How the pricing model's stored lines did, a night at a time
     "ModelScore",
+    "NightLine",
     "NightPrice",
     # The model's numbers fitted again, and which of them are live
     "ModelVersion",

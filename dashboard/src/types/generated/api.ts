@@ -1103,6 +1103,134 @@ export interface ModelIdeaGroup {
   without: number;
 }
 
+/** Response for GET /v1/dashboard/model/lines. */
+export interface LineSeasonResponse {
+  data: LineSeason;
+  message: string;
+  status: string;
+}
+
+export interface LineSeason {
+  /** What a line's numbers are, in order: points (fantasy), min, pts, ... */
+  figures: string[];
+  /** How many days they are read over */
+  finding_days: number;
+  /** What has been wrong with the model for weeks */
+  findings: ModelFinding[];
+  /** Oldest first */
+  nights: LineNight[];
+  /** Everyone with a line this season, by name */
+  players: LineName[];
+  season: string;
+  steps: LineStep[];
+}
+
+/** A night's lines, summed over the players who played. */
+export interface LineNight {
+  actual: number[];
+  /** What went live in the model between the night before and this one */
+  changes: string[];
+  /** (YYYY-MM-DD) */
+  game_date: string;
+  /** Players who played */
+  lines: number;
+  projected: number[];
+  /** The squares of the misses */
+  squared: number[];
+  /** None: the night was scored without them */
+  steps: LineSteps | null;
+}
+
+/** A night's lines after each step, in the order of `LineSeason.steps`. */
+export interface LineSteps {
+  /** Summed over the players who played, a list of figures a step */
+  after: number[][];
+  /** The squares of the misses left, summed */
+  squared: number[][];
+}
+
+export interface LineName {
+  name: string;
+  player_id: number;
+  team: string;
+}
+
+/** One of the steps a projection is built in. */
+export interface LineStep {
+  /** The adopted ideas behind it; empty when the engine did not tell them */
+  ideas: LineIdea[];
+  key: string;
+  name: string;
+  /** What it does, in a line */
+  what: string;
+}
+
+/** A live part of the model: an idea that was adopted. */
+export interface LineIdea {
+  id: string;
+  name: string;
+  short: string;
+  /** (YYYY-MM-DD) */
+  since: string | null;
+}
+
+/** Response for GET /v1/dashboard/model/lines/nights/{game_date}. */
+export interface LineNightResponse {
+  data: LineNightDetail;
+  message: string;
+  status: string;
+}
+
+export interface LineNightDetail {
+  /** (YYYY-MM-DD) */
+  game_date: string;
+  players: LinePlayer[];
+  /**
+   * The steps its players' own are told in, by key. Where they are not those of `LineSeason.steps`,
+   * the night is still told in an older model's
+   */
+  steps: string[];
+}
+
+export interface LinePlayer {
+  /** None: he did not play */
+  actual: number[] | null;
+  /** That he plays, as it was said that morning */
+  chance: number;
+  name: string;
+  player_id: number;
+  projected: number[];
+  /** His line after each of the night's steps. None: not told for him that night */
+  steps: number[][] | null;
+  team: string;
+}
+
+/** Response for GET /v1/dashboard/model/lines/players/{player_id}. */
+export interface LinePlayerResponse {
+  data: LinePlayerDetail;
+  message: string;
+  status: string;
+}
+
+export interface LinePlayerDetail {
+  name: string;
+  /** Oldest first */
+  nights: LinePlayerNight[];
+  player_id: number;
+  team: string;
+}
+
+export interface LinePlayerNight {
+  /** None: he did not play */
+  actual: number[] | null;
+  /** That he plays, as it was said that morning */
+  chance: number;
+  /** (YYYY-MM-DD) */
+  game_date: string;
+  projected: number[];
+  team: string;
+}
+
 /** Response for GET /v1/dashboard/model/nights/{game_date}. */
 export interface ModelNightResponse {
   data: ModelNightDetail;
@@ -2334,6 +2462,19 @@ export interface components {
     "ModelIdeaMark": ModelIdeaMark;
     "ModelIdeaGroup": ModelIdeaGroup;
     "ApiStatus": ApiStatus;
+    "LineSeasonResponse": LineSeasonResponse;
+    "LineSeason": LineSeason;
+    "LineNight": LineNight;
+    "LineSteps": LineSteps;
+    "LineName": LineName;
+    "LineStep": LineStep;
+    "LineIdea": LineIdea;
+    "LineNightResponse": LineNightResponse;
+    "LineNightDetail": LineNightDetail;
+    "LinePlayer": LinePlayer;
+    "LinePlayerResponse": LinePlayerResponse;
+    "LinePlayerDetail": LinePlayerDetail;
+    "LinePlayerNight": LinePlayerNight;
     "ModelNightResponse": ModelNightResponse;
     "ModelNightDetail": ModelNightDetail;
     "ModelNightPlayer": ModelNightPlayer;
@@ -2600,6 +2741,28 @@ export interface routes {
     query: undefined;
     takes: undefined;
     answers: ModelIdeasResponse;
+  };
+  /**
+   * Every scored night of the season: what the model projected of those who played and what they did,
+   * summed for each stat, what the projections were after each step of the model, and what changed in
+   * it and when.
+   */
+  "GET /v1/dashboard/model/lines": {
+    query: undefined;
+    takes: undefined;
+    answers: LineSeasonResponse;
+  };
+  /** Every player of one night: his projected line, what he did, and the steps between. */
+  "GET /v1/dashboard/model/lines/nights/{game_date}": {
+    query: undefined;
+    takes: undefined;
+    answers: LineNightResponse;
+  };
+  /** One player's season: his projected line and what he did, every night his team played. */
+  "GET /v1/dashboard/model/lines/players/{player_id}": {
+    query: undefined;
+    takes: undefined;
+    answers: LinePlayerResponse;
   };
   /** Every player of one night: what that morning's row said of him, and what he did. */
   "GET /v1/dashboard/model/nights/{game_date}": {
