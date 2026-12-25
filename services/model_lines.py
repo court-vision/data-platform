@@ -72,7 +72,8 @@ def steps_of(keys: Sequence[str], ideas: Iterable[features.ListedIdea]) -> list[
         name, what = next((words for step, words in STEPS.items() if step == key), (key, ""))
         behind = sorted((idea for idea in ideas if idea["step"] == key), key=lambda i: i["since"] or "", reverse=True)
         out.append(LineStep(key=key, name=name, what=what, ideas=[
-            LineIdea(id=i["id"], name=i["name"], short=i["short"] or i["name"], since=i["since"]) for i in behind]))
+            LineIdea(id=i["id"], name=i["name"], short=i["short"] or i["name"],
+                     since=date.fromisoformat(i["since"]) if i["since"] else None) for i in behind]))
     return out
 
 
@@ -117,7 +118,10 @@ def _stored_steps(season: str) -> dict[date, Optional[features.NightSteps]]:
 
 def _page_steps(steps: Mapping[date, Optional[features.NightSteps]]) -> list[str]:
     """The steps the page is read in: those of the newest night that has any."""
-    return next((list(told["steps"]) for told in reversed(list(steps.values())) if told), [])
+    for told in reversed(list(steps.values())):
+        if told:
+            return [*told["steps"]]
+    return []
 
 
 def _told_alike(season: str) -> set[date]:
