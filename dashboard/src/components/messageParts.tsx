@@ -16,7 +16,7 @@ export function TypeText({ contract, text }: { contract: Contract; text: string 
     <span className={m.type}>
       {tokens(text, contract.types).map((token, i) =>
         token.type ? (
-          <Link key={i} to={typePath(contract.row.name, token.type)} className={s.textLink}>
+          <Link key={i} to={typePath(token.of ?? contract.row.name, token.type)} className={s.textLink}>
             {token.text}
           </Link>
         ) : (
