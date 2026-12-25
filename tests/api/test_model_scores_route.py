@@ -1,8 +1,9 @@
 """
 /v1/dashboard/model: token-gated, the window and the days ahead passed through
-and bounded, a night nobody scored a 404, and the ideas a 503 when the engine
-can't be asked, a version adopted or dropped with the engine told. The services are stubbed; their arithmetic is held in
-tests/unit/test_model_scores.py and test_model_ideas.py, and the reads in
+and bounded, a night nobody scored a 404, the lines by season, night and player,
+and the ideas a 503 when the engine can't be asked, a version adopted or dropped
+with the engine told. The services are stubbed; their arithmetic is held in
+tests/unit/test_model_scores.py, test_model_lines.py and test_model_ideas.py, and the reads in
 tests/integration/test_model_score_pipeline.py and test_model_versions.py.
 """
 
@@ -15,9 +16,10 @@ from fastapi.testclient import TestClient
 
 from api.v1 import model_scores as model_scores_api
 from schemas.model_ideas import ModelIdea, ModelIdeas
+from schemas.model_lines import LineNightDetail, LinePlayer, LinePlayerDetail, LinePlayerNight, LineSeason
 from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
 from schemas.model_versions import ModelVersions
-from services import model_ideas, model_scores, model_versions
+from services import model_ideas, model_lines, model_scores, model_versions
 from tests.unit.test_model_scores import _night
 
 pytestmark = pytest.mark.api
@@ -99,6 +101,40 @@ def test_one_night_player_by_player(client):
     assert body["data"]["players"][0]["name"] == "Victor Wembanyama"
     assert client.get(f"{PATH}/nights/2026-12-19", headers=_AUTH).status_code == 404
     assert client.get(f"{PATH}/nights/tonight", headers=_AUTH).status_code == 422
+
+
+@pytest.fixture
+def lines(client, monkeypatch):
+    him = {"team": "SAS", "chance": 0.9, "projected": [66.5, 32.0], "actual": [42.0, 33.0], "steps": [[65.2, 31.2]]}
+    empty = LineSeason(season="2026-27", figures=["points", "min"], steps=[], nights=[], players=[], findings=[],
+                       finding_days=28)
+    client.season = empty
+    monkeypatch.setattr(model_lines, "live_ideas", lambda: ["an idea"])
+    monkeypatch.setattr(model_lines, "season", lambda ideas: client.season if ideas == ["an idea"] else None)
+    monkeypatch.setattr(model_lines, "night", lambda day: LineNightDetail(game_date=day, players=[
+        LinePlayer(player_id=1641705, name="Victor Wembanyama", **him)]) if day == NIGHT else None)
+    monkeypatch.setattr(model_lines, "player", lambda pid: LinePlayerDetail(
+        player_id=pid, name="Victor Wembanyama", team="SAS",
+        nights=[LinePlayerNight(game_date=NIGHT, **him)]) if pid == 1641705 else None)
+    return client
+
+
+@pytest.mark.parametrize("path, message, nobody", [
+    ("", "0 nights", None),
+    (f"/nights/{NIGHT}", "1 players", "/nights/2026-12-24"),
+    ("/players/1641705", "1 nights", "/players/7"),
+])
+def test_projected_against_actual(lines, path, message, nobody):
+    assert lines.get(f"{PATH}/lines{path}").status_code in (401, 403)
+    res = lines.get(f"{PATH}/lines{path}", headers=_AUTH)
+    assert res.status_code == 200 and res.json()["message"] == message
+    if nobody:
+        assert lines.get(f"{PATH}/lines{nobody}", headers=_AUTH).status_code == 404
+
+
+def test_no_lines_before_any_night_is_scored(lines):
+    lines.season = None
+    assert lines.get(f"{PATH}/lines", headers=_AUTH).status_code == 404
 
 
 def test_the_ideas_are_the_engines(client, monkeypatch):
