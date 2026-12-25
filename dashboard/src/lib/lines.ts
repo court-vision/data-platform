@@ -127,13 +127,17 @@ export function ladderOf(nights: readonly LineNight[], steps: readonly LineStep[
   return { rungs, projected, actual: total((night) => night.actual[at]) / lines, rest: projected - after[after.length - 1] }
 }
 
-/** One player's ladder on one night. */
+/**
+ * One player's ladder on one night, whose lines are told in the steps `told`. Null: his were not kept, or in the steps
+ * of another model than the page's, as when a night was scored again since the season was read.
+ */
 export function ladderFor(
   line: Pick<LinePlayer, "projected" | "actual" | "steps">,
+  told: readonly string[],
   steps: readonly LineStep[],
   at: number,
 ): Ladder | null {
-  if (!line.steps) return null
+  if (!line.steps || told.length !== steps.length || steps.some((step, i) => step.key !== told[i])) return null
   const after = line.steps.map((step) => step[at])
   return {
     rungs: steps.map((step, i) => ({ step, after: after[i], moved: i === 0 ? after[0] : after[i] - after[i - 1], closer: null })),
@@ -151,10 +155,13 @@ export interface Trend {
   closer: number | null
 }
 
-/** Whether the model earns its keep, night by night: its typical miss beside the first step's, four weeks at a time. */
-export function trendOf(nights: readonly LineNight[], at: number): Trend[] {
-  return nights.map((night, i) => {
-    const window = nightsOver(nights.slice(0, i + 1), String(TREND_DAYS) as Span).filter((one) => one.steps)
+/**
+ * Whether the model earns its keep, night by night: its typical miss beside the first step's, four weeks at a time.
+ * One for each of the `drawn` nights, in their order, over the season's `nights` up to it.
+ */
+export function trendOf(nights: readonly LineNight[], drawn: readonly LineNight[], at: number): Trend[] {
+  return drawn.map((night) => {
+    const window = nightsOver(nights.slice(0, nights.indexOf(night) + 1), String(TREND_DAYS) as Span).filter((one) => one.steps)
     const lines = window.reduce((sum, one) => sum + one.lines, 0)
     const [model, usual] = [
       window.reduce((sum, one) => sum + one.squared[at], 0),
@@ -178,6 +185,11 @@ export function ticksOver(values: readonly number[], count = 4): number[] {
   const out: number[] = []
   for (let tick = from; tick < high + step * 0.999; tick += step) out.push(Number(tick.toPrecision(12)))
   return out
+}
+
+/** As many decimals as it takes to tell every tick from the next. */
+export function decimalsOf(ticks: readonly number[]): number {
+  return Math.max(0, ...ticks.map((tick) => (String(tick).split(".")[1] ?? "").length))
 }
 
 export function scale(domain: readonly [number, number], range: readonly [number, number]) {

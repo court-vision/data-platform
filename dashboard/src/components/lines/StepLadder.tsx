@@ -21,6 +21,8 @@ export function StepLadder({ ladder, digits = 1 }: { ladder: Ladder; digits?: nu
   const x = scale([low - air, high + air], [0, Math.max(1, width)])
   const off = actual == null ? null : actual < low - air ? "under" : actual > high + air ? "over" : null
   const learned = rungs.some((rung) => rung.closer != null)
+  // what the numbers beside it would show as no change
+  const nothing = NEAR / 10 ** (digits - 1)
 
   const bar = (from: number, to: number) => ({ left: Math.min(x(from), x(to)), width: Math.max(1.5, Math.abs(x(to) - x(from))) })
   const track = (inside: React.ReactNode) => (
@@ -50,7 +52,7 @@ export function StepLadder({ ladder, digits = 1 }: { ladder: Ladder; digits?: nu
       </div>
       {rungs.map((rung, i) => {
         const before = i === 0 ? rung.after : rungs[i - 1].after
-        const still = i > 0 && Math.abs(rung.moved) < NEAR / 10 ** (digits - 1)
+        const still = i > 0 && Math.abs(rung.moved) < nothing
         return (
           <div key={rung.step.key} className={l.rung} data-still={still || undefined}>
             <span className={l.rungName}>
@@ -83,7 +85,7 @@ export function StepLadder({ ladder, digits = 1 }: { ladder: Ladder; digits?: nu
           </div>
         )
       })}
-      {Math.abs(rest) >= NEAR && (
+      {Math.abs(rest) >= nothing && (
         <div className={l.rung}>
           <span className={l.rungName}>
             That day's model and news

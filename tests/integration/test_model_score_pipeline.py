@@ -175,7 +175,7 @@ def test_every_line_of_a_nights_own_morning_is_kept_whole(engine):
     assert NightLine.select().count() == count
 
 
-def test_nights_scored_without_their_steps_are_filled_in_until_the_engine_cannot(engine, monkeypatch):
+def test_nights_scored_without_their_steps_are_filled_in_but_for_one_the_engine_cannot_tell(engine, monkeypatch):
     told = []
     monkeypatch.setattr(ModelScorePipeline, "_tell", staticmethod(lambda ctx, season, first: told.append(first)))
     _run()
@@ -184,14 +184,14 @@ def test_nights_scored_without_their_steps_are_filled_in_until_the_engine_cannot
     engine.asked.clear()
     engine.no_steps_on = {NIGHTS[1]}
     assert _run().status == ApiStatus.SUCCESS
-    # the last few nights again as ever, then the oldest without them, and no further than one it can't tell
-    assert engine.nights() == [(NIGHTS[3], 0), (NIGHTS[0], 0), (NIGHTS[1], 0)]
+    # the last few nights again as ever, then those without them, and one it can't tell holds up none after it
+    assert engine.nights() == [(NIGHTS[3], 0), (NIGHTS[0], 0), (NIGHTS[1], 0), (NIGHTS[2], 0)]
     assert told == [set()], "a night filled in is not news"
 
     engine.asked.clear()
     engine.no_steps_on = set()
     _run()
-    assert engine.nights() == [(NIGHTS[3], 0), (NIGHTS[1], 0), (NIGHTS[2], 0)]
+    assert engine.nights() == [(NIGHTS[3], 0), (NIGHTS[1], 0)]
     engine.asked.clear()
     _run()
     assert engine.nights() == [(NIGHTS[3], 0)]
@@ -224,9 +224,11 @@ def test_the_view_reads_the_season_a_night_and_a_player(engine):
     wemby = model_lines.player(WEMBY)
     assert (wemby.name, wemby.team, [n.game_date for n in wemby.nights]) == ("Victor Wembanyama", "SAS", NIGHTS)
     assert wemby.nights[2].actual[2] == 22.0
-    # that first night's own are in the steps the model had then, which are not the page's
-    assert [n.steps is None for n in wemby.nights] == [True, False, False, False]
-    assert all(p.steps is None for p in model_lines.night(NIGHTS[0]).players) and one.players[1].steps is not None
+    # a night says which steps its players' own are told in: that first one's are not the page's
+    assert one.steps == STEPS and len(one.players[1].steps) == 3
+    assert model_lines.night(NIGHTS[0]).steps == STEPS[:2]
+    ModelScore.update(steps=None).where(ModelScore.game_date == NIGHTS[0]).execute()
+    assert model_lines.night(NIGHTS[0]).steps == []
 
 
 def test_a_player_is_sent_as_he_was_stored_with_what_he_did(engine):

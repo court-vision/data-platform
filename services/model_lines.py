@@ -20,6 +20,7 @@ import re
 from datetime import date
 from typing import Iterable, Mapping, Optional, Sequence
 
+from peewee import JOIN
 from typestry import features
 
 from core.settings import settings
@@ -124,14 +125,6 @@ def _page_steps(steps: Mapping[date, Optional[features.NightSteps]]) -> list[str
     return []
 
 
-def _told_alike(season: str) -> set[date]:
-    """The nights whose lines are stored in the page's steps. A player's own hold no names, so on another
-    night they would be read under the wrong ones."""
-    steps = _stored_steps(season)
-    keys = _page_steps(steps)
-    return {day for day, told in steps.items() if told and told["steps"] == keys}
-
-
 def live_ideas(client: Optional[EngineClient] = None) -> list[features.ListedIdea]:
     """The ideas in the live model, as the engine's build has them; none when it does not answer, and
     the page has the steps without them."""
@@ -163,17 +156,19 @@ def season(ideas: Sequence[features.ListedIdea]) -> Optional[LineSeason]:
 
 
 def night(game_date: date) -> Optional[LineNightDetail]:
-    """Every player of one night. None for a night with no lines."""
-    L = NightLine
-    rows = list(L.select().where(L.game_date == game_date).order_by(L.player_id))
+    """Every player of one night. None for a night with no lines. A player's own steps are stored without
+    their names, so the night's are read with them, by the same statement: a night scored again meanwhile
+    is told whole, as it was or as it is."""
+    L, M = NightLine, ModelScore
+    rows = list(L.select(L, M.steps["steps"].as_json().alias("told_in"))
+                .join(M, JOIN.LEFT_OUTER, on=((M.season == L.season) & (M.game_date == L.game_date) & (M.days_ahead == 0)))
+                .where(L.game_date == game_date).order_by(L.player_id).objects())
     if not rows:
         return None
     names = dict(Player.select(Player.id, Player.name).where(Player.id.in_([row.player_id for row in rows])).tuples())
-    alike = game_date in _told_alike(rows[0].season)
-    return LineNightDetail(game_date=game_date, players=[
+    return LineNightDetail(game_date=game_date, steps=rows[0].told_in or [], players=[
         LinePlayer(player_id=row.player_id, name=names.get(row.player_id, str(row.player_id)), team=row.team,
-                   chance=row.chance, projected=row.projected, actual=row.actual,
-                   steps=row.steps if alike else None)
+                   chance=row.chance, projected=row.projected, actual=row.actual, steps=row.steps)
         for row in rows
     ])
 
@@ -185,10 +180,8 @@ def player(player_id: int) -> Optional[LinePlayerDetail]:
     if not rows:
         return None
     him = Player.get_or_none(Player.id == player_id)
-    alike = _told_alike(settings.nba_season)
     return LinePlayerDetail(
         player_id=player_id, name=him.name if him else str(player_id), team=rows[-1].team,
         nights=[LinePlayerNight(game_date=row.game_date, team=row.team, chance=row.chance, projected=row.projected,
-                                actual=row.actual, steps=row.steps if row.game_date in alike else None)
-                for row in rows],
+                                actual=row.actual) for row in rows],
     )

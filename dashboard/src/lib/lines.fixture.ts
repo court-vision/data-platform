@@ -15,6 +15,9 @@ export const STEPS: LineSeason["steps"] = [
   { key: "opponent", name: "The opponent", what: "What that team gives up", ideas: [] },
 ]
 
+/** The names of the steps, as a night's players are sent with them. */
+export const STEP_KEYS = STEPS.map((step) => step.key)
+
 /** A night of `lines` players projected 22 points and 24 minutes each, who had 20 and 25. */
 export function night(day: string, over: Partial<LineNight> = {}): LineNight {
   const lines = over.lines ?? 300

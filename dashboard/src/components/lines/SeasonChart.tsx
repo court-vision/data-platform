@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent } from "react"
 
 import { useBarFocus } from "@/hooks/useBarFocus"
 import { useWidth } from "@/hooks/useWidth"
-import { scale, share, signed, ticksOver, type Trend } from "@/lib/lines"
+import { decimalsOf, scale, share, signed, ticksOver, type Trend } from "@/lib/lines"
 import { roveIndex } from "@/lib/runs"
 import { formatDay } from "@/lib/time"
 import l from "./lines.module.css"
@@ -61,7 +61,7 @@ export function SeasonChart({
 
   const ticks = ticksOver(nights.flatMap((night) => (night.actual == null ? [night.projected] : [night.projected, night.actual])))
   const y = scale([ticks[0], ticks[ticks.length - 1]], [TOP + PLOT, TOP])
-  const digits = ticks.some((tick) => tick % 1 !== 0) ? 1 : 0
+  const digits = decimalsOf(ticks)
 
   const values = trend?.flatMap((one) => (one.closer == null ? [] : [one.closer])) ?? []
   const reach = Math.max(0.01, ...values.map(Math.abs)) * 1.1

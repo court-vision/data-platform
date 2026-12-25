@@ -233,12 +233,17 @@
   background: var(--m-trailing);
 }
 
+.keyColumn,
 .keyDid {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: calc(2px * var(--round, 1));
   background: var(--m-trailing);
+}
+
+.keyColumn {
+  background: var(--m-night);
 }
 
 /* On a phone the name goes above his bars, and the numbers take less room. */

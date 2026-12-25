@@ -105,14 +105,14 @@ def test_one_night_player_by_player(client):
 
 @pytest.fixture
 def lines(client, monkeypatch):
-    him = {"team": "SAS", "chance": 0.9, "projected": [66.5, 32.0], "actual": [42.0, 33.0], "steps": [[65.2, 31.2]]}
+    him = {"team": "SAS", "chance": 0.9, "projected": [66.5, 32.0], "actual": [42.0, 33.0]}
     empty = LineSeason(season="2026-27", figures=["points", "min"], steps=[], nights=[], players=[], findings=[],
                        finding_days=28)
     client.season = empty
     monkeypatch.setattr(model_lines, "live_ideas", lambda: ["an idea"])
     monkeypatch.setattr(model_lines, "season", lambda ideas: client.season if ideas == ["an idea"] else None)
-    monkeypatch.setattr(model_lines, "night", lambda day: LineNightDetail(game_date=day, players=[
-        LinePlayer(player_id=1641705, name="Victor Wembanyama", **him)]) if day == NIGHT else None)
+    monkeypatch.setattr(model_lines, "night", lambda day: LineNightDetail(game_date=day, steps=["usual"], players=[
+        LinePlayer(player_id=1641705, name="Victor Wembanyama", steps=[[65.2, 31.2]], **him)]) if day == NIGHT else None)
     monkeypatch.setattr(model_lines, "player", lambda pid: LinePlayerDetail(
         player_id=pid, name="Victor Wembanyama", team="SAS",
         nights=[LinePlayerNight(game_date=NIGHT, **him)]) if pid == 1641705 else None)

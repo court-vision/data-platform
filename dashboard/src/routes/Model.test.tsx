@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router"
 import { lineNightQuery, linePlayerQuery, lineSeasonQuery } from "@/hooks/useLines"
 import { ApiError } from "@/lib/api"
 import type { LinePlayerDetail, LineSeason } from "@/lib/lines"
-import { CASTLE, JOKIC, night, season, WEMBY } from "@/lib/lines.fixture"
+import { CASTLE, JOKIC, night, season, STEP_KEYS, WEMBY } from "@/lib/lines.fixture"
 import { Model } from "@/routes/Model"
 
 // No DOM and no network: the page renders to markup from a query cache filled by hand, and is read as text. A chart
@@ -27,7 +27,7 @@ function page(data: LineSeason | null, { url = "/model", error = null as Error |
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (data) client.setQueryData(lineSeasonQuery().queryKey, data)
   if (error) client.getQueryCache().build(client, { queryKey: lineSeasonQuery().queryKey }).setState({ status: "error", error, fetchStatus: "idle" })
-  for (const { game_date } of NIGHTS) client.setQueryData(lineNightQuery(game_date).queryKey, { game_date, players: [WEMBY, JOKIC, CASTLE] })
+  for (const { game_date } of NIGHTS) client.setQueryData(lineNightQuery(game_date).queryKey, { game_date, steps: STEP_KEYS, players: [WEMBY, JOKIC, CASTLE] })
   client.setQueryData(linePlayerQuery(WEMBY.player_id).queryKey, HIS)
   for (const queryKey of away)
     client.getQueryCache().build(client, { queryKey: [...queryKey] }).setState({ status: "error", data: undefined, error: new ApiError(500, "The database is away"), fetchStatus: "idle" })

@@ -85,17 +85,19 @@ class PlayerLine(ApiModel):
     chance: float = Field(description="That he plays, as it was said that morning")
     projected: list[float]
     actual: Optional[list[float]] = Field(description="None: he did not play")
-    steps: Optional[list[list[float]]] = Field(description="His line after each step of `LineSeason.steps`. None: not "
-                                                            "told for him that night, or in the steps of another model")
 
 
 class LinePlayer(PlayerLine):
     player_id: int
     name: str
+    steps: Optional[list[list[float]]] = Field(description="His line after each of the night's steps. None: not told "
+                                                            "for him that night")
 
 
 class LineNightDetail(ApiModel):
     game_date: date
+    steps: list[str] = Field(description="The steps its players' own are told in, by key. Where they are not those of "
+                                         "`LineSeason.steps`, the night is still told in an older model's")
     players: list[LinePlayer]
 
 

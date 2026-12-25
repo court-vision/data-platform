@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import {
   averageOf,
+  decimalsOf,
   FIGURES,
   findPlayers,
   ladderFor,
@@ -18,7 +19,7 @@ import {
   ticksOver,
   trendOf,
 } from "@/lib/lines"
-import { CASTLE, JOKIC, night, STEPS, WEMBY } from "@/lib/lines.fixture"
+import { CASTLE, JOKIC, night, STEP_KEYS, STEPS, WEMBY } from "@/lib/lines.fixture"
 
 describe("what the URL asks for", () => {
   test("a figure, a span and an order, and the first of each for anything else", () => {
@@ -73,17 +74,23 @@ describe("the steps", () => {
   })
 
   test("one player's", () => {
-    const ladder = ladderFor(WEMBY, STEPS, 0)!
+    const ladder = ladderFor(WEMBY, STEP_KEYS, STEPS, 0)!
     expect(ladder.rungs.map((rung) => rung.moved)).toEqual([58, 2.5, -1])
     expect([ladder.projected, ladder.actual, ladder.rest]).toEqual([60, 50, 0.5])
-    expect(ladderFor(CASTLE, STEPS, 0)!.actual).toBeNull()
-    expect(ladderFor({ ...WEMBY, steps: null }, STEPS, 0)).toBeNull()
+    expect(ladderFor(CASTLE, STEP_KEYS, STEPS, 0)!.actual).toBeNull()
+    expect(ladderFor({ ...WEMBY, steps: null }, STEP_KEYS, STEPS, 0)).toBeNull()
+  })
+
+  test("a line told in another model's steps is not read as one of this one's", () => {
+    expect(ladderFor(WEMBY, [...STEP_KEYS].reverse(), STEPS, 0)).toBeNull()
+    expect(ladderFor({ ...WEMBY, steps: WEMBY.steps!.slice(0, 2) }, STEP_KEYS.slice(0, 2), STEPS, 0)).toBeNull()
   })
 
   test("whether the model earns its keep, over the four weeks to each night", () => {
     const nights = ["2026-11-01", "2026-12-01", "2026-12-02"].map((day) => night(day))
-    const trend = trendOf(nights, 0)
+    const trend = trendOf(nights, nights, 0)
     expect(trend.map((one) => one.closer && Number(one.closer.toFixed(3)))).toEqual([null, null, 0.1])
+    expect(trendOf(nights, [nights[0], nights[2]], 0)).toEqual([trend[0], trend[2]])
   })
 })
 
@@ -121,6 +128,8 @@ describe("numbers and scales", () => {
       expect(ticks.at(-1)!).toBeGreaterThanOrEqual(Math.max(...values))
     }
     expect(ticksOver([])).toEqual([0, 1])
+    expect([[0, 2, 4], [0.4, 0.45, 0.5], [0, 0.1]].map(decimalsOf)).toEqual([0, 2, 1])
+    expect(decimalsOf(ticksOver([0, 0.1]))).toBe(3)
     expect(scale([0, 10], [100, 0])(2.5)).toBe(75)
   })
 })

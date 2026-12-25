@@ -99,6 +99,7 @@ export function LinesView({ season }: { season: LineSeason }) {
   const picked = Number(params.get("player")) || null
 
   const nights = useMemo(() => nightsOver(season.nights, span), [season.nights, span])
+  const played = useMemo(() => nights.filter((night) => night.lines > 0), [nights])
   const dates = useMemo(() => new Set(nights.map((night) => night.game_date)), [nights])
   const asked = params.get("night")
   const open = asked && season.nights.some((night) => night.game_date === asked) ? asked : (season.nights.at(-1)?.game_date ?? null)
@@ -110,7 +111,7 @@ export function LinesView({ season }: { season: LineSeason }) {
   // everyone's numbers never stand in for his: until his nights are in, the page says it has none
   const missing = picked != null && !him ? { what: `${name}'s nights`, error: player.error } : null
 
-  const trend = useMemo(() => trendOf(season.nights, at).filter((one) => dates.has(one.game_date)), [season.nights, at, dates])
+  const trend = useMemo(() => trendOf(season.nights, played, at), [season.nights, played, at])
   const averages = useMemo(
     () => {
       if (him) return averagesOf(him, season.figures, dates)
@@ -130,21 +131,19 @@ export function LinesView({ season }: { season: LineSeason }) {
           changes: changes.get(one.game_date) ?? [],
           note: one.actual ? `${one.actual[1].toFixed(0)} minutes, projected ${one.projected[1].toFixed(0)}` : `${Math.round(one.chance * 100)}% to play`,
         }))
-    : nights
-        .filter((one) => one.lines > 0)
-        .map((one) => ({
-          game_date: one.game_date,
-          projected: one.projected[at] / one.lines,
-          actual: one.actual[at] / one.lines,
-          changes: one.changes,
-          note: `average of the ${one.lines} who played`,
-        }))
+    : played.map((one) => ({
+        game_date: one.game_date,
+        projected: one.projected[at] / one.lines,
+        actual: one.actual[at] / one.lines,
+        changes: one.changes,
+        note: `average of the ${one.lines} who played`,
+      }))
 
   const everyone = night.data?.players ?? []
   const line = everyone.find((one) => one.player_id === picked) ?? null
   const openNight = season.nights.find((one) => one.game_date === open)
   const ladder =
-    picked != null ? (line ? ladderFor(line, season.steps, at) : null) : ladderOf(scope === "span" ? nights : openNight ? [openNight] : [], season.steps, at)
+    picked != null ? (line && night.data ? ladderFor(line, night.data.steps, season.steps, at) : null) : ladderOf(scope === "span" ? nights : openNight ? [openNight] : [], season.steps, at)
 
   const found = query.trim() ? findPlayers(season.players, query).slice(0, FOUND) : []
   const pick = (id: number | null) => {
@@ -152,6 +151,8 @@ export function LinesView({ season }: { season: LineSeason }) {
     update("player", id == null ? null : String(id), "")
   }
   const day = open ? formatDay(open) : ""
+  // the players on the page stay the last night's until the next one's are in, and are named for it
+  const shown = night.data ? formatDay(night.data.game_date) : day
 
   return (
     <div className={l.view} data-stale={night.isPlaceholderData || undefined}>
@@ -223,9 +224,9 @@ export function LinesView({ season }: { season: LineSeason }) {
       </section>
 
       <div className={l.pair}>
-        <section className={l.panel} aria-label={`Players on ${day}`}>
+        <section className={l.panel} aria-label={`Players on ${shown}`}>
           <div className={l.panelHead}>
-            <h2 className={l.headline}>Who, on {day}</h2>
+            <h2 className={l.headline}>Who, on {shown}</h2>
             <span className={l.panelRight}>
               {show === "list" && (
                 <select className={dk.input} aria-label="Order" value={sort} onChange={(event) => update("order", event.target.value, "miss")}>
@@ -252,13 +253,13 @@ export function LinesView({ season }: { season: LineSeason }) {
           ) : show === "map" ? (
             <PlayerMap players={everyone} at={at} open={picked} onOpen={pick} words={figure.words} />
           ) : (
-            <PlayerBars key={`${open}-${sort}-${figure.key}`} players={sortPlayers(everyone, at, sort)} at={at} open={picked} onOpen={pick} />
+            <PlayerBars key={`${shown}-${sort}-${figure.key}`} players={sortPlayers(everyone, at, sort)} at={at} open={picked} onOpen={pick} />
           )}
         </section>
 
         <section className={l.panel} aria-label="What the projection is made of">
           <div className={l.panelHead}>
-            <h2 className={l.headline}>Why{name ? `, for ${name}` : ""}</h2>
+            <h2 className={l.headline}>Why{name ? `, for ${name} on ${shown}` : ""}</h2>
             <span className={l.panelRight}>
               {picked == null && (
                 <Rail
@@ -278,7 +279,7 @@ export function LinesView({ season }: { season: LineSeason }) {
           ) : picked != null && !night.data ? (
             <NotIn what={`${name}'s projection`} error={night.error} />
           ) : (
-            <p className={l.empty}>{name && !line ? `${name} had no projection on ${day}. Pick one of his nights above.` : "The steps of this night's projections were not kept."}</p>
+            <p className={l.empty}>{name && !line ? `${name} had no projection on ${shown}. Pick one of his nights above.` : "The steps of this night's projections were not kept."}</p>
           )}
         </section>
       </div>

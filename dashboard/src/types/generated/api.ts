@@ -1185,6 +1185,11 @@ export interface LineNightDetail {
   /** (YYYY-MM-DD) */
   game_date: string;
   players: LinePlayer[];
+  /**
+   * The steps its players' own are told in, by key. Where they are not those of `LineSeason.steps`,
+   * the night is still told in an older model's
+   */
+  steps: string[];
 }
 
 export interface LinePlayer {
@@ -1195,10 +1200,7 @@ export interface LinePlayer {
   name: string;
   player_id: number;
   projected: number[];
-  /**
-   * His line after each step of `LineSeason.steps`. None: not told for him that night, or in the steps
-   * of another model
-   */
+  /** His line after each of the night's steps. None: not told for him that night */
   steps: number[][] | null;
   team: string;
 }
@@ -1226,11 +1228,6 @@ export interface LinePlayerNight {
   /** (YYYY-MM-DD) */
   game_date: string;
   projected: number[];
-  /**
-   * His line after each step of `LineSeason.steps`. None: not told for him that night, or in the steps
-   * of another model
-   */
-  steps: number[][] | null;
   team: string;
 }
 

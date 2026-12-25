@@ -238,9 +238,7 @@ class ModelScorePipeline(BasePipeline):
 
         filled = 0
         for _night, _ahead, steps in self._score(ctx, season, no_steps, nights, lines):
-            if not steps:
-                break       # what stops the engine telling one night's stops the others'
-            filled += 1
+            filled += steps     # one the engine still can't tell holds up none of the others
         if no_steps:
             ctx.log.info("model_steps_filled", nights=filled, left=len(no_steps) - filled)
 
