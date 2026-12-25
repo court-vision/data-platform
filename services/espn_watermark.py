@@ -54,9 +54,10 @@ def _first_espn_league():
     """
     import json
     from cv_core.db.models.teams import Team
+    from cv_core.db.saved_teams import of_an_account
     from cv_core.db import credentials
 
-    for team in Team.select():
+    for team in Team.select().where(of_an_account()):
         try:
             stored = json.loads(team.league_info)
             if not _is_current_espn_season(stored):
@@ -89,7 +90,7 @@ def _fetch_espn_league(league_info, views):
 
 
 def _espn_team_ids() -> list[int]:
-    """Team ids of every saved ESPN team in this season's leagues.
+    """Team ids of every account's saved ESPN team in this season's leagues.
 
     The gate compares ESPN's day index against what we stored **for each of
     them**: one team's newest row is not evidence about another's, and reading
@@ -101,9 +102,10 @@ def _espn_team_ids() -> list[int]:
     """
     import json
     from cv_core.db.models.teams import Team
+    from cv_core.db.saved_teams import of_an_account
 
     ids = []
-    for team in Team.select():
+    for team in Team.select().where(of_an_account()):
         try:
             if _is_current_espn_season(json.loads(team.league_info)):
                 ids.append(team.team_id)
