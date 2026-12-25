@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { mutationOptions, queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { apiFetch, type Schemas } from "@/lib/api"
@@ -90,19 +90,25 @@ export function versionMovePath(id: number, move: VersionMove): string {
 
 /** Put a version in force, or go back from it. The answer is the list as it stands after, and the engine
  * has been told by then. */
-export function useMoveVersion() {
-  const queryClient = useQueryClient()
-  return useMutation({
+export function moveVersionOptions(queryClient: QueryClient) {
+  const { queryKey } = modelVersionsQuery()
+  return mutationOptions({
     mutationFn: ({ id, move }: { id: number; move: VersionMove }) =>
       apiFetch<Schemas["ModelVersionsResponse"]>(versionMovePath(id, move), { method: "POST" }),
-    onSuccess: (response, { id, move }) => {
-      queryClient.setQueryData(modelVersionsQuery().queryKey, response.data)
+    onSuccess: async (response, { id, move }) => {
+      // A read that set out before this press would land after it, with the list as it was
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, response.data)
       toast.success(move === "adopt" ? `Version ${id} is in force` : `Went back from version ${id}`, { description: response.message })
     },
-    onError: (error, { id, move }) => {
-      toast.error(move === "adopt" ? `Version ${id} was not adopted` : `Version ${id} is still in force`, { description: error.message })
-      // Someone else's press is the likely reason: show how it stands now
-      return queryClient.invalidateQueries({ queryKey: modelVersionsQuery().queryKey })
+    onError: (error, { id }) => {
+      // Someone else's press may have come first, or only the answer was lost: show how it stands now
+      toast.error(`Could not confirm the change to version ${id}`, { description: error.message })
+      return queryClient.invalidateQueries({ queryKey })
     },
   })
+}
+
+export function useMoveVersion() {
+  return useMutation(moveVersionOptions(useQueryClient()))
 }

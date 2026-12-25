@@ -57,11 +57,6 @@ class ModelRefitPipeline(BasePipeline):
         self.engine = engine_client_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
-        if not ModelVersion.table_exists():
-            # the backend's migration 0086 has not been applied yet
-            ctx.increment_skipped(1, "no_table")
-            ctx.log.warning("model_refit_no_table")
-            return
         found = self.engine.refit(self._seasons(), DEFAULT_POINT_WEIGHTS, load_coefficients(),
                                   correlation_id=get_correlation_id())
         if found.refit is None:

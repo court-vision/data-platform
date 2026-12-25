@@ -55,6 +55,8 @@ export function ModelVersions() {
         </Notice>
       )}
 
+      {status.error && !refit && <Notice>Could not load the pipelines, so Refit can't be pressed: {status.error.message}</Notice>}
+
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading the refits" tiles={false} />
       ) : (

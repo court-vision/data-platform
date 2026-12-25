@@ -96,9 +96,9 @@ def test_an_engine_with_no_refit_to_give_fails_the_run_and_stores_nothing(engine
     assert ModelVersion.select().count() == 0
 
 
-def test_before_the_table_there_is_nothing_to_do(engine):
+def test_without_the_table_a_run_fails_and_there_are_no_versions(engine):
     db.drop_tables([ModelVersion])
-    assert ModelRefitPipeline()._run_sync().records_processed == 0 and engine.asked == []
+    assert ModelRefitPipeline()._run_sync().status == ApiStatus.ERROR
     assert model_versions.listing(FILE).versions == []
     with pytest.raises(NoSuchVersion):
         model_versions.adopt(1, FILE)

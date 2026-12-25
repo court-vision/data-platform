@@ -1,9 +1,9 @@
-import { describe, expect, test } from "bun:test"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { afterEach, describe, expect, test } from "bun:test"
+import { MutationObserver, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 
-import { modelVersionsQuery, versionMovePath } from "@/hooks/useModel"
+import { modelVersionsQuery, moveVersionOptions, versionMovePath } from "@/hooks/useModel"
 import { ApiError } from "@/lib/api"
 import type { ModelIdeaMark } from "@/lib/ideas"
 import { versionState, weightName, weightText, type ModelVersion, type ModelVersions as Versions } from "@/lib/versions"
@@ -31,12 +31,18 @@ function version(id: number, over: Partial<ModelVersion> = {}): ModelVersion {
   }
 }
 
-function page(data: Versions | null, { url = "/model/versions", pipelines = [] as object[], error = null as Error | null } = {}): string {
+function page(
+  data: Versions | null,
+  { url = "/model/versions", pipelines = [] as object[], error = null as Error | null, noStatus = null as Error | null } = {},
+): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const key = modelVersionsQuery().queryKey
+  const failed = (queryKey: readonly unknown[], error: Error) =>
+    client.getQueryCache().build(client, { queryKey }).setState({ status: "error", error, fetchStatus: "idle" })
   if (data) client.setQueryData(key, data)
-  if (error) client.getQueryCache().build(client, { queryKey: key }).setState({ status: "error", error, fetchStatus: "idle" })
-  client.setQueryData(["dashboard", "status"], { pipelines })
+  if (error) failed(key, error)
+  if (noStatus) failed(["dashboard", "status"], noStatus)
+  else client.setQueryData(["dashboard", "status"], { pipelines })
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -119,6 +125,12 @@ describe("the page", () => {
     expect(text(without)).toContain("has not been fitted again yet")
   })
 
+  test("with no word on the pipelines it says why Refit is missing, and still lists the versions", () => {
+    const said = text(page(listed([version(1)]), { noStatus: new ApiError(500, "The database is away") }))
+    expect(said).toContain("Could not load the pipelines, so Refit can't be pressed: The database is away")
+    expect(said).toContain("Version 1")
+  })
+
   test("without the engine it says why", () => {
     expect(text(page(null, { error: new ApiError(503, "The pricing engine did not say which model it carries") }))).toContain(
       "Could not load the refits: The pricing engine did not say which model it carries",
@@ -127,5 +139,38 @@ describe("the page", () => {
 
   test("a press goes to the version's own route", () => {
     expect(versionMovePath(3, "adopt")).toBe("/v1/dashboard/model/versions/3/adopt")
+  })
+})
+
+describe("a press on a version", () => {
+  const { queryKey } = modelVersionsQuery()
+  const before = listed([version(1)])
+  const after = listed([version(1, { in_force: true })], { in_force: 1 })
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  function press(client: QueryClient, answer: Response) {
+    globalThis.fetch = (async () => answer) as unknown as typeof fetch
+    return new MutationObserver(client, moveVersionOptions(client)).mutate({ id: 1, move: "adopt" })
+  }
+  const json = (status: number, body: object) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+
+  test("a read that set out before it can't bring the old list back", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let land = (_: Versions) => {}
+    const read = client.fetchQuery({ queryKey, queryFn: () => new Promise<Versions>((resolve) => (land = resolve)) }).catch(() => null)
+    await press(client, json(200, { status: "success", message: "ok", data: after }))
+    land(before)
+    await read
+    expect(client.getQueryData<Versions>(queryKey)).toEqual(after)
+  })
+
+  test("one that fails has the list read again", async () => {
+    const client = new QueryClient()
+    client.setQueryData(queryKey, before)
+    await press(client, json(409, { detail: "Version 1 is not the one in force" })).catch(() => null)
+    expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true)
   })
 })
