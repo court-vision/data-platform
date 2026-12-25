@@ -22,6 +22,7 @@ from pydantic import SecretStr
 
 from core.settings import settings
 from db.base import db
+from cv_core.jev import Decision
 from cv_core.db.models.nba.availability import AvailabilityReport, PlayerAvailability
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer
@@ -32,7 +33,6 @@ from pipelines import availability, news_claims
 from pipelines.news_claims import UNKNOWN_COST_USD, NewsClaimsPipeline, idle_reason, month_spend, unread
 from pipelines.transformers.news_claims import QUESTIONS, STATUSES
 from schemas.common import ApiStatus
-from services.jev_client import Decision
 
 pytestmark = pytest.mark.integration
 

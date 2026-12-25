@@ -3,7 +3,8 @@ Model scores
 
 The API behind the dashboard's /model page: how the pricing model's stored
 lines did against what happened, from nba.model_scores (written each morning
-by pipelines/model_score.py, read by services/model_scores.py), and what has
+by pipelines/model_score.py, read by services/model_scores.py), every line whole
+beside what happened (nba.night_lines: services/model_lines.py), and what has
 been tried on it (/model/ideas, which the engine keeps: services/model_ideas.py)
 and its refits (/model/versions, from nba.model_versions: services/model_versions.py).
 Takes the pipeline bearer token.
@@ -11,6 +12,9 @@ Takes the pipeline bearer token.
 Routes:
     GET /v1/dashboard/model                       — a stretch of nights: misses, chances, groups, night by night
     GET /v1/dashboard/model/nights/{game_date}    — one night, player by player
+    GET /v1/dashboard/model/lines                 — projected against actual, night by night, and the steps between
+    GET /v1/dashboard/model/lines/nights/{game_date}     — the same for one night's players
+    GET /v1/dashboard/model/lines/players/{player_id}    — and for one player's nights
     GET /v1/dashboard/model/ideas                 — every idea for the model, and how each did on past seasons
     GET /v1/dashboard/model/versions              — its numbers fitted again: each refit, and which one is priced from
     POST /v1/dashboard/model/versions/{id}/adopt  — have the engine price from a version
@@ -28,9 +32,10 @@ from fastapi import APIRouter, HTTPException, Query, Security
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.model_ideas import ModelIdeasResponse
+from schemas.model_lines import LineNightResponse, LinePlayerResponse, LineSeasonResponse
 from schemas.model_scores import ModelNightResponse, ModelScorecardResponse
 from schemas.model_versions import ModelVersions, ModelVersionsResponse
-from services import model_ideas, model_scores, model_versions
+from services import model_ideas, model_lines, model_scores, model_versions
 from services.flows_client import poke_engine
 
 Got = TypeVar("Got")
@@ -75,6 +80,38 @@ async def get_model_night(game_date: date) -> ModelNightResponse:
         raise HTTPException(404, f"{game_date} has not been scored")
     played = sum(1 for player in data.players if player.had_points is not None)
     return ModelNightResponse(status="success", message=f"{played} played of {len(data.players)}", data=data)
+
+
+@router.get("/lines", response_model=LineSeasonResponse)
+async def get_model_lines() -> LineSeasonResponse:
+    """
+    Every scored night of the season: what the model projected of those who
+    played and what they did, summed for each stat, what the projections were
+    after each step of the model, and what changed in it and when.
+    """
+    ideas = await asyncio.to_thread(model_lines.live_ideas)
+    data = await run_in_db_thread(model_lines.season, ideas)
+    if data is None:
+        raise HTTPException(404, "No night has been scored yet")
+    return LineSeasonResponse(status="success", message=f"{len(data.nights)} nights", data=data)
+
+
+@router.get("/lines/nights/{game_date}", response_model=LineNightResponse)
+async def get_model_lines_night(game_date: date) -> LineNightResponse:
+    """Every player of one night: his projected line, what he did, and the steps between."""
+    data = await run_in_db_thread(model_lines.night, game_date)
+    if data is None:
+        raise HTTPException(404, f"{game_date} has no lines")
+    return LineNightResponse(status="success", message=f"{len(data.players)} players", data=data)
+
+
+@router.get("/lines/players/{player_id}", response_model=LinePlayerResponse)
+async def get_model_lines_player(player_id: int) -> LinePlayerResponse:
+    """One player's season: his projected line and what he did, every night his team played."""
+    data = await run_in_db_thread(model_lines.player, player_id)
+    if data is None:
+        raise HTTPException(404, f"Player {player_id} has no line this season")
+    return LinePlayerResponse(status="success", message=f"{len(data.nights)} nights", data=data)
 
 
 @router.get("/ideas", response_model=ModelIdeasResponse)

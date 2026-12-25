@@ -2,7 +2,6 @@ import { TriangleAlert } from "lucide-react"
 import { Fragment, useState, type ReactNode } from "react"
 
 import { Block, Choice, Notice, SearchBox, SheetSkeleton, Tiles, type TileSpec } from "@/components/blocks"
-import { ModelChart } from "@/components/ModelChart"
 import { formatPercent } from "@/lib/availability"
 import {
   barWidth,
@@ -36,32 +35,26 @@ import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 import m from "./model.module.css"
 
-/** What has been wrong with the model for long enough to call out. Read off the last four weeks, whatever the page shows. */
-export function FindingsBlock({ data }: { data: ModelScorecard }) {
-  const weeks = Math.round(data.finding_days / 7)
+/** What has been wrong with the model for weeks, on a line that opens; nothing on the page when nothing has. */
+export function Findings({ findings, days }: { findings: ModelScorecard["findings"]; days: number }) {
+  if (findings.length === 0) return null
   return (
-    <Block
-      title="Needs a look"
-      count={data.findings.length}
-      countTone={data.findings.length > 0 ? "warn" : undefined}
-      note={`over the last ${weeks} weeks`}
-    >
-      {data.findings.length === 0 ? (
-        <p className={s.empty}>Nothing that has lasted. One bad night says next to nothing, so it is not listed here.</p>
-      ) : (
-        <ul className={m.findings}>
-          {data.findings.map((finding) => (
-            <li key={finding.key} className={m.finding}>
-              <TriangleAlert size={14} aria-hidden />
-              <span>
-                <span className={m.findingTitle}>{finding.title}</span>
-                <span className={m.findingDetail}>{finding.detail}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Block>
+    <details className={m.findings}>
+      <summary>
+        <TriangleAlert size={14} aria-hidden />
+        <span>
+          Off for {Math.round(days / 7)} weeks: {findings.map((finding) => finding.title).join(" · ")}
+        </span>
+      </summary>
+      <ul>
+        {findings.map((finding) => (
+          <li key={finding.key}>
+            <span className={m.findingTitle}>{finding.title}</span>
+            <span className={m.findingDetail}>{finding.detail}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -95,19 +88,6 @@ export function ModelTiles({ data }: { data: ModelScorecard }) {
       : { label: "Against season average", value: "—", note: chance ? "nobody with five games yet" : undefined },
   ]
   return <Tiles tiles={tiles} />
-}
-
-export function NightsBlock({ data, open, onOpen }: { data: ModelScorecard; open: string | null; onOpen: (night: string) => void }) {
-  return (
-    <Block
-      title="Night by night"
-      count={data.nights}
-      note="points a line, said less happened"
-      text="A column is one night, and mostly luck: about 150 lines land a point either side of the truth. The line is the four weeks ending that night, which is what to read. Pick a night to list its players below."
-    >
-      <ModelChart nights={data.by_night} open={open} onOpen={onOpen} />
-    </Block>
-  )
 }
 
 export function ChanceBlock({ data }: { data: ModelScorecard }) {

@@ -17,6 +17,7 @@
     "services/engine_client.py",
     "services/features_client.py",
     "services/ledger_rebuild.py",
+    "services/model_lines.py",
     "services/model_scores.py",
     "services/model_versions.py",
     "services/night_prices.py",
