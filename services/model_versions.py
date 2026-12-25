@@ -9,26 +9,30 @@ versions of the old one stop counting, here as in the engine. Which file it
 carries now is the engine's to say, so without the engine this page has no
 answer, and nothing can be adopted.
 
-Adopting and dropping are the only changes ever made to a stored version. Who
-makes one pokes the engine afterwards (`services.flows_client.poke_engine`):
-it reads the table again at its next build, and that asks it for one.
+Adopting, dropping and its trial (pipelines/model_trial.py) are the only
+changes ever made to a stored version. Who adopts or drops one pokes the engine
+afterwards (`services.flows_client.poke_engine`): it reads the table again at
+its next build, and that asks it for one.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
+
+from typestry import features
 
 from db.base import db
 from db.models.nba import ModelVersion
-from schemas.model_versions import ModelVersionEntry, ModelVersionMoved, ModelVersions
+from schemas.model_versions import ModelVersionEntry, ModelVersionMoved, ModelVersions, ModelVersionTrial
 from services import model_ideas
 from services.engine_client import EngineClient, engine_client_from_settings
 
 # How the engine names version 3 of its file: `<the file's version>+fit-3`
 _REFIT = re.compile(r"\+fit-(\d+)$")
 DASHBOARD = "dashboard"
+TRIAL = "trial"
 
 
 class EngineSilent(RuntimeError):
@@ -51,14 +55,24 @@ def engine_file(client: Optional[EngineClient] = None) -> str:
     return found.model
 
 
-def _entry(row: ModelVersion, file: str, in_force: Optional[int]) -> ModelVersionEntry:
+def _entry(row: ModelVersion, file: str, in_force: Optional[int], trying: Optional[int]) -> ModelVersionEntry:
     held_to = _REFIT.search(row.held_to)
     return ModelVersionEntry(
         id=row.id, created_at=row.created_at, held_to=int(held_to[1]) if held_to else None,
         of_this_file=row.base == file, in_force=row.id == in_force, adopted_at=row.adopted_at,
-        dropped_at=row.dropped_at, seasons=row.seasons, nights=row.nights, lines=row.lines, verdict=row.verdict,
+        adopted_by=row.adopted_by, dropped_at=row.dropped_at, on_trial=row.id == trying, trial=_trial(row.trial),
+        seasons=row.seasons, nights=row.nights, lines=row.lines, verdict=row.verdict,
         passes=row.passes, board=[model_ideas.mark(m) for m in row.board],
         groups=[model_ideas.group(g) for g in row.groups], moved=[ModelVersionMoved(**m) for m in row.moved],
+    )
+
+
+def _trial(stored: Optional[features.Trial]) -> Optional[ModelVersionTrial]:
+    if stored is None:
+        return None
+    return ModelVersionTrial(
+        nights=[date.fromisoformat(night) for night in stored["nights"]], takes=stored["takes"], lines=stored["lines"],
+        board=[model_ideas.mark(m) for m in stored["board"]], outcome=stored["outcome"],
     )
 
 
@@ -69,13 +83,41 @@ def listing(file: str) -> ModelVersions:
         # the backend's migration 0086 has not been applied yet
         return ModelVersions(file=file, in_force=None, before=None, versions=[])
     now, before = (_standing(file) + [None, None])[:2]
+    trying = on_trial(file)
     rows = V.select(*(field for name, field in V._meta.fields.items() if name != "weights")).order_by(V.id.desc())
-    return ModelVersions(file=file, in_force=now, before=before, versions=[_entry(row, file, now) for row in rows])
+    return ModelVersions(file=file, in_force=now, before=before, versions=[
+        _entry(row, file, now, trying.id if trying else None) for row in rows])
 
 
 def _standing(file: str) -> list[int]:
     """The versions of `file` that are adopted and not dropped, the one in force first."""
     return [row.id for row in ModelVersion.standing(file)]
+
+
+def on_trial(file: str) -> Optional[ModelVersion]:
+    """The refit of `file` that is to be tried on new games: the newest one, when it passed on past
+    seasons, was never in force and has not been tried to the end, and the numbers it was held to are
+    still the ones in force."""
+    V = ModelVersion
+    newest = V.select().where(V.base == file).order_by(V.id.desc()).first()
+    if newest is None or not newest.passes or newest.adopted_at or newest.trial_ended_at:
+        return None
+    now = _standing(file)[:1]
+    return newest if newest.held_to == (f"{file}+fit-{now[0]}" if now else file) else None
+
+
+def tried(version_id: int, file: str, trial: features.Trial) -> bool:
+    """Store how a refit's trial stands, and put it in force when it held. False, and nothing stored,
+    when it is not the one on trial any more."""
+    with db.atomic():
+        version = on_trial(file)
+        if version is None or version.id != version_id:
+            return False
+        ended = trial["outcome"] != "running"
+        _write(version_id, trial=dict(trial), trial_ended_at=datetime.now(timezone.utc) if ended else None)
+        if trial["outcome"] == "held":
+            adopt(version_id, file, by=TRIAL)
+    return True
 
 
 def adopt(version_id: int, file: str, by: str = DASHBOARD) -> None:
@@ -86,6 +128,8 @@ def adopt(version_id: int, file: str, by: str = DASHBOARD) -> None:
             raise NotNow(f"Version {version_id} did no better on past seasons, or worse at something")
         if row.base != file:
             raise NotNow(f"Version {version_id} is a refit of an older file than the one the engine carries now")
+        if (row.trial or {}).get("outcome") == "harmed":
+            raise NotNow(f"Version {version_id} did worse than the live numbers on new games")
         if _standing(file)[:1] == [version_id]:
             raise NotNow(f"Version {version_id} is in force already")
         _write(version_id, adopted_at=datetime.now(timezone.utc), adopted_by=by, dropped_at=None)

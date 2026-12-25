@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router"
 import { modelVersionsQuery, moveVersionOptions, versionMovePath } from "@/hooks/useModel"
 import { ApiError } from "@/lib/api"
 import type { ModelIdeaMark } from "@/lib/ideas"
-import { versionState, weightName, weightText, type ModelVersion, type ModelVersions as Versions } from "@/lib/versions"
+import { versionState, weightName, weightText, type ModelVersion, type ModelVersions as Versions, type ModelVersionTrial } from "@/lib/versions"
 import { ModelVersions } from "@/routes/ModelVersions"
 
 // No DOM and no network: the page renders to markup from a query cache filled by hand, and is read as text.
@@ -19,7 +19,8 @@ function mark(when: ModelIdeaMark["when"], figure: ModelIdeaMark["figure"], over
 
 function version(id: number, over: Partial<ModelVersion> = {}): ModelVersion {
   return {
-    id, created_at: "2026-12-24T18:00:00Z", held_to: null, of_this_file: true, in_force: false, adopted_at: null, dropped_at: null,
+    id, created_at: "2026-12-24T18:00:00Z", held_to: null, of_this_file: true, in_force: false, adopted_at: null, adopted_by: null, dropped_at: null,
+    on_trial: false, trial: null,
     seasons: ["2019-20", "2020-21", "2026-27"], nights: 1151, lines: 183048, verdict: "better", passes: true,
     board: [mark("tonight", "points"), mark("rest_of_season", "points", { gain: -0.0004, reads: "same" }), mark("tonight", "chance", { gain: 0.0125 })],
     groups: [{ ...mark("tonight", "points", { gain: 0.0079 }), by: "average_minutes", key: "10_to_20" }],
@@ -28,6 +29,13 @@ function version(id: number, over: Partial<ModelVersion> = {}): ModelVersion {
       { name: "minutes.own_slope_ridge", was: 20000, now: 93040, steps: 0.9 },
     ],
     ...over,
+  }
+}
+
+function trial(nights: number, over: Partial<ModelVersionTrial> = {}): ModelVersionTrial {
+  return {
+    nights: Array.from({ length: nights }, (_, n) => `2026-12-${24 + n}`), takes: 7, lines: 200 * nights,
+    board: [mark("tonight", "points", { gain: 0.0031, noise: 0.004, reads: "same" }), mark("tonight", "chance")], outcome: "running", ...over,
   }
 }
 
@@ -70,6 +78,12 @@ describe("where a version stands", () => {
     expect(versionState(version(1, { passes: false, verdict: "mixed" }))).toMatchObject({ label: "Does not pass", adoptable: false })
   })
 
+  test("one on trial says how far it is, and one that did harm there can't be adopted", () => {
+    expect(versionState(version(1, { on_trial: true }))).toMatchObject({ label: "On trial", adoptable: true })
+    expect(versionState(version(1, { on_trial: true, trial: trial(3) }))).toMatchObject({ label: "On trial, 3 of 7", tone: "live" })
+    expect(versionState(version(1, { trial: trial(7, { outcome: "harmed" }) }))).toMatchObject({ label: "Did harm", adoptable: false })
+  })
+
   test("its numbers are read in words, with four figures whatever their size", () => {
     expect(weightName("minutes.near_rates.half_life_days")).toBe("minutes, near rates, half life days")
     expect([20000, 93043.21, 3.21345, 0.0012345].map(weightText)).toEqual(["20,000", "93,040", "3.213", "0.001235"])
@@ -95,6 +109,20 @@ describe("the page", () => {
     expect(html).toContain('aria-label="Adopt version 1"')
     expect(html).not.toContain('aria-label="Adopt version 2"')
     expect(text(html)).toContain("against version 1")
+  })
+
+  test("one that went live by itself says so", () => {
+    const live = { in_force: true, adopted_at: "2027-01-01T09:00:00Z", trial: trial(7, { outcome: "held" }) }
+    const said = (by: string) => text(page(listed([version(1, { ...live, adopted_by: by })], { in_force: 1 })))
+    expect(said("trial")).toContain("It went live by itself Jan 1, 3:00 AM CT, after a week beside the numbers before it.")
+    expect(said("dashboard")).toContain("and adopted Jan 1, 3:00 AM CT.")
+  })
+
+  test("one that is open says how it did on new games", () => {
+    const said = text(page(listed([version(1, { on_trial: true, trial: trial(3) })]), { url: "/model/versions?version=1" }))
+    expect(said).toContain("On trial, 3 of 7")
+    expect(said).toContain("On new games, Dec 24 to Dec 26: 3 of 7 nights, 600 lines")
+    expect(said).toContain("chance to play")
   })
 
   test("one that is open shows its whole scoreboard and what it moved", () => {

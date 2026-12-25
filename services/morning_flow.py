@@ -8,6 +8,8 @@ brings it forward (services/night_flow.py).
     scores    how the stored lines did on the nights since (nba.model_scores), once a morning
     analyst   the analyst's reads of the morning's news, which put its notes on the projection and the
               boards; a run that failed is tried again an hour on, at most three a morning
+    tuning    a refit of the model, or a refit's trial on the new nights, on the mornings that the scores
+              call for one (services/model_tuning.py)
 
 One of them a look, in that order, each a step of its own in Restate's journal. Which is next is read from
 the database every time, so a look taken again does what is still to do and no more.
@@ -35,7 +37,7 @@ from pipelines.daily_rankings import WAIT_UNTIL_HOUR_ET, stored_on
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, Timer
 from schemas.pipeline import PipelineResult
-from services import post_game
+from services import model_tuning, post_game
 from cv_core.schedule_service import get_season_phase
 
 STARTS_AT_ET = time(3, 15)                  # after the fantasy day's turn at 3 AM ET, and the engine's rerun for it
@@ -58,10 +60,11 @@ def timer(day: date, now: datetime) -> Timer:
 
 @dataclass(frozen=True)
 class Step:
-    """What a morning does next, and when: one of "boards", "scores" and "analyst"."""
+    """What a morning does next, and when: one of "boards", "scores", "analyst" and "tuning"."""
 
     what: str
     at: datetime
+    runs: Optional[str] = None      # the tuning's pipeline: which of its two
 
 
 async def look(day: date, req: Look) -> LookAnswer:
@@ -72,11 +75,12 @@ async def look(day: date, req: Look) -> LookAnswer:
         did = f"nothing to run until {clock_et(step.at)} ({step.what})" if step else "nothing is left to do"
         return LookAnswer(did=did, due_at=step.at if step else None, timed=[],
                           reprice=await run_in_db_thread(_stored_any, day, now))
-    result = await _RUNS[step.what]()
+    result = await (run_pipeline(step.runs) if step.runs else _RUNS[step.what]())
     # The next look says what follows, a failure included; a run that lost the lock left no trace to go by
     due_at = datetime.now(timezone.utc) + (LOCK_WAIT if result.status == ApiStatus.SKIPPED else timedelta(0))
     return LookAnswer(did=f"{step.what}: {result.status} ({result.message})", due_at=due_at, timed=[],
-                      reprice=step.what == "boards" and result.status == ApiStatus.SUCCESS)
+                      reprice=result.status == ApiStatus.SUCCESS
+                      and (step.what == "boards" or step.what == "tuning" and await run_in_db_thread(model_tuning.went_live, now)))
 
 
 def next_step(day: date, now: datetime) -> Optional[Step]:
@@ -97,9 +101,10 @@ def next_step(day: date, now: datetime) -> Optional[Step]:
         return ranks
     if PipelineRun.count_since("model_score", since) == 0:
         return Step("scores", now)
-    # What follows the boards doesn't wait for ESPN's ranks
-    left = [step for step in (_analyst(day, now, since), ranks) if step is not None]
-    return min(left, key=lambda step: step.at, default=None)
+    # What follows the boards doesn't wait for ESPN's ranks, nor the analyst for a refit
+    tuning = model_tuning.next_run(starts)
+    left = [_analyst(day, now, since), ranks, Step("tuning", now, tuning) if tuning else None]
+    return min((step for step in left if step is not None), key=lambda step: step.at, default=None)
 
 
 def _stored_any(day: date, now: datetime) -> bool:

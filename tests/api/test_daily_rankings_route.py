@@ -5,6 +5,7 @@ stored lines did on the nights since) behind the answer, and nothing else: the b
 are a boards.stored event, which gofer's analyst job answers by calling POST
 /pipelines/analyst?if_due=true, tested here too."""
 
+import asyncio
 import os
 from datetime import date, datetime
 
@@ -85,8 +86,8 @@ def gate(monkeypatch):
         return state["analyst"]
 
     def background(coro):
-        # Not run: what matters here is which pipeline was started behind the answer
-        state["background"].append(coro.cr_frame.f_locals["name"])
+        # Not run: what matters here is which pipeline, or chain, was started behind the answer
+        state["background"].append(coro.cr_frame.f_locals.get("name", coro.__name__))
         coro.close()
 
     monkeypatch.setattr(pipelines_api, "run_in_db_thread", thread_hop)
@@ -246,7 +247,7 @@ def test_the_chain_starts_no_analyst_on_any_tick(run_calls, gate):
 
     gate["stored"] = Stored(cv=1040, espn=820)
     assert _client().post(PATH, headers=_auth()).json()["status"] == "skipped"
-    assert gate["background"] == ["model_score"] and gate["analyst_asked"] == []
+    assert gate["background"] == ["_score_and_tune"] and gate["analyst_asked"] == []
 
 
 @pytest.mark.api
@@ -255,6 +256,41 @@ def test_the_model_is_scored_only_once_the_boards_are_stored(run_calls, gate, re
                                                started_at="2026-11-16T06:00:00")
     assert _client().post(f"{PATH}?force=true", headers=_auth()).json()["status"] == "error"
     assert run_calls != [] and gate["background"] == []
+
+
+@pytest.fixture
+def tuning(monkeypatch, results):
+    """What the scores call for, whether it put other numbers in force, and the pokes sent."""
+    state = {"next": None, "live": False, "poked": []}
+    for name in ("model_score", "model_refit", "model_trial"):
+        results[name] = PipelineResult(status=ApiStatus.SUCCESS, message=name, started_at="2026-11-16T06:00:00")
+
+    async def poke(why):
+        state["poked"].append(why)
+
+    monkeypatch.setattr(pipelines_api.model_tuning, "next_run", lambda since: state["next"])
+    monkeypatch.setattr(pipelines_api.model_tuning, "went_live", lambda since: state["live"])
+    monkeypatch.setattr(pipelines_api, "poke_engine", poke)
+    return state
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("following, live, pokes", [
+    (None, False, 0), ("model_refit", False, 0), ("model_trial", False, 0), ("model_trial", True, 1)])
+def test_the_scores_are_followed_by_what_they_call_for(run_calls, gate, tuning, following, live, pokes):
+    tuning.update(next=following, live=live)
+    asyncio.run(pipelines_api._score_and_tune())
+    assert [name for name, _ in run_calls] == ["model_score", *([following] if following else [])]
+    assert len(tuning["poked"]) == pokes
+
+
+@pytest.mark.api
+def test_a_trial_has_its_own_route_for_a_run_on_demand(run_calls, gate, tuning):
+    path = "/v1/internal/pipelines/model-trial"
+    tuning["live"] = True
+    assert _client().post(path).status_code in (401, 403)
+    assert _client().post(path, headers=_auth()).json()["status"] == "success"
+    assert run_calls == [("model_trial", None)] and len(tuning["poked"]) == 1
 
 
 @pytest.mark.api

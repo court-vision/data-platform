@@ -19,7 +19,8 @@ Behaviour:
   names who hears about it through the app's own sender
   (cv_core.notifications): a critical alert and its "recovered" note push to
   every device the owner turned push on for, and email when no device takes
-  it; a warning emails. A push carries the alert's key as its tag, so the
+  it; a warning emails, and so does a notice: something the app did by itself
+  that the owner should know of and need not act on. A push carries the alert's key as its tag, so the
   "recovered" note replaces the alert on the phone. `ALERT_WEBHOOK_URL` posts
   every alert to Discord or Slack.
 - **No-op with neither.** Both are set on production only; locally and in tests
@@ -59,13 +60,13 @@ from cv_core.logging import get_logger
 from core.settings import settings as default_settings
 from core.telemetry import scrub_string
 
-Severity = Literal["info", "warning", "critical"]
+Severity = Literal["info", "notice", "warning", "critical"]
 
 WEBHOOK_TIMEOUT_S = 5.0
 
-# Discord embed colours (decimal RGB): green / amber / red.
-COLOURS: dict[str, int] = {"info": 0x2ECC71, "warning": 0xF39C12, "critical": 0xE74C3C}
-LABELS: dict[str, str] = {"info": "[RECOVERED]", "warning": "[WARNING]", "critical": "[CRITICAL]"}
+# Discord embed colours (decimal RGB): green / blue / amber / red.
+COLOURS: dict[str, int] = {"info": 0x2ECC71, "notice": 0x3498DB, "warning": 0xF39C12, "critical": 0xE74C3C}
+LABELS: dict[str, str] = {"info": "[RECOVERED]", "notice": "[NEWS]", "warning": "[WARNING]", "critical": "[CRITICAL]"}
 
 # Discord embed limits.
 _TITLE_MAX = 256
@@ -81,7 +82,7 @@ PostFn = Callable[[str, dict], None]
 DeliverFn = Callable[[list[int], "AlertEvent", datetime, str], None]
 
 # How an alert reaches an owner, by severity: a push (email when no device takes
-# it) for something broken and its recovery, an email for something to look at.
+# it) for something broken and its recovery, an email for something to look at or know of.
 PUSH_SEVERITIES = frozenset({"critical", "info"})
 # The `kind` on an ops push (not one of the user alert kinds: no setting picks it).
 OPS_PUSH_KIND = "ops"

@@ -78,7 +78,7 @@ from schemas.job_events import JobEvents
 from schemas.live_stats import LiveSheet, LiveStatsData, LiveStatsResponse
 from services import calendar_looks
 from services import events as bus
-from services import post_game, pre_game_schedule
+from services import model_tuning, post_game, pre_game_schedule
 from services.alert_service import AlertEvent, get_alert_service
 from services.espn_watermark import probe_espn_watermark
 from services.events import date_keys
@@ -2483,8 +2483,10 @@ async def trigger_daily_rankings(
     and boards are never replaced by ones that have seen last night's games.
 
     Once the boards are stored, the model-score pipeline is started in the
-    background: how the stored lines did on the nights since. Nothing waits
-    for it, and the next morning's run makes up for one that failed.
+    background: how the stored lines did on the nights since. Then what those
+    nights call for, a refit of the model or a refit's trial, on the mornings
+    they call for one (services/model_tuning.py). Nothing waits for either, and
+    the next morning's run makes up for one that failed.
     """
     if not force:
         reason = await _daily_rankings_idle()
@@ -2512,8 +2514,25 @@ async def trigger_daily_rankings(
     if result.status == ApiStatus.ERROR and not force:
         await _daily_rankings_again(result)
     if result.status == ApiStatus.SUCCESS:
-        _start_in_background(run_pipeline("model_score"))
+        _start_in_background(_score_and_tune())
     return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+async def _score_and_tune() -> None:
+    """How the lines did on the nights since, then the refit or the trial that those nights call for."""
+    since = datetime.now(timezone.utc)
+    await run_pipeline("model_score")
+    if (name := await run_in_db_thread(model_tuning.next_run, since)) is not None:
+        await _tune(name)
+
+
+async def _tune(name: str) -> PipelineResult:
+    """Run one of the model's two, and poke the engine when it put other numbers in force."""
+    since = datetime.now(timezone.utc)
+    result = await run_pipeline(name)
+    if await run_in_db_thread(model_tuning.went_live, since):
+        await poke_engine("a refit of the model went live")
+    return result
 
 
 @router.post("/model-score", response_model=PipelineResponse)
@@ -2541,10 +2560,28 @@ async def trigger_model_refit(_: str = Security(verify_pipeline_token)) -> Pipel
     on every season stored, into nba.model_versions with how they did on
     seasons they had not seen.
 
-    By hand, and two or three minutes. It changes no price: a version is
-    priced from once it is adopted (`POST /v1/dashboard/model/versions/{id}/adopt`).
+    Two or three minutes. The daily-rankings trigger starts one when four weeks
+    of new nights are in, or two with a miss that lasts; this route is the same
+    run on demand. It changes no price: one that passes is tried on the nights
+    that follow (`/model-trial`), and priced from once it held, or once it is
+    adopted by hand (`POST /v1/dashboard/model/versions/{id}/adopt`).
     """
     result = await run_pipeline("model_refit")
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+@router.post("/model-trial", response_model=PipelineResponse)
+async def trigger_model_trial(_: str = Security(verify_pipeline_token)) -> PipelineResponse:
+    """
+    Trigger the model-trial pipeline: the newest refit that passed, beside the
+    numbers in force on the nights since it was made. After a week of nights it
+    is adopted and the engine prices from it, or it did harm and never is.
+
+    The daily-rankings trigger starts it on each morning with a night to try;
+    this route is the same run on demand. With no refit on trial, or no night
+    since, it stores nothing.
+    """
+    result = await _tune("model_trial")
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 

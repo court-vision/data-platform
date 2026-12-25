@@ -1,5 +1,5 @@
 """
-nba.model_versions (migration 0086): the pricing model's numbers fitted again,
+nba.model_versions (migrations 0086, 0089): the pricing model's numbers fitted again,
 and which of them the engine prices from.
 
 A row is what the engine answered to a refit (features, `engine/src/fit/`):
@@ -8,9 +8,10 @@ version that was in force. The engine prices from the row adopted last, of
 those not dropped and fitted from the file its build carries (`base`); with
 none, from that file.
 
-data-platform's model_refit pipeline writes a row, never adopted, and the
-dashboard's Versions page adopts and drops them (services/model_versions.py).
-Nothing else in a row ever changes.
+data-platform's model_refit pipeline writes a row, never adopted. One that
+passes is tried on the nights since (`trial`, the model_trial pipeline) and
+adopted when it held; the dashboard's Refits page adopts and drops them too
+(services/model_versions.py). Nothing else in a row ever changes.
 """
 
 from datetime import datetime, timezone
@@ -43,6 +44,8 @@ class ModelVersion(BaseModel):
     adopted_at = DateTimeField(null=True)
     adopted_by = TextField(null=True)
     dropped_at = DateTimeField(null=True)
+    trial = BinaryJSONField(index=False, null=True)     # the engine's newest answer on the nights since
+    trial_ended_at = DateTimeField(null=True)           # when it held or did harm
     pipeline_run_id = UUIDField(null=True)
 
     class Meta:
