@@ -23,7 +23,8 @@ def test_its_paths_are_routes_served_with_the_same_answer(doc):
     assert doc["paths"]
     for path, ops in doc["paths"].items():
         for method, op in ops.items():
-            answer = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
+            good, = (said for status, said in op["responses"].items() if status.startswith("2"))
+            answer = good["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
             assert served[path, method.upper()].response_model.__name__ == answer
             assert served[path, method.upper()].endpoint.__name__ == op["operationId"]
 
@@ -71,3 +72,11 @@ def test_the_commands_are_its_webhooks(doc):
 def test_a_live_stats_answer_carries_the_state_the_clock_sends_on(doc):
     schemas = doc["components"]["schemas"]
     assert {"$ref": "#/components/schemas/NightState"} in schemas["LiveStatsData"]["properties"]["night"]["anyOf"]
+
+
+@pytest.mark.api
+def test_a_job_report_leaves_out_only_what_a_run_may_not_have(doc):
+    """gofer sends the type made from this, so a field that may be missing here is a pointer there."""
+    report = doc["components"]["schemas"]["JobReport"]
+    assert set(report["properties"]) - set(report["required"]) == {"http_status", "error_message", "response_snippet"}
+    assert doc["components"]["schemas"]["JobResult"]["enum"] == ["success", "failure"]

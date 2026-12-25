@@ -24,7 +24,7 @@ from cv_core.logging import get_logger
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from db.models.nba.cron_job_run import CronJobRun
-from schemas.cron import CronJobRunCreate, CronJobRunEntry
+from schemas.cron import CronJobRunEntry, JobReport, JobReportKept
 from services.alert_service import AlertEvent, cron_streak_threshold, get_alert_service
 
 router = APIRouter(prefix="/cron", tags=["cron"])
@@ -67,7 +67,7 @@ def streak_key(job_name: str) -> str:
     return f"cron_failure_streak:{job_name}"
 
 
-def _alert_on_streak(body: CronJobRunCreate, recent_results: list[str]) -> None:
+def _alert_on_streak(body: JobReport, recent_results: list[str]) -> None:
     """Runs on the worker thread right after the row is written (`recent_results` includes it)."""
     threshold = cron_streak_threshold(body.job_name)
     alerts = get_alert_service()
@@ -109,11 +109,11 @@ def _alert_on_streak(body: CronJobRunCreate, recent_results: list[str]) -> None:
     ))
 
 
-@router.post("/job-runs", status_code=201)
+@router.post("/job-runs", response_model=JobReportKept, status_code=201)
 async def ingest_cron_run(
-    body: CronJobRunCreate,
+    body: JobReport,
     _: str = Security(verify_pipeline_token),
-) -> dict:
+) -> JobReportKept:
     """
     Ingest a cron job execution report from gofer.
     Called fire-and-forget by gofer after each trigger attempt.
@@ -140,7 +140,7 @@ async def ingest_cron_run(
     except Exception as exc:  # alerting never fails the ingest
         log.warning("cron_streak_alert_failed", job=body.job_name, error=type(exc).__name__)
 
-    return {"status": "ok"}
+    return JobReportKept(status="ok")
 
 
 @router.get("/job-runs", response_model=list[CronJobRunEntry])

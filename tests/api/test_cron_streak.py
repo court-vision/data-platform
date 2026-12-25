@@ -171,3 +171,25 @@ def test_ingest_still_succeeds_when_alerting_blows_up(client, alerts, monkeypatc
 def test_job_runs_require_the_pipeline_token(client):
     res = client.post("/v1/internal/cron/job-runs", json={})
     assert res.status_code in (401, 403)
+
+
+@pytest.mark.api
+def test_a_report_is_stored_as_gofer_writes_it(client, alerts):
+    """Go leaves out what a run doesn't have, and writes times to the nanosecond."""
+    body = (b'{"job_name":"live-stats","triggered_at":"2026-12-25T08:00:00.123456789Z",'
+            b'"completed_at":"2026-12-25T08:00:01.5Z","duration_ms":1376,"result":"failure","attempts":2}')
+    res = client.post("/v1/internal/cron/job-runs", content=body, headers=_headers() | {"Content-Type": "application/json"})
+    assert res.status_code == 201, res.text
+    row, = FakeCronJobRun.rows
+    assert row.triggered_at == datetime(2026, 12, 25, 8, 0, 0, 123456, tzinfo=timezone.utc)
+    assert (row.result, row.duration_ms, row.attempts) == ("failure", 1376, 2)
+    assert (row.http_status, row.error_message, row.response_snippet) == (None, None, None)
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("wrong", [{"result": "ok"}, {"attempts": None}])
+def test_a_report_that_isnt_one_is_refused(client, wrong):
+    body = {"job_name": "live-stats", "triggered_at": BASE.isoformat(), "completed_at": BASE.isoformat(),
+            "duration_ms": 1, "result": "success", "attempts": 1} | wrong
+    assert client.post("/v1/internal/cron/job-runs", json=body, headers=_headers()).status_code == 422
+    assert FakeCronJobRun.rows == []
