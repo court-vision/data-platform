@@ -1299,6 +1299,8 @@ export interface ModelVersions {
 export interface ModelVersionEntry {
   /** (RFC 3339) */
   adopted_at: string | null;
+  /** trial: by itself, after its trial. dashboard: by hand */
+  adopted_by: string | null;
   board: ModelIdeaMark[];
   /** (RFC 3339) */
   created_at: string;
@@ -1319,9 +1321,13 @@ export interface ModelVersionEntry {
    * since, and can't be adopted
    */
   of_this_file: boolean;
+  /** It is being tried on new games, and goes live by itself if it does no harm */
+  on_trial: boolean;
   /** Better at something, and worse at nothing and for no group of players by more than 0.2% */
   passes: boolean;
   seasons: string[];
+  /** How it did on new games. Null: no night yet, or never tried */
+  trial: ModelVersionTrial | null;
   verdict: "better" | "mixed" | "same" | "worse";
 }
 
@@ -1333,6 +1339,20 @@ export interface ModelVersionMoved {
   /** How far that is: 1 is as far as the number could reasonably have been off by */
   steps: number;
   was: number;
+}
+
+/** A refit beside the numbers in force on the nights since it was made, which neither had seen. */
+export interface ModelVersionTrial {
+  /**
+   * Points, minutes and the chance to play, priced that morning. Empty after one night, which says
+   * nothing of luck
+   */
+  board: ModelIdeaMark[];
+  lines: number;
+  nights: string[];
+  outcome: "running" | "held" | "harmed";
+  /** How many nights a trial takes */
+  takes: number;
 }
 
 /** Response for GET /v1/dashboard/pipelines/{name}/runs. */
@@ -2483,6 +2503,7 @@ export interface components {
     "ModelVersions": ModelVersions;
     "ModelVersionEntry": ModelVersionEntry;
     "ModelVersionMoved": ModelVersionMoved;
+    "ModelVersionTrial": ModelVersionTrial;
     "PipelineRunsResponse": PipelineRunsResponse;
     "PipelineRunsData": PipelineRunsData;
     "PipelineInfo": PipelineInfo;
@@ -3155,8 +3176,9 @@ export interface routes {
    * Between midnight and 3 AM ET the backend's day is still yesterday, and a run then, forced or not,
    * stores nothing: yesterday morning's projection and boards are never replaced by ones that have
    * seen last night's games. Once the boards are stored, the model-score pipeline is started in the
-   * background: how the stored lines did on the nights since. Nothing waits for it, and the next
-   * morning's run makes up for one that failed.
+   * background: how the stored lines did on the nights since. Then what those nights call for, a refit
+   * of the model or a refit's trial, on the mornings they call for one (services/model_tuning.py).
+   * Nothing waits for either, and the next morning's run makes up for one that failed.
    */
   "POST /v1/internal/pipelines/daily-rankings": {
     query: {
@@ -3357,9 +3379,11 @@ export interface routes {
   };
   /**
    * Trigger the model-refit pipeline: the pricing model's numbers fitted again on every season stored,
-   * into nba.model_versions with how they did on seasons they had not seen. By hand, and two or three
-   * minutes. It changes no price: a version is priced from once it is adopted (`POST
-   * /v1/dashboard/model/versions/{id}/adopt`).
+   * into nba.model_versions with how they did on seasons they had not seen. Two or three minutes. The
+   * daily-rankings trigger starts one when four weeks of new nights are in, or two with a miss that
+   * lasts; this route is the same run on demand. It changes no price: one that passes is tried on the
+   * nights that follow (`/model-trial`), and priced from once it held, or once it is adopted by hand
+   * (`POST /v1/dashboard/model/versions/{id}/adopt`).
    */
   "POST /v1/internal/pipelines/model-refit": {
     query: undefined;
@@ -3377,6 +3401,18 @@ export interface routes {
       /** Score every night of the season again, not only the ones with no score. */
       force?: boolean;
     };
+    takes: undefined;
+    answers: PipelineResponse;
+  };
+  /**
+   * Trigger the model-trial pipeline: the newest refit that passed, beside the numbers in force on the
+   * nights since it was made. After a week of nights it is adopted and the engine prices from it, or
+   * it did harm and never is. The daily-rankings trigger starts it on each morning with a night to
+   * try; this route is the same run on demand. With no refit on trial, or no night since, it stores
+   * nothing.
+   */
+  "POST /v1/internal/pipelines/model-trial": {
+    query: undefined;
     takes: undefined;
     answers: PipelineResponse;
   };

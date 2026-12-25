@@ -13,8 +13,9 @@ const REFIT = "model_refit"
 /**
  * The pricing model's numbers fitted again. A refit is one run of a pipeline:
  * the engine fits them on every season stored and holds them to the ones in
- * force. It changes no price until it is adopted here, and going back is here
- * too. The open version lives in the URL.
+ * force. One that passes is tried on new games and goes live by itself; Adopt
+ * puts it live without the wait, and going back is here too. The open version
+ * lives in the URL.
  */
 export function ModelVersions() {
   usePageContext("Model refits")
@@ -33,14 +34,14 @@ export function ModelVersions() {
       <Head
         back={{ to: "/model", label: "Model" }}
         title="Refits"
-        sub="The model's rules stay as they are; its 140 or so numbers can be fitted again on every season stored, the newest nights included. A refit changes no price until it is adopted."
+        sub="The model's rules stay as they are; its 140 or so numbers are fitted again on every season stored. That happens by itself every four weeks of games, or after two when something has been off for weeks, and so does going live."
         actions={
           <>
             {refit && (
               <RunPipelineButton
                 pipeline={refit}
                 label="Refit"
-                text="Fits every number again on every season stored and scores the result. It takes a few minutes and changes no price."
+                text="Fits every number again on every season stored and scores the result. It takes a few minutes and changes no price: one that passes goes on trial first."
               />
             )}
             <RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={MODEL_REFETCH_MS} />

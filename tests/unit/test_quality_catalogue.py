@@ -71,7 +71,7 @@ class TestCatalogue:
     def test_every_pipeline_with_a_run_to_expect_has_a_timing_check(self):
         watched = {check.pipeline for check in TIMING_CHECKS}
         unscheduled = {name for name, cls in PIPELINE_REGISTRY.items() if cls.config.cron_job_name is None}
-        assert unscheduled == {"season_history", "injury_report_history", "model_refit"}
+        assert unscheduled == {"season_history", "injury_report_history", "model_refit", "model_trial"}
         assert watched == set(PIPELINE_REGISTRY) - NO_DAILY_RUN - unscheduled
 
     @pytest.mark.parametrize(("pipeline", "expectation", "name"), [
@@ -87,6 +87,7 @@ class TestCatalogue:
         ("season_history", None, None),
         ("injury_report_history", None, None),
         ("model_refit", None, None),
+        ("model_trial", None, None),
     ])
     def test_what_a_pipeline_is_expected_to_have_run_for(self, pipeline, expectation, name):
         config = PIPELINE_REGISTRY[pipeline].config

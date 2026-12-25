@@ -4,9 +4,18 @@ import { Fragment, useState, type ReactNode } from "react"
 import { Block, Chip, Pop, Sep } from "@/components/blocks"
 import { Change, Scoreboard } from "@/components/IdeaBlocks"
 import type { VersionMove } from "@/hooks/useModel"
-import { markOf, seasonsText, verdictWord, WHENS } from "@/lib/ideas"
+import { figureLabel, markOf, seasonsText, verdictWord, WHENS } from "@/lib/ideas"
 import { formatCentral } from "@/lib/time"
-import { versionName, versionState, weightName, weightText, type ModelVersion, type ModelVersions } from "@/lib/versions"
+import {
+  trialNights,
+  versionName,
+  versionState,
+  weightName,
+  weightText,
+  type ModelVersion,
+  type ModelVersions,
+  type ModelVersionTrial,
+} from "@/lib/versions"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
 import i from "./ideas.module.css"
@@ -78,7 +87,11 @@ export function InForceBlock({ data, busy, onMove }: { data: ModelVersions; busy
         {now ? (
           <>
             Version {now.id}, fitted {formatCentral(now.created_at)} on {seasonsText(now)}
-            {now.adopted_at && ` and adopted ${formatCentral(now.adopted_at)}`}.
+            {now.adopted_at &&
+              (now.adopted_by === "trial"
+                ? `. It went live by itself ${formatCentral(now.adopted_at)}, after a week beside the numbers before it`
+                : ` and adopted ${formatCentral(now.adopted_at)}`)}
+            .
           </>
         ) : (
           "The numbers the engine was built with. No refit of them has been adopted."
@@ -120,6 +133,25 @@ function MovedNumbers({ version }: { version: ModelVersion }) {
   )
 }
 
+/** How a refit did on the nights since it was made, beside the numbers in force. */
+function Trial({ trial }: { trial: ModelVersionTrial }) {
+  return (
+    <p className={i.facts}>
+      <span>
+        On new games, {trialNights(trial)}: {trial.nights.length} of {trial.takes} nights, {trial.lines.toLocaleString()} lines
+      </span>
+      {trial.board.map((mark) => (
+        <Fragment key={mark.figure}>
+          <Sep />
+          <span>
+            {figureLabel(mark.figure).toLowerCase()} <Change figure={mark.figure} held={mark} label={`${figureLabel(mark.figure)}, on new games`} />
+          </span>
+        </Fragment>
+      ))}
+    </p>
+  )
+}
+
 /** Every refit, a row each, one of them open on its whole scoreboard and what it moved. */
 export function RefitsBlock({ data, open, busy, onOpen, onMove }: {
   data: ModelVersions
@@ -133,10 +165,10 @@ export function RefitsBlock({ data, open, busy, onOpen, onMove }: {
     <Block
       title="Every refit"
       count={data.versions.length}
-      text="How much smaller the typical miss in points is than with the version in force at the time, on seasons the refit had not seen: each season is priced on numbers fitted without it. A refit passes when it is better at something, and worse at nothing and for no group of players by more than 0.2%. Only one that passes can be adopted."
+      text="How much smaller the typical miss in points is than with the version in force at the time, on seasons the refit had not seen: each season is priced on numbers fitted without it. A refit passes when it is better at something, and worse at nothing and for no group of players by more than 0.2%. One that passes is tried on a week of new nights beside the live numbers, and goes live by itself unless it does harm there. Adopt puts it live without the wait."
     >
       {data.versions.length === 0 ? (
-        <p className={s.empty}>The model has not been fitted again yet. A refit takes a few minutes and changes no price.</p>
+        <p className={s.empty}>The model has not been fitted again yet. The first refit starts by itself after the next morning's scores.</p>
       ) : (
         <div className={s.bleed}>
           <table className={s.table} style={{ minWidth: "64rem" }}>
@@ -211,6 +243,7 @@ export function RefitsBlock({ data, open, busy, onOpen, onMove }: {
                               <Sep />
                               <span>{state.why.charAt(0).toLowerCase() + state.why.slice(1)}</span>
                             </p>
+                            {version.trial && <Trial trial={version.trial} />}
                             <Scoreboard {...version} />
                             <MovedNumbers version={version} />
                           </div>
