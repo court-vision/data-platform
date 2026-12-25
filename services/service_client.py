@@ -64,14 +64,6 @@ class Call(Generic[Answers]):
     error: Optional[str]                # what the failure said
 
 
-def excerpt(text: Optional[str], token: str = "") -> str:
-    """The start of what a failure said, for the log, with the token cut out wherever it is quoted."""
-    text = (text or "").strip()
-    if token.strip():
-        text = text.replace(token.strip(), "[token]")
-    return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
-
-
 def _unsendable(token: str) -> bool:
     """A token no header can carry: one with a line break in it, or a character outside Latin-1.
     The libraries refuse such a header by quoting it, token and all, and not always with an
@@ -139,7 +131,11 @@ class ServiceClient:
         return NoAnswer(f"{self.reasons}http_{response.status_code}", response.status_code, self._excerpt(response.text))
 
     def _excerpt(self, text: Optional[str]) -> str:
-        return excerpt(text, self._token)
+        """The start of what a failure said, for the log, with the token cut out wherever it is quoted."""
+        text = (text or "").strip()
+        if self._token.strip():
+            text = text.replace(self._token.strip(), "[token]")
+        return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
 
     def _put(self, kind: type[Got], route: Route[Takes, Answers], build: Callable[[], Takes],
              read: Callable[[Answers], Got], timeout: float, correlation_id: Optional[str]) -> tuple[Got, Call[Answers]]:

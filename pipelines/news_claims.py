@@ -6,7 +6,7 @@ James (2026-12-05): news often comes before the NBA's official report, so a
 verdict should be able to move on news first; try a structured decision model
 such as Jev for reading it. The news feed (pipelines/news_feed.py) already
 stores the items. This asks Jev (TypeSafe's "System One" model, through
-OpenRouter: services/jev_client.py) two questions about each one and each
+OpenRouter: cv_core.jev) two questions about each one and each
 player it is about: does the text say whether he plays his team's next game,
 and which of the NBA report's five words does it give him for it
 (pipelines/transformers/news_claims.py has the questions and how an answer is
@@ -90,6 +90,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Mapping, Optional
 
+from cv_core.jev import Decision, JevClient
 from cv_core.nba_calendar import nba_date_et
 from core.settings import settings
 from db.base import db
@@ -112,7 +113,6 @@ from pipelines.transformers.news_claims import (
     state_for,
     still_ahead,
 )
-from services.jev_client import Decision, jev_client_from_settings
 
 NAME = "news_claims"
 
@@ -422,7 +422,8 @@ class NewsClaimsPipeline(BasePipeline):
 
     def __init__(self):
         super().__init__()
-        self.client = jev_client_from_settings()
+        key = settings.openrouter_api_key
+        self.client = JevClient(key.get_secret_value() if key is not None else None, settings.news_claims_model)
 
     def execute(self, ctx: PipelineContext) -> None:
         now = datetime.now(timezone.utc)

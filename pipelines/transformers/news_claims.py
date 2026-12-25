@@ -4,7 +4,7 @@ model: the questions, the content they are asked about, and how the answers are
 read. Pure: no I/O, no ORM, no clock (pipelines/news_claims.py does the rest).
 
 The model is Jev, TypeSafe's "System One" decision model, reached through
-OpenRouter's Decisions API (services/jev_client.py). It writes no text. A
+OpenRouter's Decisions API (cv_core.jev). It writes no text. A
 request carries a `state` (the content) and named questions of a fixed type,
 and each answer is a typed value with probabilities:
 

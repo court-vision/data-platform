@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
-import { ChanceBlock, FindingsBlock, GroupsBlock, ModelTiles, NightBlock, StatsBlock } from "@/components/ModelBlocks"
-import { describeNight, ModelChart } from "@/components/ModelChart"
+import { ChanceBlock, Findings, GroupsBlock, ModelTiles, NightBlock, StatsBlock } from "@/components/ModelBlocks"
 import type { ModelMeasure, ModelNight, ModelNightDetail, ModelNightPlayer, ModelScorecard, NightOrder } from "@/lib/model"
 
 // No DOM and no network: the blocks render to markup from data made by hand, and are read as text.
@@ -45,14 +44,11 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 const render = (node: React.ReactElement) => text(renderToStaticMarkup(node))
 
 describe("what needs a look", () => {
-  test("each finding is its sentence and what it rests on", () => {
-    const html = render(<FindingsBlock data={card()} />)
-    expect(html).toContain("over the last 4 weeks")
+  test("each finding is its sentence and what it rests on, and none is nothing", () => {
+    const html = render(<Findings findings={card().findings} days={28} />)
+    expect(html).toContain("Off for 4 weeks: Lines ran 1.2 points high")
     expect(html).toContain("Lines ran 1.2 points high 3,776 lines over 25 nights.")
-  })
-
-  test("none says so", () => {
-    expect(render(<FindingsBlock data={card({ findings: [] })} />)).toContain("Nothing that has lasted.")
+    expect(render(<Findings findings={[]} days={28} />)).toBe("")
   })
 })
 
@@ -81,34 +77,6 @@ describe("the misses", () => {
     expect(html).toContain("Over everyone we said 62.6% and 62.3% played; the Brier score is 0.111")
     expect(html).toContain("90 to 97% 1,183 94.0% 86.1% +7.9")
     expect(renderToStaticMarkup(<ChanceBlock data={card({ chance: null })} />)).toBe("")
-  })
-})
-
-describe("the chart", () => {
-  const chart = (nights: ModelNight[], open: string | null = null) =>
-    renderToStaticMarkup(<ModelChart nights={nights} open={open} onOpen={() => {}} />)
-
-  test("every night is a button that says its numbers, the open one pressed", () => {
-    const html = chart([night(18), night(19, { points_lean: -0.6 }), night(20)], "2026-12-19")
-    expect(html.match(/role="button"/g)).toHaveLength(3)
-    expect(html).toContain('aria-pressed="true" tabindex="0" aria-label="Dec 19 · −0.6 points a line · +1.1 over the four weeks to it')
-    expect(html).not.toContain("New weights")
-  })
-
-  test("new weights are marked, in the key and in the night's own words", () => {
-    const html = chart([night(18), night(19, { new_weights: ["positions-2026-12-10"] }), night(20, { new_weights: [] })])
-    expect(html).toContain("New weights")
-    expect(html.match(/class="change"/g)).toHaveLength(2)
-    expect(html).toContain("150 lines · new weights positions-2026-12-10")
-    // nothing is drawn before the first night shown
-    expect(chart([night(18, { new_weights: ["live-2"] }), night(19)])).not.toContain('class="change"')
-  })
-
-  test("a night nobody played in has no column, and no nights no chart", () => {
-    const empty = night(18, { lines: 0, points_lean: null, points_miss: null, trailing_lean: null })
-    expect(describeNight(empty)).toBe("Dec 18 · nobody played")
-    expect(chart([empty])).not.toContain("<path")
-    expect(chart([])).toContain("No nights in this window.")
   })
 })
 

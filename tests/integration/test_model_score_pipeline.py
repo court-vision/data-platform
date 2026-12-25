@@ -17,7 +17,7 @@ import pytest
 from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection
-from db.models.nba import ModelScore, NightPrice
+from db.models.nba import ModelScore, NightLine, NightPrice
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
@@ -25,7 +25,8 @@ from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import model_score
 from pipelines.model_score import ModelScorePipeline
 from schemas.common import ApiStatus
-from services import model_scores
+from services import model_lines, model_scores
+from services.engine_client import FIGURES
 from services.features_client import NoAnswer
 from services.live_projection_inputs import LIVE_STATS_PIPELINE
 from services.live_projection_shapes import LINE_KEYS
@@ -40,13 +41,14 @@ TODAY = date(YEAR, 12, 22)
 NIGHTS = [date(YEAR, 12, day) for day in (1, 8, 15, 21)]
 WEMBY, CASTLE, JOKIC, MOVED = 1641705, 1642264, 203999, 7
 LINE = dict.fromkeys(LINE_KEYS, 1.0)
+STEPS = ["usual", "recent", "opponent"]
 
 
 @pytest.fixture(scope="module", autouse=True)
 def tables(integration_db):
-    db.create_tables([PlayerProfile, PlayerHistory, PlayerProjection, ModelScore, NightPrice], safe=True)
+    db.create_tables([PlayerProfile, PlayerHistory, PlayerProjection, ModelScore, NightLine, NightPrice], safe=True)
     yield
-    db.drop_tables([ModelScore, NightPrice])
+    db.drop_tables([ModelScore, NightLine, NightPrice])
 
 
 def _game_id(n: int) -> str:
@@ -73,6 +75,7 @@ class Engine(StandIn):
     def __init__(self):
         super().__init__()
         self.fails_on = None
+        self.no_steps_on: set[date] = set()
 
     def answer(self, route, body):
         if date.fromisoformat(body["game_date"]) == self.fails_on:
@@ -82,15 +85,24 @@ class Engine(StandIn):
         played = [p for p in players if p["had"]]
         miss = {"n": len(played), "said": 25.0 * len(played), "had": 24.0 * len(played), "off": 9.0 * len(played),
                 "squared": 150.0 * len(played)}
+        whole = {p["player_id"]: [25.0, 31.5, *[1.0] * 12] for p in players}
+        steps = "steps" in body and date.fromisoformat(body["game_date"]) not in self.no_steps_on
+        after = [[v - (len(STEPS) - 1 - k) for v in whole[WEMBY]] for k in range(len(STEPS))]
         odds = {"n": len(players), "said": 0.9 * len(players), "played": len(played), "squared": 0.0}
         return {
             "as_of": body["as_of"], "game_date": body["game_date"], "versions": ["v1"], "players": len(players),
             "played": len(played),
-            "score": {"points": miss, "minutes": miss, "points_at_his_minutes": miss, "stats": {"pts": miss},
+            "score": {"points": miss, "minutes": miss, "points_at_his_minutes": miss, "stats": dict.fromkeys(LINE_KEYS, miss),
                       "against_average": {}, "chance": odds, "chance_bins": [], "groups": []},
             "nights": [{"player_id": p["player_id"], "chance": 0.9, "minutes": 31.5, "points": 25.0,
-                        "had_minutes": p["had"] and p["had"]["min"], "had_points": p["had"] and p["had"]["pts"]}
+                        "had_minutes": p["had"] and p["had"]["min"], "had_points": p["had"] and p["had"]["pts"],
+                        "line": whole[p["player_id"]],
+                        "had": p["had"] and [p["had"]["pts"], p["had"]["min"], *(p["had"][key] for key in LINE_KEYS)],
+                        "steps": after if steps and p["player_id"] != JOKIC else None}
                        for p in players],
+            "figures": list(FIGURES), "no_steps": None if steps or "steps" not in body else "the reads failed",
+            "steps": {"steps": STEPS, "said": [[v * len(played) for v in line] for line in after],
+                      "squared": after} if steps else None,
         }
 
     def questions(self) -> list[tuple[date, date, dict[int, dict]]]:
@@ -104,7 +116,8 @@ class Engine(StandIn):
 
 @pytest.fixture(autouse=True)
 def engine(clean_integration_tables, monkeypatch):
-    db.execute_sql("TRUNCATE nba.player_projections, nba.player_history, nba.player_profiles, nba.model_scores "
+    db.execute_sql("TRUNCATE nba.player_projections, nba.player_history, nba.player_profiles, nba.model_scores, "
+                   "nba.night_lines "
                    "RESTART IDENTITY CASCADE")
     for pid, name in ((WEMBY, "Victor Wembanyama"), (CASTLE, "Stephon Castle"), (JOKIC, "Nikola Jokic"), (MOVED, "Moved")):
         Player.create(id=pid, name=name, name_normalized=name.lower())
@@ -139,7 +152,83 @@ def test_the_first_run_scores_every_night_since_the_first_stored_morning(engine)
     assert own.score["points"]["n"] == 2 and own.pipeline_run_id is not None
     assert [(p["player_id"], p["team"], p["had_points"]) for p in own.nights] == [
         (JOKIC, "DEN", 24.0), (WEMBY, "SAS", 21.0), (CASTLE, "SAS", None)]
-    assert stored[NIGHTS[1], 7].nights is None
+    assert set(own.nights[0]) == {"player_id", "team", "chance", "minutes", "points", "had_minutes", "had_points"}
+    assert stored[NIGHTS[1], 7].nights is None and stored[NIGHTS[1], 7].steps is None
+    assert own.steps["steps"] == STEPS
+
+
+def test_every_line_of_a_nights_own_morning_is_kept_whole(engine):
+    _run()
+    assert {"steps" in body for _path, body in engine.asked if body["as_of"] != body["game_date"]} == {False}
+    assert {row.game_date for row in NightLine.select()} == set(NIGHTS)
+    wemby, castle, jokic = (NightLine.get(game_date=NIGHTS[1], player_id=pid) for pid in (WEMBY, CASTLE, JOKIC))
+    assert (wemby.season, wemby.team) == (SEASON, "SAS") and wemby.chance == pytest.approx(0.9)
+    assert wemby.projected == [25.0, 31.5, *[1.0] * 12] and wemby.actual[:3] == [21.0, 30.0, 21.0]
+    assert len(wemby.steps) == 3 and wemby.steps[0][:2] == [23.0, 29.5]
+    assert castle.actual is None and castle.steps is not None and jokic.steps is None
+
+    # the NBA corrects a box score: his line of the night is replaced, and nobody's is there twice
+    count = NightLine.select().count()
+    PlayerGameStats.update(pts=40).where((PlayerGameStats.player == WEMBY) & (PlayerGameStats.game == _game_id(3))).execute()
+    _run()
+    assert NightLine.get(game_date=NIGHTS[3], player_id=WEMBY).actual[0] == 40.0
+    assert NightLine.select().count() == count
+
+
+def test_nights_scored_without_their_steps_are_filled_in_but_for_one_the_engine_cannot_tell(engine, monkeypatch):
+    told = []
+    monkeypatch.setattr(ModelScorePipeline, "_tell", staticmethod(lambda ctx, season, first: told.append(first)))
+    _run()
+    ModelScore.update(steps=None).execute()                 # as before there were any
+    NightLine.delete().execute()
+    engine.asked.clear()
+    engine.no_steps_on = {NIGHTS[1]}
+    assert _run().status == ApiStatus.SUCCESS
+    # the last few nights again as ever, then those without them, and one it can't tell holds up none after it
+    assert engine.nights() == [(NIGHTS[3], 0), (NIGHTS[0], 0), (NIGHTS[1], 0), (NIGHTS[2], 0)]
+    assert told == [set()], "a night filled in is not news"
+
+    engine.asked.clear()
+    engine.no_steps_on = set()
+    _run()
+    assert engine.nights() == [(NIGHTS[3], 0), (NIGHTS[1], 0)]
+    engine.asked.clear()
+    _run()
+    assert engine.nights() == [(NIGHTS[3], 0)]
+    assert {row.game_date for row in NightLine.select()} == set(NIGHTS)
+
+
+def test_the_view_reads_the_season_a_night_and_a_player(engine):
+    assert model_lines.season([]) is None and model_lines.night(NIGHTS[0]) is None and model_lines.player(WEMBY) is None
+    _run()
+    ModelScore.update(version="v1+near-2026-12-14").where(ModelScore.game_date >= NIGHTS[2]).execute()
+    # a night from before the model had one of its steps
+    ModelScore.update(steps={"steps": STEPS[:2], "said": [], "squared": []}).where(
+        (ModelScore.game_date == NIGHTS[0]) & (ModelScore.days_ahead == 0)).execute()
+    ideas = [{"id": "a", "name": "Teammates count more tonight", "short": "Teammates", "step": "recent", "part": "near",
+              "since": "2026-12-14"}]
+    season = model_lines.season(ideas)
+    assert season.figures[:3] == ["points", "min", "pts"] and [step.key for step in season.steps] == STEPS
+    assert [idea.short for idea in season.steps[1].ideas] == ["Teammates"] and season.steps[0].ideas == []
+    assert [night.game_date for night in season.nights] == NIGHTS
+    assert [night.changes for night in season.nights] == [[], [], ["Teammates"], []]
+    assert [night.steps is None for night in season.nights] == [True, False, False, False]
+    night = season.nights[1]
+    assert (night.lines, night.projected[0], night.actual[0], len(night.steps.after)) == (2, 50.0, 48.0, 3)
+    assert [(one.name, one.team) for one in season.players] == [
+        ("Moved", "SAS"), ("Nikola Jokic", "DEN"), ("Stephon Castle", "SAS"), ("Victor Wembanyama", "SAS")]
+
+    one = model_lines.night(NIGHTS[1])
+    assert [(p.name, p.actual is None) for p in one.players] == [
+        ("Nikola Jokic", False), ("Victor Wembanyama", False), ("Stephon Castle", True)]
+    wemby = model_lines.player(WEMBY)
+    assert (wemby.name, wemby.team, [n.game_date for n in wemby.nights]) == ("Victor Wembanyama", "SAS", NIGHTS)
+    assert wemby.nights[2].actual[2] == 22.0
+    # a night says which steps its players' own are told in: that first one's are not the page's
+    assert one.steps == STEPS and len(one.players[1].steps) == 3
+    assert model_lines.night(NIGHTS[0]).steps == STEPS[:2]
+    ModelScore.update(steps=None).where(ModelScore.game_date == NIGHTS[0]).execute()
+    assert model_lines.night(NIGHTS[0]).steps == []
 
 
 def test_a_player_is_sent_as_he_was_stored_with_what_he_did(engine):
