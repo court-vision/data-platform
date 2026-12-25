@@ -173,11 +173,14 @@ export function trendOf(nights: readonly LineNight[], drawn: readonly LineNight[
 
 /* ---------------------------------------------------------------- scales */
 
+/** Values closer together than this are one value to a reader, so no axis is stretched over them. */
+const FLAT = 0.01
+
 /** Round values that cover `values` with a little air, about `count` of them. */
 export function ticksOver(values: readonly number[], count = 4): number[] {
   if (values.length === 0) return [0, 1]
   let [low, high] = [Math.min(...values), Math.max(...values)]
-  if (high - low < 1e-9) [low, high] = [low - 0.5, high + 0.5]
+  if (high - low < FLAT) [low, high] = [low - 0.5, high + 0.5]
   const raw = (high - low) / count
   const power = 10 ** Math.floor(Math.log10(raw))
   const step = [1, 2, 2.5, 5, 10].map((unit) => unit * power).find((unit) => unit >= raw)!

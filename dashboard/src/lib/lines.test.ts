@@ -130,6 +130,12 @@ describe("numbers and scales", () => {
     expect(ticksOver([])).toEqual([0, 1])
     expect([[0, 2, 4], [0.4, 0.45, 0.5], [0, 0.1]].map(decimalsOf)).toEqual([0, 2, 1])
     expect(decimalsOf(ticksOver([0, 0.1]))).toBe(3)
+    // values a hair apart are drawn as one, on an axis whose labels still differ
+    for (const values of [[0, 1e-6], [22, 22 + 1e-7], [0, 0.01]]) {
+      const ticks = ticksOver(values)
+      expect(new Set(ticks.map((tick) => tick.toFixed(decimalsOf(ticks)))).size).toBe(ticks.length)
+      expect(decimalsOf(ticks)).toBeLessThanOrEqual(4)
+    }
     expect(scale([0, 10], [100, 0])(2.5)).toBe(75)
   })
 })
