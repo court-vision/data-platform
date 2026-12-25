@@ -125,7 +125,18 @@ def test_every_open_alert_shows_however_many_there_are(tables, monkeypatch):
     for day in range(1, 4):
         alert(f"open {day}", opened=day)
         alert(f"closed {day}", opened=9, closed=day)
-    assert [a.title for a in build_overview("30d", NOW).alerts] == ["open 1", "open 2", "open 3", "closed 1"]
+    found = build_overview("30d", NOW)
+    assert [a.title for a in found.alerts] == ["open 1", "open 2", "open 3", "closed 1"]
+    assert found.closed_alerts == 3
+
+
+def test_a_window_starts_at_midnight_in_utc_whatever_the_database_s_zone(tables):
+    alert("just inside", opened=9, closed=6 + (NOW.hour - 1) / 24)
+    db.execute_sql("SET TIME ZONE 'America/New_York'")
+    try:
+        assert [a.title for a in build_overview("7d", NOW).alerts] == ["just inside"]
+    finally:
+        db.execute_sql("RESET TIME ZONE")
 
 
 

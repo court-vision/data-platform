@@ -871,6 +871,8 @@ export interface MetricsOverview {
   alerts: MetricAlert[];
   /** False until the backend has made the tables */
   available: boolean;
+  /** How many closed in the window. `alerts` has the latest 100 of them */
+  closed_alerts: number;
   metrics: MetricSummary[];
   /** (YYYY-MM-DD) */
   since: string;
@@ -957,6 +959,8 @@ export interface MetricResponse {
 export interface MetricDetail {
   alerts: MetricAlert[];
   available: boolean;
+  /** How many closed in the window. `alerts` has the latest 100 of them */
+  closed_alerts: number;
   /** None when no service measures it */
   metric: MetricSummary | null;
   /** The newest first */

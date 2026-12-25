@@ -1,7 +1,7 @@
 import { useParams } from "react-router"
 
 import { Block, Choice, Head, Lost, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tag, Tiles } from "@/components/blocks"
-import { Alerts, OutcomeChip } from "@/components/MetricBlocks"
+import { Alerts, NoneYet, OutcomeChip } from "@/components/MetricBlocks"
 import { StackedDays } from "@/components/StackedDays"
 import { usePageContext } from "@/components/shell/pageContext"
 import { METRICS_REFETCH_MS, useMetric } from "@/hooks/useMetrics"
@@ -41,7 +41,7 @@ export function Metric() {
   const metric = data?.metric
   const back = { to: window === "30d" ? "/metrics" : `/metrics?window=${window}`, label: "Metrics" }
 
-  if (data && !metric) return <Lost title={`No metric ${name} from ${service}`} back={{ ...back, label: "Back to metrics" }} />
+  if (data?.available && !metric) return <Lost title={`No metric ${name} from ${service}`} back={{ ...back, label: "Back to metrics" }} />
 
   return (
     <Page>
@@ -69,12 +69,14 @@ export function Metric() {
         </Notice>
       )}
 
-      {!data || !metric ? (
+      {!data ? (
         query.error ? null : <SheetSkeleton label="Loading the metric" />
+      ) : !metric ? (
+        <NoneYet />
       ) : (
         <>
           <Totals metric={metric} window={data.window} />
-          {data.alerts.length > 0 && <Alerts alerts={data.alerts} now={now} window={data.window} named={false} />}
+          {data.alerts.length > 0 && <Alerts alerts={data.alerts} closedInAll={data.closed_alerts} now={now} window={data.window} named={false} />}
           <Block
             title="By day"
             note="days in UTC"
@@ -101,6 +103,7 @@ export function Metric() {
             points={data.points}
             metric={metric}
             outcome={outcome}
+            loading={query.isPlaceholderData}
             onOutcome={(value) => update("show", value, "all")}
           />
         </>
@@ -194,28 +197,31 @@ function Reasons({ data, now }: { data: MetricDetail; now: number }) {
   )
 }
 
-function Points({
+export function Points({
   points,
   metric,
   outcome,
+  loading,
   onOutcome,
 }: {
   points: MetricPoint[]
   metric: MetricSummary
   outcome: OutcomeChoice
+  /** `points` are the last window's or filter's, there until this one's answer comes. */
+  loading: boolean
   onOutcome: (value: OutcomeChoice) => void
 }) {
   return (
     <Block
       title="Latest points"
-      count={points.length}
+      count={loading ? undefined : points.length}
       note="Central time"
       right={<Choice label="Show" options={OUTCOME_CHOICES} value={outcome} onChange={onOutcome} />}
     >
       {points.length === 0 ? (
-        <p className={s.empty}>{outcome === "all" ? "None kept from this window." : `None in this window that ended ${outcome}.`}</p>
+        <p className={s.empty}>{loading ? "Loading the points." : outcome === "all" ? "None kept from this window." : `None in this window that ended ${outcome}.`}</p>
       ) : (
-        <div className={s.bleed}>
+        <div className={`${s.bleed} ${loading ? m.stale : ""}`} aria-busy={loading}>
           <table className={s.table} style={{ minWidth: "48rem" }}>
             <thead>
               <tr>

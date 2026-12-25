@@ -12,10 +12,28 @@ export function OutcomeChip({ outcome }: { outcome: Outcome }) {
   return <Chip tone={TONES[outcome]}>{outcome}</Chip>
 }
 
+/** What stands in for every block until the backend has made the metrics' tables. */
+export function NoneYet() {
+  return (
+    <Block title="Metrics">
+      <p className={s.empty}>No metrics yet. The backend makes their tables with its next deploy.</p>
+    </Block>
+  )
+}
+
 const levelTone = (level: string): Tone => (level === "critical" ? "down" : "warn")
 
+interface AlertsProps {
+  alerts: MetricAlert[]
+  /** How many closed in the window, which can be more than `alerts` holds. */
+  closedInAll: number
+  now: number
+  window: MetricsWindow
+  named?: boolean
+}
+
 /** The problems there are now, each with what to do about it, then those that ended in the window. */
-export function Alerts({ alerts, now, window, named = true }: { alerts: MetricAlert[]; now: number; window: MetricsWindow; named?: boolean }) {
+export function Alerts({ alerts, closedInAll, now, window, named = true }: AlertsProps) {
   const open = openAlerts(alerts)
   const closed = alerts.filter((alert) => alert.closed_at != null)
   return (
@@ -64,14 +82,15 @@ export function Alerts({ alerts, now, window, named = true }: { alerts: MetricAl
           </ul>
         )}
       </Block>
-      {closed.length > 0 && <Closed alerts={closed} window={window} named={named} />}
+      {closed.length > 0 && <Closed alerts={closed} inAll={closedInAll} window={window} named={named} />}
     </>
   )
 }
 
-function Closed({ alerts, window, named }: { alerts: MetricAlert[]; window: MetricsWindow; named: boolean }) {
+function Closed({ alerts, inAll, window, named }: { alerts: MetricAlert[]; inAll: number; window: MetricsWindow; named: boolean }) {
+  const cut = inAll > alerts.length ? `, the latest ${alerts.length} shown` : ""
   return (
-    <Block title="Closed" count={alerts.length} note={`in the last ${window}`}>
+    <Block title="Closed" count={inAll} note={`in the last ${window}${cut}`}>
       <div className={s.bleed}>
         <table className={s.table} style={{ minWidth: "44rem" }}>
           <thead>

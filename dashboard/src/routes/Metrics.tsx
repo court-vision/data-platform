@@ -1,7 +1,7 @@
 import { Link } from "react-router"
 
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tag, Tiles } from "@/components/blocks"
-import { Alerts, DayStrip } from "@/components/MetricBlocks"
+import { Alerts, DayStrip, NoneYet } from "@/components/MetricBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { METRICS_REFETCH_MS, useMetrics } from "@/hooks/useMetrics"
 import { useNow } from "@/hooks/useNow"
@@ -59,13 +59,11 @@ export function Metrics() {
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading metrics" />
       ) : !data.available ? (
-        <Block title="Metrics">
-          <p className={s.empty}>No metrics yet. The backend makes their tables with its next deploy.</p>
-        </Block>
+        <NoneYet />
       ) : (
         <>
           <Totals data={data} />
-          <Alerts alerts={data.alerts} now={now} window={data.window} />
+          <Alerts alerts={data.alerts} closedInAll={data.closed_alerts} now={now} window={data.window} />
           <MetricsBlock data={data} window={window} onWindow={(value) => update("window", value, "30d")} />
         </>
       )}
@@ -82,7 +80,7 @@ function Totals({ data }: { data: MetricsOverview }) {
   return (
     <Tiles
       tiles={[
-        { label: "Open alerts", value: open.length, tone: open.length > 0 ? "down" : "up", note: `${data.alerts.length - open.length} closed in ${data.window}` },
+        { label: "Open alerts", value: open.length, tone: open.length > 0 ? "down" : "up", note: `${data.closed_alerts} closed in ${data.window}` },
         { label: "Metrics", value: measured.length, note: `from ${services} ${services === 1 ? "service" : "services"}` },
         { label: "Points", value: sum(pointsOf).toLocaleString("en-US"), note: `in the last ${data.window}` },
         { label: "Failed", value: failed.toLocaleString("en-US"), tone: failed > 0 ? "warn" : undefined, note: `${sum((metric) => metric.refused).toLocaleString("en-US")} refused, a normal no` },

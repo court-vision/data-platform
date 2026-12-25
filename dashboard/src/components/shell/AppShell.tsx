@@ -12,7 +12,7 @@ import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
 const KEYS: Array<[string, string]> = [
-  [`${PAGES[0].key}–${PAGES[PAGES.length - 1].key}`, "page"],
+  ["1–9, 0", "page"], // as they are on the keyboard
   ["R", "refresh"],
   ["T", "theme"],
 ]

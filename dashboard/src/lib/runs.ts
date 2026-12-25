@@ -168,6 +168,18 @@ export function formatRate(rate: number | null | undefined): string {
   return rate == null ? "—" : `${Math.round(rate * 100)}%`
 }
 
+/**
+ * How tall each part of a stacked column is, from the bottom up. A gap comes out of the part above it, and a part is
+ * never less than `least`: what that takes comes out of the tallest one, so the column keeps its height.
+ */
+export function stackHeights(sizes: readonly number[], gap: number, least: number): number[] {
+  const heights = sizes.map((size, i) => Math.max(size - (i > 0 ? gap : 0), least))
+  const sum = (of: readonly number[]) => of.reduce((total, one) => total + one, 0)
+  const over = sum(heights) + gap * (heights.length - 1) - sum(sizes)
+  const tallest = heights.indexOf(Math.max(...heights))
+  return heights.map((height, i) => (i === tallest ? Math.max(height - over, least) : height))
+}
+
 /** SVG path for a column with a 4px rounded top and a square base. */
 export function columnPath(x: number, y: number, width: number, height: number, baseline: number, radius = 4): string {
   const r = Math.min(radius, width / 2, height)

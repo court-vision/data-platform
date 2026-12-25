@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react"
 
 import { useBarFocus } from "@/hooks/useBarFocus"
-import { columnPath, roveIndex } from "@/lib/runs"
+import { columnPath, roveIndex, stackHeights } from "@/lib/runs"
 import { formatDay } from "@/lib/time"
 import s from "./sheet.module.css"
 import c from "./chart.module.css"
@@ -100,6 +100,7 @@ export function StackedDays<K extends string, D extends StackedDay<K>>({
             {days.map((day, index) => {
               const x = index * slot + (slot - width) / 2
               const stack = parts.filter((part) => (day.parts[part.key] ?? 0) > 0)
+              const heights = stackHeights(stack.map((part) => ((day.parts[part.key] ?? 0) / top) * PLOT_HEIGHT), GAP, least)
               let base = PLOT_TOP + PLOT_HEIGHT
               return (
                 <g
@@ -114,11 +115,8 @@ export function StackedDays<K extends string, D extends StackedDay<K>>({
                 >
                   <rect className={c.dayHit} x={index * slot} y={PLOT_TOP} width={slot} height={PLOT_HEIGHT} fill="transparent" />
                   {stack.map((part, i) => {
-                    const full = ((day.parts[part.key] ?? 0) / top) * PLOT_HEIGHT
-                    // The gap comes out of the segment above it, so the column keeps its height
-                    const gap = i > 0 ? GAP : 0
-                    const height = Math.max(full - gap, least)
-                    const segmentTop = base - gap - height
+                    const height = heights[i]
+                    const segmentTop = base - (i > 0 ? GAP : 0) - height
                     base = segmentTop
                     const last = i === stack.length - 1
                     return last ? (

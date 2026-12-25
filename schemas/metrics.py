@@ -92,6 +92,7 @@ class MetricsOverview(ApiModel):
     until: date
     available: bool = Field(description="False until the backend has made the tables")
     alerts: list[MetricAlert] = Field(default_factory=list, description="The open ones first, then those closed in the window")
+    closed_alerts: int = Field(default=0, description="How many closed in the window. `alerts` has the latest 100 of them")
     metrics: list[MetricSummary] = Field(default_factory=list)
 
 
@@ -138,6 +139,7 @@ class MetricDetail(ApiModel):
     available: bool
     metric: Optional[MetricSummary] = Field(default=None, description="None when no service measures it")
     alerts: list[MetricAlert] = Field(default_factory=list)
+    closed_alerts: int = Field(default=0, description="How many closed in the window. `alerts` has the latest 100 of them")
     subjects: list[MetricSubject] = Field(default_factory=list, description="Those with the most failures first")
     reasons: list[MetricReason] = Field(default_factory=list, description="The most common first")
     points: list[MetricPoint] = Field(default_factory=list, description="The newest first")

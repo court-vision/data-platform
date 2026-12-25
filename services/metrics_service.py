@@ -11,7 +11,7 @@ Blocking: call these through `run_in_db_thread`.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Mapping, Optional
 
 from db.base import db
@@ -103,7 +103,7 @@ ORDER BY m.gone_at IS NOT NULL, m.service, m.name
 # Every open one, however many: only those that are over are cut short.
 _OPEN_ALERTS_SQL = f"SELECT {_ALERT} FROM ops.alerts WHERE closed_at IS NULL {{only}} ORDER BY opened_at DESC"
 _CLOSED_ALERTS_SQL = f"""
-SELECT {_ALERT} FROM ops.alerts
+SELECT {_ALERT}, count(*) OVER () AS closed_in_all FROM ops.alerts
 WHERE closed_at >= %s {{only}}
 ORDER BY closed_at DESC
 LIMIT {CLOSED_ALERTS}
@@ -137,14 +137,18 @@ def _snapshot():
     return db.atomic(isolation_level="REPEATABLE READ")
 
 
-def _alerts(since: date, one: tuple[str, ...] = ()) -> list[MetricAlert]:
-    only = _ONLY if one else ""
-    found = []
-    for sql, bounds in ((_OPEN_ALERTS_SQL, one), (_CLOSED_ALERTS_SQL, (since, *one))):
+def _alerts(since: date, one: tuple[str, ...] = ()) -> tuple[list[MetricAlert], int]:
+    """The open ones, then the latest of those that closed since; and how many closed in all."""
+    only, midnight = _ONLY if one else "", datetime.combine(since, time.min, timezone.utc)
+    found, closed = [], 0
+    for sql, bounds in ((_OPEN_ALERTS_SQL, one), (_CLOSED_ALERTS_SQL, (midnight, *one))):
         cursor = db.execute_sql(sql.format(only=only), bounds)
         names = [column[0] for column in cursor.description]
-        found += [MetricAlert(**dict(zip(names, row))) for row in cursor.fetchall()]
-    return found
+        for row in cursor.fetchall():
+            alert = dict(zip(names, row))
+            closed = alert.pop("closed_in_all", closed)
+            found.append(MetricAlert(**alert))
+    return found, closed
 
 
 def _histograms(rows: Iterable[tuple]) -> dict[tuple, Counter]:
@@ -182,7 +186,7 @@ def build_overview(window: MetricsWindow, now: Optional[datetime] = None) -> Met
     found = MetricsOverview(window=window, since=days[0], until=days[-1], available=_available())
     if found.available:
         with _snapshot():
-            found.alerts = _alerts(days[0])
+            found.alerts, found.closed_alerts = _alerts(days[0])
             found.metrics = _metrics(days)
     return found
 
@@ -209,7 +213,7 @@ def build_metric(service: str, name: str, window: MetricsWindow, outcome: Option
         found.metric = next(iter(_metrics(days, one)), None)
         if found.metric is None:
             return found
-        found.alerts = _alerts(days[0], one)
+        found.alerts, found.closed_alerts = _alerts(days[0], one)
         found.subjects = _subjects(days, one)
         found.reasons = [MetricReason(outcome=ended, why=why, points=int(n), last_at=last_at)
                          for ended, why, n, last_at in db.execute_sql(_REASONS_SQL, (days[0], *one))]

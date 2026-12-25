@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router"
 
 import { metricQuery, metricsQuery } from "@/hooks/useMetrics"
 import type { MetricAlert, MetricDetail, MetricsOverview, MetricSummary } from "@/lib/metrics"
-import { Metric } from "@/routes/Metric"
+import { Metric, Points } from "@/routes/Metric"
 import { Metrics } from "@/routes/Metrics"
 import { pressed } from "@/test-helpers"
 
@@ -38,12 +38,12 @@ const CLOSED: MetricAlert = {
 }
 
 function overview(overrides: Partial<MetricsOverview> = {}): MetricsOverview {
-  return { window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, alerts: [OPEN, CLOSED], metrics: [MOVES, OLD], ...overrides }
+  return { window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, alerts: [OPEN, CLOSED], closed_alerts: 1, metrics: [MOVES, OLD], ...overrides }
 }
 
 function detail(overrides: Partial<MetricDetail> = {}): MetricDetail {
   return {
-    window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, metric: MOVES, alerts: [OPEN],
+    window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, metric: MOVES, alerts: [OPEN], closed_alerts: 0,
     subjects: [{ subject: "auto", ok: 1000, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25" }],
     reasons: [{ outcome: "failed", why: "ESPN answered 404", points: 4, last_at: "2026-12-25T09:12:40Z" }],
     points: [
@@ -98,6 +98,13 @@ describe("Metrics", () => {
     expect(html).not.toContain(">Closed<")
   })
 
+  test("closed alerts are counted past the ones it shows", () => {
+    expect(list(overview())).not.toContain("shown")
+    const html = list(overview({ closed_alerts: 140 }))
+    expect(html).toContain("140 closed in 30d")
+    expect(html).toContain("in the last 30d, the latest 1 shown")
+  })
+
   test("each metric has its counts in its own unit, and a link to its page", () => {
     const html = list(overview())
     const moves = row(html, "A move we sent to ESPN")
@@ -139,5 +146,20 @@ describe("Metric", () => {
 
   test("one nobody measures leads back to the list", () => {
     expect(one(detail({ metric: null }))).toContain("No metric espn.move from backend")
+  })
+
+  test("before the tables exist it says that, not that the metric is missing", () => {
+    const html = one(detail({ available: false, metric: null, alerts: [] }))
+    expect(html).toContain("No metrics yet.")
+    expect(html).not.toContain("No metric espn.move from backend")
+  })
+
+  test("while a filter's points load, the last one's never read as its answer", () => {
+    const points = (loading: boolean, of = detail().points) =>
+      renderToStaticMarkup(<Points points={of} metric={MOVES} outcome="failed" loading={loading} onOutcome={() => {}} />)
+    expect(points(true, [])).toContain("Loading the points.")
+    expect(points(true, [])).not.toContain("None in this window")
+    expect(points(true)).toContain('aria-busy="true"')
+    expect(points(false)).toContain('aria-busy="false"')
   })
 })
