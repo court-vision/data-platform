@@ -45,7 +45,7 @@ import requests
 
 from cv_core.logging import get_logger
 from core.settings import settings as default_settings
-from services.analyst_client import _excerpt
+from services.service_client import excerpt
 
 DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
 CONNECT_TIMEOUT_SECONDS = 5.0
@@ -137,7 +137,7 @@ class JevClient:
                     payload = None
                 result = Decision.from_payload(payload, self.model)
             else:
-                error = _excerpt(response.text)
+                error = excerpt(response.text)
                 result = Decision.failed(f"http_{response.status_code}", detail=error,
                                          status_code=response.status_code)
         except requests.Timeout:

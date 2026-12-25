@@ -1,8 +1,9 @@
 {
-  // The modules that ask the features service something, or pass its answers on: each body and each
-  // field read is held to the service's contract (typestry.features). CI runs it: `pyright`.
+  // The modules that ask the features service or the backend something, or pass an answer on: each body
+  // and each field read is held to the service's contract (typestry). CI runs it: `pyright`.
   // Peewee is untyped, see typings/peewee.pyi.
   "include": [
+    "api/v1/ai_spend.py",
     "api/v1/night_prices.py",
     "api/v1/projections.py",
     "pipelines/analyst.py",
@@ -12,7 +13,13 @@
     "pipelines/model_refit.py",
     "pipelines/model_score.py",
     "pipelines/move_ledger.py",
+    "schemas/ai_spend.py",
+    "services/ai_spend_client.py",
+    "services/analyst_client.py",
     "services/analyst_inputs.py",
+    "services/analyst_notes.py",
+    "services/backend_client.py",
+    "services/backend_door.py",
     "services/board_facts.py",
     "services/engine_client.py",
     "services/features_client.py",
@@ -24,6 +31,7 @@
     "services/projection_inputs.py",
     "services/projection_notes.py",
     "services/projection_shapes.py",
+    "services/service_client.py",
     "services/valuation_client.py"
   ],
   "pythonVersion": "3.12",

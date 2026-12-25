@@ -64,8 +64,8 @@ requests==2.33.0
 six==1.17.0
 urllib3==2.7.0
 yarl==1.22.0
-# What the features service takes and answers, as types generated from its own code (services/features_client.py)
-typestry @ https://github.com/court-vision/typestry/archive/6b3177999f9c844a5f0afb1bff212fcea1e7cea2.tar.gz
+# What the features service and the backend take and answer, as types generated from their own code (services/service_client.py)
+typestry @ https://github.com/court-vision/typestry/archive/069ff90198d68e29a5f9f245de5e1e9c772cfeee.tar.gz
 # What this service and the backend both need, the tables both use among it. Its own
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services

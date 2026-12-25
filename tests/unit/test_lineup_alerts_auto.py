@@ -51,10 +51,6 @@ def evaluation(outcome, reason=None, moves=None, unfilled=None, verified=None, e
         moves=MOVES if moves is None else moves,
         unfilled=UNFILLED if unfilled is None else unfilled,
         verified=verified,
-        scoring_period_id=134,
-        nba_date=TODAY.isoformat(),
-        first_game_time_et="19:30",
-        team_name="Test Team",
         error=error,
     )
 

@@ -277,7 +277,7 @@ def test_a_malformed_answer_is_not_stored():
 def test_from_settings_reads_the_features_address_and_token():
     settings = SimpleNamespace(features_server_endpoint=FEATURES + "/", features_token=SecretStr(FEATURES_TOKEN))
     client = valuation_client_from_settings(settings)
-    assert client.enabled and client._features_url == FEATURES
+    assert client.enabled and client._base_url == FEATURES
     # without the token the service is not asked
     settings.features_token = None
     assert not valuation_client_from_settings(settings).enabled

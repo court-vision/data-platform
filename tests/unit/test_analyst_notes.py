@@ -11,7 +11,7 @@ import pytest
 
 from cv_core.db.models.nba import ProjectionAdjustment
 from services.analyst_inputs import Item
-from services.analyst_notes import KEEP, NOTHING, REFUSED, RETIRE, WRITE, judge, parse, same_note
+from services.analyst_notes import KEEP, NOTHING, REFUSED, RETIRE, WRITE, judge, same_note
 
 pytestmark = pytest.mark.unit
 
@@ -222,16 +222,6 @@ class TestTheOwnersNote:
 
     def test_with_no_note_written_by_hand_there_is_nothing_to_disagree_with(self):
         assert judge(proposal(against_owner_note="x"), body(), ITEMS, TODAY).disagrees is None
-
-
-class TestParsing:
-    def test_an_answer_that_is_not_a_proposal_is_refused(self):
-        assert "could not be read" in problems({"decision": "promote"})[0]
-        assert "could not be read" in problems(proposal(return_date="early December"))[0]
-        assert "could not be read" in problems(None)[0]
-
-    def test_a_field_this_side_does_not_know_is_ignored(self):
-        assert parse({**proposal(), "rank": 3}).return_date == date(2026, 12, 8)
 
 
 def test_the_same_note_is_the_same_whatever_its_review_date_and_evidence():

@@ -152,18 +152,23 @@ only this season's again the next time. What it reads that nothing else does is 
   an earlier one is replayed from the box scores and the injury reports, close to what was stored but not
   the same.
 
-### What features takes and answers: `typestry.features`
+### What features and the backend take and answer: `typestry`
 
-Every question this service asks the features service goes through one door,
-`services/features_client.py`, with a `Route` from [typestry](https://github.com/court-vision/typestry):
-the types there are generated from the service's own code, so nothing here describes a message by
-hand. `Route.read` holds an answer to its type, strictly, and the clients on top of it
-(`engine_client.py`, `valuation_client.py`, `ledger_rebuild.py`) check only what a type can't say,
+Every question this service asks another goes through `services/service_client.py`, with a `Route` from
+[typestry](https://github.com/court-vision/typestry): the types there are generated from the answering
+service's own code, so nothing here describes a message by hand. Each service has a door on top of it:
+
+- features (`typestry.features`): `services/features_client.py`, which `engine_client.py`,
+  `valuation_client.py` and `ledger_rebuild.py` ask through
+- the backend (`typestry.backend_jobs`): `services/backend_door.py`, which `backend_client.py` (a team's
+  lineup and daily actions), `analyst_client.py` and `ai_spend_client.py` ask through
+
+`Route.read` holds an answer to its type, strictly, so those clients check only what a type can't say,
 such as an answer that is not about every player asked for. Pyright holds the code to the same types,
-over the modules named in `pyrightconfig.json`, and CI runs it. The tests' fakes of the service
-answer through `tests/features_fakes.py`, which reads them the same way.
+over the modules named in `pyrightconfig.json`, and CI runs it. The tests' fakes of the two services
+answer through `tests/features_fakes.py` and `tests/backend_fakes.py`, which read them the same way.
 
-When a message changes in features: bump typestry's commit in `requirements.txt`, run `pyright`, and
+When a message changes in one of them: bump typestry's commit in `requirements.txt`, run `pyright`, and
 fix what it names.
 
 ## Shared code: cv-core

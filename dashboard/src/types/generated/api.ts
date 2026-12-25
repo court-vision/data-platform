@@ -11,6 +11,32 @@ export type EspnPlayerId = number & { readonly __is?: "EspnPlayerId" };
 /** a player in the NBA's numbering (nba.players.id) */
 export type NbaPlayerId = number & { readonly __is?: "NbaPlayerId" };
 
+export type AiLine =
+  | "desk"
+  | "autopilot"
+  | "analyst";
+
+export type AiFeature =
+  | "chat"
+  | "draft"
+  | "checkin_reply"
+  | "checkin"
+  | "analyst"
+  | "unlinked";
+
+export type AiBillState =
+  | "ok"
+  | "no_key"
+  | "refused"
+  | "unavailable"
+  | "unreachable";
+
+export type AiCapLine =
+  | "desk"
+  | "autopilot"
+  | "analyst"
+  | "app";
+
 /** Standard API response statuses */
 export type ApiStatus =
   | "success"
@@ -40,21 +66,15 @@ export interface AiSpendResponse {
 }
 
 export interface AiSpendReport {
-  /** The whole app's cap; null from a backend that has none */
-  app: AiSpendApp | null;
-  /** (RFC 3339) */
+  app: AiSpendApp;
   as_of: string;
   days: number;
   lines: AiSpendLine[];
-  /** (YYYY-MM-DD) */
   month_start: string;
-  /** What one analyst read reserves before it starts */
   read_max_micros: number;
   rows: AiSpendRow[];
-  /** First UTC day of the window (YYYY-MM-DD) */
   since: string;
   teams: AiSpendTeam[];
-  /** What one desk turn or check-in reserves before it starts */
   turn_max_micros: number;
   usage: AiUsageRow[];
   users: AiSpendUser[];
@@ -62,50 +82,35 @@ export interface AiSpendReport {
 
 /** The whole app's month so far against its cap: every line together. */
 export interface AiSpendApp {
-  /** In force; null: no cap of the user's own on this line */
   cap_micros: number | null;
-  /** Set from this page */
   cap_set: boolean;
-  /** What applies with no cap set; null: none */
   default_cap_micros: number | null;
-  /** This month on every line, reserved and not settled */
   open_micros: number;
-  /** This month on every line, settled */
   spent_micros: number;
-  /** (RFC 3339) */
   updated_at: string | null;
   updated_by: string | null;
 }
 
 /** One line's month so far. */
 export interface AiSpendLine {
-  /** In force; null: no cap of the user's own on this line */
   cap_micros: number | null;
-  /** Set from this page */
   cap_set: boolean;
-  /** What applies with no cap set; null: none */
   default_cap_micros: number | null;
-  line: "desk" | "autopilot" | "analyst";
-  /** This month, reserved and not settled: running now, or died mid-call and counted at its ceiling */
+  line: AiLine;
   open_micros: number;
-  /** This month, settled */
   spent_micros: number;
-  /** (RFC 3339) */
   updated_at: string | null;
   updated_by: string | null;
 }
 
-/** The ledger over the window, per UTC day, line, feature, user and team. */
+/** The ledger over the window, summed per UTC day, line, feature, user and team. */
 export interface AiSpendRow {
-  /** Settled and open together, as the caps count it */
   cost_micros: number;
-  /** (YYYY-MM-DD) */
   day: string;
-  /** A check-in's kind: morning, weekly, pre_lock, night, event */
   detail: string | null;
   entries: number;
-  feature: "chat" | "draft" | "checkin_reply" | "checkin" | "analyst" | "unlinked";
-  line: "desk" | "autopilot" | "analyst";
+  feature: AiFeature;
+  line: AiLine;
   open_micros: number;
   team_id: number | null;
   user_id: number | null;
@@ -117,24 +122,26 @@ export interface AiSpendTeam {
   user_id: number;
 }
 
-/** What each call's record says it used, per UTC day, feature and model. */
+/**
+ * What each call's own record says it used, per UTC day, feature and model: the AI desk's turns and
+ * the analyst's reads. Spend whose record is gone (a deleted chat) or never written (an open
+ * reservation) is in the ledger only.
+ */
 export interface AiUsageRow {
   cache_creation_input_tokens: number;
   cache_read_input_tokens: number;
   cost_micros: number;
-  /** (YYYY-MM-DD) */
   day: string;
-  feature: "chat" | "draft" | "checkin_reply" | "checkin" | "analyst" | "unlinked";
+  feature: AiFeature;
   input_tokens: number;
   model: string;
   model_calls: number;
   output_tokens: number;
-  /** Turns, or analyst reads */
   records: number;
 }
 
+/** A user on the AI desk's allowlist, or with spend or a cap: their month on each line. */
 export interface AiSpendUser {
-  /** On the AI desk's allowlist (AI_AGENT_USER_IDS) */
   allowed: boolean;
   autopilot: AiUserLine;
   desk: AiUserLine;
@@ -143,15 +150,10 @@ export interface AiSpendUser {
 }
 
 export interface AiUserLine {
-  /** In force; null: no cap of the user's own on this line */
   cap_micros: number | null;
-  /** Set from this page */
   cap_set: boolean;
-  /** What applies with no cap set; null: none */
   default_cap_micros: number | null;
-  /** This month, settled and open */
   spent_micros: number;
-  /** (RFC 3339) */
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -164,53 +166,38 @@ export interface AiBillResponse {
 }
 
 export interface AiBill {
-  /** Every UTC day of both months to today */
   days: AiBillDay[];
-  /** This month, largest first */
   keys: AiBillKey[];
-  /** Why the check couldn't run */
   message: string | null;
-  /** Last month, then this month */
   months: AiBillMonth[];
-  /** When the backend read Anthropic (RFC 3339) */
   read_at: string;
-  /** Anthropic's numbers are complete up to here (RFC 3339) */
   refreshed_at: string | null;
-  /** ok | no_key | refused | unavailable | unreachable */
-  state: string;
+  state: AiBillState;
 }
 
 export interface AiBillDay {
   billed_micros: number;
-  /** (YYYY-MM-DD) */
   day: string;
   ledger_micros: number;
   open_micros: number;
   ours_micros: number | null;
 }
 
+/** An API key Anthropic billed this month, as its key list names it. */
 export interface AiBillKey {
-  /** Null: usage made without a key (the Console) */
   api_key_id: string | null;
   billed_micros: number;
-  /** Anthropic's partial hint of the key */
   hint: string | null;
   name: string | null;
-  /** The key the backend sends its model calls with */
   ours: boolean;
 }
 
 /** One calendar month (UTC): what Anthropic bills against what the ledger priced. */
 export interface AiBillMonth {
-  /** Anthropic's cost for the whole organization, before credits */
   billed_micros: number;
-  /** The ledger's settled spend */
   ledger_micros: number;
-  /** Its first day (YYYY-MM-DD) */
   month: string;
-  /** The ledger's reservations still open */
   open_micros: number;
-  /** Of it, on the backend's own API key; null: not found */
   ours_micros: number | null;
 }
 
@@ -220,7 +207,7 @@ export interface AiBillMonth {
  */
 export interface AiCapRequest {
   author?: string | null;
-  line: "desk" | "autopilot" | "analyst" | "app";
+  line: AiCapLine;
   monthly_usd?: number | string | null;
   user_id?: number | null;
 }
@@ -233,14 +220,10 @@ export interface AiCapResponse {
 }
 
 export interface AiCapData {
-  /** In force; null: no cap of the user's own on this line */
   cap_micros: number | null;
-  /** Set from this page */
   cap_set: boolean;
-  /** What applies with no cap set; null: none */
   default_cap_micros: number | null;
-  line: "desk" | "autopilot" | "analyst" | "app";
-  /** (RFC 3339) */
+  line: AiCapLine;
   updated_at: string | null;
   updated_by: string | null;
   user_id: number | null;
@@ -2267,7 +2250,9 @@ export interface components {
     "AiSpendReport": AiSpendReport;
     "AiSpendApp": AiSpendApp;
     "AiSpendLine": AiSpendLine;
+    "AiLine": AiLine;
     "AiSpendRow": AiSpendRow;
+    "AiFeature": AiFeature;
     "AiSpendTeam": AiSpendTeam;
     "AiUsageRow": AiUsageRow;
     "AiSpendUser": AiSpendUser;
@@ -2277,7 +2262,9 @@ export interface components {
     "AiBillDay": AiBillDay;
     "AiBillKey": AiBillKey;
     "AiBillMonth": AiBillMonth;
+    "AiBillState": AiBillState;
     "AiCapRequest": AiCapRequest;
+    "AiCapLine": AiCapLine;
     "AiCapResponse": AiCapResponse;
     "AiCapData": AiCapData;
     "AvailabilityResponse": AvailabilityResponse;

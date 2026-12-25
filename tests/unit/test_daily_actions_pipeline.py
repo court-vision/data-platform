@@ -15,6 +15,7 @@ from datetime import date, datetime, time, timedelta
 import pytest
 import pytz
 import requests
+import responses
 from freezegun import freeze_time
 from peewee import SqliteDatabase
 
@@ -26,10 +27,11 @@ from cv_core.db.models.users import User
 from pipelines import daily_actions as module
 from pipelines.context import PipelineContext
 from pipelines.daily_actions import DailyActionsPipeline
-from services import backend_client as bc
 from services.backend_client import BackendClient, DailyActionsRun
+from services.service_client import CONNECT_TIMEOUT_SECONDS
 from cv_core.notifications import NotificationResult
 from services.notification_service import NotificationService
+from tests.backend_fakes import envelope
 
 MODELS = [User, ProviderConnection, League, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
 
@@ -37,7 +39,8 @@ TODAY = date(2026, 11, 24)
 FIRST_GAME = time(19, 30)
 IR_MOVE = {"player_id": 4, "name": "Hurt Guard", "from_slot_id": 12, "from_slot": "BE", "to_slot_id": 13,
            "to_slot": "IR", "role": "shift", "note": "OUT"}
-ADD = {"player": {"player_id": 90, "name": "Free Agent", "team": "LAL"},
+ADD = {"player": {"player_id": 90, "nba_player_id": 901, "name": "Free Agent", "team": "LAL", "injury_status": None,
+                  "lineup_slot_id": None, "lineup_slot": None, "avg_points": 25.0},
        "detail": "Open roster seat · Free Agent plays tonight vs BOS · 7:30 PM · 25.0 avg", "verified": True,
        "audit_id": 201}
 
@@ -45,7 +48,7 @@ ADD = {"player": {"player_id": 90, "name": "Free Agent", "team": "LAL"},
 def run(outcome, *, reason=None, ir_moves=None, adds=None, held=None, error=None):
     return DailyActionsRun(outcome=outcome, reason=reason, ir_moves=[IR_MOVE] if ir_moves is None else ir_moves,
                            adds=[ADD] if adds is None else adds, held=held, open_spots=0,
-                           nba_date=TODAY.isoformat(), first_game_time_et="19:30", team_name="Test Team", error=error)
+                           first_game_time_et="19:30", error=error)
 
 
 class FakeBackendClient:
@@ -279,33 +282,24 @@ def test_a_yahoo_team_is_not_asked(pipeline):
 # ---- the backend client ------------------------------------------------------------
 
 
-class _Response:
-    def __init__(self, status, payload):
-        self.status_code = status
-        self._payload = payload
-        self.text = json.dumps(payload)
-
-    def json(self):
-        return self._payload
+RUN_URL = "http://api/v1/internal/jobs/daily-actions/run"
 
 
 @pytest.mark.unit
-def test_the_client_posts_one_team_and_parses_its_answer(monkeypatch):
-    seen = {}
-
-    def post(url, json=None, headers=None, timeout=None):
-        seen.update(url=url, body=json, timeout=timeout)
-        return _Response(200, {"status": "success", "data": {
-            "outcome": "applied", "ir_moves": [IR_MOVE], "adds": [ADD], "held": None, "open_spots": 1,
-            "nba_date": "2026-11-24", "first_game_time_et": "19:30", "team_name": "Test Team"}})
-
-    monkeypatch.setattr(bc.requests, "post", post)
+@responses.activate
+def test_the_client_posts_one_team_and_reads_its_answer():
+    responses.post(RUN_URL, status=200, json=envelope({
+        "outcome": "applied", "reason": None, "ir_moves": [IR_MOVE], "adds": [ADD], "held": None, "open_spots": 1,
+        "nba_date": "2026-11-24", "first_game_time_et": "19:30", "team_name": "Test Team"}))
     client = BackendClient("http://api", "tok", 45.0, pickups_timeout_seconds=120.0)
+
     out = client.run_daily_actions(team_id=22, user_id=7, nba_date=TODAY)
-    assert seen["url"] == "http://api/v1/internal/jobs/daily-actions/run"
-    assert seen["body"] == {"team_id": 22, "user_id": 7, "nba_date": "2026-11-24"}
-    assert seen["timeout"] == (bc.CONNECT_TIMEOUT_SECONDS, 120.0)
+
+    request = responses.calls[0].request
+    assert json.loads(request.body) == {"team_id": 22, "user_id": 7, "nba_date": "2026-11-24"}
+    assert request.req_kwargs["timeout"] == (CONNECT_TIMEOUT_SECONDS, 120.0)
     assert (out.outcome, out.ir_moves, out.adds, out.open_spots) == ("applied", [IR_MOVE], [ADD], 1)
+    assert out.as_dict()["first_game_time_et"] == "19:30"           # the email says it
 
 
 @pytest.mark.unit
@@ -315,18 +309,17 @@ def test_the_client_posts_one_team_and_parses_its_answer(monkeypatch):
     (401, {"detail": "bad token"}, "unavailable", "unauthorized"),
     (502, {"message": "bad gateway"}, "unavailable", "http_502"),
 ])
-def test_the_client_maps_what_isnt_an_answer(monkeypatch, status, payload, outcome, reason):
-    monkeypatch.setattr(bc.requests, "post", lambda *a, **k: _Response(status, payload))
+@responses.activate
+def test_the_client_maps_what_isnt_an_answer(status, payload, outcome, reason):
+    responses.post(RUN_URL, status=status, json=payload)
     out = BackendClient("http://api", "tok", 45.0).run_daily_actions(team_id=22, user_id=7, nba_date=TODAY)
     assert (out.outcome, out.reason) == (outcome, reason)
 
 
 @pytest.mark.unit
-def test_the_client_never_raises_on_a_timeout(monkeypatch):
-    def post(*a, **k):
-        raise requests.Timeout("read timed out")
-
-    monkeypatch.setattr(bc.requests, "post", post)
+@responses.activate
+def test_the_client_never_raises_on_a_timeout():
+    responses.post(RUN_URL, body=requests.Timeout("read timed out"))
     out = BackendClient("http://api", "tok", 45.0).run_daily_actions(team_id=22, user_id=7, nba_date=TODAY)
     assert (out.outcome, out.reason) == ("unavailable", "timeout")
 
