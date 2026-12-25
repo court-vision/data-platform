@@ -70,7 +70,7 @@ typestry @ https://github.com/court-vision/typestry/archive/6b3177999f9c844a5f0a
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/f348bebaa701aea28490821508c28cd230eeb97d.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/6366659c4fe77ce5137f8493d90fa8d599f91dfd.tar.gz
 cryptography==50.0.0
 # Web push for alerts (cv_core.web_push, migration 0074): pywebpush and what it signs and
 # encrypts with; aiohttp, requests and cryptography above are its other needs
