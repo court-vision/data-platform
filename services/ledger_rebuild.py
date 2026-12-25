@@ -56,6 +56,8 @@ from db.base import db
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from cv_core.db.models.move_outcomes import MoveOutcome
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.teams import Team
+from cv_core.db.saved_teams import of_an_account
 from cv_core import schedule_service
 from services.features_client import MALFORMED, FeaturesClient, NoAnswer
 from cv_core.espn_vocab import ACTIVE_SLOT_IDS
@@ -431,9 +433,9 @@ def _info(raw: Optional[str]) -> dict[str, Any]:
 
 
 def _teams() -> list[tuple[int, Optional[str], Optional[int]]]:
-    """Every saved team: (usr.teams id, league_info, usr.leagues id), by id."""
-    cursor = db.execute_sql("SELECT team_id, league_info, league_id FROM usr.teams ORDER BY team_id")
-    return [(int(t), info, int(lid) if lid is not None else None) for t, info, lid in cursor.fetchall()]
+    """Every account's saved team: (usr.teams id, league_info, usr.leagues id), by id."""
+    return list(Team.select(Team.team_id, Team.league_info, Team.league)
+                .where(of_an_account()).order_by(Team.team_id).tuples())
 
 
 def cv_teams_in(key: LeagueKey, days: list[DayRoster], teams: Optional[list] = None) -> dict[int, int]:
