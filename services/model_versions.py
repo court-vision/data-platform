@@ -18,11 +18,13 @@ its next build, and that asks it for one.
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
-from typing import Optional
+from typing import Iterator, Optional
 
 from typestry import features
 
+from core.locks import NAMESPACE, lock_key
 from db.base import db
 from db.models.nba import ModelVersion
 from schemas.model_versions import ModelVersionEntry, ModelVersionMoved, ModelVersions, ModelVersionTrial
@@ -33,6 +35,7 @@ from services.engine_client import EngineClient, engine_client_from_settings
 _REFIT = re.compile(r"\+fit-(\d+)$")
 DASHBOARD = "dashboard"
 TRIAL = "trial"
+WRITE_LOCK = "model_versions_write"
 
 
 class EngineSilent(RuntimeError):
@@ -106,10 +109,19 @@ def on_trial(file: str) -> Optional[ModelVersion]:
     return newest if newest.held_to == (f"{file}+fit-{now[0]}" if now else file) else None
 
 
+@contextmanager
+def _alone() -> Iterator[None]:
+    """A transaction in which nobody else changes what is in force. A press on the page and the end of
+    a trial can come together, and each first reads what the other is about to change."""
+    with db.atomic():
+        db.execute_sql("SELECT pg_advisory_xact_lock(%s, %s)", (NAMESPACE, lock_key(WRITE_LOCK)))
+        yield
+
+
 def tried(version_id: int, file: str, trial: features.Trial) -> bool:
     """Store how a refit's trial stands, and put it in force when it held. False, and nothing stored,
     when it is not the one on trial any more."""
-    with db.atomic():
+    with _alone():
         version = on_trial(file)
         if version is None or version.id != version_id:
             return False
@@ -122,7 +134,7 @@ def tried(version_id: int, file: str, trial: features.Trial) -> bool:
 
 def adopt(version_id: int, file: str, by: str = DASHBOARD) -> None:
     """Have the engine price from a version from its next build on."""
-    with db.atomic():
+    with _alone():
         row = _version(version_id)
         if not row.passes:
             raise NotNow(f"Version {version_id} did no better on past seasons, or worse at something")
@@ -138,7 +150,7 @@ def adopt(version_id: int, file: str, by: str = DASHBOARD) -> None:
 def drop(version_id: int, file: str) -> Optional[int]:
     """Go back from the version in force to the one adopted before it, which is returned; None: the
     engine's own file."""
-    with db.atomic():
+    with _alone():
         _version(version_id)
         standing = _standing(file)
         if standing[:1] != [version_id]:

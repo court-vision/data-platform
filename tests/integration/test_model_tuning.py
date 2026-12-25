@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
+import psycopg2
 import pytest
 
 from cv_core.db.models.pipeline_run import PipelineRun
+from core.locks import NAMESPACE, lock_key
+from core.settings import settings
 from db.base import db
 from db.models.nba import ModelScore, ModelVersion, MorningInputs
 from pipelines import model_trial
@@ -189,6 +192,29 @@ def test_a_trial_ends_when_other_numbers_come_in_force(engine):
     trial = {"version": "", "held_to": FILE, "nights": [], "takes": 7, "lines": 0, "board": [], "outcome": "held"}
     assert model_versions.tried(second, FILE, trial) is False   # it changed between the question and the answer
     assert ModelVersion.get_by_id(second).trial is None
+
+
+def test_a_press_and_the_end_of_a_trial_wait_for_each_other(engine, monkeypatch):
+    first, second = _version(), _version()
+    rival = psycopg2.connect(settings.database_url)
+    rival.autocommit = True
+    write, free = model_versions._write, []
+
+    def watched(*args, **values):
+        with rival.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", (NAMESPACE, lock_key(model_versions.WRITE_LOCK)))
+            free.append(cur.fetchone()[0])
+        write(*args, **values)
+
+    monkeypatch.setattr(model_versions, "_write", watched)
+    trial = {"version": "", "held_to": FILE, "nights": [], "takes": 7, "lines": 0, "board": [], "outcome": "held"}
+    try:
+        assert model_versions.tried(second, FILE, trial)
+        model_versions.adopt(first, FILE)
+        model_versions.drop(first, FILE)
+    finally:
+        rival.close()
+    assert free == [False] * 4      # the trial and its adoption, the press on Adopt, the press on Go back
 
 
 def test_an_engine_that_does_not_answer_fails_the_run_and_leaves_the_trial(engine):
