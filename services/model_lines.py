@@ -108,6 +108,26 @@ def _steps(stored: Optional[features.NightSteps], keys: Sequence[str]) -> Option
     return LineSteps(after=stored["said"], squared=stored["squared"])
 
 
+def _stored_steps(season: str) -> dict[date, Optional[features.NightSteps]]:
+    """What each scored night's lines were after each step, summed, oldest first."""
+    M = ModelScore
+    return dict(M.select(M.game_date, M.steps).where((M.season == season) & (M.days_ahead == 0))
+                .order_by(M.game_date).tuples())
+
+
+def _page_steps(steps: Mapping[date, Optional[features.NightSteps]]) -> list[str]:
+    """The steps the page is read in: those of the newest night that has any."""
+    return next((list(told["steps"]) for told in reversed(list(steps.values())) if told), [])
+
+
+def _told_alike(season: str) -> set[date]:
+    """The nights whose lines are stored in the page's steps. A player's own hold no names, so on another
+    night they would be read under the wrong ones."""
+    steps = _stored_steps(season)
+    keys = _page_steps(steps)
+    return {day for day, told in steps.items() if told and told["steps"] == keys}
+
+
 def live_ideas(client: Optional[EngineClient] = None) -> list[features.ListedIdea]:
     """The ideas in the live model, as the engine's build has them; none when it does not answer, and
     the page has the steps without them."""
@@ -120,10 +140,8 @@ def season(ideas: Sequence[features.ListedIdea]) -> Optional[LineSeason]:
     nights = stored_nights(label)
     if not nights:
         return None
-    M = ModelScore
-    steps: dict[date, Optional[features.NightSteps]] = dict(
-        M.select(M.game_date, M.steps).where((M.season == label) & (M.days_ahead == 0)).tuples())
-    keys: list[str] = next((list(s["steps"]) for night in reversed(nights) if (s := steps.get(night.game_date))), [])
+    steps = _stored_steps(label)
+    keys = _page_steps(steps)
     out = []
     for before, night in zip([None, *nights], nights):
         figures = [night.score.points, night.score.minutes, *(night.score.stats[key] for key in FIGURES[2:])]
@@ -147,9 +165,11 @@ def night(game_date: date) -> Optional[LineNightDetail]:
     if not rows:
         return None
     names = dict(Player.select(Player.id, Player.name).where(Player.id.in_([row.player_id for row in rows])).tuples())
+    alike = game_date in _told_alike(rows[0].season)
     return LineNightDetail(game_date=game_date, players=[
         LinePlayer(player_id=row.player_id, name=names.get(row.player_id, str(row.player_id)), team=row.team,
-                   chance=row.chance, projected=row.projected, actual=row.actual, steps=row.steps)
+                   chance=row.chance, projected=row.projected, actual=row.actual,
+                   steps=row.steps if alike else None)
         for row in rows
     ])
 
@@ -161,8 +181,10 @@ def player(player_id: int) -> Optional[LinePlayerDetail]:
     if not rows:
         return None
     him = Player.get_or_none(Player.id == player_id)
+    alike = _told_alike(settings.nba_season)
     return LinePlayerDetail(
         player_id=player_id, name=him.name if him else str(player_id), team=rows[-1].team,
         nights=[LinePlayerNight(game_date=row.game_date, team=row.team, chance=row.chance, projected=row.projected,
-                                actual=row.actual, steps=row.steps) for row in rows],
+                                actual=row.actual, steps=row.steps if row.game_date in alike else None)
+                for row in rows],
     )

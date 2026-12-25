@@ -74,6 +74,15 @@ function Numbers({ average }: { average: Average | null }) {
   )
 }
 
+/** In place of what is not in: that it is on its way, or why it can't be read. */
+function NotIn({ what, error }: { what: string; error: Error | null }) {
+  return (
+    <p className={l.empty} role={error ? "alert" : "status"}>
+      {error ? `Could not load ${what}: ${error.message}` : `Loading ${what}`}
+    </p>
+  )
+}
+
 /**
  * Projected against actual in one view: the season, a night of it, and a player, for the stat that is picked. What is
  * picked in one part moves the others, and all of it lives in the URL.
@@ -97,12 +106,17 @@ export function LinesView({ season }: { season: LineSeason }) {
   const night = useLineNight(open)
   const player = useLinePlayer(picked)
   const him = picked != null && player.data?.player_id === picked ? player.data : null
-  const name = him?.name ?? season.players.find((one) => one.player_id === picked)?.name ?? null
+  const name = him?.name ?? season.players.find((one) => one.player_id === picked)?.name ?? (picked == null ? null : `Player ${picked}`)
+  // everyone's numbers never stand in for his: until his nights are in, the page says it has none
+  const missing = picked != null && !him ? { what: `${name}'s nights`, error: player.error } : null
 
   const trend = useMemo(() => trendOf(season.nights, at).filter((one) => dates.has(one.game_date)), [season.nights, at, dates])
   const averages = useMemo(
-    () => (him ? averagesOf(him, season.figures, dates) : Object.fromEntries(FIGURES.map(({ key }) => [key, averageOf(nights, season.figures.indexOf(key))]))),
-    [him, nights, season.figures, dates],
+    () => {
+      if (him) return averagesOf(him, season.figures, dates)
+      return Object.fromEntries(FIGURES.map(({ key }) => [key, picked == null ? averageOf(nights, season.figures.indexOf(key)) : null]))
+    },
+    [him, picked, nights, season.figures, dates],
   )
 
   const changes = useMemo(() => new Map(season.nights.map((one) => [one.game_date, one.changes])), [season.nights])
@@ -194,14 +208,18 @@ export function LinesView({ season }: { season: LineSeason }) {
           </h2>
           <Numbers average={averages[figure.key] ?? null} />
         </div>
-        <SeasonChart
-          nights={drawn}
-          trend={him ? null : trend}
-          open={open}
-          onOpen={(value) => update("night", value, "")}
-          words={figure.words}
-          label={`${figure.words} projected and actual on ${drawn.length} nights, oldest first. Arrow keys move between nights; Enter opens one.`}
-        />
+        {missing ? (
+          <NotIn {...missing} />
+        ) : (
+          <SeasonChart
+            nights={drawn}
+            trend={him ? null : trend}
+            open={open}
+            onOpen={(value) => update("night", value, "")}
+            words={figure.words}
+            label={`${figure.words} projected and actual on ${drawn.length} nights, oldest first. Arrow keys move between nights; Enter opens one.`}
+          />
+        )}
       </section>
 
       <div className={l.pair}>
@@ -229,7 +247,9 @@ export function LinesView({ season }: { season: LineSeason }) {
               />
             </span>
           </div>
-          {show === "map" ? (
+          {!night.data && open ? (
+            <NotIn what={`the players of ${day}`} error={night.error} />
+          ) : show === "map" ? (
             <PlayerMap players={everyone} at={at} open={picked} onOpen={pick} words={figure.words} />
           ) : (
             <PlayerBars key={`${open}-${sort}-${figure.key}`} players={sortPlayers(everyone, at, sort)} at={at} open={picked} onOpen={pick} />
@@ -255,8 +275,10 @@ export function LinesView({ season }: { season: LineSeason }) {
           </div>
           {ladder ? (
             <StepLadder ladder={ladder} digits={ladder.projected < 4 ? 2 : 1} />
+          ) : picked != null && !night.data ? (
+            <NotIn what={`${name}'s projection`} error={night.error} />
           ) : (
-            <p className={l.empty}>{name ? `${name} had no projection on ${day}. Pick one of his nights above.` : "The steps of this night's projections were not kept."}</p>
+            <p className={l.empty}>{name && !line ? `${name} had no projection on ${day}. Pick one of his nights above.` : "The steps of this night's projections were not kept."}</p>
           )}
         </section>
       </div>

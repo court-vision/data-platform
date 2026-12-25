@@ -33,7 +33,7 @@ const LETTER = 6
 /**
  * Projected against actual, a night at a time: the line is what was projected, the dots are what happened, and a stem
  * joins the two. Flags mark the nights the model had something new. Under it, on the same nights, whether the model is
- * getting better: how much closer it was than a plain average over the four weeks to each night.
+ * getting better: how much closer it was than the usual lines alone over the four weeks to each night.
  */
 export function SeasonChart({
   nights,
@@ -133,7 +133,7 @@ export function SeasonChart({
           {trend && (
             <>
               <text x={LEFT} y={TOP + PLOT + GAP - 7} className={l.stripTitle}>
-                {width < NARROW ? "CLOSER THAN A PLAIN AVERAGE" : "HOW MUCH CLOSER THAN A PLAIN AVERAGE, OVER THE FOUR WEEKS TO EACH NIGHT"}
+                {width < NARROW ? "CLOSER THAN USUAL LINES ALONE" : "HOW MUCH CLOSER THAN USUAL LINES ALONE, OVER THE FOUR WEEKS TO EACH NIGHT"}
               </text>
               <line x1={LEFT} x2={width - RIGHT} y1={zero} y2={zero} className={l.zero} />
               <text x={LEFT - 8} y={zero} dy="0.32em" className={l.tick} textAnchor="end">

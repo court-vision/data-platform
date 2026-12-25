@@ -224,6 +224,9 @@ def test_the_view_reads_the_season_a_night_and_a_player(engine):
     wemby = model_lines.player(WEMBY)
     assert (wemby.name, wemby.team, [n.game_date for n in wemby.nights]) == ("Victor Wembanyama", "SAS", NIGHTS)
     assert wemby.nights[2].actual[2] == 22.0
+    # that first night's own are in the steps the model had then, which are not the page's
+    assert [n.steps is None for n in wemby.nights] == [True, False, False, False]
+    assert all(p.steps is None for p in model_lines.night(NIGHTS[0]).players) and one.players[1].steps is not None
 
 
 def test_a_player_is_sent_as_he_was_stored_with_what_he_did(engine):

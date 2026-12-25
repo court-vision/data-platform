@@ -85,7 +85,8 @@ class PlayerLine(ApiModel):
     chance: float = Field(description="That he plays, as it was said that morning")
     projected: list[float]
     actual: Optional[list[float]] = Field(description="None: he did not play")
-    steps: Optional[list[list[float]]] = Field(description="His line after each step of `LineSeason.steps`")
+    steps: Optional[list[list[float]]] = Field(description="His line after each step of `LineSeason.steps`. None: not "
+                                                            "told for him that night, or in the steps of another model")
 
 
 class LinePlayer(PlayerLine):

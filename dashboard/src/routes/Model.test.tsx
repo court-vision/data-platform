@@ -23,12 +23,14 @@ const HIS: LinePlayerDetail = {
   ],
 }
 
-function page(data: LineSeason | null, { url = "/model", error = null as Error | null } = {}): string {
+function page(data: LineSeason | null, { url = "/model", error = null as Error | null, away = [] as (readonly unknown[])[] } = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (data) client.setQueryData(lineSeasonQuery().queryKey, data)
   if (error) client.getQueryCache().build(client, { queryKey: lineSeasonQuery().queryKey }).setState({ status: "error", error, fetchStatus: "idle" })
   for (const { game_date } of NIGHTS) client.setQueryData(lineNightQuery(game_date).queryKey, { game_date, players: [WEMBY, JOKIC, CASTLE] })
   client.setQueryData(linePlayerQuery(WEMBY.player_id).queryKey, HIS)
+  for (const queryKey of away)
+    client.getQueryCache().build(client, { queryKey: [...queryKey] }).setState({ status: "error", data: undefined, error: new ApiError(500, "The database is away"), fetchStatus: "idle" })
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -64,6 +66,22 @@ describe("the Model page", () => {
     expect(said).toContain("Victor Wembanyama's fantasy points, night by night projected 55.0 actual 53.0 2.0 too high")
     expect(said).toContain("Why, for Victor Wembanyama")
     expect(said).toContain("Last few games Last two or three games +2.5")
+  })
+
+  test("a player whose nights are not in never has everyone's numbers under his name", () => {
+    const loading = text(page(season(NIGHTS), { url: "/model?player=7" }))
+    expect(loading).toContain("Player 7's fantasy points, night by night")
+    expect(loading).toContain("Loading Player 7's nights")
+    expect(loading).not.toContain("projected 22.0")
+    const failed = text(page(season(NIGHTS), { url: `/model?player=${WEMBY.player_id}`, away: [linePlayerQuery(WEMBY.player_id).queryKey] }))
+    expect(failed).toContain("Could not load Victor Wembanyama's nights: The database is away")
+    expect(failed).not.toContain("projected 22.0")
+  })
+
+  test("a night that can't be read says why", () => {
+    const said = text(page(season(NIGHTS), { url: `/model?player=${WEMBY.player_id}`, away: [lineNightQuery("2026-12-23").queryKey] }))
+    expect(said).toContain("Could not load the players of Dec 23: The database is away")
+    expect(said).toContain("Could not load Victor Wembanyama's projection: The database is away")
   })
 
   test("a night scored without its steps says so", () => {

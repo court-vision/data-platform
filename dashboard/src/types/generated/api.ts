@@ -1195,7 +1195,10 @@ export interface LinePlayer {
   name: string;
   player_id: number;
   projected: number[];
-  /** His line after each step of `LineSeason.steps` */
+  /**
+   * His line after each step of `LineSeason.steps`. None: not told for him that night, or in the steps
+   * of another model
+   */
   steps: number[][] | null;
   team: string;
 }
@@ -1223,7 +1226,10 @@ export interface LinePlayerNight {
   /** (YYYY-MM-DD) */
   game_date: string;
   projected: number[];
-  /** His line after each step of `LineSeason.steps` */
+  /**
+   * His line after each step of `LineSeason.steps`. None: not told for him that night, or in the steps
+   * of another model
+   */
   steps: number[][] | null;
   team: string;
 }
