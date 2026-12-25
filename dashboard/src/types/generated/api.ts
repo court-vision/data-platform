@@ -1150,6 +1150,63 @@ export interface ModelPrice {
   points: number;
 }
 
+export interface ModelVersionsResponse {
+  data: ModelVersions;
+  message: string;
+  status: ApiStatus;
+}
+
+export interface ModelVersions {
+  /** The version it goes back to when that one is dropped. Null: that file */
+  before: number | null;
+  /** The version of the file the engine carries: what it prices from with none adopted */
+  file: string;
+  /** The version it prices from. Null: that file */
+  in_force: number | null;
+  /** The newest first */
+  versions: ModelVersionEntry[];
+}
+
+/** One refit of the model, held to the version that was in force when it was fitted. */
+export interface ModelVersionEntry {
+  /** (RFC 3339) */
+  adopted_at: string | null;
+  board: ModelIdeaMark[];
+  /** (RFC 3339) */
+  created_at: string;
+  /** (RFC 3339) */
+  dropped_at: string | null;
+  groups: ModelIdeaGroup[];
+  /** The version it was scored against. Null: the engine's own file */
+  held_to: number | null;
+  id: number;
+  /** The engine prices from it */
+  in_force: boolean;
+  lines: number;
+  /** The furthest first */
+  moved: ModelVersionMoved[];
+  nights: number;
+  /**
+   * It is a refit of the file the engine carries now. One of an older file lacks what the model gained
+   * since, and can't be adopted
+   */
+  of_this_file: boolean;
+  /** Better at something, and worse at nothing and for no group of players by more than 0.2% */
+  passes: boolean;
+  seasons: string[];
+  verdict: "better" | "mixed" | "same" | "worse";
+}
+
+/** One number of the model that a refit moved. */
+export interface ModelVersionMoved {
+  /** Where it sits in the engine's coefficients: minutes.half_life */
+  name: string;
+  now: number;
+  /** How far that is: 1 is as far as the number could reasonably have been off by */
+  steps: number;
+  was: number;
+}
+
 /** Response for GET /v1/dashboard/pipelines/{name}/runs. */
 export interface PipelineRunsResponse {
   data: PipelineRunsData;
@@ -2281,6 +2338,10 @@ export interface components {
     "ModelNightDetail": ModelNightDetail;
     "ModelNightPlayer": ModelNightPlayer;
     "ModelPrice": ModelPrice;
+    "ModelVersionsResponse": ModelVersionsResponse;
+    "ModelVersions": ModelVersions;
+    "ModelVersionEntry": ModelVersionEntry;
+    "ModelVersionMoved": ModelVersionMoved;
     "PipelineRunsResponse": PipelineRunsResponse;
     "PipelineRunsData": PipelineRunsData;
     "PipelineInfo": PipelineInfo;
@@ -2545,6 +2606,34 @@ export interface routes {
     query: undefined;
     takes: undefined;
     answers: ModelNightResponse;
+  };
+  /**
+   * The model's numbers fitted again on past seasons: every refit stored, how it did against the
+   * version that was in force, what it moved, and which one the engine prices from. A refit counts
+   * only for the file the engine carries, so when it can't be asked for that the answer is 503.
+   */
+  "GET /v1/dashboard/model/versions": {
+    query: undefined;
+    takes: undefined;
+    answers: ModelVersionsResponse;
+  };
+  /**
+   * Have the pricing engine price from a version. 409 for one that did not pass on past seasons, one
+   * of an older model, or the one in force.
+   */
+  "POST /v1/dashboard/model/versions/{version_id}/adopt": {
+    query: undefined;
+    takes: undefined;
+    answers: ModelVersionsResponse;
+  };
+  /**
+   * Go back from the version in force to the one adopted before it, or to the file the engine carries.
+   * 409 when it is not the one in force.
+   */
+  "POST /v1/dashboard/model/versions/{version_id}/drop": {
+    query: undefined;
+    takes: undefined;
+    answers: ModelVersionsResponse;
   };
   /**
    * One pipeline's page: what the registry says about it (trigger, cron job, gates, dependencies) and
@@ -3102,6 +3191,17 @@ export interface routes {
     query: undefined;
     takes: undefined;
     answers: LiveStatsResponse;
+  };
+  /**
+   * Trigger the model-refit pipeline: the pricing model's numbers fitted again on every season stored,
+   * into nba.model_versions with how they did on seasons they had not seen. By hand, and two or three
+   * minutes. It changes no price: a version is priced from once it is adopted (`POST
+   * /v1/dashboard/model/versions/{id}/adopt`).
+   */
+  "POST /v1/internal/pipelines/model-refit": {
+    query: undefined;
+    takes: undefined;
+    answers: PipelineResponse;
   };
   /**
    * Trigger the model-score pipeline: how far off the live projection's lines and chances to play were

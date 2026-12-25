@@ -73,6 +73,10 @@ export function Model() {
             <Link to="/model/ideas" className={s.textLink}>
               Ideas and how they scored
             </Link>
+            <Sep />
+            <Link to="/model/versions" className={s.textLink}>
+              Refits
+            </Link>
           </>
         }
         actions={

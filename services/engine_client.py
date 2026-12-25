@@ -3,7 +3,7 @@ Engine client: the questions this platform asks the pricing engine, which
 lives in the features service (steps 6a to 6c of "Facts in Python, processing
 in Rust"). What each takes and answers is in the contract
 (`typestry.features`: `MORNING`, `MORNING_TRY`, `MORNING_SCORE`, `LINES`,
-`PRESEASON`), and they are asked through `services.features_client`.
+`PRESEASON`, `EXPERIMENTS`, `REFIT`), and they are asked through `services.features_client`.
 
 Until step 6a this platform built each morning's live projection with its own
 Python model and the engine built the same morning beside it. Now the engine's
@@ -32,6 +32,8 @@ the tables itself, as it does for its own state, and works every number out.
 - `experiments` asks what has been tried on the model: the ideas and every
   run of one on past seasons, which the engine's build carries (the
   dashboard's Ideas page).
+- `refit` asks for the model's numbers fitted again on past seasons, which the
+  engine reads from the tables itself (the model-refit pipeline stores them).
 - `preseason` asks for the projection of the season ahead (step 6b). Unlike a
   morning the engine reads nothing for it: this platform sends what it read
   (services.projection_inputs: three seasons of history, ESPN's line, the
@@ -102,6 +104,8 @@ PRESEASON_READ_TIMEOUT_SECONDS = 20.0
 LINES_READ_TIMEOUT_SECONDS = 10.0
 # A list the engine's build carries, and a person is waiting on the page
 EXPERIMENTS_READ_TIMEOUT_SECONDS = 10.0
+# Eight seasons take the engine two minutes on four CPUs
+REFIT_READ_TIMEOUT_SECONDS = 900.0
 
 
 def stored_rows(build: features.MorningBuild, source: str, run_id) -> list[dict[str, Any]]:
@@ -246,6 +250,22 @@ class TriedNote(Outcome):
                    standing=answer["standing"])
 
 
+def preseason_coefficients(coeffs: Coefficients) -> features.CoefficientsDoc:
+    """What the engine's preseason projection reads of the fitted file."""
+    return {
+        "version": coeffs.version,
+        "curve": {bucket: dict(step) for bucket, step in coeffs.curve.items()},
+        "gp_beta": list(coeffs.gp_beta),
+        "weights": list(coeffs.weights),
+        "reg_minutes": coeffs.reg_minutes,
+        "reg_games": coeffs.reg_games,
+        "gp_mean": coeffs.gp_mean,
+        "gp_shrink": coeffs.gp_shrink,
+        "espn_weight": coeffs.espn_weight,
+        "rookie_gp_mean": coeffs.rookie_gp_mean,
+    }
+
+
 def preseason_request(
     target: int,
     coeffs: Coefficients,
@@ -259,18 +279,7 @@ def preseason_request(
     cell's seasons are added up in it, and the same order gives the same sum."""
     return {
         "target": target,
-        "coefficients": {
-            "version": coeffs.version,
-            "curve": {bucket: dict(step) for bucket, step in coeffs.curve.items()},
-            "gp_beta": list(coeffs.gp_beta),
-            "weights": list(coeffs.weights),
-            "reg_minutes": coeffs.reg_minutes,
-            "reg_games": coeffs.reg_games,
-            "gp_mean": coeffs.gp_mean,
-            "gp_shrink": coeffs.gp_shrink,
-            "espn_weight": coeffs.espn_weight,
-            "rookie_gp_mean": coeffs.rookie_gp_mean,
-        },
+        "coefficients": preseason_coefficients(coeffs),
         "history": [
             {
                 "player_id": player_id, "season": row.season, "gp": row.gp, "minutes": row.minutes,
@@ -430,13 +439,26 @@ class TriedIdeas(Outcome):
     """What has been tried on the model, as the engine's build has it: read whole, nothing to
     check beyond the contract."""
 
-    model: str = ""                                         # the coefficients the engine prices on
+    model: str = ""                                         # the coefficients its build carries
     ideas: tuple[features.ListedIdea, ...] = ()
     earlier: tuple[features.EarlierIdea, ...] = ()          # measured before there was a scoreboard
 
     @classmethod
     def from_answer(cls, answer: features.ExperimentsAnswer) -> "TriedIdeas":
         return cls(available=True, model=answer["model"], ideas=tuple(answer["ideas"]), earlier=tuple(answer["earlier"]))
+
+
+@dataclass(frozen=True)
+class RefitModel(Outcome):
+    """The model's numbers fitted again, as the engine answered it."""
+
+    refit: Optional[features.Refit] = None
+
+    @classmethod
+    def from_answer(cls, answer: features.Refit) -> "RefitModel":
+        if not isinstance(answer["weights"], dict) or not answer["weights"]:
+            raise malformed("a refit without its coefficients")
+        return cls(available=True, refit=answer)
 
 
 class EngineClient(FeaturesClient):
@@ -536,6 +558,22 @@ class EngineClient(FeaturesClient):
         self._tell("engine_night_priced", priced, call, day=day.isoformat(), asked=len(players),
                    priced=len(priced.prices), teamless=list(priced.teamless) or None, state=priced.state or None)
         return priced
+
+    def refit(self, seasons: Sequence[str], weights: Mapping[str, float], preseason: Coefficients,
+              correlation_id: Optional[str] = None) -> RefitModel:
+        """The model's numbers fitted again on `seasons`, and how they did on seasons they had not
+        seen: minutes of the engine's work, which answers 409 while it is at another. `weights`: what
+        each stat is worth in points."""
+        if not self.enabled:
+            return RefitModel.unavailable(NOT_CONFIGURED)
+        body: features.RefitRequest = {"seasons": list(seasons), "weights": dict(weights),
+                                       "preseason": preseason_coefficients(preseason)}
+        found, call = self._put(RefitModel, features.REFIT, lambda: body, RefitModel.from_answer,
+                                REFIT_READ_TIMEOUT_SECONDS, correlation_id)
+        refit = found.refit
+        self._tell("engine_refit", found, call, seasons=len(body["seasons"]),
+                   held_to=refit["held_to"] if refit else None, passes=refit["passes"] if refit else None)
+        return found
 
     def experiments(self, correlation_id: Optional[str] = None) -> TriedIdeas:
         """The ideas for the model and every run of each on past seasons."""

@@ -37,7 +37,7 @@ export function figureLabel(key: string): string {
   return FIGURES.find((figure) => figure.key === key)?.label ?? key
 }
 
-export function markOf(run: ModelIdeaRun, when: When, figure: Figure): ModelIdeaMark | undefined {
+export function markOf(run: Pick<ModelIdeaRun, "board">, when: When, figure: Figure): ModelIdeaMark | undefined {
   return run.board.find((mark) => mark.when === when && mark.figure === figure)
 }
 
