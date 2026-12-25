@@ -25,7 +25,6 @@ import {
   formatUsd,
   LINES,
   monthLabel,
-  monthTotal,
   parseCap,
   parseWindow,
   recentBillDays,
@@ -224,17 +223,16 @@ function BillKeys({ bill }: { bill: AiBill }) {
 // ---------------------------------------------------------------- this month
 
 function MonthTiles({ data }: { data: AiSpendReport }) {
-  const total = monthTotal(data)
-  const whole = capShare(total.spent, total.cap)
+  // Settled and open together, as the caps count it
+  const spent = data.app.spent_micros + data.app.open_micros
+  const whole = capShare(spent, data.app.cap_micros)
   const tiles: TileSpec[] = [
-    total.whole
-      ? {
-          label: "This month",
-          value: formatUsd(total.spent),
-          tone: whole.tone,
-          note: `${formatRate(whole.share)} of ${formatUsd(total.cap)} in all`,
-        }
-      : { label: "This month", value: formatUsd(total.spent), note: `of ${formatUsd(total.cap)} across every cap` },
+    {
+      label: "This month",
+      value: formatUsd(spent),
+      tone: whole.tone,
+      note: `${formatRate(whole.share)} of ${formatUsd(data.app.cap_micros)} in all`,
+    },
     ...data.lines.map((line) => {
       const used = line.spent_micros + line.open_micros
       const { share, tone } = capShare(used, line.cap_micros)
@@ -303,9 +301,7 @@ function CapsBlock({ data }: { data: AiSpendReport }) {
             </tr>
           </thead>
           <tbody>
-            {data.app && (
-              <CapRow label={APP_LINE.label} note={APP_LINE.note} cap={data.app} onSave={(usd) => change("app", null, usd)} />
-            )}
+            <CapRow label={APP_LINE.label} note={APP_LINE.note} cap={data.app} onSave={(usd) => change("app", null, usd)} />
             {data.lines.map((line) => (
               <CapRow
                 key={line.line}

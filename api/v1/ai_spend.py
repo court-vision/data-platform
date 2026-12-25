@@ -18,20 +18,12 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Query, Security
-from pydantic import ValidationError
+from typestry import backend_jobs
 
 from cv_core.logging import get_correlation_id
 from cv_core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
-from schemas.ai_spend import (
-    AiBill,
-    AiBillResponse,
-    AiCapData,
-    AiCapRequest,
-    AiCapResponse,
-    AiSpendReport,
-    AiSpendResponse,
-)
+from schemas.ai_spend import AiBillResponse, AiCapRequest, AiCapResponse, AiSpendResponse
 from services.ai_spend_client import AiSpendClient, BackendRefused, BackendUnavailable
 
 router = APIRouter(
@@ -48,13 +40,8 @@ def _client() -> AiSpendClient:
 
 
 def _unavailable(exc: BackendUnavailable) -> HTTPException:
+    # A 200 that is not the report (or the cap) too: it is the backend's fault, not this server's
     return HTTPException(status_code=502, detail=f"The backend could not be asked ({exc.reason})")
-
-
-def _malformed() -> HTTPException:
-    # A 200 whose data is not the report (or the cap) is the backend's fault, not
-    # this server's: a 502, like any other answer that can't be read
-    return _unavailable(BackendUnavailable("malformed_response"))
 
 
 @router.get("", response_model=AiSpendResponse)
@@ -68,15 +55,11 @@ async def get_ai_spend(
     spend or a cap.
     """
     try:
-        data = await asyncio.to_thread(_client().report, days, get_correlation_id())
+        report = await asyncio.to_thread(_client().report, days, get_correlation_id())
     except BackendUnavailable as exc:
         raise _unavailable(exc) from exc
     except BackendRefused as exc:
         raise HTTPException(status_code=502, detail=exc.message) from exc
-    try:
-        report = AiSpendReport.model_validate(data)
-    except ValidationError as exc:
-        raise _malformed() from exc
     return AiSpendResponse(status="success", message=f"AI spend over {days} days", data=report)
 
 
@@ -88,7 +71,7 @@ async def get_ai_bill() -> AiBillResponse:
     Admin API key; `state` says why when it couldn't (no key, a refused key).
     """
     try:
-        data = await asyncio.to_thread(_client().bill, get_correlation_id())
+        bill = await asyncio.to_thread(_client().bill, get_correlation_id())
     except BackendUnavailable as exc:
         raise _unavailable(exc) from exc
     except BackendRefused as exc:
@@ -96,11 +79,7 @@ async def get_ai_bill() -> AiBillResponse:
             # A backend from before the bill check
             raise HTTPException(status_code=502, detail="The backend has no bill check yet") from exc
         raise HTTPException(status_code=502, detail=exc.message) from exc
-    try:
-        bill = AiBill.model_validate(data)
-    except ValidationError as exc:
-        raise _malformed() from exc
-    return AiBillResponse(status="success", message=f"Bill check: {bill.state}", data=bill)
+    return AiBillResponse(status="success", message=f"Bill check: {bill['state']}", data=bill)
 
 
 @router.put("/caps", response_model=AiCapResponse)
@@ -110,23 +89,19 @@ async def put_ai_cap(req: AiCapRequest) -> AiCapResponse:
     or autopilot line, from the next turn, check-in or read on. `monthly_usd` null clears it, and the backend's
     default applies again. `author` is the name typed on the page.
     """
-    body = {
+    body: backend_jobs.AiCapReq = {
         "line": req.line,
         "user_id": req.user_id,
         "monthly_usd": None if req.monthly_usd is None else str(req.monthly_usd),
         "author": (req.author or "").strip() or None,
     }
     try:
-        data = await asyncio.to_thread(_client().set_cap, body, get_correlation_id())
+        cap = await asyncio.to_thread(_client().set_cap, body, get_correlation_id())
     except BackendUnavailable as exc:
+        # Asked or not, the cap may well be saved: the page re-reads the report either way
         raise _unavailable(exc) from exc
     except BackendRefused as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    try:
-        cap = AiCapData.model_validate(data)
-    except ValidationError as exc:
-        # The cap may well be saved: the page re-reads the report either way
-        raise _malformed() from exc
     what = ("whole app's cap" if req.line == "app" else f"{req.line} cap") + (
         f" for user {req.user_id}" if req.user_id is not None else "")
     message = f"Cleared the {what}" if req.monthly_usd is None else f"Set the {what} to ${req.monthly_usd}"

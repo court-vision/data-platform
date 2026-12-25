@@ -35,7 +35,7 @@ from typing import Iterable, Mapping, Optional, Sequence, overload
 
 import pytz
 from peewee import fn
-from typestry import features
+from typestry import backend_jobs, features
 
 from cv_core.db.models.nba import (
     AnalystRead,
@@ -155,7 +155,7 @@ class Item:
     text: str
     evidence: dict = field(default_factory=dict, compare=False)     # as a note keeps it
 
-    def as_packet(self) -> dict:
+    def as_packet(self) -> backend_jobs.AnalystItem:
         return {"ref": self.ref, "kind": self.kind, "citable": self.citable, "source": self.source,
                 "at": eastern_label(self.at or self.seen), "text": self.text}
 
@@ -531,8 +531,8 @@ def packet(
     reading: Reading,
     live: Mapping[int, Projected],
     player_lines: Optional[Sequence[BoxLine]] = None,
-) -> dict:
-    """The body of one read (the backend's `AnalystReadReq`)."""
+) -> backend_jobs.AnalystReadReq:
+    """The body of one read."""
     pid = candidate.player_id
     state = reading.players[pid]
     projection = live[pid]
@@ -544,13 +544,15 @@ def packet(
 
     mates = sorted((m for m in reading.regulars.get(state["team"] or "", ()) if m["player_id"] != pid),
                    key=lambda m: (-m["usual_minutes"], m["player_id"]))
-    teammates = []
+    teammates: list[backend_jobs.AnalystTeammate] = []
     for member in mates[:MAX_TEAMMATES]:
         mate = member["player_id"]
         info = inputs.known.get(mate)
         verdict = gathered.feed.get(mate)
-        entry = {"player_id": mate, "name": names.get(mate, f"player {mate}"),
-                 "minutes": round(member["usual_minutes"], 1), "out": member_out(member, inputs.known)}
+        entry: backend_jobs.AnalystTeammate = {
+            "player_id": mate, "name": names.get(mate, f"player {mate}"),
+            "minutes": round(member["usual_minutes"], 1), "out": member_out(member, inputs.known),
+        }
         if verdict is not None and verdict.verdict:
             entry["status"] = verdict.verdict
         if info is not None and info.return_date is not None:
@@ -558,7 +560,7 @@ def packet(
         teammates.append(entry)
     vacated = sum(m["usual_minutes"] for m in mates if member_out(m, inputs.known))
 
-    body: dict = {
+    body: backend_jobs.AnalystReadReq = {
         "season": gathered.season,
         "as_of": gathered.as_of.isoformat(),
         "player_id": pid,

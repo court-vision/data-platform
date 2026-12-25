@@ -1,27 +1,24 @@
 """
 `services.backend_client`: the one call per team the lineup-alerts pipeline
-makes to the backend. A 200 envelope parses into `LineupEvaluation`; a 404
-`TEAM_NOT_FOUND` is `skipped`; every other status, a malformed body, a timeout
+makes to the backend. A 200 envelope reads into `LineupEvaluation`; a 404
+`TEAM_NOT_FOUND` is `skipped`; every other status, an answer the contract doesn't have, a timeout
 or a connection error is `unavailable` — and there is exactly one request, no
 retry. The bearer token rides in the header and never in a log line.
 """
 
+import json
 from datetime import date
 
 import pytest
 import requests
 import responses
 
-from services import backend_client as client_module
-from services.backend_client import (
-    EVALUATE_PATH,
-    BackendClient,
-    LineupEvaluation,
-    backend_client_from_settings,
-)
+from services import service_client
+from services.backend_client import BackendClient, backend_client_from_settings
+from tests.backend_fakes import envelope
 
 BASE = "http://api.railway.internal:8080"
-URL = BASE + EVALUATE_PATH
+URL = BASE + "/v1/internal/jobs/lineup/evaluate"
 TOKEN = "pipeline-secret-token"
 
 
@@ -54,7 +51,7 @@ def _envelope(**data):
         "audit_id": None,
     }
     payload.update(data)
-    return {"status": "success", "message": "ok", "data": payload}
+    return envelope(payload)
 
 
 @pytest.mark.unit
@@ -84,10 +81,6 @@ def test_200_parses_the_envelope_and_sends_the_contract():
     assert evaluation.reason is None
     assert [m["role"] for m in evaluation.moves] == ["start", "bench"]
     assert evaluation.unfilled[0]["name"] == "C"
-    assert evaluation.scoring_period_id == 1
-    assert evaluation.nba_date == "2026-10-20"
-    assert evaluation.first_game_time_et == "19:30"
-    assert evaluation.team_name == "Test Team"
     assert evaluation.error is None
 
     assert len(responses.calls) == 1
@@ -95,7 +88,6 @@ def test_200_parses_the_envelope_and_sends_the_contract():
     assert request.headers["Authorization"] == f"Bearer {TOKEN}"
     assert request.headers["X-Correlation-ID"] == "corr-123"
     assert request.headers["Content-Type"] == "application/json"
-    import json
     assert json.loads(request.body) == {"team_id": 21, "user_id": 7, "nba_date": "2026-10-20", "apply": True}
 
 
@@ -187,7 +179,7 @@ def test_200_with_unknown_outcome_is_unavailable_malformed():
 @pytest.mark.unit
 @responses.activate
 def test_200_without_data_is_unavailable_malformed():
-    responses.post(URL, json={"status": "success", "message": "ok"}, status=200)
+    responses.post(URL, json=envelope(None), status=200)
     evaluation = _evaluate(_client())
     assert (evaluation.outcome, evaluation.reason) == ("unavailable", "malformed_response")
 
@@ -207,23 +199,18 @@ def test_timeout_is_passed_as_connect_read_tuple(monkeypatch):
 
     class FakeResponse:
         status_code = 200
-        text = ""
+        content = json.dumps(_envelope(outcome="noop", moves=[], unfilled=[])).encode()
 
-        @staticmethod
-        def json():
-            return _envelope(outcome="noop", moves=[], unfilled=[])
-
-    def fake_post(url, **kwargs):
-        captured["url"] = url
-        captured.update(kwargs)
+    def fake_request(method, url, **kwargs):
+        captured.update(kwargs, method=method, url=url)
         return FakeResponse()
 
-    monkeypatch.setattr(client_module.requests, "post", fake_post)
+    monkeypatch.setattr(service_client.requests, "request", fake_request)
 
     evaluation = _evaluate(_client(timeout=45.0))
 
     assert evaluation.outcome == "noop"
-    assert captured["url"] == URL
+    assert (captured["method"], captured["url"]) == ("POST", URL)
     assert captured["timeout"] == (5.0, 45.0)
     assert captured["headers"]["Authorization"] == f"Bearer {TOKEN}"
     assert captured["json"]["nba_date"] == "2026-10-20"
@@ -242,8 +229,8 @@ def test_token_never_appears_in_the_log_line(monkeypatch):
     client = _client()
     monkeypatch.setattr(client, "_log", FakeLog())
     monkeypatch.setattr(
-        client_module.requests, "post",
-        lambda url, **kw: (_ for _ in ()).throw(requests.ConnectionError(f"refused for {url}")),
+        service_client.requests, "request",
+        lambda method, url, headers, **kw: (_ for _ in ()).throw(requests.ConnectionError(f"refused for {url} {headers}")),
     )
 
     _evaluate(client)
@@ -271,11 +258,19 @@ def test_factory_reads_settings(monkeypatch):
     assert client.enabled is True
     assert client.base_url == "http://api-staging.railway.internal:8080"
     assert client._token == "from-settings"
-    assert client._timeout == (5.0, 12.5)
+    assert client._timeout == 12.5
+
 
 
 @pytest.mark.unit
-def test_from_payload_tolerates_missing_lists():
-    evaluation = LineupEvaluation.from_payload({"outcome": "noop", "moves": None, "unfilled": None})
-    assert evaluation.moves == [] and evaluation.unfilled == []
-    assert evaluation.team_name == ""
+@responses.activate
+@pytest.mark.parametrize("gone", ["reason", "moves", "verified"])
+def test_a_field_that_is_not_there_is_no_answer_and_not_a_blank(gone):
+    answer = _envelope()
+    del answer["data"][gone]
+    responses.post(URL, json=answer, status=200)
+
+    evaluation = _evaluate(_client())
+
+    assert (evaluation.outcome, evaluation.reason) == ("unavailable", "malformed_response")
+    assert gone in evaluation.error

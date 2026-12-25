@@ -53,7 +53,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Check what is sent to features and read from it (pyrightconfig.json)
+      - name: Check what is sent to features and the backend and read from them (pyrightconfig.json)
         run: pyright
 
       - name: Run unit and API tests
