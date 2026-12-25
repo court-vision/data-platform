@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from db.base import db
-from services.metrics_service import build_metric, build_overview
+from services.metrics_service import _CLOSED_ALERTS_SQL, build_metric, build_overview
 
 pytestmark = pytest.mark.integration
 
@@ -118,6 +118,15 @@ def test_open_alerts_come_first_and_old_closed_ones_drop_out(tables):
     assert [a.title for a in build_overview("30d", NOW).alerts] == ["another's", "open since long", "closed lately"]
     declare()
     assert [a.title for a in build_metric("backend", "espn.move", "30d", None, NOW).alerts] == ["open since long", "closed lately"]
+
+
+def test_every_open_alert_shows_however_many_there_are(tables, monkeypatch):
+    monkeypatch.setattr("services.metrics_service._CLOSED_ALERTS_SQL", _CLOSED_ALERTS_SQL.replace("LIMIT 100", "LIMIT 1"))
+    for day in range(1, 4):
+        alert(f"open {day}", opened=day)
+        alert(f"closed {day}", opened=9, closed=day)
+    assert [a.title for a in build_overview("30d", NOW).alerts] == ["open 1", "open 2", "open 3", "closed 1"]
+
 
 
 def test_one_metric_by_subject_with_its_reasons_and_latest_points(tables):

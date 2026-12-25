@@ -33,7 +33,7 @@ DAYS: dict[str, int] = {"7d": 7, "30d": 30, "90d": 90}
 STEPS = 8           # buckets each time a value doubles, as the proxy cuts them (moxie's internal/store/days.go)
 LATEST_POINTS = 100
 REASONS = 20
-ALERTS = 100
+CLOSED_ALERTS = 100
 
 _ALERT = """
     id, service, metric, subject, level, title, what_to_do, why, opened_at, last_at, failures, closed_at, closed_by, quiet,
@@ -100,11 +100,13 @@ WHERE true {only}
 ORDER BY m.gone_at IS NOT NULL, m.service, m.name
 """
 
-_ALERTS_SQL = f"""
+# Every open one, however many: only those that are over are cut short.
+_OPEN_ALERTS_SQL = f"SELECT {_ALERT} FROM ops.alerts WHERE closed_at IS NULL {{only}} ORDER BY opened_at DESC"
+_CLOSED_ALERTS_SQL = f"""
 SELECT {_ALERT} FROM ops.alerts
-WHERE (closed_at IS NULL OR closed_at >= %s) {{only}}
-ORDER BY closed_at IS NOT NULL, opened_at DESC
-LIMIT {ALERTS}
+WHERE closed_at >= %s {{only}}
+ORDER BY closed_at DESC
+LIMIT {CLOSED_ALERTS}
 """
 
 _POINTS_SQL = f"""
@@ -136,9 +138,13 @@ def _snapshot():
 
 
 def _alerts(since: date, one: tuple[str, ...] = ()) -> list[MetricAlert]:
-    cursor = db.execute_sql(_ALERTS_SQL.format(only=_ONLY if one else ""), (since, *one))
-    names = [column[0] for column in cursor.description]
-    return [MetricAlert(**dict(zip(names, row))) for row in cursor.fetchall()]
+    only = _ONLY if one else ""
+    found = []
+    for sql, bounds in ((_OPEN_ALERTS_SQL, one), (_CLOSED_ALERTS_SQL, (since, *one))):
+        cursor = db.execute_sql(sql.format(only=only), bounds)
+        names = [column[0] for column in cursor.description]
+        found += [MetricAlert(**dict(zip(names, row))) for row in cursor.fetchall()]
+    return found
 
 
 def _histograms(rows: Iterable[tuple]) -> dict[tuple, Counter]:
