@@ -1,0 +1,49 @@
+import { queryOptions, useQuery } from "@tanstack/react-query"
+
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
+import type { MetricsWindow, OutcomeChoice } from "@/lib/metrics"
+import { useToken } from "@/lib/token"
+
+/** A service sends what it measured a few seconds after it happened; a failure at once. */
+export const METRICS_REFETCH_MS = 60_000
+
+const KEY = ["dashboard", "metrics"] as const
+const BASE = "/v1/dashboard/metrics"
+
+export function metricsQuery(window: MetricsWindow) {
+  return queryOptions({
+    queryKey: [...KEY, window] as const,
+    queryFn: async () => (await apiFetch<Schemas["MetricsResponse"]>(`${BASE}?window=${window}`)).data,
+    refetchInterval: METRICS_REFETCH_MS,
+    // The last window stays on screen while another loads
+    placeholderData: (previous) => previous,
+    retry: retryRead,
+  })
+}
+
+/** Everything that is measured, and the alerts that were open in the window. */
+export function useMetrics(window: MetricsWindow) {
+  const token = useToken()
+  return useQuery({ ...metricsQuery(window), enabled: token !== null })
+}
+
+export function metricQuery(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {
+  return queryOptions({
+    queryKey: [...KEY, "one", service, name, window, outcome] as const,
+    queryFn: async () => {
+      const params = new URLSearchParams({ service, name, window })
+      if (outcome !== "all") params.set("outcome", outcome)
+      return (await apiFetch<Schemas["MetricResponse"]>(`${BASE}/one?${params.toString()}`)).data
+    },
+    refetchInterval: METRICS_REFETCH_MS,
+    // Only the same metric's other window or filter stands in while one loads
+    placeholderData: (previous, before) => (before?.queryKey[3] === service && before?.queryKey[4] === name ? previous : undefined),
+    retry: retryRead,
+  })
+}
+
+/** One metric: by day and by subject, why it went wrong, and its latest points. */
+export function useMetric(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {
+  const token = useToken()
+  return useQuery({ ...metricQuery(service, name, window, outcome), enabled: token !== null })
+}

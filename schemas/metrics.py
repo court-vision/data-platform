@@ -1,0 +1,149 @@
+"""
+Metrics page schemas: what every service measures about itself, how it went by day, and the alerts it opened.
+
+The rows come from the four ops.* tables that the metrics proxy writes (the repo moxie; the tables are the backend's
+migration 0089). A metric describes and never decides: this page and an alert are the only things that read one.
+
+Each point ends one of three ways. `ok`: it went as it should. `refused`: a normal no, which no rule counts (ESPN
+won't move a locked player). `failed`: it went wrong, and enough of those open an alert.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal, Optional
+
+from pydantic import Field
+
+from schemas.common import ApiModel
+
+MetricsWindow = Literal["7d", "30d", "90d"]
+Outcome = Literal["ok", "refused", "failed"]
+
+
+class MetricCounts(ApiModel):
+    """How a set of points went. The value is in the metric's own unit; None where no point had one."""
+
+    ok: int = 0
+    refused: int = 0
+    failed: int = 0
+    p50: Optional[float] = Field(default=None, description="Read from the daily histograms, so within 5%")
+    p95: Optional[float] = None
+    longest: Optional[float] = None
+
+
+class MetricDay(ApiModel):
+    """One UTC day. A day that nothing was measured on is there too, with zeros."""
+
+    day: date
+    ok: int = 0
+    refused: int = 0
+    failed: int = 0
+
+
+class MetricRule(ApiModel):
+    """When a metric is a problem, as the service that measures it declared it."""
+
+    kind: str
+    count: int
+    across: Optional[str] = Field(default=None, description="The label whose values the failures have to differ in")
+    level: str
+    title: str
+    do: str
+
+
+class MetricSummary(MetricCounts):
+    """One metric over the window."""
+
+    service: str
+    name: str
+    about: str
+    subject: str = Field(default="", description="What its subjects are: a job, a route, a source")
+    unit: str = ""
+    rules: list[MetricRule] = Field(default_factory=list)
+    gone_at: Optional[datetime] = Field(default=None, description="When its service stopped measuring it")
+    last_day: Optional[date] = Field(default=None, description="The last day it had a point, of any window")
+    days: list[MetricDay] = Field(default_factory=list, description="Oldest first")
+
+
+class MetricAlert(ApiModel):
+    """One problem: opened by a failure, closed by the next thing that went well."""
+
+    id: int
+    service: str
+    metric: str
+    subject: str = Field(default="", description="Empty when the rule looks across subjects")
+    level: str
+    title: str
+    what_to_do: str
+    why: Optional[str] = None
+    opened_at: datetime
+    last_at: datetime = Field(description="The latest failure it counted")
+    failures: int
+    closed_at: Optional[datetime] = None
+    closed_by: Optional[str] = None
+    quiet: bool = Field(default=False, description="A warning that came back within a day, so nobody was told")
+    told_open_at: Optional[datetime] = None
+
+
+class MetricsOverview(ApiModel):
+    window: MetricsWindow
+    since: date
+    until: date
+    available: bool = Field(description="False until the backend has made the tables")
+    alerts: list[MetricAlert] = Field(default_factory=list, description="The open ones first, then those closed in the window")
+    metrics: list[MetricSummary] = Field(default_factory=list)
+
+
+class MetricsResponse(ApiModel):
+    status: str
+    message: str
+    data: MetricsOverview
+
+
+class MetricSubject(MetricCounts):
+    """One subject of a metric over the window: this job, that source."""
+
+    subject: str
+    last_day: date
+
+
+class MetricReason(ApiModel):
+    """Why points were refused or failed, and how many times each."""
+
+    outcome: Outcome
+    why: str
+    points: int
+    last_at: datetime
+
+
+class MetricPoint(ApiModel):
+    """One thing that happened."""
+
+    id: str
+    at: datetime
+    subject: str = ""
+    outcome: Outcome
+    value: Optional[float] = None
+    stands_for: int = Field(default=1, description="How many it counts for, where only a share is sent")
+    labels: dict[str, str] = Field(default_factory=dict)
+    why: Optional[str] = None
+    detail: Optional[Any] = None
+
+
+class MetricDetail(ApiModel):
+    window: MetricsWindow
+    since: date
+    until: date
+    available: bool
+    metric: Optional[MetricSummary] = Field(default=None, description="None when no service measures it")
+    alerts: list[MetricAlert] = Field(default_factory=list)
+    subjects: list[MetricSubject] = Field(default_factory=list, description="Those with the most failures first")
+    reasons: list[MetricReason] = Field(default_factory=list, description="The most common first")
+    points: list[MetricPoint] = Field(default_factory=list, description="The newest first")
+
+
+class MetricResponse(ApiModel):
+    status: str
+    message: str
+    data: MetricDetail

@@ -860,6 +860,156 @@ export interface ShadowIssue {
   version: string | null;
 }
 
+export interface MetricsResponse {
+  data: MetricsOverview;
+  message: string;
+  status: string;
+}
+
+export interface MetricsOverview {
+  /** The open ones first, then those closed in the window */
+  alerts: MetricAlert[];
+  /** False until the backend has made the tables */
+  available: boolean;
+  metrics: MetricSummary[];
+  /** (YYYY-MM-DD) */
+  since: string;
+  /** (YYYY-MM-DD) */
+  until: string;
+  window: "7d" | "30d" | "90d";
+}
+
+/** One problem: opened by a failure, closed by the next thing that went well. */
+export interface MetricAlert {
+  /** (RFC 3339) */
+  closed_at: string | null;
+  closed_by: string | null;
+  failures: number;
+  id: number;
+  /** The latest failure it counted (RFC 3339) */
+  last_at: string;
+  level: string;
+  metric: string;
+  /** (RFC 3339) */
+  opened_at: string;
+  /** A warning that came back within a day, so nobody was told */
+  quiet: boolean;
+  service: string;
+  /** Empty when the rule looks across subjects */
+  subject: string;
+  title: string;
+  /** (RFC 3339) */
+  told_open_at: string | null;
+  what_to_do: string;
+  why: string | null;
+}
+
+/** One metric over the window. */
+export interface MetricSummary {
+  about: string;
+  /** Oldest first */
+  days: MetricDay[];
+  failed: number;
+  /** When its service stopped measuring it (RFC 3339) */
+  gone_at: string | null;
+  /** The last day it had a point, of any window (YYYY-MM-DD) */
+  last_day: string | null;
+  longest: number | null;
+  name: string;
+  ok: number;
+  /** Read from the daily histograms, so within 5% */
+  p50: number | null;
+  p95: number | null;
+  refused: number;
+  rules: MetricRule[];
+  service: string;
+  /** What its subjects are: a job, a route, a source */
+  subject: string;
+  unit: string;
+}
+
+/** One UTC day. A day that nothing was measured on is there too, with zeros. */
+export interface MetricDay {
+  /** (YYYY-MM-DD) */
+  day: string;
+  failed: number;
+  ok: number;
+  refused: number;
+}
+
+/** When a metric is a problem, as the service that measures it declared it. */
+export interface MetricRule {
+  /** The label whose values the failures have to differ in */
+  across: string | null;
+  count: number;
+  do: string;
+  kind: string;
+  level: string;
+  title: string;
+}
+
+export interface MetricResponse {
+  data: MetricDetail;
+  message: string;
+  status: string;
+}
+
+export interface MetricDetail {
+  alerts: MetricAlert[];
+  available: boolean;
+  /** None when no service measures it */
+  metric: MetricSummary | null;
+  /** The newest first */
+  points: MetricPoint[];
+  /** The most common first */
+  reasons: MetricReason[];
+  /** (YYYY-MM-DD) */
+  since: string;
+  /** Those with the most failures first */
+  subjects: MetricSubject[];
+  /** (YYYY-MM-DD) */
+  until: string;
+  window: "7d" | "30d" | "90d";
+}
+
+/** One thing that happened. */
+export interface MetricPoint {
+  /** (RFC 3339) */
+  at: string;
+  detail: unknown | null;
+  id: string;
+  labels: { [key: string]: string };
+  outcome: "ok" | "refused" | "failed";
+  /** How many it counts for, where only a share is sent */
+  stands_for: number;
+  subject: string;
+  value: number | null;
+  why: string | null;
+}
+
+/** Why points were refused or failed, and how many times each. */
+export interface MetricReason {
+  /** (RFC 3339) */
+  last_at: string;
+  outcome: "ok" | "refused" | "failed";
+  points: number;
+  why: string;
+}
+
+/** One subject of a metric over the window: this job, that source. */
+export interface MetricSubject {
+  failed: number;
+  /** (YYYY-MM-DD) */
+  last_day: string;
+  longest: number | null;
+  ok: number;
+  /** Read from the daily histograms, so within 5% */
+  p50: number | null;
+  p95: number | null;
+  refused: number;
+  subject: string;
+}
+
 /** Response for GET /v1/dashboard/model. */
 export interface ModelScorecardResponse {
   data: ModelScorecard;
@@ -2317,6 +2467,17 @@ export interface components {
     "ShadowEndpoint": ShadowEndpoint;
     "ShadowTimes": ShadowTimes;
     "ShadowIssue": ShadowIssue;
+    "MetricsResponse": MetricsResponse;
+    "MetricsOverview": MetricsOverview;
+    "MetricAlert": MetricAlert;
+    "MetricSummary": MetricSummary;
+    "MetricDay": MetricDay;
+    "MetricRule": MetricRule;
+    "MetricResponse": MetricResponse;
+    "MetricDetail": MetricDetail;
+    "MetricPoint": MetricPoint;
+    "MetricReason": MetricReason;
+    "MetricSubject": MetricSubject;
     "ModelScorecardResponse": ModelScorecardResponse;
     "ModelScorecard": ModelScorecard;
     "ModelAgainstAverage": ModelAgainstAverage;
@@ -2575,6 +2736,34 @@ export interface routes {
     };
     takes: undefined;
     answers: ShadowResponse;
+  };
+  /**
+   * Every metric that a service has declared: how many of its points were ok, refused and failed, by
+   * day, and its p50 and p95; and the alerts that are open or were closed in the window.
+   */
+  "GET /v1/dashboard/metrics": {
+    query: {
+      /** How far back: 7d, 30d or 90d, in UTC days with today's. Left out, it reads as "30d". */
+      window?: "7d" | "30d" | "90d";
+    };
+    takes: undefined;
+    answers: MetricsResponse;
+  };
+  /**
+   * One metric over the window: its days (empty ones included), each of its subjects, the reasons its
+   * points were refused or failed, its alerts, and its latest points.
+   */
+  "GET /v1/dashboard/metrics/one": {
+    query: {
+      service: string;
+      name: string;
+      /** How far back: 7d, 30d or 90d, in UTC days with today's. Left out, it reads as "30d". */
+      window?: "7d" | "30d" | "90d";
+      /** Only the latest points that ended this way */
+      outcome?: "ok" | "refused" | "failed";
+    };
+    takes: undefined;
+    answers: MetricResponse;
   };
   /**
    * How far off the model's lines were (points, minutes, every stat), whether they ran high or low and

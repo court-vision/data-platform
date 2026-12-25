@@ -1,0 +1,99 @@
+/*
+ * The Metrics pages: the open alerts, and a strip of days in each metric's row. A failure is the only thing drawn in
+ * the desk's red, and every count is in the table beside the strip.
+ */
+
+/* ---------------------------------------------------------------- alerts */
+
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alert {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px 11px;
+  border-left: 2px solid var(--tone, var(--line-2));
+  background: var(--surface-2);
+}
+
+.alertHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.alertTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.alertDo {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.alertFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- the table of metrics */
+
+.about {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  width: 9rem;
+  height: 22px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.stripDay {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.stripPart {
+  min-height: 2px;
+}
+
+.why {
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  display: block;
+  max-width: 44rem;
+  margin-top: 2px;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}

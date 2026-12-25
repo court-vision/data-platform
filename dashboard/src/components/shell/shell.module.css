@@ -10,7 +10,7 @@
   gap: 7px;
 }
 
-/* The page's icon stands in for its word where nine words don't fit: a phone's bottom bar, and a tablet's top one beside its controls. */
+/* The page's icon stands in for its word where ten words don't fit: a phone's bottom bar, and a tablet's top one beside its controls. */
 .tabIcon {
   display: none;
   flex-shrink: 0;
