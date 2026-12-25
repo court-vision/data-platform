@@ -2,6 +2,7 @@
 that goes through every team is for them."""
 
 import json
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,7 @@ from pipelines import lineup_snapshots
 from pipelines.context import PipelineContext
 from pipelines.daily_matchup_scores import DailyMatchupScoresPipeline
 from services import espn_watermark, league_copy, ledger_rebuild
+from services.ledger_rebuild import LeagueKey
 
 pytestmark = pytest.mark.integration
 
@@ -50,10 +52,19 @@ def test_espns_day_is_read_and_waited_for_by_the_teams_of_accounts():
     assert espn_watermark._espn_team_ids() == [ACCOUNT]
 
 
-def test_the_ledger_and_the_lineup_snapshots_are_of_the_teams_of_accounts(three_teams):
-    [(team_id, info, league_id)] = ledger_rebuild._teams()
-    assert (team_id, json.loads(info)["team_name"], league_id) == (ACCOUNT, "Team 2", three_teams.shared)
+def test_the_ledger_and_the_lineup_snapshots_are_of_the_teams_of_accounts():
+    [(team_id, info)] = ledger_rebuild._teams()
+    assert (team_id, json.loads(info)["team_name"]) == (ACCOUNT, "Team 2")
     assert [t.team_id for t in lineup_snapshots._load_teams()] == [ACCOUNT]
+
+
+def test_a_league_keeps_its_scoring_once_no_account_has_a_team_in_it(three_teams):
+    """Its stored days go on being scored for a while, by its own rules and never the default points."""
+    League.update(scoring_type="points", point_weights={"pts": 3.0}, settings_synced_at=datetime(2026, 12, 25)).where(
+        League.id == three_teams.theirs).execute()
+    scoring = ledger_rebuild.league_scoring(ledger_rebuild.league_of(LeagueKey("espn", "556", 2027)))
+    assert scoring.point_weights["pts"] == 3.0
+    assert ledger_rebuild.league_of(LeagueKey("espn", "557", 2027)) is None
 
 
 def test_the_nightly_matchup_scores_are_read_for_the_teams_of_accounts(monkeypatch):
