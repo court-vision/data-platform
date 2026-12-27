@@ -10,9 +10,9 @@ with the feed's return date two games off. On top of it sit the stored news,
 the morning's boards and ESPN's, and a backend that is scripted: no model is
 called here.
 
-The projections are the pricing engine's since step 6a of "Facts in Python, processing in
-Rust". Here a stand-in answers for it from the Python live model (tests/engine_standin.py), so
-the rows a test reads are real ones, and a test can take the engine away.
+The projections are the pricing engine's. Here a stand-in answers for it from the same tables, with
+plain figures (tests/engine_standin.py), so the rows a test reads are real ones, and a test can take
+the engine away.
 """
 
 from __future__ import annotations
@@ -45,8 +45,6 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
-from fits.live_projection_model import expand
-from fits.live_projection_rows import load_coefficients
 from pipelines import analyst, live_projection
 from pipelines.analyst import PLAIN_BOARDS, SHADOW_BOARDS, SHADOW_SOURCE, AnalystPipeline, due_reason
 from pipelines.live_projection import SOURCE, LiveProjectionPipeline
@@ -56,6 +54,7 @@ from services.analyst_client import Month, ReadResult
 from services.projection_shapes import season_label, season_start
 from services.valuation_client import DailyBoards
 from tests.backend_fakes import USAGE, answered, proposal, read
+from tests.engine_standin import CHANCE, expand
 from tests.features_fakes import day_boards, place
 
 pytestmark = pytest.mark.integration
@@ -183,7 +182,6 @@ def morning(analyst_tables, clean_integration_tables, monkeypatch, engine):
                               expected_return=AHEAD[2], changed_at=_stamp(NOW - timedelta(hours=3)))
     ProjectionAdjustment.record(GONE, SEASON, kind="injury", games=0, note="Achilles", author="test")
     _clock(monkeypatch)
-    load_coefficients.cache_clear()
     _live()
     _board(SOURCE_CV, {pid: rank for rank, pid in enumerate(LIVE_ORDER, start=1)})
     _board(SOURCE_ESPN, ESPN_ORDER, day=TODAY - timedelta(days=1))
@@ -412,7 +410,7 @@ def test_its_notes_move_a_second_projection_and_second_boards_and_nothing_else(r
     assert shadow[STAR].raw["parts"]["known"] == {"out_next": True, "out_for_season": False,
                                                   "return_date": AHEAD[4].isoformat(), "note": notes[STAR].id}
     games = expand(shadow[STAR].raw["timeline"], AHEAD)
-    assert [g.chance for g in games[:4]] == [0.0] * 4 and all(g.chance > 0.5 for g in games[4:])
+    assert [g.chance for g in games] == [0.0] * 4 + [CHANCE] * 2
     assert shadow[STAR].raw["games"] < live[STAR].raw["games"]
 
     # His fill-in: the note's minutes for as long as the star is out, which is now two games longer
@@ -422,10 +420,8 @@ def test_its_notes_move_a_second_projection_and_second_boards_and_nothing_else(r
     fill_in = expand(shadow[BENCH].raw["timeline"], AHEAD)
     assert [(g.minutes, g.usage) for g in fill_in[:4]] == [(28.0, 1.1)] * 4
     assert "note" not in live[BENCH].raw["parts"]
-    # A player on the other team plays the same games and minutes on both (his share of the offense
-    # moves a hair: the model centers every team's missing possessions on the league's)
-    assert [run[:5] for run in shadow[CELTIC].raw["timeline"]] == [run[:5] for run in live[CELTIC].raw["timeline"]]
-    assert shadow[CELTIC].raw["timeline"][0][5] == pytest.approx(live[CELTIC].raw["timeline"][0][5], abs=0.02)
+    # Nothing was written about a player on the other team
+    assert shadow[CELTIC].raw["timeline"] == live[CELTIC].raw["timeline"]
     assert shadow[STAR].pipeline_run_id != live[STAR].pipeline_run_id
 
     # The boards are the backend's, built on the second projection, and stored apart
@@ -1352,9 +1348,8 @@ def test_the_digest_is_the_morning_as_the_editor_shows_it(refs, monkeypatch):
     assert (star.note.return_date, star.note.return_earliest) == (AHEAD[4], AHEAD[3])
     assert [f"news:{e.id}" for e in star.note.evidence] == [refs[STAR]]
     assert star.note.standing.state == "in_force"
-    # What the note moved: fewer games on the second projection, a longer absence to come back from,
-    # and two places on its board
-    assert star.plain.games > star.noted.games and star.plain.minutes > star.noted.minutes
+    # What the note moved: fewer games on the second projection, and two places on its board
+    assert (star.plain.games, star.noted.games) == (3.6, 1.8)
     assert (star.plain.points_rank, star.noted.points_rank) == (1, 3)
     assert (star.plain.categories_rank, star.noted.categories_rank) == (1, 3)
 
@@ -1390,7 +1385,7 @@ def test_the_digest_of_a_live_morning_has_the_notes_on_the_side_everybody_saw(re
     assert (digest.as_of, digest.second_as_of, digest.in_shadow, digest.notes_live) == (TODAY, TODAY, False, 1)
     star = next(r for r in digest.reads if r.player_id == STAR)
     # Without its note he plays more games and leads the board; with it, as everybody now sees him, he is third
-    assert star.plain.games > star.noted.games and star.plain.minutes > star.noted.minutes
+    assert (star.plain.games, star.noted.games) == (3.6, 1.8)
     assert (star.plain.points_rank, star.noted.points_rank) == (1, 3)
     assert (star.noted.games, star.noted.points_rank) == (
         round(_rows(SOURCE)[STAR].raw["games"], 1), DailyRanking.ranks_on(TODAY, SOURCE_CV, BOARD_POINTS)[STAR])

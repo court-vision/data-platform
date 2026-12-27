@@ -4,14 +4,10 @@ carries them: a box-score line, a player's preseason projection, and what is
 known about an absence.
 
 Shapes only, with no arithmetic and nothing imported. The numbers are the
-pricing engine's (the features service; "Facts in Python, processing in Rust"):
-it makes the same reads itself and works every projection out. This platform
-loads these facts for what it decides on its own (`services.live_projection_inputs`):
-when a morning may be built, how a note stands, what the analyst's reads are
-shown.
-
-The Python copy of the model that prices them is not part of the service. It
-lives in `fits/`, for the offline coefficient fits, and reads these same shapes.
+pricing engine's (the features service): it makes its own reads and works every
+projection out. This platform loads these facts for what it decides on its own
+(`services.live_projection_inputs`): when a morning may be built, how a note
+stands, what the analyst's reads are shown.
 """
 
 from __future__ import annotations
@@ -55,12 +51,3 @@ class Availability:
     return_date: Optional[date] = None          # expected back on this day
     out_for_season: bool = False
     out_now: bool = False                       # out as of this morning, whatever the box scores say (a note)
-
-
-@dataclass(frozen=True)
-class Word:
-    """What the injury reports say about a player's next game when no status puts it in doubt."""
-
-    was_out: bool = False                       # they had him out of (or doubtful for) his team's last game
-    filed: bool = False                         # his team's report for its next game is in
-    available: bool = False                     # they name him available for it

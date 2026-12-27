@@ -9,9 +9,8 @@ last on the 7th, and meet six more times from the 9th. Everybody has played
 all four: what is known about the star's injury is known from a note.
 
 Only the backend's valuation is stubbed, and the clock. The pricing engine, which builds the
-live projection and prices a note tried on (step 6a of "Facts in Python, processing in Rust"),
-is a stand-in that answers from the Python live model on the same tables
-(tests/engine_standin.py).
+live projection and prices a note tried on, is a stand-in that answers from the same tables with
+plain figures (tests/engine_standin.py).
 """
 
 from __future__ import annotations
@@ -39,11 +38,10 @@ from cv_core.db.models.nba import (
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
-from fits.live_projection_model import expand
-from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection
 from services import projection_notes as notes
 from services.projection_shapes import season_label, season_start
+from tests.engine_standin import CHANCE, expand
 from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
@@ -105,7 +103,6 @@ def morning(notes_tables, clean_integration_tables, monkeypatch, engine):
             PlayerGameStats.create(player=pid, team=team, game=_game_id(n), game_date=day, min=mpg, fpts=0,
                                    **{k: int(round(v * mpg)) for k, v in PER_MINUTE.items()})
     _clock(monkeypatch, 9)
-    load_coefficients.cache_clear()
     yield
 
 
@@ -174,11 +171,9 @@ def test_a_note_tried_on_prices_the_morning_twice_and_writes_nothing(client, eng
         (AHEAD[0].isoformat(), AHEAD[5].isoformat(), 6)]
     assert (after["stretches"][0]["last"], after["stretches"][0]["games"], after["stretches"][0]["chance"]) == (
         AHEAD[2].isoformat(), 3, 0.0)
-    assert before["line"]["games"] > 5 and after["line"]["games"] < before["line"]["games"] - 3
-    # The note took games, and a few minutes of the ones he comes back in
-    back = [s["minutes"] for s in after["stretches"][1:]]
-    assert back == sorted(back) and back[0] < before["line"]["min"] - 3
-    assert before["line"]["min"] - 3 < after["line"]["min"] < before["line"]["min"]
+    assert (before["line"]["games"], after["line"]["games"]) == (5.4, 2.7)
+    # The note took games: his line in one he plays is the same
+    assert after["line"]["min"] == before["line"]["min"] == 34.0
     assert data["standing"] == {"state": "in_force", "games": True, "role": False, "reasons": []}
     assert ProjectionAdjustment.select().count() == 0 and _live() == {}
 
@@ -253,12 +248,9 @@ def test_a_save_writes_the_note_beside_the_preseason_adjustment_and_rebuilds_the
     # The day's snapshot was rebuilt with it
     star = _live()[STAR]
     games = expand(star.raw["timeline"], AHEAD)
-    assert [g.chance for g in games[:3]] == [0.0] * 3 and games[3].chance > 0
+    assert [g.chance for g in games] == [0.0] * 3 + [CHANCE] * 3
     assert star.raw["parts"]["known"] == {"out_next": False, "out_for_season": False,
                                           "return_date": AHEAD[3].isoformat(), "note": note["id"]}
-    # The bench plays a little more while he is out, and takes more of the offense
-    bench = expand(_live()[BENCH].raw["timeline"], AHEAD)
-    assert bench[0].minutes > bench[-1].minutes and bench[0].usage > bench[-1].usage
 
     # His preseason adjustment is as it was, and the preseason projection was not republished
     assert [a.id for a in ProjectionAdjustment.active_for(SEASON)] == [preseason.id]
@@ -294,7 +286,7 @@ def test_minutes_until_a_teammate_is_back(client):
     assert note["standing"] == {"state": "in_force", "games": False, "role": True, "reasons": []}
     bench = _live()[BENCH]
     games = expand(bench.raw["timeline"], AHEAD)
-    assert [(g.minutes, g.usage) for g in games[:3]] == [(30.0, 1.1)] * 3 and games[-1].minutes < 25
+    assert [(g.minutes, g.usage) for g in games] == [(30.0, 1.1)] * 3 + [(12.0, 1.0)] * 3
     assert bench.raw["parts"]["note"]["id"] == note["id"]
     assert bench.raw["parts"]["note"]["through"] == AHEAD[2].isoformat()
     # The star's own note is still his

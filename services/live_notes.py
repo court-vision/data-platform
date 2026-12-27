@@ -23,15 +23,15 @@ of a live note is still in force, from the note and from who has played since;
 the table stays append-only.
 
 Pure: `services.live_projection_inputs` reads the rows, this says what they
-mean, and the pricing engine prices them (as does the Python copy of the model
-the offline fits measure, `fits/live_projection_model.py`).
+mean. The pricing engine reads and prices them itself, by the same rules
+(features, `engine/src/notes.rs`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Mapping, Optional, Sequence
+from typing import Mapping, Optional
 
 IN_FORCE = "in_force"
 REVIEW_DUE = "review_due"
@@ -40,7 +40,7 @@ ENDED = "ended"
 
 @dataclass(frozen=True)
 class Note:
-    """One live season note, as the model reads it."""
+    """One live season note."""
 
     id: int
     player_id: int
@@ -110,41 +110,3 @@ def standing(note: Note, as_of: date, last_played: Mapping[int, datetime]) -> St
         reasons.append(f"the teammate it depended on played on {teammate.date().isoformat()}")
 
     return Standing(IN_FORCE if (games or role) else ENDED, games, role, tuple(reasons))
-
-
-@dataclass(frozen=True)
-class RoleNote:
-    """The role part of a note in force, as `live_projection_model.project` prices it."""
-
-    note_id: int
-    kind: str
-    minutes: Optional[float] = None
-    usage: Optional[float] = None
-    until_date: Optional[date] = None
-    depends_on: Optional[int] = None
-
-
-def role_note(note: Note) -> RoleNote:
-    return RoleNote(note_id=note.id, kind=note.kind, minutes=note.minutes, usage=note.usage,
-                    until_date=note.until_date, depends_on=note.depends_on)
-
-
-def holds(note: RoleNote, days: Sequence[date], teammate_chances: Optional[Sequence[float]] = None) -> list[float]:
-    """How far the role part holds in each of his team's remaining games: 1.0
-    while it does, 0.0 once it has ended.
-
-    Past `until_date` it has ended. "Until the teammate plays again" is not a
-    date, so it is the chance he has not played yet: `teammate_chances` is the
-    chance the teammate plays each of the same games, and a note depending on
-    him holds in a game by the chance he has missed every game up to and
-    including it. With a return date known for the teammate that is all of
-    the note until that day and almost none after.
-    """
-    out: list[float] = []
-    still_out = 1.0
-    for i, day in enumerate(days):
-        if teammate_chances is not None and i < len(teammate_chances):
-            still_out *= 1.0 - min(max(teammate_chances[i], 0.0), 1.0)
-        dated = 1.0 if (note.until_date is None or day <= note.until_date) else 0.0
-        out.append(dated * (still_out if teammate_chances is not None else 1.0))
-    return out

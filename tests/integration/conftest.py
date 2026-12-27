@@ -141,7 +141,7 @@ def adjustments_table(integration_db):
 
 @pytest.fixture
 def engine(monkeypatch):
-    """The pricing engine, stood in for by the Python live model on this database
+    """The pricing engine, stood in for by plain figures off this database
     (tests/engine_standin.py): the morning pipeline, the analyst and the editor's preview
     ask it for their numbers. Returns the stand-in, which records what was asked and can
     be taken down (`engine.down = "features_http_503"`)."""
