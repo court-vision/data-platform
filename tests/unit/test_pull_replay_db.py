@@ -49,6 +49,11 @@ def test_only_a_season_that_is_over_is_read_once():
     assert not once(date(2026, 6, 1))["nba.games", "2025-26"]
 
 
+def test_every_seasons_totals_come_whichever_are_replayed():
+    history = [where[0][2] for table, where, _ in plan(2024, 2026, date(2026, 12, 23)) if table == "nba.player_history"]
+    assert (history[0], history[-1], len(history)) == ("2012-13", "2025-26", 14)
+
+
 STORED = [("source", "=", "cv_live")]
 
 

@@ -3,12 +3,11 @@ The projections editor end to end against Postgres: the page reads the same
 inputs the pipeline does, a save writes one version and republishes, and the
 published snapshot is then exactly what the page shows.
 
-The backend's valuation is stubbed. The lines are the pricing engine's since
-step 6b of "Facts in Python, processing in Rust": the page, the preview and
-the pipeline send it what they read here and store or show what comes back.
-The engine is Rust and tested in the features repository; here its stand-in
-answers from each question alone with the Python model
-(tests/engine_standin.py), so these tests are about this platform's side:
+The backend's valuation is stubbed. The lines are the pricing engine's: the
+page, the preview and the pipeline send it what they read here and store or
+show what comes back. The engine is Rust and tested in the features
+repository; here its stand-in answers from each question alone, with plain
+figures (tests/engine_standin.py), so these tests are about this platform's side:
 what is read and sent, how an answer is stored, and what happens with none.
 
 The tables come from the models, as in the rest of this suite; the two things
@@ -260,7 +259,7 @@ def test_without_a_whole_answer_the_run_fails_and_the_published_snapshot_stands(
     asked.down, asked.edit = down, edit
     failed = _publish()
 
-    # No Python build stands in for it, and no part of an answer is stored
+    # Nothing here stands in for it, and no part of an answer is stored
     assert failed.status == ApiStatus.ERROR and reason in (failed.error or "")
     assert _published() == before
 

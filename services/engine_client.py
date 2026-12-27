@@ -1,16 +1,12 @@
 """
 Engine client: the questions this platform asks the pricing engine, which
-lives in the features service (steps 6a to 6c of "Facts in Python, processing
-in Rust"). What each takes and answers is in the contract
+lives in the features service. What each takes and answers is in the contract
 (`typestry.features`: `MORNING`, `MORNING_TRY`, `MORNING_SCORE`, `LINES`,
 `PRESEASON`, `EXPERIMENTS`, `REFIT`), and they are asked through `services.features_client`.
 
-Until step 6a this platform built each morning's live projection with its own
-Python model and the engine built the same morning beside it. Now the engine's
-build is the one stored, and the Python copy of the model is no part of the
-service (it lives in `fits/`, for the offline coefficient fits). This platform
-still decides when a morning may be built (pipelines/live_projection.py: the
-wait for last night, the day's refit) and writes the rows; the engine reads
+Every projection is the engine's, and this repository has no model of its own.
+This platform decides when a morning may be built (pipelines/live_projection.py:
+the wait for last night, the day's refit) and writes the rows; the engine reads
 the tables itself, as it does for its own state, and works every number out.
 
 - `morning` asks for every player's row for one day, as nba.player_projections
@@ -20,8 +16,7 @@ the tables itself, as it does for its own state, and works every number out.
   answer also carries the season as the engine's model reads it (`Reading`:
   what each player usually plays, how many of his team's games he has missed
   in a row, each team's regulars, the games it has left): what the analyst's
-  screen and its reads' packets are made from. Until the plan's step 6c the
-  analyst worked that out with this platform's own copy of the model.
+  screen and its reads' packets are made from.
 - `tried` asks for one player as he stands and as a note would leave him: the
   projections editor's preview.
 - `scored` asks how a morning's stored rows did on a night since (the
@@ -36,7 +31,7 @@ the tables itself, as it does for its own state, and works every number out.
   engine reads from the tables itself (the model-refit pipeline stores them).
 - `trial` asks how one of those did beside the numbers in force on the nights
   since it was made (the model-trial pipeline).
-- `preseason` asks for the projection of the season ahead (step 6b). Unlike a
+- `preseason` asks for the projection of the season ahead. Unlike a
   morning the engine reads nothing for it: this platform sends what it read
   (services.projection_inputs: three seasons of history, ESPN's line, the
   live adjustments resolved to numbers, who is in the league now) with the
@@ -650,8 +645,7 @@ class EngineClient(FeaturesClient):
         correlation_id: Optional[str] = None,
     ) -> BuiltPreseason:
         """Every rostered player's projection for the season starting `target`, at each stage,
-        from the facts given: what the Python model's `project_breakdown` worked out here
-        until step 6b. With nobody rostered there is nothing to ask."""
+        from the facts given. With nobody rostered there is nothing to ask."""
         roster = sorted(set(roster))
         if not roster:
             return BuiltPreseason(available=True, version=coeffs.version)

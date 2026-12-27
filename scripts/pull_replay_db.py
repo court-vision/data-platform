@@ -9,8 +9,9 @@ injury reports, and this season's stored mornings.
 
 The production database answers nobody outside Railway, and the replay is run away from the service
 that prices players, so an idea for the model is tested on a copy. The two years are the first and
-last seasons to replay, by the year they start in; the three before the first come with their totals
-(a preseason projection is built from them).
+last seasons to replay, by the year they start in. Players' totals come for every season stored: a
+preseason projection is built from the three before it, and its own numbers are fitted on them all
+(`replay preseason`).
 
 The route answers 30 calls a minute and 10,000 rows a call: eight seasons take about ten minutes.
 A season that is over is read once (what was read is noted in the copy's own `public.replay_pulled`);
@@ -37,7 +38,7 @@ from psycopg2.extras import Json, execute_values
 ROUTE = "https://api.courtvision.dev/v1/sqlmate/query"
 LIMIT = 10_000
 CALL_EVERY = 2.1            # seconds: the route's 30 a minute
-HISTORY_BEFORE = 3          # a preseason projection reads the three seasons before
+HISTORY_FROM = 2012         # the first season of players' totals there is
 WINDOW_DAYS = 28            # of box scores in one call: some 6,000 rows
 
 LOCAL_HOSTS = ("", "localhost", "127.0.0.1", "::1")
@@ -185,7 +186,7 @@ def plan(first: int, last: int, today: date) -> Iterator[tuple[str, list[Constra
     yield "nba.players", [], False
     yield "nba.teams", [], True
     yield "nba.player_profiles", [], False
-    for start in range(first - HISTORY_BEFORE, last):
+    for start in range(HISTORY_FROM, last):
         yield "nba.player_history", [("season", "=", label(start))], season_ends(start) < today
     for start in range(first, last + 1):
         done = season_ends(start) < today

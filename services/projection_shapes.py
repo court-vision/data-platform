@@ -5,15 +5,11 @@ resolved to numbers, the fitted coefficients, and a projected line at each
 stage. With them, the layout of a stored line (`Projection.line`) and the
 season and calendar helpers the reads share.
 
-Shapes only. Since step 6b of "Facts in Python, processing in Rust" the pricing
-engine in the features service works every line out (`engine/src/preseason.rs`
-there): the cv-projection pipeline and the projections editor read the inputs
-(`services.projection_inputs`), send them with the coefficients
-(`services.engine_client`), and store or show what comes back.
-
-The Python copy of the model is not part of the service. It lives in
-`fits/projection_model.py`, for the offline fits that measure it on past
-seasons, and reads these same shapes.
+Shapes only. The pricing engine in the features service works every line out
+(`engine/src/preseason.rs` there): the cv-projection pipeline and the
+projections editor read the inputs (`services.projection_inputs`), send them
+with the coefficients (`services.engine_client`), and store or show what comes
+back.
 """
 
 from __future__ import annotations

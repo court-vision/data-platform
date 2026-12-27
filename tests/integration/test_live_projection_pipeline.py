@@ -11,11 +11,11 @@ The season's notes (the Live rankings plan, step 3) are read the same morning:
 the last tests here are a note's return date against the feed's, minutes that
 hold until a teammate is back, and the notes that are no longer applied.
 
-The rows are the pricing engine's since step 6a of "Facts in Python, processing
-in Rust". Here the engine is the stand-in of tests/engine_standin.py: the Python
-live model on this database, answering in the engine's shape. So these tests
-hold what this platform reads, when it asks, what it asks for and how it stores
-the answer; the engine's own arithmetic is tested in the features repository.
+The rows are the pricing engine's. Here the engine is the stand-in of
+tests/engine_standin.py, which answers from this database in the engine's shape,
+with plain figures in place of a model's. So these tests hold what this platform
+reads, when it asks, what it asks for and how it stores the answer; the engine's
+own reads and arithmetic are tested in the features repository.
 """
 
 from __future__ import annotations
@@ -35,8 +35,6 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
-from fits.live_projection_model import expand
-from fits.live_projection_rows import load_coefficients
 from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
@@ -44,6 +42,7 @@ from services.live_notes import ENDED, IN_FORCE, REVIEW_DUE
 from services.live_projection_inputs import DEFAULT_TIP, EASTERN, load_inputs, tips_of, tips_through
 from services.live_projection_shapes import LINE_KEYS, Availability
 from services.projection_shapes import season_label, season_start
+from tests.engine_standin import CHANCE, VERSION, expand
 
 pytestmark = pytest.mark.integration
 
@@ -116,7 +115,6 @@ def morning(projection_tables, clean_integration_tables, monkeypatch, engine):
     PlayerAvailability.create(player=STAR, game_date=TODAY, verdict="out", expected_return=AHEAD[2])
     ProjectionAdjustment.record(GONE, SEASON, kind="injury", games=0, note="Achilles", author="test")
     _clock(monkeypatch, 6)
-    load_coefficients.cache_clear()
     yield
 
 
@@ -147,8 +145,6 @@ def test_the_inputs_are_one_morning_as_the_database_has_it():
     assert set(inputs.priors) == {STAR, STARTER, BENCH, WAITING, GONE, CELTIC}
     assert inputs.priors[STAR].minutes == 34.0 and inputs.priors[STAR].per_game["reb"] == pytest.approx(6.8)
     assert inputs.teams[WAITING] == "DEN" and inputs.teams[GONE] == "BOS"
-    # Last season's age plus a year
-    assert inputs.ages[BENCH] == pytest.approx(21.4)
     star, gone = inputs.known[STAR], inputs.known[GONE]
     assert (star.out_next, star.return_date, star.out_for_season) == (True, AHEAD[2], False)
     assert (gone.out_next, gone.return_date, gone.out_for_season) == (False, None, True)
@@ -166,29 +162,22 @@ def test_a_morning_stores_a_line_per_game_left_for_everyone():
     star = rows[STAR]
     assert star.season == SEASON and star.pipeline_run_id is not None
     assert star.raw["team"] == "DEN" and star.raw["prior"] == "cv"
-    assert star.raw["version"] == f"{load_coefficients().version}+status-fixed"
+    assert star.raw["version"] == f"{VERSION}+status-fixed"
     assert set(star.raw["rates"]) == set(LINE_KEYS)
-    # Out until the return date the feed gives: nothing in the first two games, then his share
+    # Out until the return date the feed gives: nothing in the first two games
     games = expand(star.raw["timeline"], AHEAD)
-    assert [g.chance for g in games[:2]] == [0.0, 0.0] and all(0.5 < g.chance < 1.0 for g in games[2:])
-    assert star.raw["games"] == pytest.approx(sum(g.chance for g in games), abs=0.05)
-    assert star.projected_gp == round(star.raw["games"]) and 2 <= star.projected_gp <= 4
+    assert [g.chance for g in games] == [0.0] * 2 + [CHANCE] * 4
+    assert star.raw["games"] == pytest.approx(4 * CHANCE) and star.projected_gp == 4
     assert star.raw["parts"]["known"] == {"out_next": True, "out_for_season": False,
                                           "return_date": AHEAD[2].isoformat()}
-    # Short of his usual minutes in the first game back, and about at them by the last
-    assert games[2].minutes < games[3].minutes < games[-1].minutes == pytest.approx(34.0, abs=1.0)
-    assert games[2].minutes < float(star.min) < 34.0 and float(star.pts) > 15
+    assert (float(star.min), float(star.pts)) == (34.0, 22.44)
 
-    # The fill-in plays more while the star is out than after he is back
-    bench = expand(rows[BENCH].raw["timeline"], AHEAD)
-    assert bench[0].minutes > bench[-1].minutes and float(rows[BENCH].min) > 12
     # The season written off: no games, and still the line he would play
     assert rows[GONE].projected_gp == 0 and rows[GONE].raw["games"] == 0.0 and float(rows[GONE].min) == 30.0
-    # Not yet played: on his team's schedule along the curve of players who have not debuted
-    assert rows[WAITING].raw["parts"]["not_yet_played"] is True and 0 < rows[WAITING].raw["games"] < 3
-    # Nothing projects him: this season's games against the pool's line
-    assert rows[UNPROJECTED].raw["parts"]["prior_minutes"] is None
-    assert float(rows[UNPROJECTED].min) == pytest.approx(18.0, abs=0.5)
+    # Projected before the season and yet to play in it
+    assert rows[WAITING].raw["parts"]["not_yet_played"] is True and float(rows[WAITING].min) == 28.0
+    # Nothing projected him: this season's games alone
+    assert rows[UNPROJECTED].raw["parts"]["prior_minutes"] is None and float(rows[UNPROJECTED].min) == 18.0
     # The preseason snapshots are untouched
     assert PlayerProjection.select().where(PlayerProjection.source == "cv").count() == 6
 
@@ -299,7 +288,7 @@ def test_box_scores_read_while_their_batch_was_writing_are_not_projected_from(mo
     assert _run().status == ApiStatus.SUCCESS and stored_on(SEASON, TODAY) == 7
 
 
-# ---- the engine builds it (step 6a) ---------------------------------------------------------------
+# ---- the engine builds it -------------------------------------------------------------------------
 
 
 def test_the_engine_is_asked_for_the_morning_everybody_is_shown(monkeypatch, engine):
@@ -328,7 +317,7 @@ def test_a_morning_the_engine_cannot_build_fails_the_run_and_the_next_tick_build
 
     failed = _run()
     assert failed.status == ApiStatus.ERROR and "features_http_503" in (failed.error or "")
-    assert stored_on(SEASON, TODAY) == 0             # no Python build stands in for it
+    assert stored_on(SEASON, TODAY) == 0             # nothing here stands in for it
 
     engine.down = None
     assert _run().status == ApiStatus.SUCCESS and stored_on(SEASON, TODAY) == 7
@@ -513,16 +502,14 @@ def test_a_notes_return_date_is_believed_over_the_feeds():
     inputs = load_inputs(SEASON, TODAY)
     assert inputs.known_before_notes[STAR].return_date == AHEAD[2]
     assert inputs.known[STAR] == Availability(out_next=True, return_date=AHEAD[4], out_now=True)
-    assert inputs.standings[STAR].state == IN_FORCE and inputs.role_notes == {}
+    assert inputs.standings[STAR].state == IN_FORCE and not inputs.standings[STAR].role
 
     assert _run().status == ApiStatus.SUCCESS
     star = _rows()[STAR]
     games = expand(star.raw["timeline"], AHEAD)
-    assert [g.chance for g in games[:4]] == [0.0] * 4 and all(0.5 < g.chance < 1.0 for g in games[4:])
+    assert [g.chance for g in games] == [0.0] * 4 + [CHANCE] * 2
     assert star.raw["parts"]["known"] == {"out_next": True, "out_for_season": False,
                                           "return_date": AHEAD[4].isoformat(), "note": note.id}
-    # The note took games, and the longer absence more of the first ones back
-    assert games[4].minutes < 30.0 and games[4].minutes < games[5].minutes < 34.0
     # The preseason adjustment that writes a season off is another scope, and still read
     assert _rows()[GONE].projected_gp == 0 and "note" not in _rows()[GONE].raw["parts"]["known"]
 
@@ -536,22 +523,22 @@ def test_a_note_can_say_he_is_out_when_no_box_score_or_feed_does():
     assert (starter.projected_gp, starter.raw["games"]) == (0, 0.0)
     assert starter.raw["parts"]["known"]["out_for_season"] is True
     # He keeps the line he would play
-    assert float(starter.min) == pytest.approx(30.0, abs=1.5)
+    assert float(starter.min) == 30.0
 
 
 def test_minutes_on_a_note_hold_until_the_teammate_it_depends_on_is_back():
     note = _note(BENCH, written=THIS_MORNING, kind="role", minutes=30, usage=1.15, depends_on_player=STAR)
 
     inputs = load_inputs(SEASON, TODAY)
-    assert inputs.role_notes[BENCH].minutes == 30.0 and inputs.role_notes[BENCH].depends_on == STAR
+    assert (inputs.notes[BENCH].minutes, inputs.notes[BENCH].depends_on) == (30.0, STAR)
+    assert (inputs.standings[BENCH].role, inputs.standings[BENCH].games) == (True, False)
     assert BENCH not in inputs.known                      # a role note says nothing about his own games
 
     assert _run().status == ApiStatus.SUCCESS
     bench = _rows()[BENCH]
     games = expand(bench.raw["timeline"], AHEAD)
-    # The two games the star is sure to miss are the note's, exactly; from his return they slide to the model's
-    assert [(g.minutes, g.usage) for g in games[:2]] == [(30.0, 1.15)] * 2
-    assert games[2].minutes < 30.0 and games[-1].minutes < games[2].minutes
+    # The two games the star is sure to miss are the note's; from his return they are what he played before
+    assert [(g.minutes, g.usage) for g in games] == [(30.0, 1.15)] * 2 + [(15.0, 1.0)] * 4
     stored = bench.raw["parts"]["note"]
     assert (stored["id"], stored["minutes"], stored["usage"], stored["depends_on"]) == (note.id, 30.0, 1.15, STAR)
     assert stored["through"] == AHEAD[1].isoformat()
@@ -572,7 +559,8 @@ def test_a_note_past_its_review_date_or_spent_by_a_game_is_not_applied():
         STARTER: REVIEW_DUE, CELTIC: ENDED, BENCH: ENDED}
     assert "read again since" in inputs.standings[STARTER].reasons[0]
     assert f"he played on {LAST_NIGHT.isoformat()}" in inputs.standings[CELTIC].reasons[0]
-    assert set(inputs.notes) == {STARTER, CELTIC, BENCH} and inputs.role_notes == {}
+    assert set(inputs.notes) == {STARTER, CELTIC, BENCH}
+    assert not any(found.role or found.games for found in inputs.standings.values())
     assert inputs.known == inputs.known_before_notes
 
     with_notes = {pid: (r.projected_gp, r.raw["timeline"]) for pid, r in (_run() and _rows()).items()}
@@ -645,10 +633,6 @@ def _graded(monkeypatch, early: float, late: float):
                         lambda since, until, now, reads: ({"morning": samples}, set(dates)))
 
 
-def _starter_tonight() -> float:
-    return expand(_rows()[STARTER].raw["timeline"], AHEAD)[0].chance
-
-
 def test_the_morning_refits_once_a_day_and_reads_the_table_it_adopted(monkeypatch, status_chances):
     _graded(monkeypatch, 0.6, 0.6)
     PlayerAvailability.create(player=STARTER, game_date=TODAY, verdict="questionable")
@@ -659,11 +643,8 @@ def test_the_morning_refits_once_a_day_and_reads_the_table_it_adopted(monkeypatc
     (fitted_id, adopted, dates, chances), = db.execute_sql(
         "SELECT id, adopted, dates, chances FROM nba.status_chances WHERE fitted_on = %s", (TODAY,)).fetchall()
     assert adopted and dates == 9 and chances == {"regular": {"questionable": 0.6}, "other": {}}
-    rows = _rows()
-    assert rows[STARTER].raw["version"] == f"{load_coefficients().version}+status-{fitted_id}"
-    assert _starter_tonight() == pytest.approx(0.6, abs=0.001)
-    inputs = load_inputs(SEASON, TODAY)
-    assert inputs.status_table == fitted_id and set(inputs.statuses) == {STARTER}
+    # stored before the engine was asked, so it is the table the engine read
+    assert _rows()[STARTER].raw["version"] == f"{VERSION}+status-{fitted_id}"
 
     # a forced rebuild the same day refits nothing more
     assert _run(force=True).status == ApiStatus.SUCCESS
@@ -677,9 +658,7 @@ def test_a_refit_that_loses_to_the_hand_set_table_is_stored_and_not_read(monkeyp
     assert _run().status == ApiStatus.SUCCESS
     (adopted,), = db.execute_sql("SELECT adopted FROM nba.status_chances").fetchall()
     assert not adopted
-    # the hand-set chance, with no table adopted
-    assert _rows()[STARTER].raw["version"] == f"{load_coefficients().version}+status-fixed"
-    assert _starter_tonight() == pytest.approx(0.15, abs=0.001)
+    assert _rows()[STARTER].raw["version"] == f"{VERSION}+status-fixed"
 
 
 def test_a_refit_that_fails_leaves_the_table_in_use(monkeypatch, status_chances):
@@ -697,13 +676,10 @@ def test_a_refit_that_fails_leaves_the_table_in_use(monkeypatch, status_chances)
     assert _run().status == ApiStatus.SUCCESS
     assert db.execute_sql("SELECT count(*) FROM nba.status_chances").fetchone()[0] == 1
     assert _rows()[STARTER].raw["version"].endswith("+status-1")
-    assert _starter_tonight() == pytest.approx(0.5722, abs=0.001)     # the timeline keeps 3 places
 
 
-def test_with_no_status_table_yet_nothing_is_refitted_and_the_hand_set_chances_are_read():
+def test_with_no_status_table_yet_nothing_is_refitted_and_the_day_is_built():
     db.execute_sql("DROP TABLE IF EXISTS nba.status_chances")
     PlayerAvailability.create(player=STARTER, game_date=TODAY, verdict="questionable")
     assert _run().status == ApiStatus.SUCCESS
-    assert _rows()[STARTER].raw["version"] == f"{load_coefficients().version}+status-fixed"
-    inputs = load_inputs(SEASON, TODAY)
-    assert inputs.status_table is None and inputs.statuses == {STARTER: ((TODAY, 0.15),)}
+    assert _rows()[STARTER].raw["version"] == f"{VERSION}+status-fixed"

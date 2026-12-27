@@ -4,7 +4,7 @@ Season History Pipeline
 One row per player per completed NBA regular season into nba.player_history:
 totals, age, usage, first season. The Court Vision projection reads the last
 three seasons; the projection's age curve is fitted on all of them
-(scripts/fit_cv_projection.py).
+(features, `replay preseason`).
 
 Manual trigger, two uses:
 - the one-time backfill: `options.seasons` = every season wanted (14 were used
