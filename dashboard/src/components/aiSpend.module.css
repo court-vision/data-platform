@@ -40,25 +40,6 @@
   background: var(--f, var(--text-3));
 }
 
-.segment {
-  fill: var(--f, var(--text-3));
-  transition: opacity 120ms ease;
-}
-
-.column {
-  outline: none;
-}
-
-/* While one day is pointed at, the rest step back. */
-.plot[data-hovering="true"] .column:not([data-active="true"]) .segment {
-  opacity: 0.45;
-}
-
-.column:focus-visible .hit {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-
 /* ---------------------------------------------------------------- the cap meter */
 
 /* How much of a cap the month has used: a track and a fill, its number in text beside it. */

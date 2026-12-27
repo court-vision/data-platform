@@ -98,3 +98,23 @@
   border: 1px dashed var(--run);
   background: color-mix(in srgb, var(--run) 35%, transparent);
 }
+
+/* ---------------------------------------------------------------- a column a day, split into parts (StackedDays) */
+
+.day {
+  outline: none;
+}
+
+.segment {
+  transition: opacity 120ms ease;
+}
+
+/* While one day is pointed at, the rest step back. */
+.stacked[data-hovering="true"] .day:not([data-active="true"]) .segment {
+  opacity: 0.45;
+}
+
+.day:focus-visible .dayHit {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}

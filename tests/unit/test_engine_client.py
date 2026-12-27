@@ -692,7 +692,7 @@ def test_a_service_that_quotes_the_token_back_is_not_quoted_in_the_log():
 def test_from_settings_reads_the_features_address_and_token():
     settings = SimpleNamespace(features_server_endpoint=FEATURES + "/", features_token=SecretStr(TOKEN))
     client = engine_client_from_settings(settings)
-    assert client.enabled and client._features_url == FEATURES
+    assert client.enabled and client._base_url == FEATURES
     # Without the token, or the address, the service is not asked
     settings.features_token = None
     assert not engine_client_from_settings(settings).enabled

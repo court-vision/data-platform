@@ -1,8 +1,8 @@
 """
 `services.analyst_client`: the analyst pipeline's one call per read and the
-month's spend. A 200 envelope parses into how the read went; anything else (no
-base URL, a refused token, a provider failure, a timeout, a body that is not
-the envelope) is `unavailable` with the reason, never an exception.
+month's spend. A 200 envelope reads into how the read went; anything else (no
+base URL, a refused token, a provider failure, a timeout, an answer the contract
+doesn't have) is `unavailable` with the reason, never an exception.
 """
 
 import json
@@ -11,39 +11,22 @@ import pytest
 import requests
 import responses
 
-from services.analyst_client import (
-    READ_PATH,
-    SPEND_PATH,
-    UNAVAILABLE,
-    AnalystClient,
-    Month,
-    ReadResult,
-    analyst_client_from_settings,
-)
+from services.analyst_client import UNAVAILABLE, AnalystClient, Month, ReadResult, analyst_client_from_settings
+from tests.backend_fakes import envelope, proposal, read
 
 pytestmark = pytest.mark.unit
 
 BASE = "http://api.railway.internal:8080"
+READ_PATH = "/v1/internal/jobs/analyst/read"
+SPEND_PATH = "/v1/internal/jobs/analyst/spend"
 TOKEN = "pipeline-secret-token"
 BODY = {"season": "2026-27", "as_of": "2026-11-16", "player_id": 7, "name": "Luka Dončić", "items": []}
-PROPOSAL = {"decision": "write", "return_date": "2026-12-08", "cites": ["news:91"]}
-
-
-def _read(outcome="read", **over):
-    data = {
-        "outcome": outcome, "proposal": PROPOSAL if outcome == "read" else None, "detail": None,
-        "usage": {"model": "claude-opus-5-5", "input_tokens": 2000, "output_tokens": 500,
-                  "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 0, "cost_micros": 18200,
-                  "fallback": False},
-        "prompt_version": "analyst-1", "month_spent_micros": 18200, "month_cap_micros": 40_000_000,
-    }
-    data.update(over)
-    return {"status": "success", "message": "ok", "data": data}
+PROPOSAL = proposal(decision="write", return_date="2026-12-08", cites=["news:91"])
 
 
 @responses.activate
 def test_a_read_comes_back_as_its_proposal_and_what_it_cost():
-    responses.add(responses.POST, BASE + READ_PATH, json=_read(), status=200)
+    responses.add(responses.POST, BASE + READ_PATH, json=envelope(read(proposal=PROPOSAL)), status=200)
 
     result = AnalystClient(BASE, TOKEN).read(BODY, correlation_id="corr-1")
 
@@ -61,8 +44,7 @@ def test_a_read_comes_back_as_its_proposal_and_what_it_cost():
 @pytest.mark.parametrize("outcome", ["declined", "malformed", "budget", "off"])
 def test_every_business_outcome_is_an_answer(outcome):
     responses.add(responses.POST, BASE + READ_PATH, status=200,
-                  json=_read(outcome, detail="the answer was cut off" if outcome == "malformed" else None,
-                             usage=None if outcome in ("budget", "off") else _read()["data"]["usage"]))
+                  json=envelope(read(outcome, detail="the answer was cut off" if outcome == "malformed" else None)))
 
     result = AnalystClient(BASE, TOKEN).read(BODY)
 
@@ -95,12 +77,15 @@ def test_a_timeout_and_a_dropped_connection_are_unavailable():
 
 @responses.activate
 @pytest.mark.parametrize("payload", [
-    {"status": "success", "data": None},
-    {"status": "success", "data": {"outcome": "guessed"}},
-    {"status": "success", "data": {"outcome": "read", "proposal": None}},
+    envelope(None),
+    envelope(read("guessed")),
+    envelope(read(proposal=None)),
+    envelope(read(proposal={**PROPOSAL, "decision": "promote"})),
+    envelope(read(proposal={k: v for k, v in PROPOSAL.items() if k != "return_date"})),
     ["not", "an", "envelope"],
-])
-def test_a_body_that_is_not_the_envelope_is_unavailable(payload):
+], ids=["no data", "an outcome nobody knows", "a read with no proposal", "a decision nobody knows",
+        "a proposal without a field", "no envelope"])
+def test_an_answer_the_contract_does_not_have_is_unavailable(payload):
     responses.add(responses.POST, BASE + READ_PATH, json=payload, status=200)
     result = AnalystClient(BASE, TOKEN).read(BODY)
     assert (result.outcome, result.detail) == (UNAVAILABLE, "malformed_response")
@@ -108,9 +93,9 @@ def test_a_body_that_is_not_the_envelope_is_unavailable(payload):
 
 @responses.activate
 def test_the_month_is_what_the_reads_have_spent_and_may():
-    responses.add(responses.GET, BASE + SPEND_PATH, status=200, json={"status": "success", "data": {
+    responses.add(responses.GET, BASE + SPEND_PATH, status=200, json=envelope({
         "enabled": True, "month_spent_micros": 39_800_000, "month_cap_micros": 40_000_000,
-        "read_max_micros": 300_000, "model": "claude-opus-5-5", "prompt_version": "analyst-1"}})
+        "read_max_micros": 300_000, "model": "claude-opus-5-5", "prompt_version": "analyst-1"}))
 
     month = AnalystClient(BASE, TOKEN).month(correlation_id="corr-2")
 

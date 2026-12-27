@@ -30,30 +30,6 @@ export const LINES: Record<LineKey, { label: string; note: string }> = {
 
 export const APP_LINE = { label: "Whole app", note: "Every line together: none can spend past it" }
 
-export interface MonthTotal {
-  /** Settled and open together, as the caps count it. */
-  spent: number
-  open: number
-  cap: number | null
-  /** The cap is the whole app's; false: the lines' caps summed (a backend with no whole-app cap). */
-  whole: boolean
-}
-
-/** The month across every line, against the whole app's cap when the backend has one. */
-export function monthTotal(report: Pick<AiSpendReport, "lines" | "app">): MonthTotal {
-  const app = report.app
-  if (app) {
-    return { spent: app.spent_micros + app.open_micros, open: app.open_micros, cap: app.cap_micros ?? null, whole: true }
-  }
-  const open = report.lines.reduce((sum, line) => sum + line.open_micros, 0)
-  return {
-    spent: report.lines.reduce((sum, line) => sum + line.spent_micros, 0) + open,
-    open,
-    cap: report.lines.reduce((sum, line) => sum + (line.cap_micros ?? 0), 0),
-    whole: false,
-  }
-}
-
 export interface Feature {
   key: FeatureKey
   label: string
@@ -334,8 +310,6 @@ export function billProblem(bill: Pick<AiBill, "state" | "message">): string | n
       return `This organization has no Usage and Cost API${said}.`
     case "unreachable":
       return `Anthropic couldn't be read just now${said}. The backend asks again after a minute.`
-    default:
-      return `The bill check answered ${bill.state}${said}.`
   }
 }
 
