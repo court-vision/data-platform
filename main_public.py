@@ -21,6 +21,7 @@ import time
 from contextlib import asynccontextmanager
 
 import httpx
+import metrics_client
 from fastapi import FastAPI
 
 from cv_core.correlation_middleware import RequestContextMiddleware
@@ -61,8 +62,11 @@ async def lifespan(app: FastAPI):
     else:
         log.warning("dashboard_dist_missing", path=str(DIST))
 
+    metrics_client.start("data-platform", url=settings.metrics_url,
+                         token=settings.metrics_token.get_secret_value() if settings.metrics_token else None)
     yield
 
+    await asyncio.to_thread(metrics_client.stop, 5)  # what is still queued goes out now
     close_db()
     log.info("public_interface_stopped")
 
