@@ -52,6 +52,13 @@ def test_a_message_without_a_tag_is_its_own():
 
 
 @responses.activate
+def test_a_secret_in_an_address_does_not_go_along():
+    responses.post(BASE + "/v1/send", json=SENT)
+    assert owners.tell("railway/x/1", "Deploy failed: api", "Commit: try /look?api_key=sesame", by="push", url="https://data.courtvision.dev")
+    assert "sesame" not in responses.calls[0].request.body.decode()
+
+
+@responses.activate
 def test_one_owner_missed_is_not_told_and_the_next_is_still_asked():
     responses.post(BASE + "/v1/send", json={"title": "Bad Gateway", "status": 502}, status=502)
     responses.post(BASE + "/v1/send", json=SENT)

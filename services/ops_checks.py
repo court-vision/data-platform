@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 from typing import Any, Optional
 
@@ -99,13 +99,14 @@ ESPN_IDS = check("espn_id.clash", "No player's ESPN id is held by somebody else'
                     "next run gives it to the right one.")
 
 
-def job_ran(job: str, ok: bool, *, ms: int, status: Optional[int]) -> None:
-    """A run that gofer reported. What the answer said stays in the run's own row."""
+def job_ran(job: str, ok: bool, *, at: datetime, ms: int, status: Optional[int]) -> None:
+    """A run that gofer reported, started `at`: a report can come late, and what counts is the order they ran in. What the
+    answer said stays in the run's own row."""
     if ok:
-        JOB.ok(job=job, value=ms)
+        JOB.ok(job=job, value=ms, at=at)
     else:
         JOB.failed("no answer" if status is None else f"HTTP {status}" if status >= 400 else "it answered that it failed",
-                   job=job, value=ms)
+                   job=job, value=ms, at=at)
 
 
 def pipeline_ran(pipeline: str, run_id: object, seconds: float, *, processed: int = 0, lost: int = 0,

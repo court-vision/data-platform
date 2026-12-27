@@ -65,8 +65,10 @@ async def ingest_cron_run(
             response_snippet=body.response_snippet,
         )
 
-    ops_checks.job_ran(body.job_name, body.result == "success", ms=body.duration_ms, status=body.http_status)
     await run_in_db_thread(_write)
+    # Once it is kept: gofer sends a report again when this fails, and one run mustn't count twice
+    ops_checks.job_ran(body.job_name, body.result == "success", at=body.triggered_at, ms=body.duration_ms,
+                       status=body.http_status)
     log.info("cron_run_ingested", job=body.job_name, result=body.result)
 
     return {"status": "ok"}

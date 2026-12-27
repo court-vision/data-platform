@@ -9,7 +9,7 @@ from datetime import date
 import pytest
 
 from pipelines import PIPELINE_REGISTRY
-from services import ops_checks
+from services import ops_checks, post_game
 
 pytestmark = pytest.mark.unit
 
@@ -57,6 +57,16 @@ def test_a_night_says_which_never_ran(measured):
     failed, ok = measured("post_game.night")
     assert (failed["outcome"], failed["why"]) == ("failed", "never ran for 2026-12-26: daily_matchup_scores, team_stats")
     assert ok["outcome"] == "ok" and failed["labels"] == ok["labels"] == {"night": "2026-12-26"}
+
+
+@pytest.mark.parametrize("ran, steps", [("never_ran", ["sent", "incomplete"]), ("success", ["complete"])])
+def test_what_a_night_misses_is_sent_before_it_is_closed(monkeypatch, measured, ran, steps):
+    """No look comes back to a closed night, so a stop between the two would be the last of it."""
+    taken = []
+    monkeypatch.setattr(post_game.metrics_client, "flush", lambda timeout: taken.append("sent") or True)
+    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: taken.append(row[3]))
+    post_game.record_close(NIGHT, {"team_stats": {"status": ran}})
+    assert taken == steps and len(measured("post_game.night")) == 1
 
 
 def test_a_finding_opens_stays_and_closes_only_once_it_has_been_quiet(measured):

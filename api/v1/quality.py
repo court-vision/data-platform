@@ -47,7 +47,10 @@ async def run_quality_checks(
     if checks:
         check_names = [c.strip() for c in checks.split(",") if c.strip()]
 
-    run, results = await run_in_db_thread(_service.run_checks, check_names, triggered_by)
+    try:
+        run, results = await run_in_db_thread(_service.run_checks, check_names, triggered_by)
+    except LookupError as none:
+        raise HTTPException(status_code=422, detail=str(none)) from None
     return DataQualityRunResponse(
         status=ApiStatus.SUCCESS,
         message="Data quality run completed",

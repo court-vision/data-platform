@@ -662,22 +662,23 @@ All but the last two and `quality.check` are in `services/ops_checks.py`.
 The whole way from a failed run to the owner's phone, without breaking anything: report a job that doesn't exist. The route is on the private process only, so it runs from inside the container (`railway ssh --service data-platform --environment production`, then `python3`, since the image has no `curl`). A job nobody listed alerts after two.
 
 ```bash
-python3 - <<'PY'
-import json, os, urllib.request
-BASE = "http://[::1]:8001/v1/internal/cron/job-runs"
-def report(result, minute):
-    body = {"job_name": "alert-test", "triggered_at": f"2026-08-26T01:{minute:02d}:00Z",
-            "completed_at": f"2026-08-26T01:{minute:02d}:02Z", "duration_ms": 2000, "result": result,
+cat > /tmp/report.py <<'PY'
+import json, os, sys, urllib.request
+from datetime import datetime, timezone
+for result in sys.argv[1:]:
+    now = datetime.now(timezone.utc).isoformat()
+    body = {"job_name": "alert-test", "triggered_at": now, "completed_at": now, "duration_ms": 0, "result": result,
             "http_status": 200 if result == "success" else 502, "attempts": 1,
             "error_message": None if result == "success" else "alert drill"}
-    req = urllib.request.Request(BASE, data=json.dumps(body).encode(), method="POST",
+    req = urllib.request.Request("http://[::1]:8001/v1/internal/cron/job-runs", data=json.dumps(body).encode(), method="POST",
         headers={"Authorization": f"Bearer {os.environ['PIPELINE_API_TOKEN']}", "Content-Type": "application/json"})
-    print(result, minute, urllib.request.urlopen(req).status)
-report("failure", 1); report("failure", 2)  # -> one push: "A job of gofer's keeps failing"
-report("failure", 3)                        # -> nothing
-report("success", 4)                        # -> "Recovered: A job of gofer's keeps failing"
+    print(result, urllib.request.urlopen(req).status)
 PY
+python3 /tmp/report.py failure failure failure   # -> one push: "A job of gofer's keeps failing"
+python3 /tmp/report.py success                   # once that push is there -> "Recovered: A job of gofer's keeps failing"
 ```
+
+Wait for the first push before the success: the two in one batch are a job that failed and is over, which nobody needs to hear of.
 
 The four `alert-test` rows show up in the dashboard timeline; remove them with `DELETE FROM nba.cron_job_runs WHERE job_name = 'alert-test'` when done.
 

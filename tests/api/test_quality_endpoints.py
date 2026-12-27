@@ -106,3 +106,10 @@ def test_quality_run_and_query_endpoints(monkeypatch) -> None:
     detail_res = client.get(f"/v1/internal/quality/runs/{run_id}", headers=headers)
     assert detail_res.status_code == 200
     assert detail_res.json()["data"]["run_id"] == run_id
+
+
+@pytest.mark.api
+def test_a_run_of_no_check_there_is_says_so() -> None:
+    res = TestClient(_make_app()).post("/v1/internal/quality/run?checks=not_a_check", headers={
+        "Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"})
+    assert (res.status_code, res.json()["detail"]) == (422, "there is no check named not_a_check")

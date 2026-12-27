@@ -475,9 +475,12 @@ class DataQualityService:
         check_names: list[str] | None = None,
         triggered_by: str = "manual",
     ) -> tuple[QualityRun, list[CheckResult]]:
-        """Runs them all, or those named, and sends what they found: it can be read back once this returns."""
+        """Runs them all, or those named, and sends what they found: it can be read back once this returns, or as soon as
+        the metrics proxy answers again. A LookupError when none is named that there is."""
         if check_names:
             selected_checks = [self._checks[name] for name in check_names if name in self._checks]
+            if not selected_checks:
+                raise LookupError(f"there is no check named {' or '.join(check_names)}")
         else:
             selected_checks = list(CORE_SQL_CHECKS)
 

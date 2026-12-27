@@ -14,6 +14,7 @@ from typing import Any, Optional
 from typestry import notifier
 
 from core.settings import settings
+from core.telemetry import scrub_string
 from cv_core.logging import get_correlation_id
 from services.service_client import NoAnswer, ServiceClient
 
@@ -43,8 +44,8 @@ class Owners(ServiceClient):
         told = 0
         for user_id in ids:
             message: notifier.Notification = {
-                "user_id": user_id, "key": SERVICE + key, "tag": SERVICE + (tag or key), "by": by, "title": title, "body": body,
-                "url": url}
+                "user_id": user_id, "key": SERVICE + key, "tag": SERVICE + (tag or key), "by": by, "title": title,
+                "body": scrub_string(body), "url": url}
             try:
                 sent = self.ask(notifier.SEND, message, TIMEOUT_SECONDS, get_correlation_id())
             except NoAnswer as none:

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Callable, Iterable, Optional
 
+import metrics_client
 import pytz
 
 from cv_core.logging import get_logger
@@ -213,8 +214,12 @@ def record_close(night: date, surveyed: dict[str, dict]) -> None:
 
     That is the check that was missing when `daily_matchup_scores` went five days without running (PENDING_PROD_CHECKS #3):
     each poll correctly decided there was nothing to do, and nothing asked whether the night as a whole had come up empty.
+
+    No look comes back to a closed night, so what is missing is sent before the row is there, and not only queued.
     """
     missing = missing_of(surveyed)
     ops_checks.night_closed(night, missing)
+    if missing and not metrics_client.flush(5):
+        log.warning("post_game_night_not_sent_yet", nba_date=str(night), missing=missing)
     PipelineBatch.open("post_game", night, WINDOW_CLOSED, "incomplete" if missing else "complete", surveyed,
                        alerted=bool(missing))

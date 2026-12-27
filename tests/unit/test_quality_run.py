@@ -98,3 +98,10 @@ def test_a_checks_own_severity_says_how_loud_it_is():
     assert (at_once["level"], morning["level"]) == ("critical", "warning")
     assert set(at_once["subjects"]) == {check.name for check in CORE_SQL_CHECKS if check.severity == "critical"}
     assert "subjects" not in morning and at_once["count"] == morning["count"] == 1
+
+
+@pytest.mark.unit
+def test_no_check_of_that_name_is_no_run(service, measured):
+    with pytest.raises(LookupError, match="not_a_check"):
+        service.run_checks(["not_a_check"])
+    assert not measured("quality.check") and not service.kept.runs

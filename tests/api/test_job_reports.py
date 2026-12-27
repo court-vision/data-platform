@@ -61,7 +61,20 @@ def test_a_reported_run_is_kept_and_measured(client, kept, measured, result, sta
     assert [(row["job_name"], row["result"], row["http_status"]) for row in kept] == [("post-game", result, status)]
     (point,) = measured("job.run")
     assert (point["subject"], point["outcome"], point["value"], point.get("why")) == ("post-game", outcome, 2000, why)
+    assert datetime.fromisoformat(point["at"]) == AT        # when it ran, however late the report comes
     assert not {"labels", "detail"} & set(point)
+
+
+@pytest.mark.api
+def test_a_report_that_could_not_be_kept_is_not_measured_yet(client, monkeypatch, measured):
+    """gofer sends it once more, and one run is one failure."""
+    def down(**fields):
+        raise RuntimeError("the database is down")
+
+    monkeypatch.setattr(cron_module.CronJobRun, "create", staticmethod(down))
+    with pytest.raises(RuntimeError):
+        _report(client, "post-game", "failure", 502)
+    assert not measured("job.run")
 
 
 @pytest.mark.api
