@@ -725,9 +725,9 @@ def test_a_list_with_nobody_on_it_clears_who_missed_the_last_game(night):
 
 
 def test_a_name_stored_with_its_accents_is_matched_by_the_reports_plain_spelling(night):
-    """nba.players has "Nikola Jokić" and, as its writers store it, name_normalized
-    "nikola jokić". The report prints "Jokic, Nikola"; ESPN's list, read here with an id we
-    do not have, "Nikola Jokic"."""
+    """nba.players has "Nikola Jokić" and, as its writers stored it until backend's migration
+    0092, name_normalized "nikola jokić". The report prints "Jokic, Nikola"; ESPN's list, read
+    here with an id we do not have, "Nikola Jokic"."""
     JOKIC = 203999
     Player.create(id=JOKIC, name="Nikola Jokić", name_normalized="nikola jokić", espn_id=3112335)
     PlayerProfile.create(player=JOKIC, team="DEN", to_year=None)
