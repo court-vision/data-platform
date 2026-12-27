@@ -30,9 +30,10 @@ def et(hour: int, minute: int = 0) -> datetime:
 def morning(integration_db, monkeypatch):
     """The morning's facts, and `run(at)`: looks from then until one has nothing to run at once."""
     PipelineRun.delete().execute()
-    state = {"cv": 0, "espn": 0, "logs": True, "phase": "regular", "outcomes": {}, "ran": [], "analyst_ran": False}
+    state = {"cv": 0, "espn": 0, "logs": True, "phase": "regular", "outcomes": {}, "ran": [], "analyst_ran": False,
+             "tuning": None, "live": False}
 
-    async def run_pipeline(name):
+    async def run_pipeline(name, options=None):
         status = state["outcomes"].get(name, ApiStatus.SUCCESS)
         state["ran"].append(name)
         if status != ApiStatus.SKIPPED:
@@ -52,6 +53,9 @@ def morning(integration_db, monkeypatch):
     monkeypatch.setattr(morning_flow, "stored_on", lambda day: Stored(cv=state["cv"], espn=state["espn"]))
     monkeypatch.setattr(morning_flow, "get_season_phase", lambda day: state["phase"])
     monkeypatch.setattr(morning_flow.post_game, "last_nights_game_logs_stored", lambda day: state["logs"])
+    monkeypatch.setattr(morning_flow.model_tuning, "next_run",
+                        lambda since: state["tuning"] if state["tuning"] not in state["ran"] else None)
+    monkeypatch.setattr(morning_flow.model_tuning, "went_live", lambda since: state["live"])
     monkeypatch.setattr(morning_flow.analyst, "due_reason", lambda season, day: "it ran" if state["analyst_ran"] else None)
 
     def run(at):
@@ -81,6 +85,21 @@ def test_a_look_whose_answer_was_lost_has_the_engine_poked_by_the_next(morning):
         for _ in range(3):                             # the boards, the scores and the analyst, none of them heard
             asyncio.run(morning_flow.look(DAY, Look()))
         assert [asyncio.run(morning_flow.look(DAY, Look())).reprice for _ in range(2)] == [True, True]
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_what_the_scores_call_for_comes_last_and_pokes_the_engine_only_with_new_numbers(morning, live):
+    morning.update(tuning="model_trial", live=live)
+    assert morning["run"](et(3, 15)).due_at is None
+    assert morning["ran"] == ["live_projection", "daily_rankings", "model_score", "analyst", "model_trial"]
+    [tuned] = [a for a in morning["answers"] if a.did.startswith("tuning")]
+    assert tuned.reprice is live
+
+
+def test_a_refit_does_not_wait_for_the_analyst_s_next_try(morning):
+    morning.update(tuning="model_refit", outcomes={"analyst": ApiStatus.ERROR, "model_refit": ApiStatus.ERROR})
+    assert morning["run"](et(3, 15)).due_at == et(4, 15)
+    assert morning["ran"][3:] == ["analyst", "model_refit"]
 
 
 def test_a_morning_that_stored_nothing_pokes_nobody(morning):

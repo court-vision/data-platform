@@ -41,6 +41,7 @@ from pipelines.daily_rankings import DailyRankingsPipeline
 from pipelines.live_projection import LiveProjectionPipeline
 from pipelines.model_refit import ModelRefitPipeline
 from pipelines.model_score import ModelScorePipeline
+from pipelines.model_trial import ModelTrialPipeline
 from pipelines.analyst import AnalystPipeline
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
@@ -104,6 +105,7 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     "model_score": ModelScorePipeline,
     # The pricing model's numbers fitted again on past seasons (by hand).
     "model_refit": ModelRefitPipeline,
+    "model_trial": ModelTrialPipeline,
     # The live rankings' analyst: the morning's reads, then the day's projection and
     # boards again with its notes applied, and a second pair without them (started in
     # the background by the daily-rankings trigger once the day's boards are stored).

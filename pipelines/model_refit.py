@@ -4,17 +4,19 @@ Model Refit Pipeline: the pricing model's numbers fitted again on past seasons.
 The model's rules are code in the engine, and the 140 or so numbers in them
 were fitted. This asks the engine what they should be by every season stored
 (`EngineClient.refit`), and stores the answer in nba.model_versions with how it
-did on the seasons it had not seen. Nothing is priced from it until someone
-adopts it on the dashboard's Versions page (services/model_versions.py), and
-one that does not pass the engine's gate can't be adopted.
+did on the seasons it had not seen. One that passes the engine's gate is then
+tried on new games (pipelines/model_trial.py) and goes live by itself once it
+held, or when someone adopts it on the dashboard's Refits page before that; one
+that does not pass can't be adopted.
 
 Facts here, arithmetic in the engine: this says which seasons have games, what
 a stat is worth in points (Court Vision's standard scoring, from cv-core) and
 the coefficients a past season's preseason projection is made again on; the
 engine reads the seasons from the tables itself.
 
-By hand, from the Versions page or the pipeline's own: nothing schedules it.
-Two or three minutes, nearly all of it the engine's.
+Started after the morning's scores, when they call for one
+(services/model_tuning.py says when), and from the Refits page. Two or three
+minutes, nearly all of it the engine's.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
 from pipelines.injury_report_history import FIRST_SEASON
 from pipelines.readiness import REGULAR_SEASON_PREFIX
+from services import model_tuning, model_versions
 from services.engine_client import engine_client_from_settings
 from services.projection_inputs import load_coefficients
 from services.projection_shapes import season_label
@@ -57,6 +60,9 @@ class ModelRefitPipeline(BasePipeline):
         self.engine = engine_client_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
+        if ctx.options.get("unasked") and not model_tuning.refit_due(model_versions.engine_file(self.engine)):
+            ctx.log.info("model_refit_not_due")     # another run made one between the look and this one's turn
+            return
         found = self.engine.refit(self._seasons(), DEFAULT_POINT_WEIGHTS, load_coefficients(),
                                   correlation_id=get_correlation_id())
         if found.refit is None:

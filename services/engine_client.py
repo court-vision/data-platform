@@ -34,6 +34,8 @@ the tables itself, as it does for its own state, and works every number out.
   dashboard's Ideas page).
 - `refit` asks for the model's numbers fitted again on past seasons, which the
   engine reads from the tables itself (the model-refit pipeline stores them).
+- `trial` asks how one of those did beside the numbers in force on the nights
+  since it was made (the model-trial pipeline).
 - `preseason` asks for the projection of the season ahead (step 6b). Unlike a
   morning the engine reads nothing for it: this platform sends what it read
   (services.projection_inputs: three seasons of history, ESPN's line, the
@@ -112,6 +114,8 @@ LINES_READ_TIMEOUT_SECONDS = 10.0
 EXPERIMENTS_READ_TIMEOUT_SECONDS = 10.0
 # Eight seasons take the engine two minutes on four CPUs
 REFIT_READ_TIMEOUT_SECONDS = 900.0
+# A week of saved mornings, each priced twice: a few seconds, most of them reads
+TRIAL_READ_TIMEOUT_SECONDS = 120.0
 
 
 def stored_rows(build: features.MorningBuild, source: str, run_id) -> list[dict[str, Any]]:
@@ -477,6 +481,20 @@ class RefitModel(Outcome):
         return cls(available=True, refit=answer)
 
 
+@dataclass(frozen=True)
+class RefitTrial(Outcome):
+    """A refit beside the numbers in force on the nights since it was made, as the engine answered it."""
+
+    trial: Optional[features.Trial] = None
+
+    @classmethod
+    def from_answer(cls, answer: features.Trial, nights: Sequence[date]) -> "RefitTrial":
+        """Refuses one on nights that were not asked about."""
+        if not set(answer["nights"]) <= {night.isoformat() for night in nights}:
+            raise NoAnswer("features_wrong_night")
+        return cls(available=True, trial=answer)
+
+
 class EngineClient(FeaturesClient):
     """Asks the features service's engine to build a morning. Disabled when it isn't configured."""
 
@@ -593,6 +611,21 @@ class EngineClient(FeaturesClient):
         refit = found.refit
         self._tell("engine_refit", found, call, seasons=len(body["seasons"]),
                    held_to=refit["held_to"] if refit else None, passes=refit["passes"] if refit else None)
+        return found
+
+    def trial(self, version: int, season: str, nights: Sequence[date], weights: Mapping[str, float],
+              correlation_id: Optional[str] = None) -> RefitTrial:
+        """Refit `version` (its number in nba.model_versions) held to the numbers in force on `nights`, which
+        are over. A night whose morning was not saved is passed over."""
+        if not self.enabled:
+            return RefitTrial.unavailable(NOT_CONFIGURED)
+        body: features.TrialRequest = {"version": version, "season": season,
+                                       "nights": [night.isoformat() for night in nights], "weights": dict(weights)}
+        found, call = self._put(RefitTrial, features.REFIT_TRIAL, lambda: body,
+                                lambda answer: RefitTrial.from_answer(answer, nights),
+                                TRIAL_READ_TIMEOUT_SECONDS, correlation_id)
+        self._tell("engine_trial", found, call, version=version, nights=len(nights),
+                   outcome=found.trial["outcome"] if found.trial else None)
         return found
 
     def experiments(self, correlation_id: Optional[str] = None) -> TriedIdeas:

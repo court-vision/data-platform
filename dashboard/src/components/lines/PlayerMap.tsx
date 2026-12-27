@@ -66,7 +66,9 @@ export function PlayerMap({
     return best?.id ?? null
   }
 
-  const named = played.filter((player) => player.player_id === near || player.player_id === open || (near == null && farthest.has(player.player_id)))
+  // the widest misses are named until one player is asked for, whose name would run into theirs
+  const loose = near == null && open == null
+  const named = played.filter((player) => player.player_id === near || player.player_id === open || (loose && farthest.has(player.player_id)))
   const shown = played.find((player) => player.player_id === (near ?? open))
 
   return (
