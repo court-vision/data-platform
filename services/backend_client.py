@@ -1,23 +1,16 @@
 """
-Backend internal API client — the lineup-alerts and daily-actions pipelines' one call per team.
+Backend internal API client: the lineup-alerts and daily-actions pipelines' one call per team, put
+through `services.backend_door` (what each takes and answers is the backend's contract,
+`typestry.backend_jobs`).
 (Until the trigger runner's step 3 the scheduled-pickups, dime-checkins and dime-asks pipelines
-called the backend through here too; gofer's services call it for those now. Until the
-Rust plan's step 7 the move-ledger pipeline asked the backend to rebuild when the features service
-couldn't score; that rebuild is deleted.)
+called the backend through here too; gofer's services call it for those now.)
 
-    POST {BACKEND_INTERNAL_URL}/v1/internal/jobs/lineup/evaluate
-    Authorization: Bearer <PIPELINE_API_TOKEN>      (the token both services share)
-    X-Correlation-ID: <the triggering request's id, when there is one>
-    {"team_id": int, "user_id": int, "nba_date": "YYYY-MM-DD", "apply": bool}
-
-The backend owns the ESPN roster read, slot eligibility, game locks and the fill
-planner; with `apply=true` it also writes the plan to ESPN. It answers a 200
-envelope whose `data.outcome` is one of `planned | applied | noop | rejected |
-failed | skipped` — every business result is a 200, so this client only has to
-map transport problems:
+`evaluate_lineup`: the backend owns the ESPN roster read, slot eligibility, game locks and the fill
+planner; with `apply=true` it also writes the plan to ESPN. Every business result is a 200 whose
+`data.outcome` says how it went, so this client only has to map transport problems:
 
 - 404 `TEAM_NOT_FOUND`  -> `skipped` / `team_not_found` (nothing to retry)
-- 401, any other status, malformed body, timeout, connection error
+- 401, any other status, an answer the contract doesn't have, timeout, connection error
                         -> `unavailable` (the pipeline records `failed` so the
                            next 15-minute poll retries; three or more in one run
                            raise the ops alert)
@@ -28,334 +21,146 @@ One request per call, **no retry**: the pipeline already re-polls, and an
 Runs in the pipeline thread (`BasePipeline.run` uses `asyncio.to_thread`), so
 the synchronous `requests` call is fine here. The token is never logged.
 
-`run_daily_actions` is the second, POST /v1/internal/jobs/daily-actions/run with
-`{"team_id", "user_id", "nba_date"}`: one team's Daily actions at Act (the Week desk's
-IR moves and open-spot pickups, never a drop). It reads the board and the free-agent
-pool again after every write, so it gets the pickups read timeout (the longest a
-board-writing call takes). One request, no retry: the backend re-reads the list before
-every write, so a call repeated after a lost answer finds what went already done and
-answers `noop`.
+`run_daily_actions`: one team's Daily actions at Act (the Week desk's IR moves and open-spot pickups,
+never a drop). It reads the board and the free-agent pool again after every write, so it gets the
+pickups read timeout (the longest a board-writing call takes). One request, no retry: the backend
+re-reads the list before every write, so a call repeated after a lost answer finds what went already
+done and answers `noop`.
 """
 
 from __future__ import annotations
 
-import time
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from typing import Any, Optional
+from typing import Any, Optional, Self
 
-import requests
+from typestry import backend_jobs
 
-from cv_core.logging import get_logger
 from core.settings import settings as default_settings
+from services.backend_door import BackendDoor, data_of
+from services.service_client import Call, NoAnswer
 
-EVALUATE_PATH = "/v1/internal/jobs/lineup/evaluate"
-RUN_DAILY_ACTIONS_PATH = "/v1/internal/jobs/daily-actions/run"
-CONNECT_TIMEOUT_SECONDS = 5.0
-
-# Outcomes the backend returns for a 200.
-BACKEND_OUTCOMES = frozenset({"planned", "applied", "noop", "rejected", "failed", "skipped"})
 # Client-side outcome: the backend could not be asked (or did not answer usably).
 OUTCOME_UNAVAILABLE = "unavailable"
-# Outcomes the backend returns for one team's daily actions.
-DAILY_ACTIONS_OUTCOMES = frozenset({"applied", "noop", "skipped", "rejected", "failed"})
-
-_ERROR_EXCERPT_CHARS = 300
 
 
 @dataclass(frozen=True)
-class LineupEvaluation:
-    """The backend's answer for one team on one NBA date (or why there is none)."""
+class TeamAnswer:
+    """The backend's answer about one team on one NBA date (or why there is none)."""
 
     outcome: str
     reason: Optional[str]
-    moves: list[dict] = field(default_factory=list)
-    unfilled: list[dict] = field(default_factory=list)
-    verified: Optional[bool] = None
-    scoring_period_id: Optional[int] = None
-    nba_date: Optional[str] = None
-    first_game_time_et: Optional[str] = None
-    team_name: str = ""
     error: Optional[str] = None
 
     @classmethod
-    def unavailable(cls, reason: str, error: Optional[str] = None) -> "LineupEvaluation":
+    def unavailable(cls, reason: str, error: Optional[str] = None) -> Self:
         return cls(outcome=OUTCOME_UNAVAILABLE, reason=reason, error=error)
 
     @classmethod
-    def from_payload(cls, data: Any) -> "LineupEvaluation":
-        """Build from the envelope's `data`; anything malformed is `unavailable`."""
-        if not isinstance(data, dict) or data.get("outcome") not in BACKEND_OUTCOMES:
-            return cls.unavailable(
-                reason="malformed_response",
-                error=f"unexpected data: {_excerpt(repr(data))}",
-            )
-        return cls(
-            outcome=data["outcome"],
-            reason=data.get("reason"),
-            moves=[m for m in (data.get("moves") or []) if isinstance(m, dict)],
-            unfilled=[u for u in (data.get("unfilled") or []) if isinstance(u, dict)],
-            verified=data.get("verified"),
-            scoring_period_id=data.get("scoring_period_id"),
-            nba_date=data.get("nba_date"),
-            first_game_time_et=data.get("first_game_time_et"),
-            team_name=data.get("team_name") or "",
-        )
+    def without(cls, none: NoAnswer) -> Self:
+        if none.status_code == 404 and none.error_code == "TEAM_NOT_FOUND":
+            return cls(outcome="skipped", reason="team_not_found", error=none.error)
+        return cls.unavailable(none.reason, none.error)
 
 
 @dataclass(frozen=True)
-class DailyActionsRun:
-    """The backend's answer for one team's daily actions at Act (or why there is none)."""
+class LineupEvaluation(TeamAnswer):
+    """How the look at one team's lineup went."""
 
-    outcome: str
-    reason: Optional[str]
-    ir_moves: list[dict] = field(default_factory=list)
-    adds: list[dict] = field(default_factory=list)
+    moves: list[backend_jobs.LineupMoveResult] = field(default_factory=list)
+    unfilled: list[backend_jobs.LineupUnfilled] = field(default_factory=list)
+    verified: Optional[bool] = None
+
+    @classmethod
+    def of(cls, data: backend_jobs.LineupEvaluationData) -> Self:
+        return cls(outcome=data["outcome"], reason=data["reason"], moves=data["moves"], unfilled=data["unfilled"],
+                   verified=data["verified"])
+
+
+@dataclass(frozen=True)
+class DailyActionsRun(TeamAnswer):
+    """How one team's daily actions at Act went."""
+
+    ir_moves: list[backend_jobs.LineupMoveResult] = field(default_factory=list)
+    adds: list[backend_jobs.DailyActionsAdd] = field(default_factory=list)
     held: Optional[str] = None
     open_spots: int = 0
-    nba_date: Optional[str] = None
     first_game_time_et: Optional[str] = None
-    team_name: str = ""
-    error: Optional[str] = None
 
     def as_dict(self) -> dict:
+        """As the email reads it (cv_core.notifications)."""
         return asdict(self)
 
     @classmethod
-    def unavailable(cls, reason: str, error: Optional[str] = None) -> "DailyActionsRun":
-        return cls(outcome=OUTCOME_UNAVAILABLE, reason=reason, error=error)
-
-    @classmethod
-    def from_payload(cls, data: Any) -> "DailyActionsRun":
-        """Build from the envelope's `data`; anything malformed is `unavailable`."""
-        if not isinstance(data, dict) or data.get("outcome") not in DAILY_ACTIONS_OUTCOMES:
-            return cls.unavailable(reason="malformed_response", error=f"unexpected data: {_excerpt(repr(data))}")
-        try:
-            open_spots = int(data.get("open_spots") or 0)
-        except (TypeError, ValueError):
-            open_spots = 0
-        return cls(
-            outcome=data["outcome"],
-            reason=data.get("reason"),
-            ir_moves=[m for m in (data.get("ir_moves") or []) if isinstance(m, dict)],
-            adds=[a for a in (data.get("adds") or []) if isinstance(a, dict)],
-            held=data.get("held"),
-            open_spots=open_spots,
-            nba_date=data.get("nba_date"),
-            first_game_time_et=data.get("first_game_time_et"),
-            team_name=data.get("team_name") or "",
-        )
+    def of(cls, data: backend_jobs.DailyActionsRunData) -> Self:
+        return cls(outcome=data["outcome"], reason=data["reason"], ir_moves=data["ir_moves"], adds=data["adds"],
+                   held=data["held"], open_spots=data["open_spots"], first_game_time_et=data["first_game_time_et"])
 
 
-def _excerpt(text: Optional[str]) -> str:
-    text = (text or "").strip()
-    return text if len(text) <= _ERROR_EXCERPT_CHARS else text[: _ERROR_EXCERPT_CHARS - 1] + "…"
+class BackendClient(BackendDoor):
+    """The two pipelines' calls. Disabled when no base URL is configured."""
 
-
-class BackendClient:
-    """Talks to the backend's pipeline-token routes. Disabled when no base URL is configured."""
+    log_name = "backend_client"
 
     def __init__(self, base_url: Optional[str], token: str, timeout_seconds: float,
                  pickups_timeout_seconds: Optional[float] = None):
-        self._base_url = (base_url or "").strip().rstrip("/")
-        self._token = token
-        self._timeout = (CONNECT_TIMEOUT_SECONDS, float(timeout_seconds))
-        # A pickups tick is several ESPN round trips per row, so it gets its own read timeout.
-        self._pickups_timeout = (CONNECT_TIMEOUT_SECONDS, float(pickups_timeout_seconds or timeout_seconds))
-        self._log = get_logger("backend_client")
+        super().__init__(base_url, token)
+        self._timeout = float(timeout_seconds)
+        # Up to five board and free-agent reads and four writes, each verified: a read timeout of its own
+        self._pickups_timeout = float(pickups_timeout_seconds or timeout_seconds)
 
-    @property
-    def enabled(self) -> bool:
-        return bool(self._base_url)
+    @classmethod
+    def from_settings(cls, settings: Any = default_settings) -> Self:
+        return cls(
+            base_url=settings.backend_internal_url,
+            token=settings.pipeline_api_token.get_secret_value(),
+            timeout_seconds=settings.backend_timeout_seconds,
+            pickups_timeout_seconds=getattr(settings, "pickups_backend_timeout_seconds", None),
+        )
 
     @property
     def base_url(self) -> Optional[str]:
         return self._base_url or None
 
-    def evaluate_lineup(
-        self,
-        *,
-        team_id: int,
-        user_id: int,
-        nba_date: date,
-        apply: bool,
-        correlation_id: Optional[str] = None,
-    ) -> LineupEvaluation:
+    def evaluate_lineup(self, *, team_id: int, user_id: int, nba_date: date, apply: bool,
+                        correlation_id: Optional[str] = None) -> LineupEvaluation:
         """Ask the backend for `team_id`'s fill plan for `nba_date` (and to apply it when `apply`).
 
         Never raises: transport and protocol failures come back as `unavailable`.
         """
-        if not self.enabled:
-            return LineupEvaluation.unavailable(reason="backend_not_configured")
-
-        headers = {
-            "Authorization": f"Bearer {self._token}",
-            "Accept": "application/json",
+        body: backend_jobs.LineupEvaluateReq = {
+            "team_id": team_id, "user_id": user_id, "nba_date": nba_date.isoformat(), "apply": bool(apply),
         }
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-        body = {
-            "team_id": team_id,
-            "user_id": user_id,
-            "nba_date": nba_date.isoformat(),
-            "apply": bool(apply),
-        }
-
-        started = time.monotonic()
-        status_code: Optional[int] = None
-        try:
-            response = requests.post(
-                f"{self._base_url}{EVALUATE_PATH}",
-                json=body,
-                headers=headers,
-                timeout=self._timeout,
-            )
-            status_code = response.status_code
-            evaluation = self._parse_response(response)
-        except requests.Timeout as exc:
-            evaluation = LineupEvaluation.unavailable(reason="timeout", error=_excerpt(str(exc)))
-        except requests.RequestException as exc:
-            evaluation = LineupEvaluation.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-        except Exception as exc:  # a client bug must degrade the team, not the run
-            evaluation = LineupEvaluation.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        log = self._log.warning if evaluation.outcome == OUTCOME_UNAVAILABLE else self._log.info
-        log(
-            "backend_evaluate_lineup",
-            team_id=team_id,
-            user_id=user_id,
-            nba_date=body["nba_date"],
-            apply=body["apply"],
-            outcome=evaluation.outcome,
-            reason=evaluation.reason,
-            status_code=status_code,
-            elapsed_ms=elapsed_ms,
-            moves=len(evaluation.moves),
-            error=evaluation.error,
+        evaluation, call = self._put(
+            LineupEvaluation, backend_jobs.EVALUATE_LINEUP, lambda: body,
+            lambda answer: LineupEvaluation.of(data_of(answer)), self._timeout, correlation_id,
         )
+        self._tell("backend_evaluate_lineup", evaluation, call, **body, moves=len(evaluation.moves))
         return evaluation
 
-    def run_daily_actions(
-        self,
-        *,
-        team_id: int,
-        user_id: int,
-        nba_date: date,
-        correlation_id: Optional[str] = None,
-    ) -> DailyActionsRun:
+    def run_daily_actions(self, *, team_id: int, user_id: int, nba_date: date,
+                          correlation_id: Optional[str] = None) -> DailyActionsRun:
         """Ask the backend to make `team_id`'s daily actions at Act for `nba_date`.
 
         Never raises: transport and protocol failures come back as `unavailable`.
         """
-        if not self.enabled:
-            return DailyActionsRun.unavailable(reason="backend_not_configured")
-        body = {"team_id": int(team_id), "user_id": int(user_id), "nba_date": nba_date.isoformat()}
-        headers = {
-            "Authorization": f"Bearer {self._token}",
-            "Accept": "application/json",
+        body: backend_jobs.DailyActionsRunReq = {
+            "team_id": int(team_id), "user_id": int(user_id), "nba_date": nba_date.isoformat(),
         }
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-
-        started = time.monotonic()
-        status_code: Optional[int] = None
-        try:
-            response = requests.post(
-                f"{self._base_url}{RUN_DAILY_ACTIONS_PATH}",
-                json=body,
-                headers=headers,
-                # Up to five board and free-agent reads and four writes, each verified: a pickups tick's timeout
-                timeout=self._pickups_timeout,
-            )
-            status_code = response.status_code
-            run = self._parse_daily_actions_response(response)
-        except requests.Timeout as exc:
-            run = DailyActionsRun.unavailable(reason="timeout", error=_excerpt(str(exc)))
-        except requests.RequestException as exc:
-            run = DailyActionsRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-        except Exception as exc:  # a client bug must degrade the team, not the run
-            run = DailyActionsRun.unavailable(reason=type(exc).__name__, error=_excerpt(str(exc)))
-
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        log = self._log.warning if run.outcome == OUTCOME_UNAVAILABLE else self._log.info
-        log(
-            "backend_run_daily_actions",
-            team_id=team_id,
-            user_id=user_id,
-            nba_date=body["nba_date"],
-            outcome=run.outcome,
-            reason=run.reason,
-            status_code=status_code,
-            elapsed_ms=elapsed_ms,
-            ir_moves=len(run.ir_moves),
-            adds=len(run.adds),
-            error=run.error,
+        run, call = self._put(
+            DailyActionsRun, backend_jobs.RUN_DAILY_ACTIONS, lambda: body,
+            lambda answer: DailyActionsRun.of(data_of(answer)), self._pickups_timeout, correlation_id,
         )
+        self._tell("backend_run_daily_actions", run, call, **body, ir_moves=len(run.ir_moves), adds=len(run.adds))
         return run
 
-    @staticmethod
-    def _parse_daily_actions_response(response: requests.Response) -> DailyActionsRun:
-        status = response.status_code
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-
-        if status == 200:
-            data = payload.get("data") if isinstance(payload, dict) else None
-            return DailyActionsRun.from_payload(data)
-
-        if status == 404 and isinstance(payload, dict) and payload.get("error_code") == "TEAM_NOT_FOUND":
-            return DailyActionsRun(outcome="skipped", reason="team_not_found",
-                                   error=_excerpt(str(payload.get("message") or "")) or None)
-
-        if status == 401:
-            detail = payload.get("detail") if isinstance(payload, dict) else None
-            return DailyActionsRun.unavailable(reason="unauthorized", error=_excerpt(str(detail or response.text)))
-
-        detail: Optional[str] = None
-        if isinstance(payload, dict):
-            detail = str(payload.get("message") or payload.get("detail") or payload.get("error_code") or "")
-        return DailyActionsRun.unavailable(reason=f"http_{status}", error=_excerpt(detail or response.text) or None)
-
-    @staticmethod
-    def _parse_response(response: requests.Response) -> LineupEvaluation:
-        status = response.status_code
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = None
-
-        if status == 200:
-            data = payload.get("data") if isinstance(payload, dict) else None
-            return LineupEvaluation.from_payload(data)
-
-        if status == 404 and isinstance(payload, dict) and payload.get("error_code") == "TEAM_NOT_FOUND":
-            return LineupEvaluation(
-                outcome="skipped",
-                reason="team_not_found",
-                error=_excerpt(str(payload.get("message") or "")) or None,
-            )
-
-        if status == 401:
-            detail = payload.get("detail") if isinstance(payload, dict) else None
-            return LineupEvaluation.unavailable(reason="unauthorized", error=_excerpt(str(detail or response.text)))
-
-        detail: Optional[str] = None
-        if isinstance(payload, dict):
-            detail = str(payload.get("message") or payload.get("detail") or payload.get("error_code") or "")
-        return LineupEvaluation.unavailable(
-            reason=f"http_{status}",
-            error=_excerpt(detail or response.text) or None,
-        )
+    def _tell(self, event: str, got: TeamAnswer, call: Call[Any], **fields: Any) -> None:
+        """One question's log line."""
+        log = self._log.warning if got.outcome == OUTCOME_UNAVAILABLE else self._log.info
+        log(event, **fields, outcome=got.outcome, reason=got.reason, status_code=call.status_code,
+            elapsed_ms=call.elapsed_ms, error=got.error)
 
 
 def backend_client_from_settings(settings: Any = default_settings) -> BackendClient:
-    """The client the pipeline uses: BACKEND_INTERNAL_URL + the shared pipeline token."""
-    return BackendClient(
-        base_url=settings.backend_internal_url,
-        token=settings.pipeline_api_token.get_secret_value(),
-        timeout_seconds=settings.backend_timeout_seconds,
-        pickups_timeout_seconds=getattr(settings, "pickups_backend_timeout_seconds", None),
-    )
+    """The client the pipelines use."""
+    return BackendClient.from_settings(settings)

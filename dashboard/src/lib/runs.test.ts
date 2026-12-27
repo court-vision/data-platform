@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { chartGeometry, columnPath, formatRate, niceMax, parseLimit, roveIndex, runSeconds, tickLabel, ticks, type PipelineRun } from "@/lib/runs"
+import { chartGeometry, columnPath, formatRate, niceMax, parseLimit, roveIndex, runSeconds, stackHeights, tickLabel, ticks, type PipelineRun } from "@/lib/runs"
 
 const now = Date.parse("2026-03-05T12:00:30Z")
 
@@ -160,6 +160,23 @@ describe("chartGeometry", () => {
         `M${bar.x},120 V120 Q${bar.x},118 ${bar.x + 2},118 H${bar.x + bar.width - 2} Q${bar.x + bar.width},118 ${bar.x + bar.width},120 V120 Z`,
       )
     }
+  })
+})
+
+describe("stackHeights", () => {
+  test("the gap comes out of the part above it", () => {
+    expect(stackHeights([60, 40, 20], 2, 3)).toEqual([60, 38, 18])
+  })
+
+  test("a part too small to see is drawn, and the column stays as tall as its day", () => {
+    const heights = stackHeights([119.8, 0.1, 0.1], 2, 3)
+    expect(heights.slice(1)).toEqual([3, 3])
+    expect(heights.reduce((sum, height) => sum + height, 0) + 2 * 2).toBeCloseTo(120)
+  })
+
+  test("a day of next to nothing still shows each part", () => {
+    expect(stackHeights([0.1, 0.1], 2, 3)).toEqual([3, 3])
+    expect(stackHeights([], 2, 3)).toEqual([])
   })
 })
 
