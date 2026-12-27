@@ -1,49 +1,18 @@
 """
-The analyst (the Live rankings plan, steps 4 and 5): what a read answers,
-and the morning digest the projections editor shows.
-
-`Proposal` is the backend's answer to one read
-(`POST /v1/internal/jobs/analyst/read`, its `AnalystProposal`), parsed again
-here because this side decides what to do with it (`services.analyst_notes`).
-The rest is the digest: every read of a morning with the note it left, what it
+The analyst (the Live rankings plan, step 5): the morning digest the
+projections editor shows. Every read of a morning with the note it left, what it
 rests on and what the note moved on the second, unseen projection and boards.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from schemas.common import ApiModel
 from schemas.projections import AdjustmentEntry
-
-
-class Proposal(BaseModel):
-    """One read's answer. Inputs only: a date, minutes, a share of the offense."""
-
-    # The backend's schema may grow a field before this side reads it
-    model_config = ConfigDict(extra="ignore")
-
-    decision: Literal["write", "keep", "retire", "none"]
-    reason: str = ""
-    kind: Literal["injury_current", "injury_return", "role", "trade", "other"] = "other"
-    return_date: Optional[date] = None
-    return_earliest: Optional[date] = None
-    return_latest: Optional[date] = None
-    out_for_season: bool = False
-    minutes: Optional[float] = None
-    usage: Optional[float] = None
-    until_date: Optional[date] = None
-    until_player_id: Optional[int] = None
-    confidence: Literal["confirmed", "likely", "possible"] = "possible"
-    review_date: Optional[date] = None
-    cites: list[str] = Field(default_factory=list)
-    against_owner_note: Optional[str] = None
-
-
-# ---- the morning digest ----------------------------------------------------------------------
 
 
 class DigestReason(ApiModel):

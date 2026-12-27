@@ -1,32 +1,26 @@
 """
-Backend AI spend client: the AI spend page's three calls.
-
-    GET {BACKEND_INTERNAL_URL}/v1/internal/jobs/ai/spend?days=N
-    GET {BACKEND_INTERNAL_URL}/v1/internal/jobs/ai/bill    (Anthropic's bill beside the ledger)
-    PUT {BACKEND_INTERNAL_URL}/v1/internal/jobs/ai/caps   {line, user_id, monthly_usd, author}
-    Authorization: Bearer <PIPELINE_API_TOKEN>              (the token both services share)
+Backend AI spend client: the AI spend page's three calls (the report, Anthropic's
+bill beside the ledger, and a cap change), put through `services.backend_door`
+(what each takes and answers is the backend's contract, `typestry.backend_jobs`).
 
 The backend owns the ledger, the caps and every model call; this platform shows
 them and passes a cap change on. A refusal the backend can name (a 4xx with its
 envelope) comes back as a `BackendRefused` carrying its status, code and message,
 so the page says what the backend said; anything else (no backend configured, a
-timeout, a 5xx, a malformed answer) is a `BackendUnavailable`. One request each,
-no retry. The token is never logged.
+timeout, a 5xx, an answer the contract doesn't have) is a `BackendUnavailable`. One
+request each, no retry. The token is never logged.
 """
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from contextlib import contextmanager
+from typing import Any, Iterator, Optional
 
-import requests
+from typestry import Route, backend_jobs
 
-from cv_core.logging import get_logger
-from services.analyst_client import _excerpt
+from services.backend_door import BackendDoor, data_of
+from services.service_client import NoAnswer
 
-SPEND_PATH = "/v1/internal/jobs/ai/spend"
-CAPS_PATH = "/v1/internal/jobs/ai/caps"
-BILL_PATH = "/v1/internal/jobs/ai/bill"
-CONNECT_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 20.0
 
 
@@ -48,80 +42,39 @@ class BackendRefused(Exception):
         self.error_code = error_code
 
 
-def _refusal(response: requests.Response) -> BackendRefused:
-    message, code = f"The backend refused it ({response.status_code})", None
-    try:
-        body = response.json()
-    except ValueError:
-        body = None
-    if isinstance(body, dict):
-        detail = body.get("message") or body.get("detail")
-        if isinstance(detail, str):
-            message = detail
-        elif isinstance(detail, list) and detail and isinstance(detail[0], dict):
-            message = str(detail[0].get("msg") or message)  # FastAPI's validation errors
-        code = body.get("error_code") if isinstance(body.get("error_code"), str) else None
-    return BackendRefused(response.status_code, message, code)
-
-
-class AiSpendClient:
+class AiSpendClient(BackendDoor):
     """Asks the backend for the report and passes cap changes to it."""
 
-    def __init__(self, base_url: Optional[str], token: str):
-        self._base_url = (base_url or "").strip().rstrip("/")
-        self._token = token
-        self._log = get_logger("ai_spend_client")
+    log_name = "ai_spend_client"
 
-    def _headers(self, correlation_id: Optional[str]) -> dict:
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
-        if correlation_id:
-            headers["X-Correlation-ID"] = correlation_id
-        return headers
-
-    def _call(self, method: str, path: str, correlation_id: Optional[str], **kwargs: Any) -> Any:
-        if not self._base_url:
-            raise BackendUnavailable("backend_not_configured")
+    @contextmanager
+    def _asking(self, route: Route[Any, Any, Any]) -> Iterator[None]:
+        """A question with no answer, as the page is told of it."""
         try:
-            response = requests.request(method, f"{self._base_url}{path}", headers=self._headers(correlation_id),
-                                        timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS), **kwargs)
-        except requests.Timeout as exc:
-            self._log.warning("backend_ai_spend_unavailable", path=path, reason="timeout", error=_excerpt(str(exc)))
-            raise BackendUnavailable("timeout") from exc
-        except requests.RequestException as exc:
-            self._log.warning("backend_ai_spend_unavailable", path=path, reason=type(exc).__name__,
-                              error=_excerpt(str(exc)))
-            raise BackendUnavailable(type(exc).__name__) from exc
+            yield
+        except NoAnswer as none:
+            status = none.status_code or 0
+            if 400 <= status < 500 and status != 401:
+                raise BackendRefused(status, none.error or f"The backend refused it ({status})",
+                                     none.error_code) from none
+            self._log.warning("backend_ai_spend_unavailable", path=route.path, reason=none.reason, error=none.error)
+            raise BackendUnavailable(none.reason) from none
 
-        if response.status_code == 200:
-            try:
-                payload = response.json()
-            except ValueError as exc:
-                raise BackendUnavailable("malformed_response") from exc
-            data = payload.get("data") if isinstance(payload, dict) else None
-            if not isinstance(data, dict):
-                raise BackendUnavailable("malformed_response")
-            return data
-        if response.status_code == 401:
-            # Our own token is wrong: the backend's and this platform's differ
-            raise BackendUnavailable("unauthorized")
-        if 400 <= response.status_code < 500:
-            raise _refusal(response)
-        self._log.warning("backend_ai_spend_unavailable", path=path, reason=f"http_{response.status_code}",
-                          error=_excerpt(response.text))
-        raise BackendUnavailable(f"http_{response.status_code}")
-
-    def report(self, days: int, correlation_id: Optional[str] = None) -> dict:
+    def report(self, days: int, correlation_id: Optional[str] = None) -> backend_jobs.AiSpendReport:
         """The backend's report over the last `days` UTC days."""
-        return self._call("GET", SPEND_PATH, correlation_id, params={"days": days})
+        with self._asking(backend_jobs.AI_SPEND):
+            return data_of(self.ask(backend_jobs.AI_SPEND, None, READ_TIMEOUT_SECONDS, correlation_id,
+                                    query={"days": days}))
 
-    def bill(self, correlation_id: Optional[str] = None) -> dict:
+    def bill(self, correlation_id: Optional[str] = None) -> backend_jobs.AiBill:
         """The backend's bill check: Anthropic's numbers for last month and this one beside the
         ledger's. The backend reads Anthropic (and keeps its answer a few minutes)."""
-        return self._call("GET", BILL_PATH, correlation_id)
+        with self._asking(backend_jobs.AI_BILL):
+            return data_of(self.ask(backend_jobs.AI_BILL, None, READ_TIMEOUT_SECONDS, correlation_id))
 
-    def set_cap(self, body: Mapping[str, Any], correlation_id: Optional[str] = None) -> dict:
+    def set_cap(self, body: backend_jobs.AiCapReq, correlation_id: Optional[str] = None) -> backend_jobs.AiCapData:
         """Set or clear one cap; returns the cap as it now stands."""
-        data = self._call("PUT", CAPS_PATH, correlation_id, json=dict(body))
-        self._log.info("backend_ai_cap_set", line=body.get("line"), user_id=body.get("user_id"),
-                       monthly_usd=body.get("monthly_usd"), author=body.get("author"))
+        with self._asking(backend_jobs.AI_CAP):
+            data = data_of(self.ask(backend_jobs.AI_CAP, body, READ_TIMEOUT_SECONDS, correlation_id))
+        self._log.info("backend_ai_cap_set", **body)
         return data

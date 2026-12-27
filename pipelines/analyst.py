@@ -80,7 +80,7 @@ from time import sleep
 from typing import Optional
 
 import pytz
-from typestry import features
+from typestry import backend_jobs, features
 
 from core.locks import LockNotAcquired, pipeline_lock
 from cv_core.logging import get_correlation_id
@@ -142,7 +142,7 @@ class Planned:
     """One read about to be asked for."""
 
     candidate: Candidate
-    body: dict
+    body: backend_jobs.AnalystReadReq
     owner_note_id: Optional[int]
 
 
@@ -378,7 +378,7 @@ class AnalystPipeline(BasePipeline):
         }
         own_after = analyst_inputs.own_state(own, gathered.as_of, inputs.last_played)
 
-        if result.outcome != "read":
+        if result.outcome != "read" or result.proposal is None:
             if result.outcome == "declined":
                 outcome, summary = OUTCOME_DECLINED, "The model declined the request."
             elif result.outcome == UNAVAILABLE:

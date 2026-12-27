@@ -42,7 +42,8 @@ class StandIn(EngineClient):
     def answer(self, route: Route[Any, Any], body: dict) -> dict:
         raise NotImplementedError
 
-    def _send(self, route: Route[Any, Any], body: Any, timeout: float, correlation_id: Optional[str]) -> bytes:
+    def _send(self, route: Route[Any, Any], body: Any, timeout: float, correlation_id: Optional[str],
+              query: Any = None) -> bytes:
         # as the wire carries it: a body JSON can't hold fails here, as it would on the way out
         sent = json.dumps(body)
         TypeAdapter(route.takes).validate_json(sent, strict=True)
