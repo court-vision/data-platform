@@ -14,13 +14,12 @@ run's id. All are declared in this one module for the reason that services/price
 from __future__ import annotations
 
 import time
-from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from datetime import date
+from functools import partial
 from typing import Any, Optional
 
 from metrics_client import check, in_a_row, metric
-from typestry import metrics
 
 # How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
 IN_A_ROW = {
@@ -40,18 +39,16 @@ IN_A_ROW = {
 OF_A_JOB = 2
 
 
-def _for_each_job() -> list[metrics.Rule]:
-    by_count: dict[int, list[str]] = defaultdict(list)
-    for job, count in IN_A_ROW.items():
-        by_count[count].append(job)
-    title = "A job of gofer's keeps failing"
-    do = ("Find it on the scheduler's timeline, on the dashboard's Overview: each failed run has the answer it got. If the "
-          "service behind it is down, see its deploys on Railway.")
-    return [in_a_row(count, subjects=jobs, level="critical", title=title, do=do) for count, jobs in sorted(by_count.items())] + [
-        in_a_row(OF_A_JOB, level="critical", title=title, do=do)]
+_keeps_failing = partial(
+    in_a_row, level="critical", title="A job of gofer's keeps failing",
+    do="Find it on the scheduler's timeline, on the dashboard's Overview: each failed run has the answer it got. If the "
+       "service behind it is down, see its deploys on Railway.")
 
-
-JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit="ms", alert=_for_each_job())
+JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit="ms", alert=[
+    *(_keeps_failing(count, subjects=[job for job, its in IN_A_ROW.items() if its == count])
+      for count in sorted(set(IN_A_ROW.values()))),
+    _keeps_failing(OF_A_JOB),
+])
 
 # These run every few minutes or seconds, and their job's own rule says when they keep failing
 POLLED = ("live_game_stats", "news_feed", "availability", "news_claims")
