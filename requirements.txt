@@ -66,6 +66,9 @@ urllib3==2.7.0
 yarl==1.22.0
 # What the features service and the backend take and answer, as types generated from their own code (services/service_client.py)
 typestry @ https://github.com/court-vision/typestry/archive/5220e92e91cfcd92c971e0ac43c68740bbb15492.tar.gz
+# What we measure, sent to the metrics proxy (services/price_checks.py). It takes its messages from
+# typestry too, so the pin above has to be a commit that has the `metrics` contract
+metrics-client @ https://github.com/court-vision/moxie/archive/b85f07594f156c2d7a0c95dcefdb86857249f1ac.tar.gz#subdirectory=clients/python
 # What this service and the backend both need, the tables both use among it. Its own
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services

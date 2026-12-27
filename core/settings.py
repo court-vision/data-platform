@@ -130,6 +130,11 @@ class Settings(BaseSettings):
     # (services/flows_client.py; Backboard row restate-flows). Unset, nothing is told. Railway
     # private networking only (validator below): production http://restate.railway.internal:8080.
     restate_ingress_url: Optional[str] = None
+    # Our own metrics (the repo moxie; services/price_checks.py is the first to record any): where the
+    # metrics proxy is, over private networking on Railway, and the token it takes. Without both,
+    # nothing is kept or sent, and nothing else changes.
+    metrics_url: Optional[str] = None
+    metrics_token: Optional[SecretStr] = None
     # The live rankings' analyst (pipelines/analyst.py): at most this many reads a
     # run, the strongest reasons first. Each is one model call on the backend,
     # which holds the switch (ANALYST_ENABLED, with AI_ENABLED) and the month's budget;
