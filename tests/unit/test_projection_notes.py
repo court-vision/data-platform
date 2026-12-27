@@ -9,7 +9,6 @@ from typestry import features
 
 from cv_core.nba_calendar import EASTERN
 from cv_core.db.models.nba import PlayerProjection, ProjectionAdjustment
-from fits.live_projection_rows import with_note
 from schemas.projections import NoteChange, NoteSave
 from services import projection_notes as notes
 from services.engine_client import TriedNote
@@ -44,7 +43,7 @@ def _morning(**over) -> LiveInputs:
     priors = {pid: Prior(minutes=mpg, games=70.0, per_game={k: v * mpg for k, v in PER_MINUTE.items()})
               for pid, mpg in ((STAR, 34.0), (VET, 24.0))}
     base = dict(season="2026-27", as_of=TODAY, lines=lines, ahead={"DEN": AHEAD}, priors=priors,
-                prior_source="cv", prior_as_of=date(2026, 10, 20), teams={STAR: "DEN", VET: "DEN"}, ages={})
+                prior_source="cv", prior_as_of=date(2026, 10, 20), teams={STAR: "DEN", VET: "DEN"})
     return LiveInputs(**(base | over))
 
 
@@ -135,8 +134,8 @@ def test_the_notes_are_laid_over_what_the_feed_knows():
 
     # The note's date over the feed's, and the feed still rules him out of the next game
     assert out["known"] == {STAR: Availability(out_next=True, return_date=AHEAD[4], out_now=True)}
-    assert set(out["role_notes"]) == {VET} and out["role_notes"][VET].minutes == 32.0
     assert {pid: s.state for pid, s in out["standings"].items()} == {STAR: IN_FORCE, VET: IN_FORCE}
+    assert [out["standings"][pid].role for pid in (STAR, VET)] == [False, True]
     assert feed[STAR].return_date == AHEAD[1]                 # what the feed said is not written over
 
     # A season written off has no date, and a note with no games part leaves the feed's reading alone
@@ -144,26 +143,6 @@ def test_the_notes_are_laid_over_what_the_feed_knows():
     assert with_notes(feed, {STAR: gone}, {STAR: standing(gone, TODAY, {})})[STAR] == Availability(
         out_next=True, out_for_season=True, out_now=True)
     assert with_notes(feed, {VET: stored[VET]}, {VET: standing(stored[VET], TODAY, {})}) == feed
-
-
-def test_trying_a_note_replaces_one_players_and_leaves_the_morning_as_it_was():
-    """The Python model's own way of trying a note (`fits.live_projection_rows.with_note`): no
-    part of the service since the plan's step 6c, and what the engine's stand-in in these tests
-    (tests/engine_standin.py) answers a preview with."""
-    have = Note(id=3, player_id=STAR, kind="injury_current", written=WRITTEN,
-                review_date=TODAY + timedelta(days=14), return_date=AHEAD[4])
-    morning = _morning(known_before_notes={}, **noted_inputs({}, {STAR: have}, TODAY, {}))
-
-    tried = Note(id=0, player_id=VET, kind="other", written=WRITTEN, review_date=AHEAD[7], minutes=32.0,
-                 depends_on=STAR)
-    with_it = with_note(morning, VET, tried)
-
-    assert set(with_it.notes) == {STAR, VET} and set(with_it.role_notes) == {VET}
-    assert with_it.known == morning.known and with_it.lines is morning.lines
-    assert set(morning.notes) == {STAR} and morning.role_notes == {}
-    # Taking the star's away un-knows his absence
-    without = with_note(morning, STAR, None)
-    assert without.notes == {} and without.known == {} and morning.known[STAR].out_now is True
 
 
 def test_a_note_tried_is_asked_of_the_engine_as_a_save_would_store_it():
@@ -190,7 +169,7 @@ def test_a_note_tried_is_asked_of_the_engine_as_a_save_would_store_it():
 
 def _answered(morning: LiveInputs, player_id: int, note: dict | None) -> TriedNote:
     """The engine's answer about a note tried on `morning`, as its client reads it off the
-    wire. The stand-in engine prices it with the Python model."""
+    wire."""
     body = {"season": morning.season, "as_of": TODAY.isoformat(), "analyst_notes": False,
             "player_id": player_id, "note": note}
     answer = answered(features.MORNING_TRY, engine_standin.try_answer(body, morning))
@@ -206,10 +185,10 @@ def test_a_preview_is_the_engines_answer_as_the_page_shows_it():
     out = notes.preview(_answered(morning, VET, notes.tried_note(change, WRITTEN, None, TODAY)))
 
     assert (out.player_id, out.as_of) == (VET, TODAY)
-    # While the star is out for certain the minutes are the note's; from his return they slide back
+    # While the star is out the minutes are the note's; from his return they are his own again
     first = out.after.stretches[0]
     assert (first.first, first.last, first.games, first.minutes, first.usage) == (AHEAD[0], AHEAD[3], 4, 32.0, 1.1)
-    assert out.after.stretches[-1].minutes < 27 and out.after.line.min > out.before.line.min + 2
+    assert out.after.stretches[-1].minutes == 24.0 and out.before.line.min == 24.0 < out.after.line.min < 32.0
     assert out.after.line.games == out.before.line.games      # a role note says nothing about his own games
     assert out.standing.model_dump() == {"state": "in_force", "games": False, "role": True, "reasons": []}
     # The games the page shows are to one decimal, the line as the engine sent it

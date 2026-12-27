@@ -370,15 +370,18 @@ def test_daily_rankings_reads_the_day_off_the_loop(client, blocking, monkeypatch
         runs.append(name)
         return PipelineResult(status=ApiStatus.SUCCESS, message=name, started_at="2026-11-16T11:00:00")
 
+    async def nothing_follows():
+        """The model's score, and what its nights call for, are started behind the answer."""
+
     monkeypatch.setattr(pipelines_api, "run_pipeline", fake_run_pipeline)
+    monkeypatch.setattr(pipelines_api, "_score_and_tune", nothing_follows)
     monkeypatch.setattr(pipelines_api, "get_season_phase", lambda today: "regular")
 
     # 06:00 ET on a morning with nothing stored.
     with freeze_time("2026-11-16T11:00:00Z"):
         body = _post(client, "daily-rankings")
 
-    # what follows them, the model's score, is started behind the answer
-    assert body["status"] == "success" and runs[:2] == ["live_projection", "daily_rankings"]
+    assert body["status"] == "success" and runs == ["live_projection", "daily_rankings"]
     _assert_off_the_loop(blocking, {"api.v1.pipelines.daily_rankings_stored_on"})
 
 

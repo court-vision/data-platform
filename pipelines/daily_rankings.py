@@ -80,6 +80,7 @@ from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor
 from pipelines.readiness import REGULAR_SEASON_PREFIX
+from services.price_checks import board_stored
 from services.valuation_client import DailyBoards, valuation_client_from_settings
 
 EASTERN = pytz.timezone("US/Eastern")
@@ -330,6 +331,8 @@ class DailyRankingsPipeline(BasePipeline):
                              model=boards.model,
                              season_as_of=str(boards.season_as_of) if boards.season_as_of else None,
                              live_as_of=str(boards.live_as_of) if boards.live_as_of else None)
+                for board in BOARDS:
+                    board_stored(SOURCE_CV, board, len(boards.players))
 
         if held.espn and not force:
             ctx.log.info("daily_rankings_espn_kept", as_of=str(day), rows=held.espn)
@@ -374,4 +377,6 @@ class DailyRankingsPipeline(BasePipeline):
             ctx.increment_skipped(unresolved, "unresolved_player")
         ctx.log.info("daily_rankings_espn_stored", as_of=str(day), rows=written, unresolved=unresolved,
                      points=len(boards[BOARD_POINTS][0]), categories=len(boards[BOARD_CATEGORIES][0]))
+        for board, (rows, _) in boards.items():
+            board_stored(SOURCE_ESPN, board, len(rows))
         return None

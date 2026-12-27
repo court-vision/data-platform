@@ -2,16 +2,14 @@
 /v1/dashboard/projections: token-gated, the page's payload, a preview that
 writes nothing, and the two writes — each followed by a republish. The
 database read, the backend call and the pipeline run are stubbed. The lines
-are the pricing engine's (step 6b of "Facts in Python, processing in Rust");
-here its stand-in works them out with the Python model from what the editor
-sends (tests/engine_standin.py), and can be taken away.
+are the pricing engine's; here its stand-in works them out plainly from what the
+editor sends (tests/engine_standin.py), and can be taken away.
 
 The season's notes have the same four routes of their own (the Live rankings
 plan, step 3): a note tried on the live projection, a save and a retire that
 rebuild the live projection and leave the preseason one alone, and the news a
-note can cite. A note tried on is priced by the pricing engine (step 6a of
-"Facts in Python, processing in Rust"); here its stand-in answers with the
-Python live model (tests/engine_standin.py), and can be taken away.
+note can cite. A note tried on is priced by the pricing engine too, and here by
+its stand-in.
 
 The analyst's morning digest (step 4) is one read-only route: the day asked
 for, the month from the backend's ledger, and nothing run.
@@ -339,7 +337,7 @@ def _morning() -> live_inputs.LiveInputs:
               for pid, mpg in ((1, 34.0), (2, 24.0))}
     return live_inputs.LiveInputs(
         season="2026-27", as_of=TODAY, lines=lines, ahead={"DEN": AHEAD}, priors=priors, prior_source="cv",
-        prior_as_of=date(2026, 10, 20), teams={1: "DEN", 2: "DEN"}, ages={},
+        prior_as_of=date(2026, 10, 20), teams={1: "DEN", 2: "DEN"},
     )
 
 
@@ -347,8 +345,7 @@ def _morning() -> live_inputs.LiveInputs:
 def season(client, monkeypatch):
     """The note routes on the morning above, with nothing stored and every write watched."""
     client.recorded = []
-    # The pricing engine is asked about a note tried on (step 6a of "Facts in Python, processing
-    # in Rust"). Its stand-in answers with the Python live model on the morning above
+    # The engine's stand-in prices a note tried on the morning above
     client.engine.morning_for = lambda body: _morning()
 
     def record(cls, player_id, season, **fields):
@@ -377,14 +374,13 @@ def test_a_note_tried_on_is_priced_by_the_engine_and_writes_nothing(season):
     assert body["message"] == "Preview computed; nothing was saved"
     data = body["data"]
     assert (data["player_id"], data["as_of"]) == (1, TODAY.isoformat())
-    # Out for the four games before the date, then two at 28 minutes, then his own, all but the last
-    # of what the absence costs him
+    # Out for the four games before the date, then two at 28 minutes, then his own
     first, limit, own = data["after"]["stretches"]
     assert (first["first"], first["last"], first["games"], first["chance"]) == (
         AHEAD[0].isoformat(), AHEAD[3].isoformat(), 4, 0.0)
     assert (limit["first"], limit["last"], limit["minutes"]) == (AHEAD[4].isoformat(), AHEAD[5].isoformat(), 28.0)
     assert (own["first"], own["last"]) == (AHEAD[6].isoformat(), AHEAD[7].isoformat())
-    assert 33.0 < own["minutes"] < 34.0
+    assert own["minutes"] == 34.0
     assert [(s["first"], s["games"], s["minutes"]) for s in data["before"]["stretches"]] == [
         (AHEAD[0].isoformat(), 8, 34.0)]
     assert data["after"]["line"]["games"] < data["before"]["line"]["games"] - 3

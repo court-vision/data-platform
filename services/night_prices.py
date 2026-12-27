@@ -53,6 +53,7 @@ class ToPrice:
 
     day: date
     players: tuple[int, ...] = ()
+    teams: tuple[str, ...] = ()
     # Set once the day has no game left to tip off: nothing can be kept before the next day begins
     rest_until: Optional[datetime] = None
 
@@ -98,7 +99,8 @@ def to_price(now: datetime) -> ToPrice:
     teams = teams_to_play(day, now)
     if not teams:
         return ToPrice(day, rest_until=fantasy_day_start(day + timedelta(days=1)))
-    return ToPrice(day, tuple(pid for (pid,) in db.execute_sql(PROJECTED_SQL, (SOURCE, day, teams)).fetchall()))
+    return ToPrice(day, tuple(pid for (pid,) in db.execute_sql(PROJECTED_SQL, (SOURCE, day, teams)).fetchall()),
+                   tuple(teams))
 
 
 def keep(day: date, night: PricedNight, now: datetime) -> int:

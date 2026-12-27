@@ -400,8 +400,10 @@ def test_critical_emails_when_no_device_takes_it(owner_world, case):
 @pytest.mark.unit
 def test_warning_only_emails(owner_world):
     _deliver(_event(severity="warning"))
+    _deliver(_event(severity="notice"))
     assert owner_world.sender.pushes == []
-    assert owner_world.sender.emails[0][1].startswith("Court Vision ops: [WARNING]")
+    assert [email[1].split("] ")[0] for email in owner_world.sender.emails] == [
+        "Court Vision ops: [WARNING", "Court Vision ops: [NEWS"]
 
 
 @pytest.mark.unit

@@ -1,10 +1,8 @@
 """
-`services.engine_client`: the third question, asked since step 6b of "Facts in Python, processing
-in Rust". The pricing engine works out the projection of the season ahead; this platform sends
-everything it is built from and stores, or shows, what comes back.
+`services.engine_client`: the projection of the season ahead. The pricing engine works it out; this
+platform sends everything it is built from and stores, or shows, what comes back.
 
-There is no Python build behind it, so what matters here is that the question carries every fact
-in the order it was read, and that an answer is either the whole league asked about or nothing:
+What matters here is that the question carries every fact in the order it was read, and that an answer is either the whole league asked about or nothing:
 an answer for another season, one that leaves a rostered player unnamed or names one twice, a line
 with a stat missing or a field that is not what the contract says each make it unavailable with a
 reason.
@@ -20,7 +18,6 @@ import requests
 import responses
 from typestry import features
 
-from fits.projection_model import project_breakdown
 from services.engine_client import BuiltPreseason, EngineClient, preseason_request
 from services.projection_inputs import load_coefficients
 from services.projection_shapes import LINE_KEYS, RATE_KEYS, Adjustment, Coefficients, EspnLine, HistoryRow
@@ -147,37 +144,35 @@ def test_a_change_being_tried_goes_without_an_id_and_with_no_rates():
 # ---- the answer -----------------------------------------------------------------------------------
 
 
-def _same(ours, theirs) -> None:
-    """One stage read off the answer is the model's own, to the last bit."""
-    assert (ours is None) == (theirs is None)
-    if theirs is not None:
-        assert (ours.player_id, ours.minutes, ours.games, ours.dd_rate, ours.td_rate) == (
-            theirs.player_id, theirs.minutes, theirs.games, theirs.dd_rate, theirs.td_rate)
-        assert ours.per_game == theirs.per_game and list(ours.per_game) == list(theirs.per_game)
-        assert ours.line() == theirs.line()
+def _same(ours, sent) -> None:
+    """One stage read off the answer is the one sent, to the last bit."""
+    assert (ours is None) == (sent is None)
+    if sent is not None:
+        assert (ours.minutes, ours.games, ours.dd_rate, ours.td_rate) == (
+            sent["minutes"], sent["games"], sent["dd_rate"], sent["td_rate"])
+        assert ours.per_game == sent["per_game"]
 
 
 @pytest.mark.parametrize("coeffs", [FLAT, load_coefficients()], ids=["flat", "fitted"])
-def test_an_answer_is_read_back_as_the_models_own_breakdowns(coeffs):
-    """Through the wire and back nothing is lost: the stand-in answers with the Python model, so
-    what the client hands its callers must be what that model works out here."""
+def test_an_answer_is_read_back_as_every_stage_that_was_sent(coeffs):
+    """Through the wire and back nothing is lost."""
     league = _league()
-    engine = engine_standin.PythonEngine()
 
-    built = _ask(engine, league, coeffs)
+    built = _ask(engine_standin.PlainEngine(), league, coeffs)
 
-    model = project_breakdown(TARGET, league["history"], league["espn"], league["adjustments"], league["roster"],
-                              coeffs)
-    assert built.available and len(built.breakdowns) == len(model) == 3
-    for ours, theirs in zip(built.breakdowns, model):
-        assert ours.player_id == theirs.player_id and ours.espn is theirs.espn
-        _same(ours.statistical, theirs.statistical)
-        _same(ours.blended, theirs.blended)
-        _same(ours.final, theirs.final)
+    sent = _answer(league, coeffs)["players"]
+    assert built.available and len(built.breakdowns) == len(sent) == 3
+    for ours, theirs in zip(built.breakdowns, sent):
+        assert ours.player_id == ours.final.player_id == theirs["player_id"]
+        assert ours.espn is league["espn"].get(ours.player_id)
+        _same(ours.statistical, theirs["statistical"])
+        _same(ours.blended, theirs["blended"])
+        _same(ours.final, theirs["final"])
         # what the stored row and the page read off the published line
-        for key in ("age", "seasons", "espn_weight", "adjustment_id", "version"):
-            assert ours.final.components.get(key) == theirs.final.components.get(key), key
-        assert ours.blended.components.get("espn_weight") == theirs.blended.components.get("espn_weight")
+        for key in ("age", "seasons", "espn_weight", "adjustment_id"):
+            assert ours.final.components[key] == theirs[key], key
+        assert ours.final.components["version"] == coeffs.version
+        assert ours.blended.components["espn_weight"] == theirs["espn_weight"]
 
     rookie, wemby, castle = built.breakdowns
     # A rookie is ESPN's line as it is: no line of his own, twelve stats, nothing of his history

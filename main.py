@@ -14,8 +14,10 @@ Usage:
 # Apply NBA API patch early, before any nba_api imports elsewhere
 import utils.patches  # noqa: F401 - imported for side effect (patches nba_api)
 
+import asyncio
 from contextlib import asynccontextmanager
 
+import metrics_client
 from fastapi import FastAPI
 
 from core.middleware import setup_middleware
@@ -62,8 +64,12 @@ async def lifespan(app: FastAPI):
     if reset_count:
         log.warning("stale_runs_reset", count=reset_count)
 
+    # Each of the two processes sends its own points to the metrics proxy
+    metrics_client.start("data-platform", url=settings.metrics_url,
+                         token=settings.metrics_token.get_secret_value() if settings.metrics_token else None)
     yield
 
+    await asyncio.to_thread(metrics_client.stop, 5)  # what is still queued goes out now
     close_db()
     log.info("application_stopped")
 

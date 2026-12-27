@@ -1191,8 +1191,8 @@ def _resolve_verdicts(
 
 
 def _moved(was: Optional[PlayerAvailability], row: Mapping, named: bool) -> bool:
-    """Whether what prices are read from a verdict has moved, as the projection reads the feed
-    (services/live_projection_inputs.read_feed): each verdict for its own game.
+    """Whether what prices are read from a verdict has moved, as the engine reads the feed
+    (features, engine/src/load.rs `read_feed`): each verdict for its own game.
 
     A date's first row is the first word on that game, so it moves them whatever his last game's said, but
     for an "available" that follows nothing else and ESPN fantasy's OUT after an "out", which is the last

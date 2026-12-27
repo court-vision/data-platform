@@ -3,16 +3,16 @@ The chance behind each injury status, refitted every morning (pricing engine ste
 
 Step 8a (services/status_chances.py) fitted these in shadow for the dashboard. Here the morning
 build refits them once a day, before it builds, and stores the table in nba.status_chances
-(backend migration 0068). The projection reads the newest adopted table, here and in the engine
-(features `engine/src/load.rs`), so a player with a status is priced on how often players like
-him went on to play.
+(backend migration 0068). The engine reads the newest adopted table (features
+`engine/src/load.rs`), so a player with a status is priced on how often players like him went on
+to play.
 
 The fit: each (player, game date) of the last `REFIT_DAYS` dates, his verdict at 10 AM ET (8a's
 morning read: what pickups, streams and most lineups are set on), graded by whether he played,
 and split by role as 8a splits it (a regular has 3 or more games in the 60 days before, at 15 or
 more minutes a game). A status's chance for a role is the share who played, kept only when the
 status was seen `MIN_SAMPLES` times or more. A status with too few games gets no number, and the
-projection reads the hand-set chance for it (`services.status_table.FIXED`): the plan's Design
+engine reads the hand-set chance for it (`NEXT_GAME_CHANCE`): the plan's Design
 tab had it priced as no tag, but the backend no longer caps prices by status (James, 2026-12-12),
 so that would price a doubtful player as healthy. There is no pull toward the hand-set table
 where a number is fitted: the engine's chances are honest ones.
@@ -26,9 +26,8 @@ score over the samples it has a number for), the table must beat the hand-set on
 samples. "Better than the current one" is read as better than the hand-set table: the table in
 use was fitted on most of the dates the check holds out, so it would always look good against
 them. The table stored is then fitted on every date. Each refit is stored, adopted or not, so the
-log of adoptions is the table itself. To stop the projection reading any fitted table, unadopt
-the rows (`UPDATE nba.status_chances SET adopted = false`); the engine and the build then read
-the hand-set chances alone.
+log of adoptions is the table itself. To stop the engine reading any fitted table, unadopt the
+rows (`UPDATE nba.status_chances SET adopted = false`); it then reads the hand-set chances alone.
 
 Blocking DB: called from the morning build's own thread.
 """

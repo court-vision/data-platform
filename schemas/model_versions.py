@@ -6,8 +6,8 @@ did on past seasons, and which of them the engine prices from
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Optional
+from datetime import date, datetime
+from typing import Literal, Optional
 
 from pydantic import Field
 
@@ -24,6 +24,17 @@ class ModelVersionMoved(ApiModel):
     steps: float = Field(description="How far that is: 1 is as far as the number could reasonably have been off by")
 
 
+class ModelVersionTrial(ApiModel):
+    """A refit beside the numbers in force on the nights since it was made, which neither had seen."""
+
+    nights: list[date]
+    takes: int = Field(description="How many nights a trial takes")
+    lines: int
+    board: list[ModelIdeaMark] = Field(description="Points, minutes and the chance to play, priced that morning. Empty "
+                                                   "after one night, which says nothing of luck")
+    outcome: Literal["running", "held", "harmed"]
+
+
 class ModelVersionEntry(ApiModel):
     """One refit of the model, held to the version that was in force when it was fitted."""
 
@@ -34,7 +45,10 @@ class ModelVersionEntry(ApiModel):
                                            "lacks what the model gained since, and can't be adopted")
     in_force: bool = Field(description="The engine prices from it")
     adopted_at: Optional[datetime]
+    adopted_by: Optional[str] = Field(description="trial: by itself, after its trial. dashboard: by hand")
     dropped_at: Optional[datetime]
+    on_trial: bool = Field(description="It is being tried on new games, and goes live by itself if it does no harm")
+    trial: Optional[ModelVersionTrial] = Field(description="How it did on new games. Null: no night yet, or never tried")
     seasons: list[str]
     nights: int
     lines: int

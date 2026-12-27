@@ -13,11 +13,12 @@ import pytest
 
 from cv_core.db.models.nba.games import Game
 from db.base import db
-from db.models.nba import ModelVersion
+from db.models.nba import ModelScore, ModelVersion
 from pipelines import model_refit
 from pipelines.model_refit import ModelRefitPipeline
 from schemas.common import ApiStatus
 from services import model_versions
+from services.model_tuning import UNASKED
 from services.model_versions import NoSuchVersion, NotNow
 from tests.features_fakes import StandIn
 
@@ -87,6 +88,16 @@ def test_a_refit_is_asked_for_on_the_seasons_played_and_stored_unadopted(engine)
     assert (row.base, row.held_to, row.weights, row.nights, row.passes) == (FILE, FILE, WEIGHTS, 330, True)
     assert row.adopted_at is None and row.pipeline_run_id is not None
     assert _in_force() is None
+
+
+def test_a_run_nobody_pressed_makes_none_when_one_was_made_while_it_waited(engine):
+    db.create_tables([ModelScore], safe=True)
+    ModelScore.delete().execute()
+    for _ in range(2):
+        assert ModelRefitPipeline()._run_sync(options=UNASKED).status == ApiStatus.SUCCESS
+    assert ModelVersion.select().count() == 1
+    assert ModelRefitPipeline()._run_sync().status == ApiStatus.SUCCESS     # the button always makes one
+    assert ModelVersion.select().count() == 2
 
 
 def test_an_engine_with_no_refit_to_give_fails_the_run_and_stores_nothing(engine):

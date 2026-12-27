@@ -126,7 +126,7 @@ def _inputs() -> LiveInputs:
     """The next morning's inputs as far as `games_missing` reads them."""
     morning = date(2026, 12, 12)
     return LiveInputs(season=SEASON, as_of=morning, lines=box_lines(SEASON, morning), ahead={}, priors={},
-                      prior_source=None, prior_as_of=None, teams={}, ages={},
+                      prior_source=None, prior_as_of=None, teams={},
                       early=live_written_games(SEASON, GAME_DATE))
 
 

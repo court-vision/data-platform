@@ -22,7 +22,7 @@ from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.common import ApiStatus
 from schemas.model_scores import NightPricesKept, NightPricesResponse
-from services import night_prices
+from services import night_prices, price_checks
 from services.engine_client import engine_client_from_settings
 
 router = APIRouter(prefix="/night-prices", tags=["model"])
@@ -47,6 +47,7 @@ async def keep_night_prices(_: str = Security(verify_pipeline_token)) -> NightPr
                                         get_correlation_id())
         if not night.available:
             raise HTTPException(503, f"The pricing engine did not price {asked.day}: {night.reason}")
+        price_checks.night_priced(asked, night)
         kept = await run_in_db_thread(night_prices.keep, asked.day, night, now)
         message = f"{kept} of {len(asked.players)} prices kept"
     return NightPricesResponse(
