@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Mapping, Optional, Sequence
 
-from pydantic import ValidationError
+from typestry.backend_jobs import AnalystProposal
 
 from cv_core.db.models.nba import ProjectionAdjustment
 from cv_core.db.models.nba.analyst_reads import (
@@ -42,7 +42,6 @@ from cv_core.db.models.nba.analyst_reads import (
     OUTCOME_UNCHANGED,
 )
 from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
-from schemas.analyst import Proposal
 from services.analyst_inputs import Item
 from services.live_notes import Standing, standing
 from services.live_projection_inputs import note_of
@@ -75,14 +74,6 @@ class Judgment:
     disagrees: Optional[str] = None             # what it says against the note written by hand
 
 
-def parse(raw: object) -> Proposal:
-    """The backend's `proposal` as a Proposal. Raises ValueError when it is not one."""
-    try:
-        return Proposal.model_validate(raw)
-    except ValidationError as exc:
-        raise ValueError(str(exc)) from exc
-
-
 def _day(text: Optional[str]) -> Optional[date]:
     return date.fromisoformat(text) if text else None
 
@@ -91,10 +82,10 @@ def _number(value: float) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
-def _cites(proposal: Proposal, items: Sequence[Item]) -> tuple[list[Item], list[str]]:
+def _cites(proposal: AnalystProposal, items: Sequence[Item]) -> tuple[list[Item], list[str]]:
     """The cited items a note may rest on, and the refs the read was never shown."""
     shown = {item.ref: item for item in items}
-    cited = list(dict.fromkeys(ref.strip() for ref in proposal.cites if ref and ref.strip()))
+    cited = list(dict.fromkeys(ref.strip() for ref in proposal["cites"] if ref and ref.strip()))
     return [shown[ref] for ref in cited if ref in shown and shown[ref].citable], [r for r in cited if r not in shown]
 
 
@@ -102,8 +93,8 @@ def _source_url(cited: Sequence[Item], fallback: Optional[str] = None) -> Option
     return next((item.evidence.get("url") for item in cited if item.evidence.get("url")), fallback)
 
 
-def _review(proposal: Proposal, as_of: date, review_by: date, problems: list[str]) -> date:
-    review = proposal.review_date or min(as_of + timedelta(days=DEFAULT_REVIEW_DAYS), review_by)
+def _review(proposal: AnalystProposal, as_of: date, review_by: date, problems: list[str]) -> date:
+    review = _day(proposal["review_date"]) or min(as_of + timedelta(days=DEFAULT_REVIEW_DAYS), review_by)
     if review <= as_of:
         problems.append(f"its review date, {review.isoformat()}, is not after this morning")
     elif review > review_by:
@@ -115,20 +106,22 @@ def _refused(problems: Sequence[str], disagrees: Optional[str] = None) -> Judgme
     return Judgment(REFUSED, "Refused: " + "; ".join(problems), problems=tuple(problems), disagrees=disagrees)
 
 
-def judge_write(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of: date,
+def judge_write(proposal: AnalystProposal, body: Mapping, items: Sequence[Item], as_of: date,
                 disagrees: Optional[str]) -> Judgment:
     limits = body.get("bounds") or {}
     review_by = _day(limits.get("review_by")) or as_of + timedelta(days=DEFAULT_REVIEW_DAYS)
     season_end = _day(limits.get("season_end"))
     problems: list[str] = []
 
-    games_part = proposal.out_for_season or proposal.return_date is not None
-    role_part = proposal.minutes is not None or proposal.usage is not None
+    back, earliest = _day(proposal["return_date"]), _day(proposal["return_earliest"])
+    latest, written_off = _day(proposal["return_latest"]), proposal["out_for_season"]
+    minutes, usage = proposal["minutes"], proposal["usage"]
+    games_part = written_off or back is not None
+    role_part = minutes is not None or usage is not None
     if not games_part and not role_part:
         problems.append("it changes nothing: no return date, no minutes and no share of the offense")
 
-    back, earliest, latest = proposal.return_date, proposal.return_earliest, proposal.return_latest
-    if proposal.out_for_season and (back or earliest or latest):
+    if written_off and (back or earliest or latest):
         problems.append("a season written off has no return date")
     elif (earliest or latest) and back is None:
         problems.append("a range needs the likely return date too")
@@ -142,19 +135,19 @@ def judge_write(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of:
             problems.append("its range does not hold its return date")
 
     minutes_max = limits.get("minutes_max")
-    if proposal.minutes is not None:
-        if proposal.minutes <= 0:
+    if minutes is not None:
+        if minutes <= 0:
             problems.append("minutes must be more than none")
-        elif minutes_max is not None and proposal.minutes > float(minutes_max):
-            problems.append(f"{_number(proposal.minutes)} minutes is over its bound of {_number(float(minutes_max))}")
-    if proposal.usage is not None:
+        elif minutes_max is not None and minutes > float(minutes_max):
+            problems.append(f"{_number(minutes)} minutes is over its bound of {_number(float(minutes_max))}")
+    if usage is not None:
         low, high = float(limits.get("usage_min", 0.0)), float(limits.get("usage_max", 2.0))
-        if not (low <= proposal.usage <= high) or proposal.usage <= 0:
-            problems.append(f"a share of the offense of {_number(proposal.usage)} is outside "
+        if not (low <= usage <= high) or usage <= 0:
+            problems.append(f"a share of the offense of {_number(usage)} is outside "
                             f"{_number(low)} to {_number(high)}")
 
-    until_date = proposal.until_date if role_part else None
-    until_player = proposal.until_player_id if role_part else None
+    until_date = _day(proposal["until_date"]) if role_part else None
+    until_player = proposal["until_player_id"] if role_part else None
     if until_date is not None and until_date < as_of:
         problems.append(f"its end, {until_date.isoformat()}, is before this morning")
     if until_player is not None:
@@ -174,20 +167,20 @@ def judge_write(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of:
 
     if problems:
         return _refused(problems, disagrees)
-    reason = proposal.reason.strip() or "The analyst gave no reason."
+    reason = proposal["reason"].strip() or "The analyst gave no reason."
     return Judgment(WRITE, reason, disagrees=disagrees, fields={
         "scope": SCOPE_ANALYST,
-        "kind": proposal.kind,
-        "minutes": round(proposal.minutes, 1) if proposal.minutes is not None else None,
-        "usage": round(proposal.usage, 3) if proposal.usage is not None else None,
-        "games": 0 if proposal.out_for_season else None,
+        "kind": proposal["kind"],
+        "minutes": round(minutes, 1) if minutes is not None else None,
+        "usage": round(usage, 3) if usage is not None else None,
+        "games": 0 if written_off else None,
         "return_date": back,
         "return_earliest": max(earliest, as_of) if earliest else None,
         "return_latest": latest,
         "until_date": until_date,
         "depends_on_player": until_player,
         "evidence": [item.evidence for item in cited],
-        "confidence": proposal.confidence,
+        "confidence": proposal["confidence"],
         "review_date": review,
         "note": reason[:NOTE_CHARS],
         "source_url": _source_url(cited),
@@ -195,7 +188,7 @@ def judge_write(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of:
     })
 
 
-def judge_keep(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of: date,
+def judge_keep(proposal: AnalystProposal, body: Mapping, items: Sequence[Item], as_of: date,
                own: Optional[ProjectionAdjustment], last_played: Mapping[int, datetime],
                disagrees: Optional[str]) -> Judgment:
     """Its own note, read again: the parts of it that still hold, with a new review date.
@@ -225,7 +218,7 @@ def judge_keep(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of: 
     kept = [e for e in (own.evidence or []) if isinstance(e, dict)]
     have = {(e.get("type"), e.get("id")) for e in kept}
     evidence = kept + [i.evidence for i in cited if (i.evidence.get("type"), i.evidence.get("id")) not in have]
-    reason = proposal.reason.strip() or own.note
+    reason = proposal["reason"].strip() or own.note
     return Judgment(KEEP, reason, disagrees=disagrees, fields={
         "scope": SCOPE_ANALYST,
         "kind": own.kind,
@@ -247,7 +240,7 @@ def judge_keep(proposal: Proposal, body: Mapping, items: Sequence[Item], as_of: 
 
 
 def judge(
-    raw: object,
+    proposal: AnalystProposal,
     body: Mapping,
     items: Sequence[Item],
     as_of: date,
@@ -260,20 +253,16 @@ def judge(
     the analyst's live note for the player and `last_played` each player's
     last tip (to say which parts of that note still hold).
     """
-    try:
-        proposal = parse(raw)
-    except ValueError as exc:
-        return _refused([f"the proposal could not be read ({str(exc)[:200]})"])
-    disagrees = None
-    if body.get("owner_note") and proposal.against_owner_note and proposal.against_owner_note.strip():
-        disagrees = proposal.against_owner_note.strip()[:NOTE_CHARS]
-    reason = proposal.reason.strip()
+    against = (proposal["against_owner_note"] or "").strip()
+    disagrees = against[:NOTE_CHARS] if body.get("owner_note") and against else None
+    reason = proposal["reason"].strip()
 
-    if proposal.decision == WRITE:
+    decision = proposal["decision"]
+    if decision == WRITE:
         return judge_write(proposal, body, items, as_of, disagrees)
-    if proposal.decision == KEEP:
+    if decision == KEEP:
         return judge_keep(proposal, body, items, as_of, own, last_played or {}, disagrees)
-    if proposal.decision == RETIRE:
+    if decision == RETIRE:
         if own is None:
             return Judgment(NOTHING, reason or "Nothing to retire.", disagrees=disagrees)
         return Judgment(RETIRE, reason or "The note no longer holds.", disagrees=disagrees)

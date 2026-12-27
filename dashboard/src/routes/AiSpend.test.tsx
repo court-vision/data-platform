@@ -49,8 +49,10 @@ function report(overrides: Partial<AiSpendReport> = {}): AiSpendReport {
         autopilot: userLine(),
       },
     ],
-    // A backend with no whole-app cap: the month is against the lines' caps summed
-    app: null,
+    app: {
+      spent_micros: 18_000_000, open_micros: 500_000, cap_micros: 100_000_000, default_cap_micros: 100_000_000,
+      cap_set: false, updated_at: null, updated_by: null,
+    },
     teams: [{ team_id: 4, user_id: 1, name: "Dime's Delectable Team" }],
     rows: [
       { day: "2026-11-18", line: "desk", feature: "chat", detail: null, user_id: 1, team_id: 4, cost_micros: 1_200_000, open_micros: 0, entries: 4 },
@@ -93,9 +95,9 @@ describe("AiSpend", () => {
   test("each line's month against its cap, open spend counted, with an editor for its cap", () => {
     const html = render("/ai-spend", "30", report())
 
-    // Tiles: 8 + 0.5 + 9 + 1 of 25 + 10 + 40
+    // Tiles: 8 + 0.5 + 9 + 1 of the whole app's
     expect(html).toContain("$18.50")
-    expect(html).toContain("of $75.00 across every cap")
+    expect(html).toContain("19% of $100.00 in all")
     expect(html).toContain("34% of $25.00 · $0.50 open")
     expect(html).toContain("90% of $10.00")
 
@@ -125,7 +127,6 @@ describe("AiSpend", () => {
     const html = render("/ai-spend", "30", report({ app }))
 
     expect(html).toContain("93% of $20.00 in all")
-    expect(html).not.toContain("across every cap")
 
     const whole = rowOf(html, "Whole app<span")
     expect(whole).toContain("Every line together")

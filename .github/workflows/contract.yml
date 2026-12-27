@@ -37,7 +37,7 @@ jobs:
         run: python scripts/export_contract.py > "$RUNNER_TEMP/data-platform.json"
 
       # Who reads which message is found in the readers' code, for the Messages page (dashboard/)
-      - name: Say which of the features service's messages are used here
+      - name: Say which of the features service's and the backend's messages are used here
         uses: court-vision/typestry/uses@3c8577fb8677cdf47c2d91f06f528e8372203232
         with:
           reader: data-platform

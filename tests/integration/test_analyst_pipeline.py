@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytz
-from typestry import features
+from typestry import backend_jobs, features
 
 from core.locks import pipeline_lock
 from core.settings import settings
@@ -55,6 +55,7 @@ from services import analyst_digest, analyst_inputs
 from services.analyst_client import Month, ReadResult
 from services.projection_shapes import season_label, season_start
 from services.valuation_client import DailyBoards
+from tests.backend_fakes import USAGE, answered, proposal, read
 from tests.features_fakes import day_boards, place
 
 pytestmark = pytest.mark.integration
@@ -221,8 +222,11 @@ class Backend:
         answer = self.answers.get(body["player_id"], NOTHING)
         if isinstance(answer, ReadResult):
             return answer
-        return ReadResult(outcome="read", proposal=answer, model="test-model", prompt_version="analyst-1",
-                          input_tokens=2_000, output_tokens=300, cost_micros=COST)
+        # What a test leaves out of a proposal is there on the wire, as the contract has it
+        return ReadResult.of(answered(backend_jobs.ANALYST_READ, read(
+            proposal=proposal(**answer),
+            usage={**USAGE, "model": "test-model", "input_tokens": 2_000, "cache_read_input_tokens": 0,
+                   "output_tokens": 300, "cost_micros": COST})))
 
     @property
     def asked(self) -> list[int]:
