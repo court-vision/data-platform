@@ -404,9 +404,8 @@ class PlayerIndex:
         share maps to neither; `namesakes` keeps those, for a source that
         also says which team he is on.
 
-        The keys are folded with `normalize_name`, as every lookup's name is:
-        nba.players keeps a name's accents in `name_normalized` ("nikola jokić"),
-        and the NBA's report, ESPN and the news feeds mostly write none."""
+        The keys are folded with `normalize_name`, as every lookup's name is: the
+        sources don't agree on a name's accents."""
         by_espn_id = {
             p.espn_id: p.id
             for p in Player.select(Player.id, Player.espn_id).where(Player.espn_id.is_null(False))

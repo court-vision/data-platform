@@ -73,7 +73,7 @@ metrics-client @ https://github.com/court-vision/moxie/archive/b85f07594f156c2d7
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/9774abbd39da0ea6f9507041c151f7f593689772.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/f6b83cbfabe009a4dfbfe900b8d0b1e188198ec0.tar.gz
 cryptography==50.0.0
 # Web push for alerts (cv_core.web_push, migration 0074): pywebpush and what it signs and
 # encrypts with; aiohttp, requests and cryptography above are its other needs

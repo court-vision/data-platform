@@ -13,6 +13,7 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import NBAApiExtractor
+from pipelines.transformers import normalize_name
 
 # Batch size for bulk DB upserts
 BATCH_SIZE = 100
@@ -75,7 +76,7 @@ class PlayerProfilesPipeline(BasePipeline):
             players_data.append({
                 "id": player_id,
                 "name": full_name,
-                "name_normalized": full_name.lower().strip(),
+                "name_normalized": normalize_name(full_name),
                 "position": position,
                 "created_at": now,
                 "updated_at": now,

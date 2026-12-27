@@ -42,7 +42,7 @@ from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import NBAApiExtractor
 from pipelines.game_logs import LOADED_SEASON_TYPES, STAT_COLUMNS
-from pipelines.transformers import calculate_fantasy_points
+from pipelines.transformers import calculate_fantasy_points, normalize_name
 from pipelines.transformers.minutes import seconds_played
 
 
@@ -311,7 +311,7 @@ def ensure_players(names: Mapping[int, str]) -> int:
         {
             "id": player_id,
             "name": name,
-            "name_normalized": name.lower().strip(),
+            "name_normalized": normalize_name(name),
             "created_at": now,
             "updated_at": now,
         }
