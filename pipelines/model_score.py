@@ -61,18 +61,16 @@ from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
 from pipelines.live_projection import SOURCE
 from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.alert_service import AlertEvent, get_alert_service
+from services import ops_checks
 from services.engine_client import ScoredNight, engine_client_from_settings
 from services.live_projection_inputs import box_lines, live_written_games, player_ages
 from services.live_projection_shapes import LINE_KEYS, BoxLine
-from services.model_scores import DAYS_AHEAD, new_findings, stored_nights
+from services.model_scores import DAYS_AHEAD, findings, lately_found, stored_nights
 
 # The NBA corrects its box scores for a few days
 RESCORE_DAYS = 3
 # A night still short of a game's box score after this many days is scored without it
 LATE_DAYS = 3
-# A finding is sent once; nothing sends it again the same day
-FINDING_DEDUPE = timedelta(hours=20)
 
 MORNINGS_SQL = """
     SELECT DISTINCT as_of_date FROM nba.player_projections WHERE season = %s AND source = %s
@@ -326,18 +324,12 @@ class ModelScorePipeline(BasePipeline):
 
     @staticmethod
     def _tell(ctx: PipelineContext, season: str, first_time: set[date]) -> None:
-        """Send what the newest night says is wrong with the model and no night of the two weeks
-        before did. Only for a night scored for the first time: a correction is not news."""
+        """Record what the newest night says is wrong with the model. Only for a night scored for the first time: a
+        correction is not news."""
         nights = stored_nights(season)
         if not nights or nights[-1].game_date not in first_time:
             return
-        for found in new_findings(nights):
-            ctx.log.info("model_finding", finding=found.key, title=found.title)
-            get_alert_service().notify(AlertEvent(
-                key=f"model_finding:{found.key}",
-                severity="warning",
-                title=f"Pricing model: {found.title}",
-                body=f"{found.detail} See https://data.courtvision.dev/model",
-                fields={"through": str(nights[-1].game_date), "version": nights[-1].version},
-                dedupe=FINDING_DEDUPE,
-            ))
+        found = {finding.key: finding.title for finding in findings(nights)}
+        if found:
+            ctx.log.info("model_findings", findings=found)
+        ops_checks.model_scored(nights[-1].game_date, found, lately_found(nights))

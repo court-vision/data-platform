@@ -70,7 +70,7 @@ def night(integration_db, teams, monkeypatch):
                               ("0022500910", date(2026, 3, 6), time(19, 0))):
         Game.create(game_id=game_id, game_date=day, season="2025-26", home_team="BOS", away_team="NYK",
                     status="scheduled", start_time_et=tip)
-    state = {"ran": [], "fail": set(), "locked": set(), "final": True, "asked": 0, "alerts": [], "stores": {}}
+    state = {"ran": [], "fail": set(), "locked": set(), "final": True, "asked": 0, "stores": {}}
 
     async def run_pipeline(name, nba_date=None):
         assert nba_date == NIGHT
@@ -100,13 +100,8 @@ def night(integration_db, teams, monkeypatch):
             raise state["final"]
         return state["final"]
 
-    class Alerts:
-        async def notify_async(self, event):
-            state["alerts"].append(event)
-
     monkeypatch.setattr(night_flow, "run_pipeline", run_pipeline)
     monkeypatch.setattr(night_flow, "probe_espn_watermark", lambda: None)
-    monkeypatch.setattr(night_flow, "get_alert_service", Alerts)
     monkeypatch.setattr(espn_watermark, "scoring_period_advanced", espn)
     monkeypatch.setattr(post_game, "night_period", lambda day: 54)
     monkeypatch.setattr(NBAApiExtractor, "check_all_games_final", check_final)
@@ -119,7 +114,7 @@ def _rows():
     return list(PipelineBatch.select().order_by(PipelineBatch.triggered_at))
 
 
-def test_a_night_from_its_last_final_to_closed(night):
+def test_a_night_from_its_last_final_to_closed(night, measured):
     night.memory = NightMemory(final=True)     # what the clock's last state said
     closed = night.run(et(0, 40))
 
@@ -145,7 +140,7 @@ def test_a_night_from_its_last_final_to_closed(night):
     assert outcomes == dict.fromkeys(NAMES, "success")
     [close] = [row for row in _rows() if row.decision == WINDOW_CLOSED]
     assert (close.reason, close.alerted) == ("complete", False)
-    assert night.state["alerts"] == []
+    assert [point["outcome"] for point in measured("post_game.night")] == ["ok"]
 
 
 def test_a_failed_pipeline_is_tried_again_in_15_minutes_and_holds_only_what_needs_it(night):
@@ -214,20 +209,20 @@ def test_a_night_live_stats_never_called_final_asks_the_scoreboard(night):
     assert answer.did == "noted the schedule" and answer.due_at == et(2) and answer.night.final
 
 
-def test_a_window_that_closes_on_a_pipeline_that_never_ran_says_so_once(night):
+def test_a_window_that_closes_on_a_pipeline_that_never_ran_says_so_once(night, measured):
     night.memory = NightMemory(final=True)
     night.state["fail"] = {"team_stats"}
     closed = night.run(et(0, 40))
     assert closed.did == "closed: its window has closed; never ran: team_stats"
     assert night.looks[-1][0] == et(4, 31)
-    [alert] = night.state["alerts"]
-    assert alert.severity == "critical" and alert.fields["missing"] == "team_stats"
+    [closing] = measured("post_game.night")
+    assert (closing["outcome"], closing["why"]) == ("failed", f"never ran for {NIGHT}: team_stats")
     [close] = [row for row in _rows() if row.decision == WINDOW_CLOSED]
     assert (close.reason, close.alerted) == ("incomplete", True)
 
     ran = len(night.state["ran"])
     assert night.look(et(5)).did == "closed: the night is closed already"
-    assert len(night.state["ran"]) == ran and len(night.state["alerts"]) == 1
+    assert len(night.state["ran"]) == ran and len(measured("post_game.night")) == 1
 
 
 def test_a_day_without_games_has_no_night(night):

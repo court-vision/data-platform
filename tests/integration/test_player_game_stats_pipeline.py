@@ -72,7 +72,7 @@ def test_player_game_stats_pipeline_fails_on_incomplete_games(integration_db) ->
 
 
 @pytest.mark.integration
-def test_a_game_log_that_has_not_landed_is_waiting_not_a_crash(integration_db, alerts) -> None:
+def test_a_game_log_that_has_not_landed_is_waiting_not_a_crash(integration_db, measured) -> None:
     """Both of its readiness checks: some of the night's games missing, and all of them."""
     game_date = date(2026, 2, 14)
     _seed_expected_game(game_date, "0022500001")
@@ -85,8 +85,7 @@ def test_a_game_log_that_has_not_landed_is_waiting_not_a_crash(integration_db, a
     result = pipeline._run_sync(nba_date=game_date)
 
     assert result.status == ApiStatus.ERROR
-    assert alerts.keys() == ["pipeline_waiting:player_game_stats"]
-    assert alerts.events[0].severity == "warning"
+    assert [(point["subject"], point["outcome"]) for point in measured("pipeline.run")] == [("player_game_stats", "refused")]
 
     pipeline.nba_extractor.get_game_logs = lambda *_: pd.DataFrame()
     with pytest.raises(DataNotReady, match="no stats"):
@@ -220,12 +219,12 @@ ESPN_FOR_THE_NIGHT = {
 
 
 @pytest.mark.integration
-def test_an_espn_id_another_row_holds_does_not_fail_the_night(integration_db, alerts) -> None:
+def test_an_espn_id_another_row_holds_does_not_fail_the_night(integration_db, measured) -> None:
     """nba.players.espn_id is unique; a row the box score never touches can hold the id.
 
     2026-11-17: ESPN listed Tacko Fall under 3904625, another row already held it,
     and the IntegrityError failed every post-game run, so the night never landed.
-    Now his line lands without the id, the holder keeps it, and ops hears once.
+    Now his line lands without the id, the holder keeps it, and the clash is measured.
     """
     game_date = date(2026, 2, 14)
     _seed_expected_game(game_date, "0022500001")
@@ -247,16 +246,16 @@ def test_an_espn_id_another_row_holds_does_not_fail_the_night(integration_db, al
     assert Player.get_by_id(1629605).espn_id is None
     assert Player.get_by_id(99).espn_id == TACKO_ESPN_ID, "a name match never takes an id off another row"
 
-    assert alerts.keys() == [f"espn_id_taken:{TACKO_ESPN_ID}"], "once, not every retry"
-    event = alerts.events[0]
-    assert event.severity == "warning"
-    assert event.fields["player_id"] == 1629605
-    assert event.fields["held_by_player_id"] == 99
+    clashes = measured("espn_id.clash")
+    assert [(point["outcome"], point["value"]) for point in clashes] == [("failed", 1)] * 2, "one a run, however often it retries"
+    (clash,) = clashes[0]["detail"]["clashes"]
+    assert (clash["espn_id"], clash["player_id"]) == (TACKO_ESPN_ID, 1629605) and 99 in clash.values()
+    assert "Tacko" not in str(clashes), "a point holds ids"
 
 
 @pytest.mark.integration
-def test_clearing_the_wrong_rows_id_lets_the_next_run_give_it_to_him(integration_db, alerts) -> None:
-    """The cleanup the alert asks for: null the holder's espn_id, and the next run claims it."""
+def test_clearing_the_wrong_rows_id_lets_the_next_run_give_it_to_him(integration_db, measured) -> None:
+    """The cleanup the check asks for: null the holder's espn_id, and the next run claims it."""
     game_date = date(2026, 2, 14)
     _seed_expected_game(game_date, "0022500001")
     Player.create(id=99, name="Stale Row", name_normalized="stale row", espn_id=TACKO_ESPN_ID)
@@ -273,3 +272,4 @@ def test_clearing_the_wrong_rows_id_lets_the_next_run_give_it_to_him(integration
 
     assert Player.get_by_id(1629605).espn_id == TACKO_ESPN_ID
     assert PlayerGameStats.select().count() == 2
+    assert [point["outcome"] for point in measured("espn_id.clash")] == ["failed", "ok"]

@@ -385,7 +385,7 @@ def test_one_worker_reads_them_in_turn(integration_db, monkeypatch):
     assert len(threads) == 1 and not any(name.startswith("live-box-score") for name in threads)
 
 
-def test_one_games_failed_read_still_stores_the_others_and_fails_the_run(integration_db, alerts):
+def test_one_games_failed_read_still_stores_the_others_and_fails_the_run(integration_db):
     """Read in turn, the games after the failure were not read at all that poll."""
     feed = Feed()
     _three_games(feed)

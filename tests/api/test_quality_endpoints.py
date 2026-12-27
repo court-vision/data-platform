@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-import uuid
 import os
+import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import quality
+from services.data_quality_service import CheckResult, QualityRun
 
 
 class _FakeService:
@@ -15,7 +17,10 @@ class _FakeService:
         self._run_id = str(uuid.uuid4())
 
     def run_checks(self, check_names=None, triggered_by: str = "manual"):
-        return type("Run", (), {"id": self._run_id})
+        at = datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc)
+        run = QualityRun(self._run_id, triggered_by, at, at + timedelta(seconds=1), total_checks=1, passed_checks=0)
+        return run, [CheckResult("player_ownership_ran_for_last_game_night", at, "failed", "warning", 1, "it didn't run",
+                                 [{"game_date": "2026-03-03"}], 12)]
 
     def get_run(self, run_id: str):
         if run_id != self._run_id:
@@ -88,6 +93,11 @@ def test_quality_run_and_query_endpoints(monkeypatch) -> None:
     run_payload = run_res.json()
     assert run_payload["status"] == "success"
     run_id = run_payload["data"]["run_id"]
+    # What it found, without waiting for it to be stored
+    assert (run_payload["data"]["status"], run_payload["data"]["duration_seconds"]) == ("failed", 1.0)
+    assert run_payload["data"]["checks"] == [{
+        "check_name": "player_ownership_ran_for_last_game_night", "status": "failed", "severity": "warning", "failures": 1,
+        "message": "it didn't run", "details": {"failures": 1, "sample": [{"game_date": "2026-03-03"}]}, "duration_ms": 12}]
 
     list_res = client.get("/v1/internal/quality/runs", headers=headers)
     assert list_res.status_code == 200

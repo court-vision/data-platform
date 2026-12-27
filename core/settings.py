@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     # (services/flows_client.py; Backboard row restate-flows). Unset, nothing is told. Railway
     # private networking only (validator below): production http://restate.railway.internal:8080.
     restate_ingress_url: Optional[str] = None
-    # Our own metrics (the repo moxie; services/price_checks.py is the first to record any): where the
+    # Our own metrics (the repo moxie; services/ops_checks.py and services/price_checks.py): where the
     # metrics proxy is, over private networking on Railway, and the token it takes. Without both,
     # nothing is kept or sent, and nothing else changes.
     metrics_url: Optional[str] = None
@@ -260,50 +260,18 @@ class Settings(BaseSettings):
     sentry_environment: Optional[str] = None  # defaults to the Railway environment name, else "development"
     sentry_traces_sample_rate: float = 0.0
 
-    # Ops alerts go to the app's owners and/or a Discord (or Slack) incoming
-    # webhook. Neither set -> services.alert_service is a no-op (set on
-    # production only).
-    # OPS_ALERT_USER_IDS: usr.users ids, comma-separated ("11" or "11,12"). Each
-    # gets critical alerts and their "recovered" notes as a push on every device
-    # they turned push on for (email when no device takes it), and warnings by
-    # email.
+    # The app's owners: usr.users ids, comma-separated ("11" or "11,12"). They hear at once when Railway
+    # says that something broke, and of news (services/owners.py), on production only. Who hears of what is
+    # measured is the metrics proxy's own setting (ALERT_USER_IDS there).
     ops_alert_user_ids: str = ""
+    # The notification service (`notifier`, in the repo gofer), over private networking on Railway, and the
+    # token it takes. Without them nobody is told, and nothing else changes.
+    notifier_url: Optional[str] = None
+    notifier_token: Optional[SecretStr] = None
     # RAILWAY_WEBHOOK_TOKEN: the bearer token Railway's project webhook sends to
     # POST /v1/webhooks/railway, and the only token that route takes. Its own
     # secret, so the webhook never holds the pipeline token. Unset -> 503.
     railway_webhook_token: Optional[SecretStr] = None
-    alert_webhook_url: Optional[SecretStr] = None
-    alert_webhook_format: str = "discord"  # "discord" (embeds) or "slack" ({"text": ...})
-    alerts_enabled: bool = True
-    # cron_failure_streak fires when a cron job's consecutive failures reach its
-    # threshold (JSON in the env var; unknown jobs use the default).
-    alert_cron_streak_thresholds: dict[str, int] = {
-        "live-stats": 9,          # five-second cadence while games are on: nine misses is 45 s, as three were at 15 s
-        # The durable flows' looks (one run a look): one that isn't answered is tried again after 30 s,
-        # then a minute, two, four and every five, so three in a row is a minute and a half.
-        "post-game": 3,
-        "daily-rankings": 3,
-        "engine-rerun": 3,
-        "day-turn": 3,
-        "data-quality": 3,
-        "preseason-market": 3,
-        "playoffs": 3,
-        "pre-game": 3,
-        "news": 3,
-        "news-claims": 3,
-        "player-profiles": 3,
-        "schedule-sync": 3,
-        "late-scratch": 3,
-        "deploy": 1,
-        "scheduled-pickups": 5,   # one run per attempt at a pickup; a failed one is tried again within minutes
-        "availability": 3,        # two-minute cadence: three misses is six minutes
-        "dime-checkins": 3,       # runs when a check-in falls due; a failed run's are retried a minute later
-        "stream-lanes": 5,        # one run per decision; a failed one is tried again within minutes
-        "dime-asks": 5,           # one run per ask; a failed one is tried again within minutes
-        "live-plays": 18,         # beside live-stats, on its beat: a minute and a half or more without a play read, not a slow file
-        "night-prices": 10,       # after each rerun of the engine; a miss costs the Model page one bar
-    }
-    alert_cron_streak_default_threshold: int = 2
 
     # The private uvicorn process (main.py) as seen from the public one (main_public.py).
     # uvicorn binds `::` IPv6-only (asyncio sets IPV6_V6ONLY), hence the [::1] loopback.
@@ -340,14 +308,6 @@ class Settings(BaseSettings):
         lower_v = v.lower()
         if lower_v not in {"json", "console"}:
             raise ValueError("log_format must be 'json' or 'console'")
-        return lower_v
-
-    @field_validator("alert_webhook_format")
-    @classmethod
-    def validate_alert_webhook_format(cls, v: str) -> str:
-        lower_v = v.lower()
-        if lower_v not in {"discord", "slack"}:
-            raise ValueError("alert_webhook_format must be 'discord' or 'slack'")
         return lower_v
 
     @model_validator(mode="after")

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
-import { countTop, describeDay, describeRule, formatValue, metricHref, parseOutcome, parseWindow, type MetricRule } from "./metrics"
+import { countTop, describeDay, describeRule, describeRules, formatValue, metricHref, parseOutcome, parseWindow, type MetricRule } from "./metrics"
 
-const RULE: MetricRule = { kind: "in_a_row", count: 3, across: null, level: "warning", title: "Moves don't show", do: "Look." }
+const RULE: MetricRule = { kind: "in_a_row", count: 3, across: null, subjects: [], level: "warning", title: "Moves don't show", do: "Look." }
 
 describe("the URL", () => {
   test("a window or a filter nobody knows reads as the default", () => {
@@ -39,6 +39,19 @@ describe("a rule", () => {
     expect(describeRule({ ...RULE, level: "critical", across: "team" }, "")).toBe("Critical after 3 failures in a row, each from another team")
     expect(describeRule(RULE, "source")).toBe("A warning after 3 failures in a row for one source")
     expect(describeRule({ ...RULE, count: 1 }, "")).toBe("A warning at the first failure")
+  })
+
+  test("for some subjects names them while they are few", () => {
+    expect(describeRule({ ...RULE, subjects: ["live-stats"] }, "job")).toBe("A warning after 3 failures in a row for live-stats")
+    expect(describeRule({ ...RULE, subjects: ["news", "playoffs"] }, "job")).toBe("A warning after 3 failures in a row for one of news, playoffs")
+    expect(describeRule({ ...RULE, subjects: ["a", "b", "c", "d"] }, "job")).toBe("A warning after 3 failures in a row for one of 4 jobs")
+  })
+
+  test("beside one for some subjects is for the rest", () => {
+    expect(describeRules([{ ...RULE, subjects: ["news"] }, { ...RULE, count: 1 }], "job")).toBe(
+      "A warning after 3 failures in a row for news; A warning at the first failure for any other job",
+    )
+    expect(describeRules([], "job")).toBe("never an alert")
   })
 
   test("of a kind this page doesn't know yet is still named", () => {

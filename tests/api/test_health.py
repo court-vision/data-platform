@@ -8,11 +8,13 @@ import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
+from freezegun import freeze_time
 
 import main
 import main_public
 from core import health as health_module
 from core.settings import settings
+from services import ops_checks
 
 DB_OK = {"ok": True, "latency_ms": 1.0}
 DB_DOWN = {"ok": False, "error": "OperationalError"}
@@ -121,28 +123,33 @@ def test_ping_stays_static(app):
     assert res.json() == {"message": "Pong!"}
 
 
-# ---- health_degraded alert ----------------------------------------------------
+# ---- the metric `health` ------------------------------------------------------
+
+
+@pytest.fixture
+def nothing_told_yet(monkeypatch):
+    monkeypatch.setattr(ops_checks, "_told", {})
 
 
 @pytest.mark.api
-def test_degraded_health_alerts_once_per_window(db_down, alerts):
-    from datetime import timedelta
-
+def test_what_it_needs_is_measured_when_it_changes_and_once_a_minute(db_down, nothing_told_yet, measured, monkeypatch):
     client = TestClient(main.app, raise_server_exceptions=False)
-    assert client.get("/health").status_code == 503
-    assert client.get("/health").status_code == 503  # pollers keep asking; one alert
+    with freeze_time("2026-12-27T12:00:00Z") as clock:
+        for _ in range(3):      # whoever asks, however often
+            assert client.get("/health").status_code == 503
+        clock.tick(61)
+        assert client.get("/health").status_code == 503
+        monkeypatch.setattr(health_module, "database_check", _fake_database_check(DB_OK))
+        for _ in range(3):
+            assert client.get("/health").status_code == 200
 
-    assert alerts.keys() == ["health_degraded"]
-    event = alerts.events[0]
-    assert event.severity == "critical"
-    assert event.dedupe == timedelta(minutes=30)
-    assert event.title == "Health degraded: court-vision-data-platform"
-    assert "database: OperationalError" in event.body
-    assert event.fields["failing"] == "database"
-    assert event.fields["environment"] == "development"
+    points = [(point["subject"], point["outcome"], point.get("why")) for point in measured("health")]
+    # Two in a row are the alert, and the first that is well closes it
+    assert points == [("database", "failed", "OperationalError")] * 2 + [("database", "ok", None)]
 
 
 @pytest.mark.api
-def test_healthy_response_never_alerts(db_ok, alerts):
-    assert TestClient(main.app, raise_server_exceptions=False).get("/health").status_code == 200
-    assert alerts.events == []
+def test_the_public_app_measures_the_private_one_too(db_ok, nothing_told_yet, measured, monkeypatch):
+    monkeypatch.setattr(main_public, "private_server_check", _fake_private_check({"ok": False, "error": "ConnectError"}))
+    assert TestClient(main_public.app, raise_server_exceptions=False).get("/health").status_code == 503
+    assert {(point["subject"], point["outcome"]) for point in measured("health")} == {("database", "ok"), ("private_server", "failed")}

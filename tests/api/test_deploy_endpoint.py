@@ -1,13 +1,12 @@
 """
 POST /v1/internal/pipelines/deploy: both GitHub dispatches OK -> 200 success;
-any dispatch failing (exception or non-2xx) -> 502 `{status: "error"}` plus one
-`deploy_dispatch_failed` alert; `source=manual` still self-records the run.
+any dispatch failing (exception or non-2xx) -> 502 `{status: "error"}`;
+`source=manual` still self-records the run.
 GitHub is a fake `httpx.AsyncClient`; the cron_job_runs write is captured.
 """
 
 import json
 import os
-from datetime import timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -85,7 +84,7 @@ def _headers():
 
 
 @pytest.mark.api
-def test_both_dispatches_ok(client, deploy_env, alerts):
+def test_both_dispatches_ok(client, deploy_env):
     FakeAsyncClient.outcomes = {"cv/backend": FakeResponse(204), "cv/data-platform": FakeResponse(204)}
 
     res = client.post(PATH, headers=_headers())
@@ -94,7 +93,6 @@ def test_both_dispatches_ok(client, deploy_env, alerts):
     body = res.json()
     assert body["status"] == "success"
     assert body["data"] == {"backend": {"ok": True, "status": 204}, "data_platform": {"ok": True, "status": 204}}
-    assert alerts.events == []
     assert deploy_env == []  # cron-triggered runs are recorded by gofer, not here
     assert {call[0] for call in FakeAsyncClient.calls} == {"cv/backend", "cv/data-platform"}
     assert FakeAsyncClient.calls[0][1] == {"event_type": "nightly-deploy"}
@@ -102,7 +100,7 @@ def test_both_dispatches_ok(client, deploy_env, alerts):
 
 
 @pytest.mark.api
-def test_one_dispatch_raising_is_a_502_and_alerts(client, deploy_env, alerts):
+def test_one_dispatch_raising_is_a_502(client, deploy_env):
     FakeAsyncClient.outcomes = {
         "cv/backend": FakeResponse(204),
         "cv/data-platform": ConnectionError("api.github.com unreachable"),
@@ -118,17 +116,9 @@ def test_one_dispatch_raising_is_a_502_and_alerts(client, deploy_env, alerts):
     assert body["data"]["backend"] == {"ok": True, "status": 204}
     assert body["data"]["data_platform"] == {"ok": False, "error": "api.github.com unreachable"}
 
-    assert alerts.keys() == ["deploy_dispatch_failed"]
-    event = alerts.events[0]
-    assert event.severity == "critical"
-    assert event.dedupe == timedelta(hours=12)
-    assert "data_platform (cv/data-platform): api.github.com unreachable" in event.body
-    assert event.fields["failed"] == "data_platform" and event.fields["ok"] == "backend"
-    assert event.fields["source"] == "cron" and event.fields["service"] == "both"
-
 
 @pytest.mark.api
-def test_non_2xx_from_github_is_a_502_and_manual_runs_self_record(client, deploy_env, alerts):
+def test_non_2xx_from_github_is_a_502_and_manual_runs_self_record(client, deploy_env):
     FakeAsyncClient.outcomes = {
         "cv/backend": FakeResponse(422, '{"message":"No ref found"}'),
         "cv/data-platform": FakeResponse(204),
@@ -138,8 +128,6 @@ def test_non_2xx_from_github_is_a_502_and_manual_runs_self_record(client, deploy
 
     assert res.status_code == 502
     assert res.json()["data"]["backend"] == {"ok": False, "status": 422, "body": '{"message":"No ref found"}'}
-    assert alerts.keys() == ["deploy_dispatch_failed"]
-
     assert len(deploy_env) == 1
     row = deploy_env[0]
     assert row["job_name"] == "deploy" and row["result"] == "failure"
@@ -148,7 +136,7 @@ def test_non_2xx_from_github_is_a_502_and_manual_runs_self_record(client, deploy
 
 
 @pytest.mark.api
-def test_manual_success_self_records_a_success(client, deploy_env, alerts):
+def test_manual_success_self_records_a_success(client, deploy_env):
     FakeAsyncClient.outcomes = {"cv/backend": FakeResponse(204)}
 
     res = client.post(f"{PATH}?source=manual&service=backend", headers=_headers())
@@ -156,21 +144,11 @@ def test_manual_success_self_records_a_success(client, deploy_env, alerts):
     assert res.status_code == 200
     assert [call[0] for call in FakeAsyncClient.calls] == ["cv/backend"]
     assert deploy_env[0]["result"] == "success" and deploy_env[0]["error_message"] is None
-    assert alerts.events == []
 
 
 @pytest.mark.api
-def test_repeated_dispatch_failures_alert_once_per_window(client, deploy_env, alerts):
-    FakeAsyncClient.outcomes = {"cv/backend": FakeResponse(500, "boom"), "cv/data-platform": FakeResponse(204)}
-    for _ in range(3):
-        assert client.post(PATH, headers=_headers()).status_code == 502
-    assert alerts.keys() == ["deploy_dispatch_failed"]
-
-
-@pytest.mark.api
-def test_missing_configuration_is_a_503(client, deploy_env, alerts, monkeypatch):
+def test_missing_configuration_is_a_503(client, deploy_env, monkeypatch):
     monkeypatch.setattr(settings, "github_deploy_token", None)
     res = client.post(PATH, headers=_headers())
     assert res.status_code == 503
-    assert alerts.events == []
     assert FakeAsyncClient.calls == []

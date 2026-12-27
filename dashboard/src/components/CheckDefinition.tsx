@@ -32,7 +32,7 @@ export function CheckDefinition({ definition }: { definition: QualityCheckInfo }
           <dt className={s.factKey}>Severity</dt>
           <dd className={s.factVal} data-tone={definition.severity === "critical" ? "down" : undefined}>
             {definition.severity}
-            {definition.severity === "critical" ? " · alerts" : " · no alert"}
+            {definition.severity === "critical" ? " · alerts at once" : " · in the morning's email"}
           </dd>
         </div>
       </dl>

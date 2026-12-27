@@ -79,7 +79,6 @@ from schemas.live_stats import LiveSheet, LiveStatsData, LiveStatsResponse
 from services import calendar_looks
 from services import events as bus
 from services import model_tuning, post_game, pre_game_schedule
-from services.alert_service import AlertEvent, get_alert_service
 from services.espn_watermark import probe_espn_watermark
 from services.events import date_keys
 from services.flows_client import engine_told, poke_engine
@@ -101,7 +100,6 @@ router = APIRouter(prefix="/pipelines", tags=["pipelines"])
 log = get_logger("pipeline_api")
 
 DEPLOY_DISPATCH_FAILED_CODE = "DEPLOY_DISPATCH_FAILED"
-DEPLOY_ALERT_DEDUPE = timedelta(hours=12)
 # The trigger runner's bus (ops.events; services/events.py). gofer starts post-game on the
 # first two, the engine's rerun on the third, and the morning's boards on the fourth.
 SLATE_FINAL = "slate.final"              # every game of a night final and stored (live stats)
@@ -1153,8 +1151,6 @@ async def _close_post_game_night(
         )
 
     await run_in_db_thread(post_game.record_close, nba_date, survey)
-    if missing:
-        await get_alert_service().notify_async(post_game.incomplete_alert(nba_date, survey))
 
     if not window_closed:
         return PipelineResponse(
@@ -2024,9 +2020,7 @@ async def trigger_deploy(
     appears in the scheduler timeline and deployments section immediately. Gofer
     triggered runs are recorded by gofer's reporter instead.
 
-    Any dispatch failing answers **502** `{status: "error", data: outcomes}` (so the
-    gofer records a failure and its streak alert can fire) and posts a
-    `deploy_dispatch_failed` alert to the ops webhook.
+    Any dispatch failing answers **502** `{status: "error", data: outcomes}`.
 
     Requires:
         GITHUB_DEPLOY_TOKEN  — GitHub PAT with repo + workflow scopes
@@ -2099,19 +2093,6 @@ async def trigger_deploy(
         log.info("github_dispatch_fired", status=deploy_status, outcomes=outcomes)
     else:
         log.error("github_dispatch_failed", status=deploy_status, outcomes=outcomes, source=source)
-        await get_alert_service().notify_async(AlertEvent(
-            key="deploy_dispatch_failed",
-            severity="critical",
-            title="Nightly deploy dispatch failed",
-            body="\n".join(f"{name} ({repos[name]}): {reason[:300]}" for name, reason in failed_repos.items()),
-            fields={
-                "source": source or "cron",
-                "service": service or "both",
-                "failed": ", ".join(failed_repos),
-                "ok": ", ".join(name for name, outcome in outcomes.items() if outcome.get("ok")) or None,
-            },
-            dedupe=DEPLOY_ALERT_DEDUPE,
-        ))
 
     # Self-record when triggered manually from the dashboard so the run
     # appears in the timeline and deployment cards without waiting for gofer.
