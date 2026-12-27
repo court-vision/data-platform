@@ -51,6 +51,9 @@ describe("a rule", () => {
     expect(describeRules([{ ...RULE, subjects: ["news"] }, { ...RULE, count: 1 }], "job")).toBe(
       "A warning after 3 failures in a row for news; A warning at the first failure for any other job",
     )
+    expect(describeRules([{ ...RULE, subjects: ["news"] }, { ...RULE, count: 9, subjects: ["live-stats"] }, { ...RULE, count: 2 }], "job")).toBe(
+      "A warning after 3 failures in a row for news, 9 for live-stats, 2 for any other job",
+    )
     expect(describeRules([], "job")).toBe("never an alert")
   })
 

@@ -45,8 +45,8 @@ def _for_each_job() -> list[metrics.Rule]:
     for job, count in IN_A_ROW.items():
         by_count[count].append(job)
     title = "A job of gofer's keeps failing"
-    do = ("Open it on the dashboard's Scheduler page: each failed run has the answer it got. If the service behind it is down, "
-          "see its deploys on Railway.")
+    do = ("Find it on the scheduler's timeline, on the dashboard's Overview: each failed run has the answer it got. If the "
+          "service behind it is down, see its deploys on Railway.")
     return [in_a_row(count, subjects=jobs, level="critical", title=title, do=do) for count, jobs in sorted(by_count.items())] + [
         in_a_row(OF_A_JOB, level="critical", title=title, do=do)]
 

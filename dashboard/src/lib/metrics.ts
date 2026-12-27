@@ -94,11 +94,18 @@ export function describeRule(rule: MetricRule, subject: string, others = false):
   return `${level} ${after}${whose(rule, subject, others)}`
 }
 
-/** All of a metric's rules. */
+const plain = (rule: MetricRule) => rule.kind === "in_a_row" && !rule.across && rule.count > 1
+
+/** All of a metric's rules. One that differs from the last only in how many and whose says only those. */
 export function describeRules(rules: readonly MetricRule[], subject: string): string {
   if (rules.length === 0) return "never an alert"
   const others = rules.some((rule) => rule.subjects.length > 0)
-  return rules.map((rule) => describeRule(rule, subject, others)).join("; ")
+  return rules.reduce((said, rule, i) => {
+    const last = rules[i - 1]
+    if (!last) return describeRule(rule, subject, others)
+    if (plain(last) && plain(rule) && last.level === rule.level) return `${said}, ${rule.count}${whose(rule, subject, others)}`
+    return `${said}; ${describeRule(rule, subject, others)}`
+  }, "")
 }
 
 export function metricHref({ service, name }: { service: string; name: string }, window: MetricsWindow): string {
