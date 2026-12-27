@@ -1,6 +1,6 @@
 """Players whose names the sources write in more than one way, against Postgres. The NBA writes "Nikola Jokić"
 and "Bobby Portis Jr.", ESPN "Nikola Jokic" and "Bobby Portis". Every job that writes nba.players stores the name
-to look up without its accents, and the ownership job finds a player by his ESPN id before it goes by his name."""
+to look up without its accents, and the ownership job finds a player by his ESPN id where the names differ by more than that."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def test_a_live_box_score_stores_a_name_without_its_accents():
     assert Player.get_by_id(JOKIC).name_normalized == "nikola jokic"
 
 
-def test_ownership_finds_a_player_by_his_espn_id_and_else_by_his_name():
+def test_ownership_finds_a_player_by_his_name_and_else_by_his_espn_id():
     ensure_players({JOKIC: "Nikola Jokić", PORTIS: "Bobby Portis Jr.", WEMBANYAMA: "Victor Wembanyama"})
     Player.update(espn_id=3064482).where(Player.id == PORTIS).execute()
     for pid in (JOKIC, PORTIS, WEMBANYAMA):
@@ -56,3 +56,16 @@ def test_ownership_finds_a_player_by_his_espn_id_and_else_by_his_name():
     pipeline.execute(PipelineContext("player_ownership", nba_date=date(2026, 12, 25)))
 
     assert {row.player_id: float(row.rost_pct) for row in PlayerOwnership.select()} == {JOKIC: 99.9, PORTIS: 61.2}
+
+
+def test_ownership_goes_to_the_player_named_and_not_to_a_row_that_holds_his_espn_id():
+    """2026-11-17: another row held Tacko Fall's ESPN id, so his own row had none."""
+    ensure_players({1629605: "Tacko Fall", 99: "Stale Row"})
+    Player.update(espn_id=3904625).where(Player.id == 99).execute()
+    for pid in (1629605, 99):
+        PlayerProfile.create(player=pid)
+    pipeline = PlayerOwnershipPipeline()
+    pipeline.espn_extractor.get_player_data = lambda: {"tacko fall": {"espn_id": 3904625, "rost_pct": 0.1}}
+    pipeline.execute(PipelineContext("player_ownership", nba_date=date(2026, 12, 25)))
+
+    assert [row.player_id for row in PlayerOwnership.select()] == [1629605]

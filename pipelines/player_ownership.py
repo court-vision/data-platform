@@ -52,8 +52,9 @@ class PlayerOwnershipPipeline(BasePipeline):
             if rost_pct is None:
                 continue
 
-            # By his ESPN id first: ESPN and the NBA don't write every name alike ("Bobby Portis", "Bobby Portis Jr.")
-            player = by_espn_id.get(info["espn_id"]) or Player.find_by_name(normalized_name)
+            # Else by his ESPN id: ESPN and the NBA don't write every name alike ("Bobby Portis", "Bobby Portis Jr.").
+            # Not the id first, because another row can hold it by mistake (`espn_id_taken` in player_game_stats)
+            player = Player.find_by_name(normalized_name) or by_espn_id.get(info["espn_id"])
             if player is None:
                 continue
 
