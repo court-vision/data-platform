@@ -639,7 +639,7 @@ The `/v1/internal/pipelines/all` endpoint returns immediately with a `job_id`. P
 
 ### Little checks in the code
 
-A check beside the code it is about goes to our own metrics proxy ([moxie](https://github.com/court-vision/moxie)), which keeps it, shows it on the dashboard's Metrics page and alerts by the rule declared with it: `services/price_checks.py` has `board.prices` (a board stored in the morning has enough players) and `night.prices` (everyone on a team still to play tonight has a price). Recording one returns at once and never raises, and no code may read one back to decide anything. Declare a new one in a module that both processes import (`main.py` and `main_public.py`): each says what it measures when it starts, and the proxy goes by the last list; `tests/unit/test_price_checks.py` holds the two to the same.
+A check beside the code it is about goes to our own metrics proxy ([moxie](https://github.com/court-vision/moxie)), which keeps it, shows it on the dashboard's Metrics page and alerts by the rule declared with it: `services/price_checks.py` has `board.prices` (a board stored in the morning has enough players) and `night.prices` (every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none). Recording one returns at once and never raises, and no code may read one back to decide anything. Declare a new one in a module that both processes import (`main.py` and `main_public.py`): each says what it measures when it starts, and the proxy goes by the last list; `tests/unit/test_price_checks.py` holds the two to the same.
 
 ### Event catalogue
 

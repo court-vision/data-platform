@@ -39,7 +39,7 @@ NIGHT = check(
     do="The point's detail names the teams and the players. See on the Model page whether the engine has tonight's games "
        "and this morning's projection, then press Reprice now.")
 FEWEST_OF_A_TEAM = 10       # a team has had about 17
-MOST_WITHOUT = 10           # a trade on the day leaves a few without: their new team may not play tonight
+MOST_WITHOUT = 10           # a trade on the day leaves a few without: their new team may not play tonight, or isn't known yet
 
 
 def board_stored(source: str, board: str, players: int) -> bool:
@@ -48,11 +48,10 @@ def board_stored(source: str, board: str, players: int) -> bool:
 
 
 def night_priced(asked: ToPrice, night: PricedNight) -> bool:
-    """Whether the engine priced the night that it was asked for. One who has a game and no team isn't missed: the engine
-    says so itself (`teamless`)."""
+    """Whether the engine priced the night that it was asked for."""
     of_team = Counter(price.team for price in night.prices)
     short = [team for team in asked.teams if of_team[team] < FEWEST_OF_A_TEAM]
-    without = sorted({*asked.players} - {price.player_id for price in night.prices} - {*night.teamless})
+    without = sorted({*asked.players} - {price.player_id for price in night.prices})
     return NIGHT(not short and len(without) <= MOST_WITHOUT, saw=len(night.prices),
                  why="a team is short of prices" if short else "players without a price",
                  detail={"teams": short, "players": without} if short or without else None)

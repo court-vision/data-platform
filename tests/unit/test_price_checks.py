@@ -74,9 +74,10 @@ def test_a_few_without_a_price_are_a_trade_and_many_are_not():
     assert (point["outcome"], point["why"]) == ("failed", "players without a price")
 
 
-def test_one_the_engine_passed_over_is_not_missed():
-    left_out = SQUADS["SAS"][:3]
-    assert "detail" not in priced(*(pid for pid in ASKED.players if pid not in left_out), teamless=left_out)
+def test_those_the_engine_had_no_team_for_are_without_a_price_like_any_other():
+    many = [*SQUADS["DEN"][:6], *SQUADS["SAS"][:5]]
+    point = priced(*(pid for pid in ASKED.players if pid not in many), teamless=many)
+    assert (point["outcome"], point["why"]) == ("failed", "players without a price")
 
 
 DECLARED = """
