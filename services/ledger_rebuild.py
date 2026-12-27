@@ -53,9 +53,12 @@ from typestry import features
 from cv_core.logging import get_logger
 from core.settings import settings as default_settings
 from db.base import db
+from cv_core.db.models.leagues import League as SavedLeague
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from cv_core.db.models.move_outcomes import MoveOutcome
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
+from cv_core.db.models.teams import Team
+from cv_core.db.saved_teams import of_an_account
 from cv_core import schedule_service
 from services.features_client import MALFORMED, FeaturesClient, NoAnswer
 from cv_core.espn_vocab import ACTIVE_SLOT_IDS
@@ -430,13 +433,13 @@ def _info(raw: Optional[str]) -> dict[str, Any]:
     return info if isinstance(info, dict) else {}
 
 
-def _teams() -> list[tuple[int, Optional[str], Optional[int]]]:
-    """Every saved team: (usr.teams id, league_info, usr.leagues id), by id."""
-    cursor = db.execute_sql("SELECT team_id, league_info, league_id FROM usr.teams ORDER BY team_id")
-    return [(int(t), info, int(lid) if lid is not None else None) for t, info, lid in cursor.fetchall()]
+def _teams() -> list[tuple[int, Optional[str]]]:
+    """Every account's saved team: (usr.teams id, league_info), by id."""
+    return list(Team.select(Team.team_id, Team.league_info)
+                .where(of_an_account()).order_by(Team.team_id).tuples())
 
 
-def cv_teams_in(key: LeagueKey, days: list[DayRoster], teams: Optional[list] = None) -> dict[int, int]:
+def cv_teams_in(key: LeagueKey, days: list[DayRoster]) -> dict[int, int]:
     """The league's Court Vision teams, by provider team id: the id the team learned from
     ESPN, else the stored days' team of the same name. A provider team two users both
     saved goes to the lower usr.teams id."""
@@ -444,7 +447,7 @@ def cv_teams_in(key: LeagueKey, days: list[DayRoster], teams: Optional[list] = N
     for day in sorted(days, key=lambda d: d.scoring_period_id):
         newest_by_name[day.team_name.strip()] = day.provider_team_id
     found: dict[int, int] = {}
-    for team_id, raw, _league_id in teams if teams is not None else _teams():
+    for team_id, raw in _teams():
         info = _info(raw)
         if (info.get("provider") or "espn") != key.provider:
             continue
@@ -578,41 +581,22 @@ def stats_through(start: date) -> Optional[date]:
     )
 
 
-def _league_row(league_id: int) -> Optional[SimpleNamespace]:
-    cursor = db.execute_sql(
-        "SELECT scoring_type, categories, point_weights, category_win_mode, settings_synced_at, matchup_periods"
-        " FROM usr.leagues WHERE id = %s",
-        (league_id,),
+def league_of(key: LeagueKey) -> Optional[SavedLeague]:
+    """The league's stored settings, whether or not anybody's saved team is still in it."""
+    return SavedLeague.get_or_none(
+        (SavedLeague.provider == key.provider) & (SavedLeague.sport == "nba")
+        & (SavedLeague.provider_league_id == key.provider_league_id) & (SavedLeague.season == key.season)
     )
-    row = cursor.fetchone()
-    if row is None:
-        return None
-    scoring_type, categories, weights, mode, synced, periods = row
-    return SimpleNamespace(scoring_type=scoring_type, categories=_json(categories), point_weights=_json(weights),
-                           category_win_mode=mode, settings_synced_at=synced, matchup_periods=_json(periods))
 
 
-def league_of(cv_teams: dict[int, int], teams: list[tuple[int, Optional[str], Optional[int]]]
-              ) -> Optional[SimpleNamespace]:
-    """The league's stored settings, from the first saved team linked to it."""
-    league_ids = {team_id: league_id for team_id, _, league_id in teams}
-    for team_id in sorted(cv_teams.values()):
-        league_id = league_ids.get(team_id)
-        if league_id is not None:
-            row = _league_row(league_id)
-            if row is not None:
-                return row
-    return None
-
-
-def league_scoring(league: Optional[SimpleNamespace]) -> LeagueScoring:
+def league_scoring(league: Optional[SavedLeague]) -> LeagueScoring:
     """The league's own scoring. Never a team's `scoring_preview`: the rows are shared by every
     team in the league, so one user's display override must not decide how everyone's moves are
     scored."""
     return resolve_league_scoring(league)
 
 
-def matchup_end_resolver(league: Optional[SimpleNamespace]) -> Callable[[DayRoster], Optional[date]]:
+def matchup_end_resolver(league: Optional[SavedLeague]) -> Callable[[DayRoster], Optional[date]]:
     """A day's matchup's last day: the league's own matchup periods, else the calendar's week."""
     periods = league.matchup_periods if league is not None and league.matchup_periods else None
     cache: dict[tuple[Optional[int], date], Optional[date]] = {}
@@ -663,15 +647,14 @@ def rebuild_league(key: LeagueKey, scorer: LedgerScorer, correlation_id: Optiona
     """Read the league's stored days, find every move, have the features service score them,
     and replace the league's rows."""
     days = load_days(key)
-    teams = _teams()
-    cv_teams = cv_teams_in(key, days, teams)
+    cv_teams = cv_teams_in(key, days)
     league = League(key=key, days=days, cv_teams=cv_teams, writes=load_writes(cv_teams, days))
     moves = attribute(detect_changes(days), league.writes)
     espn_ids = {p[0] for m in moves for p in (m.add, m.drop) if p is not None}
     nba_ids = nba_ids_by_espn_id(sorted(espn_ids))
     rows: list[dict[str, Any]] = []
     if moves:
-        settings_row = league_of(cv_teams, teams)
+        settings_row = league_of(key)
         scoring = league_scoring(settings_row)
         first = min(m.day.nba_date for m in moves)
         last = max(m.day.nba_date for m in moves) + timedelta(days=TWO_WEEKS + 7)

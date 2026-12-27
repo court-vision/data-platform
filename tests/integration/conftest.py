@@ -31,6 +31,7 @@ from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
 from cv_core.db.models.leagues import League
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.pipeline_run import PipelineRun
+from cv_core.db.models.guests import Guest
 from cv_core.db.models.provider_connections import ProviderConnection
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
@@ -78,8 +79,9 @@ INTEGRATION_MODELS = [
     InjuryReport,
     InjuryReportLine,
     # The leagues of the accounts' teams, and our copy of each: read whenever the flows' timers are
-    # (tests/integration/test_league_copy.py, test_calendar_flow.py).
+    # (tests/integration/test_league_copy.py, test_calendar_flow.py). A guest is a user with a row in Guest.
     User,
+    Guest,
     ProviderConnection,
     League,
     Team,

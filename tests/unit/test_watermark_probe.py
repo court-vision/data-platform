@@ -196,7 +196,9 @@ def saved_teams(monkeypatch):
             SimpleNamespace(team_id=team_id, league_info=json.dumps(info))
             for team_id, info in rows
         ]
-        monkeypatch.setattr(Team, "select", classmethod(lambda cls, *a: iter(teams)))
+        # Which of them are guests' is a question for the database: tests/integration/test_guests_left_out.py
+        monkeypatch.setattr(Team, "select", classmethod(
+            lambda cls, *a: SimpleNamespace(where=lambda *_: iter(teams))))
 
     return _install
 
