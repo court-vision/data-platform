@@ -70,6 +70,18 @@ def test_one_that_is_not_taken_is_said_and_not_raised(restate, answers, sends):
     assert len(restate.sent) == sends
 
 
+def test_a_poke_that_cant_be_made_never_hides_the_callers_own_error(restate):
+    restate.answers = [httpx.InvalidURL("no such address")]     # not one of httpx's HTTPErrors
+    assert not poke()
+
+    async def rebuild():
+        async with flows_client.engine_told("a note was changed"):
+            raise RuntimeError("the rebuild failed")
+
+    with pytest.raises(RuntimeError, match="the rebuild failed"):
+        asyncio.run(rebuild())
+
+
 def test_nothing_is_sent_without_an_ingress(restate, monkeypatch):
     monkeypatch.setattr(settings, "restate_ingress_url", None)
     assert not flows_client.configured() and not poke()
