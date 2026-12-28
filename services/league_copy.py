@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
@@ -234,8 +234,14 @@ def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor, a
         return espn.ask_league(known.espn_id, sign_in.espn_s2, sign_in.swid, known.season, tuple(views), period, **how)
 
     with ThreadPoolExecutor(AT_ONCE) as pool:
+        def ask_days(periods: Iterable[int]) -> dict[int, Future[LeagueAnswer]]:
+            return {p: pool.submit(ask, AHEAD_VIEWS, p, etag=known.etags.get(p), headers=NO_MATCHUPS) for p in periods}
+
         free_agents = pool.submit(ask, FREE_AGENT_VIEWS, FREE_AGENT_PERIOD, etag=known.free_agents_etag,
                                   headers=FREE_AGENTS_ALONE)
+        # Somebody waits: the next day beside the league, and not after it when the league turns out to have changed
+        next_day = known.period + 1 if known.period is not None else None
+        asked = ask_days([next_day] if awaited and next_day and next_day <= (known.last_period or next_day) else [])
         league = ask(VIEWS, etag=known.etag)
         if league.payload is not None:
             period, last = _period(league.payload), _last_period(league.payload)
@@ -247,8 +253,7 @@ def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor, a
         furthest = period + (1 if awaited else AHEAD)
         wanted = range(period + 1, min(furthest, last or furthest) + 1) if ahead_due else range(0)
         ended = range(max(known.period, period - BEHIND), period) if known.period is not None else range(0)
-        asked = {p: pool.submit(ask, AHEAD_VIEWS, p, etag=known.etags.get(p), headers=NO_MATCHUPS)
-                 for p in (*ended, *wanted)}
+        asked |= ask_days(p for p in (*ended, *wanted) if p not in asked)
     return Reading(sign_in, league, free_agents.result(), period, {p: answer.result() for p, answer in asked.items()},
                    ahead_due and not awaited)
 

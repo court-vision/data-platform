@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -13,7 +14,7 @@ from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
 from cv_core.db.models.leagues import League
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
-from cv_core.resilience import NetworkError
+from cv_core.resilience import ClientError, NetworkError
 from db.base import db
 from schemas.flows import Look
 from services import league_copy, league_copy_check, league_flow
@@ -268,9 +269,10 @@ def test_a_league_no_member_can_read_waits(espn):
     assert LeagueCopy.select().count() == 0
 
 
-def test_espn_down_leaves_the_copy_as_it_was(league, espn):
+@pytest.mark.parametrize("down", [NetworkError("ESPN request timed out"), ClientError("ESPN answered 404", status_code=404)])
+def test_espn_down_leaves_the_copy_as_it_was(league, espn, down):
     look(league)
-    espn.down = NetworkError("ESPN request timed out")
+    espn.down = down
     answer = look(league, NOW + timedelta(minutes=1), open_until=NOW + timedelta(minutes=5))
     assert "didn't answer" in answer.did and answer.due_at == NOW + timedelta(minutes=2)
     assert look(league, NOW + timedelta(minutes=1)).due_at == NOW + timedelta(minutes=16)
@@ -311,8 +313,35 @@ def test_who_waits_for_a_league_that_stands_leaves_the_days_as_they_were(league,
     at = NOW + timedelta(minutes=5)
     espn.asked.clear()
     answer = look(league, at, asked_at=at, open_until=at + timedelta(minutes=3))
-    assert sorted(espn.asked) == [FREE_STOOD, (league_copy.VIEWS, None, False)]
+    assert sorted(espn.asked) == sorted([(league_copy.VIEWS, None, False), (league_copy.AHEAD_VIEWS, 67, False), FREE_STOOD])
     assert answer.due_at == at + timedelta(seconds=10) and kept(league).days_checked_at == NOW
+
+
+def test_the_next_day_is_asked_about_beside_the_league_and_not_after_it(league, espn, monkeypatch):
+    look(league)
+    tomorrow, answers = threading.Event(), espn.ask_league
+
+    def ask(league_id, espn_s2, swid, year, views, period=None, **how):
+        if period == 67:
+            tomorrow.set()
+        elif period is None:
+            assert tomorrow.wait(5), "the league's answer came first"
+        return answers(league_id, espn_s2, swid, year, views, period, **how)
+
+    monkeypatch.setattr(espn, "ask_league", ask)
+    look(league, NOW + timedelta(minutes=5), asked_at=NOW + timedelta(minutes=5))
+
+
+def test_who_waits_as_the_day_turns_gets_the_new_day_and_the_one_after(league, espn):
+    look(league)
+    espn.set_lineup(1, {3: 11}, 67)
+    espn.set_lineup(1, {2: 12}, 68)
+    espn.turn()
+    at = NOW + timedelta(minutes=5)
+    look(league, at, asked_at=at)
+    assert kept(league).scoring_period_id == 67
+    assert [lineup(league, p)[3][0] for p in (66, 67, 68)] == [12, 11, 11]
+    assert [lineup(league, p)[2][0] for p in (66, 67, 68)] == [0, 0, 12]
 
 
 def test_a_look_made_since_they_began_to_wait_answers_them_too(league, espn):

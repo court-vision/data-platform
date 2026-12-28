@@ -16,8 +16,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import requests
-
 from cv_core.logging import get_logger
 from cv_core.resilience import CircuitBreakerError, ClientError, RetryableError
 from pipelines.extractors.espn import ESPNExtractor
@@ -45,7 +43,7 @@ async def look(league_id: int, req: Look) -> LookAnswer:
         # Its members have to sign in at ESPN again: asking faster changes nothing
         log.warning("league_unreadable", league_id=league_id, error=str(refused))
         return _answer(str(refused), now + EVERY)
-    except (RetryableError, ClientError, CircuitBreakerError, requests.RequestException) as unanswered:
+    except (RetryableError, ClientError, CircuitBreakerError) as unanswered:
         log.warning("league_unanswered", league_id=league_id, error=str(unanswered), error_type=type(unanswered).__name__)
         return _answer(f"ESPN didn't answer: {unanswered}", now + (UNANSWERED if is_open else EVERY))
     if copied is None:
