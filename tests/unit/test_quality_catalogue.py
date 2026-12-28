@@ -77,12 +77,13 @@ class TestCatalogue:
     @pytest.mark.parametrize(("pipeline", "expectation", "name"), [
         # The batches that run for a night with games.
         ("player_game_stats", GAME_NIGHT, "player_game_stats_ran_for_last_game_night"),
-        ("daily_actions", GAME_NIGHT, "daily_actions_ran_for_last_game_night"),
         ("live_game_stats", GAME_NIGHT, "live_game_stats_ran_for_last_game_night"),
         # On a daily or faster cron job of their own.
         ("news_feed", DAILY, "news_feed_ran_within_24h"),
         ("player_profiles", DAILY, "player_profiles_ran_within_24h"),
-        # Weekly; by hand.
+        # Weekly; by hand, the first two because the backend does them a team at a time.
+        ("daily_actions", None, None),
+        ("lineup_alerts", None, None),
         ("game_start_times", None, None),
         ("season_history", None, None),
         ("injury_report_history", None, None),

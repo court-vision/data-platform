@@ -34,6 +34,8 @@ IN_A_ROW = {
     **dict.fromkeys(("post-game", "daily-rankings", "engine-rerun", "day-turn", "data-quality", "preseason-market", "playoffs",
                      "pre-game", "news", "news-claims", "player-profiles", "schedule-sync", "late-scratch", "dime-checkins",
                      "metrics-morning", "metrics-clean-up"), 3),
+    "team-looks": 5,            # a look at a team, of all the teams' together: one that fails comes back like the ones above
+    "came-in": 1,               # whose team it is about, asked for up to two hours before it is a failed run
     "availability": 3,          # every two minutes
 }
 OF_A_JOB = 2

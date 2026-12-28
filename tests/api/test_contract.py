@@ -52,7 +52,9 @@ def test_a_look_answers_what_the_flows_service_goes_by(doc):
     look may have nothing to say about."""
     answer = doc["components"]["schemas"]["LookAnswer"]
     assert set(answer["required"]) == {"did", "timed"}
-    assert set(answer["properties"]) == {"did", "due_at", "reprice", "timed", "night", "mark", "late_scratches", "heard"}
+    assert set(answer["properties"]) == {"did", "due_at", "reprice", "timed", "night", "mark", "late_scratches", "heard",
+                                         "came_in"}
+    assert answer["properties"]["heard"]["deprecated"]          # whose players they are is the backend's to say
     steps = {path for path in doc["paths"] if path.startswith("/v1/internal/flows/")}
     assert steps == {f"/v1/internal/flows/{step}" for step in
                      ("nights/{night}/look", "mornings/{day}/look", "calendar/{job}/look", "sources/{source}/look",

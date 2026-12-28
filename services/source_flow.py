@@ -5,10 +5,13 @@ An outside source as a durable flow on Restate (Backboard row `restate-flows`): 
     flows          ->  here, a look         the source's pipeline runs, and everything that has changed since
                                             the last look is the answer, for the flows to pass on
 
-    availability   every 2 minutes   the pricing engine; a late scratch's object; the teams Dime runs
-    news           every 5 minutes   the news reader; the teams Dime runs
+    availability   every 2 minutes   the pricing engine; a late scratch's object; the backend
+    news           every 5 minutes   the news reader; the backend
     profiles       daily             the pricing engine
-    schedule       weekly            the pricing engine, and all that is timed by a tip-off
+    schedule       weekly            the pricing engine; this service's times that rest on a tip-off; the backend
+
+What goes to the backend (`came_in`) names players, news items and the schedule, never a team of somebody's: whose
+players they are is the backend's to say (its services/facts_flow.py).
 
 **What has changed is read from the tables, not from the run.** Live stats writes verdicts from the tip on,
 so does a news claim, and so does a run somebody starts by hand; none of them tells anyone. The source's next
@@ -18,7 +21,7 @@ the tables whatever its run did, a failed one included.
 How far it has passed things on is the mark it answers with, which its object keeps and sends back with the
 next look. A look whose answer is lost is asked again with the same mark, and answers the same and more. With
 no mark (the first look, or Restate's storage lost) what the last ten minutes brought is passed on, and the
-teams and the schedule count as changed: whoever hears a thing twice drops it.
+players' teams and the schedule count as changed: whoever hears a thing twice drops it.
 
 A source polled every few minutes is read again at its next beat, whatever became of this one. The daily and
 the weekly one come back sooner after a failure, for half a day.
@@ -38,7 +41,7 @@ from pipelines.availability import Slate, due_now
 from pipelines.news_claims import reads
 from pipelines.transformers.availability import REACTION_VERDICTS
 from schemas.common import ApiStatus
-from schemas.flows import Heard, LateScratch, Look, LookAnswer, SourceName, VerdictKey
+from schemas.flows import CameIn, LateScratch, Look, LookAnswer, SourceName, VerdictKey
 from services import flow_timers, schedule_change
 
 log = get_logger("source_flow")
@@ -78,9 +81,6 @@ TEAMS_SQL = """
     FROM nba.player_profiles f JOIN nba.players p ON p.id = f.player_id
     WHERE f.team_id IS NOT NULL
 """
-# The teams Dime listens on, by a player on their roster and by a news item about one (backend migration 0083)
-HEAR_PLAYERS_SQL = "SELECT team_id, player_id FROM usr.dime_teams_of_players(%s::integer[])"
-HEAR_NEWS_SQL = "SELECT team_id, news_item_id FROM usr.dime_teams_of_news(%s::bigint[])"
 
 
 async def look(source: SourceName, req: Look) -> LookAnswer:
@@ -117,17 +117,9 @@ def _verdicts(did: str, mark: Optional[str], now: datetime) -> LookAnswer:
     moved = sum(row[8] for row in rows)
     return LookAnswer(did=f"{did}; {moved} verdicts moved, {len(scratches)} of them news before a tip",
                       reprice=moved > 0, timed=[], mark=max(_aware(row[10]) for row in rows).isoformat(),
-                      late_scratches=scratches, heard=_heard_verdicts(scratches))
-
-
-def _heard_verdicts(scratches: list[LateScratch]) -> list[Heard]:
-    if not scratches:
-        return []
-    days = {s.player_id: s.game_date for s in scratches}
-    heard: dict[int, list[VerdictKey]] = {}
-    for team, player in db.execute_sql(HEAR_PLAYERS_SQL, (sorted(days),)).fetchall():
-        heard.setdefault(team, []).append(VerdictKey(player_id=player, game_date=days[player]))
-    return [Heard(team_id=team, verdicts=keys, news=[]) for team, keys in heard.items()]
+                      late_scratches=scratches,
+                      came_in=CameIn(verdicts=[VerdictKey(player_id=s.player_id, game_date=s.game_date) for s in scratches],
+                                     news=[]) if scratches else None)
 
 
 # ---- the news feeds --------------------------------------------------------------------
@@ -156,12 +148,10 @@ def _items(did: str, mark: Optional[str], now: datetime) -> LookAnswer:
             players[player] = team
     to_read = [item for item, (kind, players) in items.items()
                if reads(kind, players, {player: team for player, team in players.items() if team})]
-    heard: dict[int, list[int]] = {}
-    for team, item in db.execute_sql(HEAR_NEWS_SQL, (list(items),)).fetchall():
-        heard.setdefault(team, []).append(item)
+    about_players = [item for item, (_, players) in items.items() if players]
     return LookAnswer(did=f"{did}; {len(items)} new items, {len(to_read)} for the reader",
                       timed=flow_timers.news_to_read(now) if to_read else [], mark=str(max(items)),
-                      heard=[Heard(team_id=team, verdicts=[], news=news) for team, news in heard.items()])
+                      came_in=CameIn(verdicts=[], news=about_players) if about_players else None)
 
 
 # ---- who plays where, and when ---------------------------------------------------------
@@ -184,7 +174,8 @@ async def _schedule(req: Look, now: datetime) -> LookAnswer:
     found = await run_in_db_thread(schedule_change.read, req.mark, now)
     return LookAnswer(did=f"{did}; {'the schedule has moved' if found.moved else 'the schedule stands'}",
                       due_at=await _again("game_start_times", again, now), reprice=found.moved,
-                      timed=await run_in_db_thread(schedule_change.follows, now) if found.moved else [], mark=found.mark)
+                      timed=await run_in_db_thread(flow_timers.on_the_schedule, now) if found.moved else [], mark=found.mark,
+                      came_in=schedule_change.TOLD if found.moved else None)
 
 
 # ---- shared ----------------------------------------------------------------------------

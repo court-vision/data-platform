@@ -16,9 +16,8 @@ from freezegun import freeze_time
 from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
 from schemas.common import ApiStatus
-from schemas.flows import Look
 from schemas.pipeline import PipelineResult
-from services import calendar_flow, pre_game_flow
+from services import pre_game_flow
 
 pytestmark = pytest.mark.integration
 
@@ -51,7 +50,7 @@ class PreGame:
 
     def look(self, at: datetime):
         with freeze_time(at):
-            answer = asyncio.run(calendar_flow.look("pre-game", Look(due_at=at, mark=self.mark)))
+            answer = asyncio.run(pre_game_flow.look(at, at, self.mark))
         self.mark = answer.mark
         return answer
 

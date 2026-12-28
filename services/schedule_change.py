@@ -1,6 +1,7 @@
 """
 A change to the NBA's schedule (a game added, dropped or moved to another day or time), however it was stored,
-and what follows from one: the pricing engine is poked, and what is timed by a tip-off is looked at again.
+and what follows from one: the pricing engine is poked, this service's times that rest on a tip-off are set again
+(flow_timers.on_the_schedule), and the backend is told, whose teams have times of their own.
 
 nba.games has no column that says when a game moved, and three things write it: the weekly read of the whole
 schedule (the schedule source), a night's own game-schedule run, and the postseason's box scores. So each
@@ -23,8 +24,7 @@ from typing import Optional
 from cv_core.logging import get_logger
 from cv_core.nba_calendar import fantasy_day
 from db.base import db
-from schemas.flows import Timer
-from services import flow_timers
+from schemas.flows import CameIn
 
 log = get_logger("schedule_change")
 
@@ -33,12 +33,8 @@ DIGEST = """md5(COALESCE(string_agg(
     concat_ws('|', game_id, game_date, home_team_id, away_team_id, start_time_et), ',' ORDER BY game_id)
     FILTER (WHERE game_date >= %s), ''))"""
 DIGESTS_SQL = f"SELECT {DIGEST}, {DIGEST} FROM nba.games WHERE game_date >= LEAST(%s, %s)"
-# Every team Dime is switched on for (services/ai/checkins.py in the backend: unpaused, and still its owner's)
-DIME_TEAMS_SQL = """
-    SELECT a.team_id FROM usr.autopilot a
-    JOIN usr.teams t ON t.team_id = a.team_id AND t.user_id = a.user_id
-    WHERE a.paused_at IS NULL ORDER BY a.team_id
-"""
+# What the backend hears of one
+TOLD = CameIn(verdicts=[], news=[], schedule_moved=True)
 
 
 @dataclass(frozen=True)
@@ -71,10 +67,3 @@ def _parts(since: Optional[str]) -> Optional[tuple[date, str]]:
     except ValueError:
         log.error("schedule_mark_unreadable", mark=since[:200])
         return None
-
-
-def follows(now: datetime) -> list[Timer]:
-    """The times that rest on the schedule: the day's turn, tonight's fallback look, the next pre-game look,
-    and the check-ins of every team Dime runs, whose next one only the backend can tell."""
-    teams = [Timer(object="Team", key=str(team), due_at=now) for (team,) in db.execute_sql(DIME_TEAMS_SQL).fetchall()]
-    return [*flow_timers.on_the_schedule(now), *teams]

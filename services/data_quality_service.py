@@ -236,11 +236,14 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 #   cv_projection      calendar's preseason-market job)
 #   playoff_bracket,   only on postseason mornings (the calendar's playoffs job),
 #   game_history       and game_history by hand for history loads
+#   daily_actions,     only by hand: the backend does these now, a team at a
+#   lineup_alerts      time, and `job.run` watches it (`team-looks`)
 # (Scheduled pickups, stream lanes and Dime's asks have no pipeline runs: the
 # flows service calls the backend for them, and `scheduled_work_an_hour_overdue`
 # says when one is left waiting.)
 NO_DAILY_RUN: frozenset[str] = frozenset({
     "game_start_times", "news_claims", "preseason_market", "cv_projection", "playoff_bracket", "game_history",
+    "daily_actions", "lineup_alerts",
 })
 
 GAME_NIGHT = "game_night"
@@ -251,14 +254,6 @@ DAILY = "daily"
 # before a noon tip). A post-game run for the night cannot start before its
 # games do, and the night before's last retry is over by 9 AM.
 _NIGHT_RUNS_FROM = {"pre_game": "06:00", "live": "06:00", "post_game": "12:00"}
-
-# The two pre-game automations run on the teams that have them switched on (services/pre_game_schedule.py), so a night has
-# a run to expect only while some team does. What a team's own row (o) leaves empty is the account's (a) to say. The
-# provider is read from the team's league_info, as the schedule reads it: a team may have no row in usr.leagues.
-_SWITCHED_ON = {
-    "daily_actions": "coalesce(o.daily_actions_level, a.daily_actions_level) = 'act'",
-    "lineup_alerts": "coalesce(o.lineup_alerts_enabled, a.lineup_alerts_enabled)",
-}
 
 
 def timing_expectation(config) -> str | None:
@@ -295,21 +290,12 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
             # it. No games that night: nothing was due, and the check passes.
             # `started_at` is UTC without a zone, so the night's start is taken
             # there from Eastern.
-            nobody = f"""
-                    WHEN NOT EXISTS (
-                        SELECT 1 FROM usr.teams t
-                        LEFT JOIN usr.notification_preferences a ON a.user_id = t.user_id
-                        LEFT JOIN usr.notification_team_preferences o ON o.user_id = t.user_id AND o.team_id = t.team_id
-                        WHERE CASE WHEN t.league_info IS JSON OBJECT
-                                   THEN coalesce(t.league_info::json ->> 'provider', 'espn') = 'espn' END
-                          AND {_SWITCHED_ON[name]}
-                    ) THEN 0""" if name in _SWITCHED_ON else ""
             sql = f"""
                 SELECT CASE
                     WHEN NOT EXISTS (
                         SELECT 1 FROM nba.games
                         WHERE game_date = {LAST_DUE_NIGHT_SQL}
-                    ) THEN 0{nobody}
+                    ) THEN 0
                     WHEN EXISTS (
                         SELECT 1 FROM nba.pipeline_runs
                         WHERE pipeline_name = '{name}'

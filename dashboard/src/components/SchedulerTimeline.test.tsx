@@ -149,8 +149,8 @@ describe("a window counted on the server", () => {
     expect(html).toContain('aria-label="live-stats: 210 runs, 8 failed, from Sep 21, 9:15:00 PM CT to Sep 21, 10:59:30 PM CT"')
     // The card counts what the window holds: 210 polls and one bracket refresh.
     expect(html).toContain(">211</span>")
-    // Only the two lanes that fired nothing say so.
-    expect(html.match(/no runs in window/g)).toHaveLength(2)
+    // Only the lane that fired nothing says so.
+    expect(html.match(/no runs in window/g)).toHaveLength(1)
   })
 
   test("a run alone in its column is still its own dot", () => {

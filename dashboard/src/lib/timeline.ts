@@ -50,14 +50,15 @@ export function rangeMs(range: TimelineRange): number {
   return range.hours * HOUR_MS
 }
 
-/** gofer's jobs in display order. The batch three always get a lane;
+/** gofer's jobs in display order. The two every game night needs always get a lane;
  * the rest appear when they have fired inside the window. */
 export const LANES = [
-  "pre-game", "live-stats", "post-game", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
-  "availability", "late-scratch", "news", "news-claims", "scheduled-pickups", "stream-lanes", "dime-checkins", "dime-asks",
+  "live-stats", "post-game", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
+  "availability", "late-scratch", "news", "news-claims", "came-in", "team-looks", "scheduled-pickups", "stream-lanes",
+  "dime-checkins", "dime-asks",
   "player-profiles", "schedule-sync", "playoffs", "preseason-market", "metrics-morning", "metrics-clean-up",
 ] as const
-export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["pre-game", "live-stats", "post-game"])
+export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["live-stats", "post-game"])
 
 export type RunTone = "success" | "failure" | "retried"
 

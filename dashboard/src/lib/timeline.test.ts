@@ -66,14 +66,14 @@ describe("runTone", () => {
 })
 
 describe("buildLanes", () => {
-  test("the batch jobs always have a lane, in order, even with no runs", () => {
-    expect(buildLanes([], now).map((lane) => lane.job)).toEqual(["pre-game", "live-stats", "post-game"])
+  test("a game night's jobs always have a lane, in order, even with no runs", () => {
+    expect(buildLanes([], now).map((lane) => lane.job)).toEqual(["live-stats", "post-game"])
   })
 
-  test("other known jobs appear only with runs, after the batch three", () => {
+  test("other known jobs appear only with runs, after those two", () => {
     const lanes = buildLanes([run({ job_name: "playoffs" })], now)
-    expect(lanes.map((lane) => lane.job)).toEqual(["pre-game", "live-stats", "post-game", "playoffs"])
-    expect(lanes[3].runs).toHaveLength(1)
+    expect(lanes.map((lane) => lane.job)).toEqual(["live-stats", "post-game", "playoffs"])
+    expect(lanes[2].runs).toHaveLength(1)
   })
 
   test("runs outside the window are dropped", () => {
@@ -189,13 +189,13 @@ describe("counted columns", () => {
   test("a lane is its columns, and holds as many runs as they count", () => {
     const counted = { buckets: [bucket("2026-09-20T03:00:00"), bucket("2026-09-22T03:00:00", { runs: 90 })], bucketMs }
     const lanes = buildLanes([], now, week, counted)
-    expect(lanes.map((lane) => [lane.job, lane.count])).toEqual([["pre-game", 0], ["live-stats", 300], ["post-game", 0]])
-    expect(lanes[1].counted?.buckets).toHaveLength(2)
+    expect(lanes.map((lane) => [lane.job, lane.count])).toEqual([["live-stats", 300], ["post-game", 0]])
+    expect(lanes[0].counted?.buckets).toHaveLength(2)
   })
 
   test("a column older than the window is neither drawn nor counted", () => {
     const counted = { buckets: [bucket("2026-09-10T03:00:00"), bucket("2026-09-22T03:00:00")], bucketMs }
-    expect(buildLanes([], now, week, counted)[1].count).toBe(210)
+    expect(buildLanes([], now, week, counted)[0].count).toBe(210)
     expect(clusterBuckets(counted, [], now, week)).toHaveLength(1)
   })
 

@@ -182,12 +182,11 @@ def engine(monkeypatch):
 
 
 @pytest.fixture
-def late_scratches(integration_db, monkeypatch):
+def late_scratches(integration_db):
     """What the availability source's look passes on to the late-scratch swap (services/source_flow.py), whoever
     wrote it: ask it with the time of the look (UTC), and it answers with what is new since it was last asked."""
     from services import source_flow
 
-    monkeypatch.setattr(source_flow, "_heard_verdicts", lambda scratches: [])       # Dime's teams: test_source_flow.py
     (began,), = db.execute_sql("SELECT clock_timestamp()").fetchall()
     mark = began.isoformat()                                    # the database's clock is never frozen
 
@@ -202,7 +201,7 @@ def late_scratches(integration_db, monkeypatch):
 
 
 class Teams:
-    """The accounts' teams: what is switched on for each, and whom Dime has on a roster."""
+    """The accounts' teams: what is switched on for each."""
 
     def add(self, team_id: int, *, account: dict | None = None, provider: str = "espn", **own) -> int:
         """A team with an account of its own. `account` and `own` are the notification settings of the two."""
@@ -214,17 +213,6 @@ class Teams:
             NotificationTeamPreference.create(user=team_id, team_id=team_id, **own)
         return team_id
 
-    def dime(self, team_id: int, *players: int, paused: bool = False, listens: bool = True) -> int:
-        """Dime runs a team, and last read these players on it."""
-        self.add(team_id)
-        db.execute_sql(
-            "INSERT INTO usr.autopilot (team_id, user_id, paused_at, paused_by, ai_rows) VALUES (%s, %s, %s, %s, %s)",
-            (team_id, team_id, datetime(2026, 1, 1) if paused else None, "user" if paused else None,
-             ["late_scratch"] if listens else []))
-        for player in players:
-            db.execute_sql("INSERT INTO usr.autopilot_rosters (team_id, player_id) VALUES (%s, %s)", (team_id, player))
-        return team_id
-
     def settle(self, team_id: int, kind: str, day: date, status: str = "sent") -> None:
         """A team's day is done for an automation, as its pipeline logs it."""
         key = {"user": team_id, "team_id": team_id, "notification_type": kind, "notification_date": day}
@@ -232,46 +220,10 @@ class Teams:
         NotificationLog.update(status=status).where(NotificationLog.id == row.id).execute()
 
 
-# usr.autopilot, usr.autopilot_rosters and the two reads of them, as the backend's migrations 0042, 0044, 0075
-# and 0083 leave them, for a database those migrations never ran on (their own tests are the backend's)
-DIME_TEAMS_SQL = """
-    CREATE TABLE IF NOT EXISTS usr.autopilot (
-        team_id integer PRIMARY KEY REFERENCES usr.teams (team_id) ON DELETE CASCADE,
-        user_id integer NOT NULL REFERENCES usr.users (user_id) ON DELETE CASCADE,
-        paused_at timestamptz, paused_by text,
-        ai_rows text[] NOT NULL DEFAULT '{}', autopilot boolean NOT NULL DEFAULT false);
-    CREATE TABLE IF NOT EXISTS usr.autopilot_rosters (
-        team_id integer NOT NULL REFERENCES usr.teams (team_id) ON DELETE CASCADE,
-        player_id integer NOT NULL, PRIMARY KEY (team_id, player_id));
-    CREATE FUNCTION usr.dime_teams_of_players(players integer[]) RETURNS TABLE (team_id integer, player_id integer)
-    LANGUAGE sql STABLE AS $$
-        SELECT r.team_id, r.player_id
-          FROM usr.autopilot_rosters r
-          JOIN usr.autopilot a ON a.team_id = r.team_id
-          JOIN usr.teams t ON t.team_id = a.team_id AND t.user_id = a.user_id
-         WHERE r.player_id = ANY ($1) AND a.paused_at IS NULL AND (a.autopilot OR 'late_scratch' = ANY (a.ai_rows))
-         ORDER BY 1, 2
-    $$;
-    CREATE FUNCTION usr.dime_teams_of_news(items bigint[]) RETURNS TABLE (team_id integer, news_item_id bigint)
-    LANGUAGE sql STABLE AS $$
-        SELECT DISTINCT h.team_id, i.id
-          FROM nba.news_items i
-          JOIN nba.news_item_players n ON n.news_item_id = i.id
-          JOIN LATERAL usr.dime_teams_of_players(ARRAY[n.player_id]) h ON true
-         WHERE i.id = ANY ($1) AND i.kind IN ('injury', 'availability', 'lineup', 'transaction')
-           AND i.published_at >= now() - interval '3 hours'
-         ORDER BY 1, 2
-    $$;
-"""
-
-
 @pytest.fixture
 def teams(integration_db):
     """No team yet, and the tables that hold them."""
     db.create_tables([NotificationLog], safe=True)
-    (real,), = db.execute_sql("SELECT to_regprocedure('usr.dime_teams_of_news(bigint[])') IS NOT NULL").fetchall()
-    if not real:
-        db.execute_sql(DIME_TEAMS_SQL)
     db.execute_sql("TRUNCATE usr.users, usr.teams RESTART IDENTITY CASCADE")
     yield Teams()
     db.execute_sql("TRUNCATE usr.users, usr.teams RESTART IDENTITY CASCADE")
