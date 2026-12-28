@@ -65,7 +65,7 @@ yarl==1.22.0
 typestry @ https://github.com/court-vision/typestry/archive/a25d25db563e1106c25a1daa18c8d84221b2a814.tar.gz
 # What we measure, sent to the metrics proxy (services/ops_checks.py, services/price_checks.py). It takes its messages from
 # typestry too, so the pin above has to be a commit that has the `metrics` contract
-metrics-client @ https://github.com/court-vision/moxie/archive/98347a609a8d79e399528a41fddb6488df81f74a.tar.gz#subdirectory=clients/python
+metrics-client @ https://github.com/court-vision/moxie/archive/de2aa4931a825d4539929fa889246b3f95ab39f8.tar.gz#subdirectory=clients/python
 # What this service and the backend both need, the tables both use among it. Its own
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services
