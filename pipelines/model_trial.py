@@ -16,7 +16,7 @@ Started when a refit on trial has a new night (services/model_tuning.py says whe
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 from cv_core.logging import get_correlation_id
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
@@ -27,7 +27,7 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from services import model_tuning, model_versions
-from services.alert_service import AlertEvent, get_alert_service
+from services import owners
 from services.engine_client import engine_client_from_settings
 
 PAGE = "https://data.courtvision.dev/model/versions"
@@ -82,13 +82,12 @@ class ModelTrialPipeline(BasePipeline):
         points = next((mark["gain"] for mark in version.board
                        if (mark["when"], mark["figure"]) == ("tonight", "points")), None)
         closer = f" ({points:.2%} closer on tonight's points)" if points and points > 0 else ""
-        get_alert_service().notify(AlertEvent(
-            key=f"model_live:{version.id}",
-            severity="notice",
-            title=f"The pricing model tuned itself: refit {version.id} is live",
-            body=(f"Its numbers did better on {len(version.seasons)} past seasons they had not seen{closer}, then did "
-                  f"no harm on {len(nights)} new nights beside the live ones, {nights[0]:%b} {nights[0].day} to "
-                  f"{nights[-1]:%b} {nights[-1].day}. Prices are worked out on them from now on. What moved, and "
-                  f"Go back: {PAGE}?version={version.id}"),
-            dedupe=timedelta(days=1),
-        ))
+        owners.tell(
+            f"model-live/{version.id}",
+            f"The pricing model tuned itself: refit {version.id} is live",
+            f"Its numbers did better on {len(version.seasons)} past seasons they had not seen{closer}, then did "
+            f"no harm on {len(nights)} new nights beside the live ones, {nights[0]:%b} {nights[0].day} to "
+            f"{nights[-1]:%b} {nights[-1].day}. Prices are worked out on them from now on. What moved, and "
+            f"Go back: {PAGE}?version={version.id}",
+            by="email", url=f"{PAGE}?version={version.id}",
+        )

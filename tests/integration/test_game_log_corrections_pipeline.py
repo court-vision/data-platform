@@ -159,7 +159,7 @@ def test_a_second_run_finds_nothing_left_to_correct(season):
 
 
 @pytest.mark.integration
-def test_a_log_that_cannot_be_read_costs_the_corrections_not_the_night(season, alerts):
+def test_a_log_that_cannot_be_read_costs_the_corrections_not_the_night(season, measured):
     teammates = tuple(_row(100 + n, f"Teammate {n}", TONIGHT, NIGHT, "PHX", PTS=8) for n in range(8))
 
     result, asked = _run(
@@ -175,8 +175,8 @@ def test_a_log_that_cannot_be_read_costs_the_corrections_not_the_night(season, a
     assert {end for _, _, end in asked} == {NIGHT - timedelta(days=1)}
     assert _line(BOOKER, TONIGHT).pts == 27
     assert _line(BOOKER, PHX_UTA).tov == 3
-    # One failure beside a night of lines is not an alert.
-    assert alerts.keys() == []
+    # One failure beside a night of lines is nothing to look at.
+    assert [point["outcome"] for point in measured("pipeline.whole")] == ["ok"]
 
 
 @pytest.mark.integration

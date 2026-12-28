@@ -105,6 +105,9 @@ data-platform/
 │   ├── model_tuning.py          # When a refit is made and tried, without anyone pressing a button
 │   ├── model_ideas.py           # What has been tried on the pricing model, as the engine tells it
 │   ├── night_prices.py          # Tonight's prices, kept as the engine changes them
+│   ├── ops_checks.py            # What we measure of our own jobs, pipelines and nights, and when it alerts
+│   ├── price_checks.py          # The same, of the boards and tonight's prices
+│   ├── owners.py                # Telling the owners something at once, through the notification service
 │   └── notification_service.py  # cv-core's alert sender with this service's settings
 ├── utils/
 │   ├── patches.py           # Monkey-patches nba_api (applied before any imports)
@@ -225,21 +228,17 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `FEATURES_SERVER_ENDPOINT` | No | — | The features service, the only one that values the morning's standard boards (`POST /v1/boards/daily`, on the facts `services/board_facts.py` reads), the projections editor's ranks (`POST /v1/boards/standard`) and the move ledger's moves (`POST /v1/ledger/score`). Its pricing engine also builds each morning's live projection and the analyst's pair (`POST /v1/morning`), prices a note tried in the projections editor (`POST /v1/morning/try`) and works out the preseason projection from the inputs this platform sends it (`POST /v1/preseason`: the `cv-projection` pipeline, the projections editor's lines and its preview of an adjustment), all through `services/engine_client.py`. When it can't answer, the boards, ledger, live projection, analyst and cv-projection runs fail and the next one asks again; the editor's page and its previews answer 503 (with the engine up and only the valuation away, the page shows its lines without ranks). Must be `http://*.railway.internal` on Railway: prod `http://features.railway.internal:8080` (a reference to the api's) |
 | `FEATURES_TOKEN` | No | — | The token the features service checks (`Authorization: Bearer`), the one the backend and gofer send it (a reference to the api's). Unset → no boards, no ranks and no ledger (those runs fail) |
 | `RESTATE_INGRESS_URL` | No | — | Restate's ingress, where a change made by hand (a forced post-game run, a backfill, the dashboard's Reprice now) tells the durable flows to have the engine price again (`services/flows_client.py`). Unset → nothing is told, and Reprice now answers 503. Must be `http://*.railway.internal` on Railway: prod `http://restate.railway.internal:8080` |
-| `METRICS_URL` | No | — | Where the metrics proxy ([moxie](https://github.com/court-vision/moxie)) is, for what this service measures about itself (`services/price_checks.py`). Unset, or without its token → nothing is kept or sent, and nothing else changes. On Railway a reference to moxie's private address |
+| `METRICS_URL` | No | — | Where the metrics proxy ([moxie](https://github.com/court-vision/moxie)) is, for what this service measures about itself (`services/ops_checks.py`). Unset, or without its token → nothing is kept or sent, and nothing else changes. On Railway a reference to moxie's private address |
 | `METRICS_TOKEN` | No | — | The token the metrics proxy takes (a reference to moxie's) |
 | `ANALYST_MAX_READS` | No | `20` | The most players the analyst reads in a run (the `analyst` pipeline, once a morning), the strongest reasons first; the rest wait for the next run. Only players the points board ranks in its top 200, or who already carry a note of the analyst's, are screened at all. The model, the prompt and the month's budget for reads are the backend's (`ANALYST_*` there) |
 | `ANALYST_LIVE` | No | `true` | Whether the analyst's notes reach the projection and boards everybody sees (the Live rankings plan, step 5). `false` puts it back in shadow from the next run: its notes then move only a second projection and second boards, and the morning's projection is built without them |
 | `BACKEND_TIMEOUT_SECONDS` | No | `45` | Read timeout per evaluate call (connect timeout is fixed at 5 s; no retry) |
-| `OPS_ALERT_USER_IDS` | No | — | usr.users ids (comma-separated) who get ops alerts through the app: critical ones and their recoveries by push (email when no device takes it), warnings by email. Set on **production only**. See [Alerting](#alerting) |
+| `OPS_ALERT_USER_IDS` | No | — | usr.users ids (comma-separated) of the app's owners, for what `services/owners.py` tells them. Set on **production only**. See [Alerting](#alerting) |
+| `NOTIFIER_URL`, `NOTIFIER_TOKEN` | No | — | The notification service (gofer's `notifier`), over private networking on Railway, and the token it takes. Without them the owners aren't told. See [Alerting](#alerting) |
 | `RAILWAY_WEBHOOK_TOKEN` | No | — | Bearer token Railway's project webhook sends to `POST /v1/webhooks/railway`, and the only token that route takes (never the pipeline token). Unset → the route answers 503. Set on **production only**. See [Alerting](#alerting) |
-| `ALERT_WEBHOOK_URL` | No | — | Discord (or Slack) incoming webhook for ops alerts (`#cv-alerts`). With neither this nor `OPS_ALERT_USER_IDS`, alerts are a no-op; set on **production only**. See [Alerting](#alerting) |
-| `ALERT_WEBHOOK_FORMAT` | No | `discord` | `discord` (embeds) or `slack` (`{"text": ...}`) |
-| `ALERTS_ENABLED` | No | `true` | `false` silences ops alerts (the owners and the webhook) |
-| `ALERT_CRON_STREAK_THRESHOLDS` | No | see `core/settings.py` | JSON map: consecutive gofer failures before `cron_failure_streak` fires |
-| `ALERT_CRON_STREAK_DEFAULT_THRESHOLD` | No | `2` | Threshold for jobs not in the map |
 | `SENTRY_DSN` | No | — | Sentry DSN; unset → the SDK is not initialised |
 | `SENTRY_ENVIRONMENT` | No | Railway environment name, else `development` | Sentry environment tag |
-| `APP_VERSION` | No | — | Build identifier reported by `/health`, logs, alert footers and Sentry's release. The deploy workflow sets it (`railway variable set APP_VERSION=<sha7>`) before `railway up`; falls back to `RAILWAY_GIT_COMMIT_SHA[:7]`, then `dev` |
+| `APP_VERSION` | No | — | Build identifier reported by `/health`, logs and Sentry's release. The deploy workflow sets it (`railway variable set APP_VERSION=<sha7>`) before `railway up`; falls back to `RAILWAY_GIT_COMMIT_SHA[:7]`, then `dev` |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `LOG_FORMAT` | No | `json` | `json` (production) or `console` (development) |
 | `SERVICE_NAME` | No | `court-vision-data-platform` | Appears in all log entries |
@@ -372,7 +371,7 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/internal/pipelines/deploy` | Nightly production deploy: GitHub `repository_dispatch` (`nightly-deploy`) to the backend and data-platform repos. `?service=backend\|data_platform` limits it to one; `?source=manual` (dashboard) self-records the run in `nba.cron_job_runs`. Answers **502** `{"status":"error","error_code":"DEPLOY_DISPATCH_FAILED","data":{...}}` when any dispatch fails (so gofer records a failure) and posts a `deploy_dispatch_failed` alert |
+| `POST` | `/v1/internal/pipelines/deploy` | Nightly production deploy: GitHub `repository_dispatch` (`nightly-deploy`) to the backend and data-platform repos. `?service=backend\|data_platform` limits it to one; `?source=manual` (dashboard) self-records the run in `nba.cron_job_runs`. Answers **502** `{"status":"error","error_code":"DEPLOY_DISPATCH_FAILED","data":{...}}` when any dispatch fails (so gofer would record a failure) |
 
 ### Durable flows
 
@@ -393,7 +392,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/internal/cron/job-runs` | Ingest one gofer execution report (fires `cron_failure_streak` / recovered alerts) |
+| `POST` | `/v1/internal/cron/job-runs` | Ingest one gofer execution report: a row, and a point of `job.run` (see [Alerting](#alerting)) |
 | `GET` | `/v1/internal/cron/job-runs` | Recent runs for the dashboard timeline (`?limit`, `?job_name`) |
 
 ### Background Job Status
@@ -465,9 +464,9 @@ Three groups of checks run together, one scalar query each (`0` rows offending p
 
 | Group | What it asserts | Severity |
 |---|---|---|
-| Structural | One table at a time: required fields, references, ranges | Mostly critical (a critical failure alerts) |
+| Structural | One table at a time: required fields, references, ranges | Mostly critical (a critical failure alerts at once) |
 | Consistency | One table held against another, over the last 7 game nights that are due (a night is due once its 6 AM ET deadline has passed): season totals and rolling averages against the game log, team records and game scores against the schedule, live players against settled game rows. `services/consistency_checks.py` | All warning until they have run against a live season |
-| Timing | Each pipeline ran when a run was due: the pre-game, live and post-game batches for the last due night (the consistency checks' night) when it had games, and nothing when it had none, however recent the last night with games; a pipeline on a daily or faster cron job in the last 24 hours. No check for one nothing schedules (`season_history`, `injury_report_history`), one that runs only when the nights call for it (`model_refit`, `model_trial`), or a weekly one (`game_start_times`). Scheduled pickups, Dime's asks and Dime's check-ins run on the backend, so gofer's failure-streak alert watches them | Warning |
+| Timing | Each pipeline ran when a run was due: the pre-game, live and post-game batches for the last due night (the consistency checks' night) when it had games, and nothing when it had none, however recent the last night with games; a pipeline on a daily or faster cron job in the last 24 hours. No check for one nothing schedules (`season_history`, `injury_report_history`), one that runs only when the nights call for it (`model_refit`, `model_trial`), or a weekly one (`game_start_times`). Scheduled pickups, Dime's asks and Dime's check-ins run on the backend, so `job.run` watches them (see [Alerting](#alerting)) | Warning |
 
 A failed consistency check keeps its first 5 offending rows in `details.sample`, so the run page can say which player and which night. Facts about one night (a score, a game link) stay failing until repaired or 7 days old; running totals (season stats, team records, rolling averages) are judged on their newest row, so last night's lag is red this morning and gone once the table catches up. To replay them over past nights, build them with a pinned window: `build_consistency_checks(through=date(2026, 4, 12))`.
 
@@ -477,7 +476,7 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/v1/webhooks/railway` | `RAILWAY_WEBHOOK_TOKEN` (a custom header on Railway's webhook) | Railway's project webhook: a deploy that failed, crashed or ran out of memory is a critical ops alert. Answers without a database connection. See [Alerting](#alerting) |
+| `POST` | `/v1/webhooks/railway` | `RAILWAY_WEBHOOK_TOKEN` (a custom header on Railway's webhook) | Railway's project webhook: a deploy that failed, crashed or ran out of memory is a push to the owners. Answers without a database connection. See [Alerting](#alerting) |
 
 ### Health
 
@@ -485,7 +484,7 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 |---|---|---|
 | `GET` | `/` | Service info |
 | `GET` | `/ping` | Liveness only (static; never touches the database) |
-| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). A 503 posts a `health_degraded` alert (30 min dedupe per process). Railway, Better Stack and CI assert `.status == "ok"` |
+| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). Railway, Better Stack and CI assert `.status == "ok"` |
 
 ## Pipeline Architecture
 
@@ -535,7 +534,7 @@ class MyPipeline(BasePipeline):
 A look decides here whether work is needed. The post-game decisions are pure functions in `pipelines/gates.py`, each returning a stable reason slug that is logged, stored in `nba.pipeline_batches`, and asserted on in tests.
 
 - **pre-game**: a team is due from its own time before the first tip until its cutoff, once a game day (`services/pre_game_schedule.py`)
-- **post-game**: one pipeline a look, each once a night, once all games are final (or the window has opened) and, for the ESPN-gated ones, once ESPN's batch has landed; the look at the window's close sweeps the night and alerts on anything that never ran
+- **post-game**: one pipeline a look, each once a night, once all games are final (or the window has opened) and, for the ESPN-gated ones, once ESPN's batch has landed; the look at the window's close sweeps the night and says what never ran (`post_game.night`)
 - **live-stats**: checks NBA game schedule; answers `quiet: true` when no game is on, and gofer then asks every 15 s instead of every 5. Each game's clock, period, status and score come from its live box score, read in the same run (the scoreboard file moves about once in ten minutes; it lists the games and stands in for a box score that cannot be read). The box scores are read together and a game is written in three statements. A game whose final box score is stored (`stored_final_games` in `pipelines/live_game_stats.py`: read by a successful run `LIVE_STATS_SETTLE_MINUTES` after it went final, no row still live) is skipped; when every game of the night is (each game in `nba.games` for the date, or on the scoreboard when that has none, and each a run's scoreboard listed), the endpoint answers `quiet: true` without running the pipeline. A final box score also goes into the game log (`nba.player_game_stats`, under the live run) the moment it is final, and the answer's `night.lines_at` moves on it (gofer sends that to the Night flow, which has the pricing engine price again), so the engine prices the game as played right away: an unchanged re-read writes nothing, and a line the night's box-score batch stored is never written over, the game's or one of its date stored with no game (the rows are locked for the write, and a new line gives way to one written first; the batch stores the NBA's game log over the live lines). Its lines follow the game log's rule on who played: a player the box score marks as played with no time on the clock (on for a dead ball) is in, with `min` 0. The live projection's morning build still waits for that batch: a game whose every line the live run wrote does not count as in (`live_written_games`). Once a game of the day is over, its teams' players read their availability verdicts as the next day will (`known_absences`'s `turned`, in lockstep with the engine), so a verdict the NBA's report already wrote for tomorrow's game counts over tonight's
 
 #### The ESPN batch gate
@@ -570,7 +569,7 @@ Four things that were wrong here before the 2026 hardening, kept as a record bec
 - `ctx.date_override` — backfill date (None = not a backfill). Pipelines key data-readiness checks off this, so it must not be set for ordinary runs
 - `ctx.nba_date` — the triggering batch's game date, computed once and shared by every pipeline in the batch
 - `ctx.options` — free-form per-run options from the trigger (e.g. `{"source": "cdn"}`)
-- Auto-creates a `pipeline_run` audit record on start; marks success/failure on completion; a failure is reported to Sentry and posts a `pipeline_failed` alert. A readiness check that finds the upstream data not there yet raises `DataNotReady` (`pipelines/base.py`): still a `failed` run, so the next poll retries it, but it posts `pipeline_waiting` instead and is not sent to Sentry
+- Auto-creates a `pipeline_run` audit record on start; marks success/failure on completion; a failure is reported to Sentry and is a failed point of `pipeline.run`, which alerts. A readiness check that finds the upstream data not there yet raises `DataNotReady` (`pipelines/base.py`): still a `failed` run, so the next poll retries it, but nothing alerts and it is not sent to Sentry
 
 ### Audit Trail
 
@@ -607,42 +606,36 @@ The `/v1/internal/pipelines/all` endpoint returns immediately with a `job_id`. P
 
 ## Alerting
 
-`services/alert_service.py` sends ops alerts to the app's owners and/or one Discord (or Slack) incoming webhook. Both are set on production only; with neither (local, tests, staging) every event is a logged no-op.
+What goes wrong here reaches the app's owners in two ways, and neither is a sender of our own.
 
-- **The owners** (`OPS_ALERT_USER_IDS`, usr.users ids, comma-separated) hear through the app's own sender (cv_core.notifications, the same Resend email and web push the user alerts use). A **critical** alert and its **recovered** note push to every device the owner turned push on for, and email when no device takes it (none enrolled, every push refused, the devices couldn't be read, or no `VAPID_PRIVATE_KEY`); a **warning** emails, and so does a **notice**, which tells of something the app did by itself and asks for nothing. An email counts as delivered only with `RESEND_API_KEY` set (without it the sender only logs it). A push's tag is `ops:<key>`, so the recovered note replaces the alert on the phone, and a tap opens the app. The owner's own alert channel picks don't apply: ops alerts aren't one of the kinds in the Notifications table.
-- **The webhook** (`ALERT_WEBHOOK_URL`) gets every alert, as before. The GitHub Actions failure steps post there too, when their `ALERT_WEBHOOK_URL` secret is set.
-- One destination failing never stops the other; `notify` answers True when at least one took it.
-- **Railway's project webhook** posts deploys that failed, crashed or ran out of memory to `POST /v1/webhooks/railway` on the public port, with `Authorization: Bearer <RAILWAY_WEBHOOK_TOKEN>` as a custom header (its own secret, so Railway never holds the token that starts pipelines, and it can be changed alone): each is a critical `railway:<event>:<environment>:<service>` alert (30 min dedupe, so a crash loop is one alert). Anything else Railway sends, and preview environments, are answered 200 and dropped. Set up in Railway: project Settings, Webhooks: URL `https://data.courtvision.dev/v1/webhooks/railway`, events Deployment failed, crashed and OOM killed, and the header. The route needs no database connection, so with Postgres down the alert still reaches `ALERT_WEBHOOK_URL` (owners need the database for their devices and address). The data platform's own outage is the outside uptime check's to report: a service that is down can't take its own crash event.
-- **The morning check** is gofer's `data-quality` job (7:00 AM ET), `POST /v1/internal/quality/run?triggered_by=gofer`: critical checks alert one by one (`quality_critical`), and the warning checks that failed go in one `quality_warnings` email. Runs started by hand, from the dashboard or from the `quality-check` workflow (now manual only) send no list.
+- **What we measure** goes to our own metrics proxy ([moxie](https://github.com/court-vision/moxie)), which keeps it, shows it on the dashboard's Metrics page and alerts by the rule declared beside each metric. A **critical** alert is a push the moment it opens and another when it is over; a **warning** is a line in the one email of the morning. The proxy keeps its open alerts in the database, so a deploy never sends one again, and a problem that lasts is told once.
+- **What can't wait for a point** goes straight to the notification service (`notifier`, in [gofer](https://github.com/court-vision/gofer)) through `services/owners.py`, for each id of `OPS_ALERT_USER_IDS`: what Railway says broke (a push), and that the pricing model tuned itself (an email).
 
-- **Dedupe is in memory, per `key`, per process.** An event whose key was sent less than its window ago is dropped (`alert_deduped` log line). The private and public uvicorn processes keep separate maps and a restart clears them, so a crash-looping service can re-send once per restart — Railway's "crashed" webhook is the primary signal there. The stamp is recorded before the POST, so a dead webhook cannot turn every event into a 5 s stall.
-- **Never raises.** A failed POST is one `alert_send_failed` warning; pipeline threads, request handlers and `/health` are never affected. The call is synchronous (`httpx.Client`, 5 s timeout); async callers use `notify_async`.
-- Discord embeds carry the title (prefixed `[CRITICAL]`, `[WARNING]`, `[NEWS]` or `[RECOVERED]`), description, colour by severity, fields, timestamp and a footer `<environment> · <version>`; Slack gets the same as `{"text": ...}`. Bodies are scrubbed for `token=`/`espn_s2=`-style secrets.
-- `recovered(key, ...)` posts a green note and clears `key`'s dedupe stamp so the next occurrence alerts again.
+Both need their settings (`METRICS_URL` and `METRICS_TOKEN`, `NOTIFIER_URL` and `NOTIFIER_TOKEN`). Without them, as in a local run, nothing is sent and nothing else changes. The GitHub Actions failure steps post to a Discord webhook of their own, when the `ALERT_WEBHOOK_URL` secret is set.
+
+**Railway's project webhook** posts deploys that failed, crashed or ran out of memory to `POST /v1/webhooks/railway` on the public port, with `Authorization: Bearer <RAILWAY_WEBHOOK_TOKEN>` as a custom header (its own secret, so Railway never holds the token that starts pipelines, and it can be changed alone). Each is one push per service and kind every half hour, so a crash loop isn't a push a restart. Anything else Railway sends, and preview environments, are answered 200 and dropped; when the owners couldn't be told the answer is 503, and Railway tries again. Set up in Railway: project Settings, Webhooks: URL `https://data.courtvision.dev/v1/webhooks/railway`, events Deployment failed, crashed and OOM killed, and the header. Neither the route nor the notification service needs the database to be up. The data platform's own outage is the outside uptime check's to report: a service that is down can't take its own crash event.
 
 ### Little checks in the code
 
-A check beside the code it is about goes to our own metrics proxy ([moxie](https://github.com/court-vision/moxie)), which keeps it, shows it on the dashboard's Metrics page and alerts by the rule declared with it: `services/price_checks.py` has `board.prices` (a board stored in the morning has enough players) and `night.prices` (every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none). Recording one returns at once and never raises, and no code may read one back to decide anything. Declare a new one in a module that both processes import (`main.py` and `main_public.py`): each says what it measures when it starts, and the proxy goes by the last list; `tests/unit/test_price_checks.py` holds the two to the same.
+A metric or a check is declared at the top of the module it is about, with its rule and what to do about it. Recording one returns at once and never raises, and no code may read one back to decide anything. A point holds ids and fixed words, never a name or what an error said: that is in the logs, under the run's id. Declare a new one in a module that both processes import (`main.py` and `main_public.py`): each says what it measures when it starts, and the proxy goes by the last list; `tests/unit/test_price_checks.py` holds the two to the same.
 
-### Event catalogue
+| Metric | One point of it | An alert after |
+|---|---|---|
+| `job.run` | A run that gofer reported, by job | Critical. Two failures in a row, or the job's own number in `IN_A_ROW`: nine of `live-stats` (45 s), three of a durable flow's look |
+| `pipeline.run` | A run of a pipeline. One that found its source not there yet (`DataNotReady`) is a normal no, which no rule counts | Critical, one failure. Warning after ten in a row for the four that run all day (`live_game_stats`, `news_feed`, `availability`, `news_claims`), whose job has its own rule |
+| `pipeline.whole` | Whether a run that went through got nearly all it went for: not when nothing succeeded, or more than 20 % was lost | Warning, one. Three in a row for `news_feed` and `availability`, 24 for `live_game_stats` |
+| `post_game.night` | A night whose post-game window closed: whether every pipeline ran. Once a night, latched on a `window_closed` row in `nba.pipeline_batches` | Critical, one |
+| `health` | What `GET /health` found of the database and, on the public port, of the private server. When it changes, and otherwise once a minute | Critical, two in a row of one of them |
+| `quality.check` | A data check: how many rows were wrong, with the first five of them. See `services/data_quality_service.py` | One: critical for a `critical` check, else a warning |
+| `lineup_alerts.backend` | A look at the lineups: whether the backend answered for all but two teams | Warning, one |
+| `model.finding` | What the newest scored night says of the pricing model, by finding: over four weeks (ten nights or more), lines or minutes that run at least half a point or half a minute high or low, chances to play at least 4 points off, each three times past what luck does, or lines no closer than a plain season average. It is well again once no night of two weeks has had it | Warning, one |
+| `espn_id.clash` | Whether every ESPN id went to the player it was matched to. One that another row of `nba.players` holds is left there, and his line is stored without it | Warning, one |
+| `board.prices` | A board stored in the morning has enough players (`services/price_checks.py`) | Warning, one |
+| `night.prices` | Every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none | Warning, two in a row |
 
-| `key` | Severity | Fires when | Dedupe | Hook |
-|---|---|---|---|---|
-| `pipeline_failed:<pipeline>` | critical | `execute()` raised (anything but `DataNotReady`, next row); the run is recorded as `failed` and the exception is captured by Sentry. Live-stats failing all night is one message | 6 h | `pipelines/base.py` `_run_sync` |
-| `pipeline_waiting:<pipeline>` | warning | `execute()` raised `DataNotReady`: a readiness check found the NBA API without the night's games yet (`player_game_stats`, `player_season_stats`, `team_stats`), or with a game it has not finished with (`game_schedule`: still in play in the league game log, behind its final box score, or on a poll that could not read the box scores). The run is recorded as `failed` so the next poll of the night's window retries it; nothing goes to Sentry. Its own key, so a night of waiting does not use up `pipeline_failed`'s window. A night that never completes still ends in `post_game_incomplete` | 6 h | `pipelines/base.py` `_run_sync` |
-| `pipeline_partial:<pipeline>` | warning | A *successful* run with `records_failed > 0` where nothing succeeded (`records_processed == 0`) or more than 20 % of attempted records (processed + failed) failed | 24 h | `PipelineContext.mark_success` |
-| `cron_failure_streak:<job>` | critical | A gofer failure report brings the job's consecutive failures (counted over its last 10 rows) to **exactly** its threshold: in `ALERT_CRON_STREAK_THRESHOLDS`, unknown jobs 2 (a failed look of a durable flow counts, and is tried again after 30 s, then a minute, and so on) | 6 h | `POST /v1/internal/cron/job-runs` |
-| `cron_failure_streak:<job>:recovered` | info | A success report follows a streak ≥ threshold; also clears the streak key's dedupe | — | same |
-| `post_game_incomplete:<nba_date>` | critical | The post-game window closed with one or more pipelines having no successful run for that NBA date. Fires once per night — latched on a `window_closed` row in `nba.pipeline_batches`, so it survives the 03:00 CST deploy landing mid-window | 12 h | `services/post_game.py` `incomplete_alert` |
-| `deploy_dispatch_failed` | critical | Any GitHub `repository_dispatch` in `POST /v1/internal/pipelines/deploy` raised or answered non-2xx; the endpoint answers 502 so gofer records a failure (which in turn feeds the `deploy` streak, threshold 1) | 12 h | `api/v1/pipelines.py` |
-| `quality_critical:<check>` | critical | A `critical`-severity data-quality check failed or errored in a run | 24 h | `DataQualityService.run_checks` |
-| `quality_warnings` | warning | The morning run (gofer's `data-quality` job) had warning checks fail: one alert listing each with its message | 20 h | `DataQualityService.run_checks` |
-| `model_finding:<finding>` | warning | The newest night's score leaves the pricing model wrong in a way that has lasted: over four weeks (ten nights or more), lines or minutes that run at least half a point or half a minute high or low (`points_high`, `points_low`, `minutes_high`, `minutes_low`), chances to play at least 4 points off (`chance`), both three times past what luck does, or lines no closer than a plain season average (`average`). Sent once: not when any night of the two weeks before had it, nor when an old night is scored again | 20 h | `ModelScorePipeline._tell` |
-| `model_live:<version>` | notice | A refit of the pricing model held on a week of new games and the engine prices from it now | 24 h | `pipelines/model_trial.py` |
-| `railway:<event>:<environment>:<service>` | critical | Railway's project webhook reports a deploy that failed, a crash or an out-of-memory kill (not preview environments) | 30 min | `POST /v1/webhooks/railway` |
-| `espn_id_taken:<espn_id>` | warning | `player_game_stats` matched a box-score player to an ESPN id by name, but another `nba.players` row already holds it (`espn_id` is unique). His line is stored without the id and the holder keeps it; the fields name both rows. Clear the wrong row's `espn_id` and the next run gives it to him | 24 h | `pipelines/player_game_stats.py` `claim_espn_id` |
-| `lineup_alerts_backend_unavailable` | warning | Three or more team evaluations in one `lineup_alerts` run got no usable answer from the backend (`services/backend_client.py`: connection error, timeout, non-200, malformed body). Those teams are logged `failed` and retried next poll | 6 h | `LineupAlertsPipeline.execute` |
-| `health_degraded` | critical | `GET /health` answered 503 — per process, so a database outage can produce one embed from the private process and one from the public one | 30 min | `core/health.py` |
+All but the last two and `quality.check` are in `services/ops_checks.py`.
+
+**The morning check** is gofer's `data-quality` job (7:00 AM ET). Its warnings go out with the morning's email, a few minutes later.
 
 ### Partial success
 
@@ -656,30 +649,30 @@ A check beside the code it is about goes to our own metrics proxy ([moxie](https
 | `game_start_times` | a game with an unparseable `gameDateTimeEst`; the CDN → static-file fallback counts as one failed fetch | preseason / placeholder / non-NBA games |
 | `live_game_stats` | a tipped-off game with no live box score | games not started yet |
 
-### Production drills
+### Trying it in production
 
-The cron router is mounted on the private process only, so the streak drill runs from inside the container (`railway ssh --service data-platform --environment production`, then `python3` — the image has no `curl`). `alert-test` is an unknown job, so its threshold is 2:
+The whole way from a failed run to the owner's phone, without breaking anything: report a job that doesn't exist. The route is on the private process only, so it runs from inside the container (`railway ssh --service data-platform --environment production`, then `python3`, since the image has no `curl`). A job nobody listed alerts after two.
 
 ```bash
-railway ssh --service data-platform --environment production
-python3 - <<'PY'
-import json, os, urllib.request
-BASE = "http://[::1]:8001/v1/internal/cron/job-runs"
-def report(result, minute):
-    body = {"job_name": "alert-test", "triggered_at": f"2026-08-26T01:{minute:02d}:00Z",
-            "completed_at": f"2026-08-26T01:{minute:02d}:02Z", "duration_ms": 2000, "result": result,
+cat > /tmp/report.py <<'PY'
+import json, os, sys, urllib.request
+from datetime import datetime, timezone
+for result in sys.argv[1:]:
+    now = datetime.now(timezone.utc).isoformat()
+    body = {"job_name": "alert-test", "triggered_at": now, "completed_at": now, "duration_ms": 0, "result": result,
             "http_status": 200 if result == "success" else 502, "attempts": 1,
             "error_message": None if result == "success" else "alert drill"}
-    req = urllib.request.Request(BASE, data=json.dumps(body).encode(), method="POST",
+    req = urllib.request.Request("http://[::1]:8001/v1/internal/cron/job-runs", data=json.dumps(body).encode(), method="POST",
         headers={"Authorization": f"Bearer {os.environ['PIPELINE_API_TOKEN']}", "Content-Type": "application/json"})
-    print(result, minute, urllib.request.urlopen(req).status)
-report("failure", 1); report("failure", 2)  # -> one "[CRITICAL] Cron job failing: alert-test (2 in a row)" embed
-report("failure", 3)                        # -> nothing (streak 3 != threshold 2)
-report("success", 4)                        # -> "[RECOVERED] Cron job recovered: alert-test"
+    print(result, urllib.request.urlopen(req).status)
 PY
+python3 /tmp/report.py failure failure failure   # -> one push: "A job of gofer's keeps failing"
+python3 /tmp/report.py success                   # once that push is there -> "Recovered: A job of gofer's keeps failing"
 ```
 
-The four `alert-test` rows show up in the dashboard timeline; remove them with `DELETE FROM nba.cron_job_runs WHERE job_name = 'alert-test'` when done. Other drills: point `DATA_PLATFORM_GITHUB_REPO` on staging at a bogus repo and `POST /v1/internal/pipelines/deploy?source=manual&service=data_platform` → 502 + a `deploy_dispatch_failed` embed (staging has no webhook, so watch the `alert_skipped` / `github_dispatch_failed` log lines there); trigger a pipeline against a broken upstream → one `pipeline_failed` embed however many times it is retried within 6 h.
+Wait for the first push before the success: the two in one batch are a job that failed and is over, which nobody needs to hear of.
+
+The four `alert-test` rows show up in the dashboard timeline; remove them with `DELETE FROM nba.cron_job_runs WHERE job_name = 'alert-test'` when done.
 
 ## Database Schema Overview
 
@@ -734,4 +727,4 @@ Deployed on Railway. The container runs `entrypoint.sh`, which starts:
 
 Environment variables are set as Railway service variables. `DATABASE_URL` uses Railway's private PostgreSQL URL.
 
-Deploys go through `railway up` (a tarball upload), which does **not** set `RAILWAY_GIT_COMMIT_SHA` in the container. Both deploy jobs in `.github/workflows/deploy.yml` therefore run `railway variable set "APP_VERSION=${GITHUB_SHA::7}" --service <service> --skip-deploys` right before `railway up` (warn-only, so a CLI hiccup never blocks a deploy); `APP_VERSION` is what `/health`, the logs, alert footers and Sentry's `release` report. Without it the version reads `dev`.
+Deploys go through `railway up` (a tarball upload), which does **not** set `RAILWAY_GIT_COMMIT_SHA` in the container. Both deploy jobs in `.github/workflows/deploy.yml` therefore run `railway variable set "APP_VERSION=${GITHUB_SHA::7}" --service <service> --skip-deploys` right before `railway up` (warn-only, so a CLI hiccup never blocks a deploy); `APP_VERSION` is what `/health`, the logs and Sentry's `release` report. Without it the version reads `dev`.

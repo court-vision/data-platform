@@ -310,21 +310,17 @@ def test_the_page_reads_what_was_stored(engine):
     assert model_scores.build_night(date(YEAR, 12, 2)) is None
 
 
-def test_only_what_is_new_is_sent(engine, monkeypatch):
-    sent = []
-
-    class Alerts:
-        notify = staticmethod(sent.append)
-
+def test_a_night_scored_for_the_first_time_says_what_it_finds(engine, monkeypatch, measured):
     finding = model_scores.ModelFinding(key="points_high", title="Lines ran 1.2 points high", detail="So.")
-    monkeypatch.setattr(model_score, "get_alert_service", lambda: Alerts)
-    monkeypatch.setattr(model_score, "new_findings", lambda nights: [finding])
+    monkeypatch.setattr(model_score, "findings", lambda nights: [finding])
     _run()
-    assert sent == []                           # the first run scores the season so far: a catch-up, not news
+    assert measured("model.finding") == []      # the first run scores the season so far: a catch-up, not news
     ModelScore.delete().where(ModelScore.game_date == NIGHTS[3]).execute()
     _run()
-    assert [(event.key, event.severity, event.title) for event in sent] == [
-        ("model_finding:points_high", "warning", "Pricing model: Lines ran 1.2 points high")]
-    # the night scored again for the NBA's corrections is not a new one
+    found = {point["subject"]: (point["outcome"], point.get("why")) for point in measured("model.finding")}
+    assert found.pop("points_high") == ("failed", "Lines ran 1.2 points high")
+    assert found and set(found.values()) == {("ok", None)}
+    # The night scored again for the NBA's corrections is not a new one
+    said = len(measured("model.finding"))
     _run()
-    assert len(sent) == 1
+    assert len(measured("model.finding")) == said

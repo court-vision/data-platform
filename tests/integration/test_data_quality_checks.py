@@ -25,7 +25,7 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import PIPELINE_REGISTRY
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
-from services.data_quality_service import TIMING_CHECKS, DataQualityService
+from services.data_quality_service import TIMING_CHECKS, DataQualityService, SQLQualityCheck
 
 
 # ---------------------------------------------------------------------------
@@ -134,11 +134,8 @@ def _seed_clean_data(game_date: date = date(2026, 2, 14)) -> None:
 
 def _run_single_check(service: DataQualityService, check_name: str) -> dict:
     """Run a single quality check and return its result dict."""
-    run = service.run_checks(check_names=[check_name], triggered_by="test")
-    detail = service.get_run(str(run.id))
-    assert detail is not None
-    assert len(detail["checks"]) == 1
-    return detail["checks"][0]
+    _, (result,) = service.run_checks(check_names=[check_name], triggered_by="test")
+    return result.as_dict()
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +199,7 @@ class TestQualityChecksHappyPath:
     def test_all_checks_pass_on_clean_data(self, integration_db, quality_tables):
         _seed_clean_data()
         service = DataQualityService()
-        run = service.run_checks(triggered_by="test")
+        run, _ = service.run_checks(triggered_by="test")
 
         assert run.status == "success"
         assert run.failed_checks == 0
@@ -644,59 +641,51 @@ class TestDailyTimingChecks:
 
 
 @pytest.mark.integration
-class TestDataQualityServiceIntegration:
-    """Test the DataQualityService orchestration."""
+class TestARunReadBack:
+    """What the points of a run say, as the Quality pages read it."""
 
-    def test_run_stores_results_in_db(self, integration_db, quality_tables):
-        """Running checks creates DataQualityRun and DataQualityCheck records."""
+    MINUTES = "player_game_stats_non_negative_minutes"
+
+    def test_every_check_of_a_run(self, proxy):
         _seed_clean_data()
         service = DataQualityService()
-        run = service.run_checks(triggered_by="test")
+        run, results = service.run_checks(triggered_by="test")
+        assert len(results) == EXPECTED_CHECK_COUNT
 
-        assert DataQualityRun.select().count() == 1
-        stored_run = DataQualityRun.select().first()
-        assert str(stored_run.id) == str(run.id)
-        assert stored_run.triggered_by == "test"
+        stored = service.get_run(run.id)
+        assert {check["check_name"]: check for check in stored["checks"]} == {
+            result.check_name: result.as_dict() for result in results}
+        assert (stored["status"], stored["total_checks"], stored["passed_checks"], stored["triggered_by"]) == (
+            "success", EXPECTED_CHECK_COUNT, EXPECTED_CHECK_COUNT, "test")
+        assert service.get_run("not-a-run") is None
 
-        checks = list(DataQualityCheck.select().where(DataQualityCheck.run_id == run.id))
-        assert len(checks) == EXPECTED_CHECK_COUNT
+    def test_a_failed_and_a_broken_one(self, proxy):
+        _seed_clean_data()
+        PlayerGameStats.update(min=-3).execute()
+        service = DataQualityService()
+        service._checks["broken"] = SQLQualityCheck("broken", "warning", "SELECT nothing FROM nowhere", "unused")
+        run, results = service.run_checks([self.MINUTES, "broken"])
 
-    def test_selective_check_execution(self, integration_db, quality_tables):
-        """Running a subset of checks only executes those checks."""
+        stored = service.get_run(run.id)
+        assert (stored["status"], stored["failed_checks"], stored["passed_checks"]) == ("failed", 2, 0)
+        found = {check["check_name"]: (check["status"], check["failures"], check["severity"]) for check in stored["checks"]}
+        assert found == {self.MINUTES: ("failed", results[0].failures, "critical"), "broken": ("error", 1, "warning")}
+        assert service.results_for_runs([run.id]) == {self.MINUTES: {run.id: "failed"}, "broken": {run.id: "error"}}
+
+    def test_the_newest_run_comes_first(self, proxy):
         _seed_clean_data()
         service = DataQualityService()
-        run = service.run_checks(
-            check_names=["player_game_stats_non_negative_minutes"],
-            triggered_by="test",
-        )
+        first, _ = service.run_checks([self.MINUTES], triggered_by="test-1")
+        second, _ = service.run_checks([self.MINUTES], triggered_by="test-2")
+        assert [(run["run_id"], run["triggered_by"]) for run in service.list_runs(limit=10)] == [
+            (second.id, "test-2"), (first.id, "test-1")]
+        assert [run["run_id"] for run in service.list_runs(limit=1)] == [second.id]
 
-        checks = list(DataQualityCheck.select().where(DataQualityCheck.run_id == run.id))
-        assert len(checks) == 1
-        assert checks[0].check_name == "player_game_stats_non_negative_minutes"
-
-    def test_list_runs_returns_history(self, integration_db, quality_tables):
-        """list_runs() returns past run summaries in reverse chronological order."""
+    def test_the_tables_of_before_have_the_same_run(self, quality_tables):
+        """For the week in which the points are held to them."""
         _seed_clean_data()
-        service = DataQualityService()
-        service.run_checks(triggered_by="test-1")
-        service.run_checks(triggered_by="test-2")
-
-        runs = service.list_runs(limit=10)
-        assert len(runs) == 2
-        assert runs[0]["triggered_by"] == "test-2"
-        assert runs[1]["triggered_by"] == "test-1"
-
-    def test_get_run_returns_checks(self, integration_db, quality_tables):
-        """get_run() includes per-check details."""
-        _seed_clean_data()
-        service = DataQualityService()
-        run = service.run_checks(triggered_by="test")
-
-        detail = service.get_run(str(run.id))
-        assert detail is not None
-        assert "checks" in detail
-        assert len(detail["checks"]) == EXPECTED_CHECK_COUNT
-        for check in detail["checks"]:
-            assert "check_name" in check
-            assert "status" in check
-            assert "severity" in check
+        run, results = DataQualityService().run_checks(triggered_by="test")
+        row = DataQualityRun.get()
+        assert (str(row.id), row.triggered_by, row.status, row.total_checks) == (run.id, "test", run.status, len(results))
+        assert {check.check_name: check.status for check in DataQualityCheck.select()} == {
+            result.check_name: result.status for result in results}

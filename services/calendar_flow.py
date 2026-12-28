@@ -16,20 +16,16 @@ time it was for, so one that comes late does the work of its own day.
 
 from __future__ import annotations
 
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
-from core.eastern import at_et
-from cv_core.nba_calendar import EASTERN, fantasy_day, nba_date_et
+from cv_core.nba_calendar import fantasy_day, nba_date_et
 from db.base import run_in_db_thread
-from db.models.data_quality_run import DataQualityRun
 from pipelines import run_pipeline
 from pipelines.gates import preseason_market_window
 from schemas.flows import CalendarJob, Look, LookAnswer
 from services import calendar_looks, flow_timers, pre_game_flow, schedule_change
 from services.data_quality_service import DataQualityService
-
-TRIGGERED_BY = "gofer"              # the morning's own quality run: one a person asks for doesn't count for it
 
 
 async def look(job: CalendarJob, req: Look) -> LookAnswer:
@@ -45,21 +41,10 @@ async def _day_turn(due: datetime, now: datetime, mark: Optional[str]) -> LookAn
 
 
 async def _data_quality(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
-    next_at = calendar_looks.next_quality_look(now)
-    if await run_in_db_thread(_checked_since, at_et(due.astimezone(EASTERN).date(), time(0))):
-        return LookAnswer(did="this morning's check has run", due_at=next_at, timed=[])
-    run = await run_in_db_thread(DataQualityService().run_checks, None, TRIGGERED_BY)
-    return LookAnswer(did=f"{run.passed_checks} of {run.total_checks} checks passed", due_at=next_at, timed=[])
-
-
-def _checked_since(since: datetime) -> bool:
-    """Whether the morning's check has run to its end: a look whose answer was lost is taken again, and one
-    a restart cut short runs the checks again. Blocking DB."""
-    return (DataQualityRun.select()
-            .where((DataQualityRun.triggered_by == TRIGGERED_BY)
-                   & DataQualityRun.completed_at.is_null(False)
-                   & (DataQualityRun.started_at >= since.astimezone(timezone.utc).replace(tzinfo=None)))
-            .exists())
+    # A look whose answer was lost runs them again. They only read, and what they find twice alerts once
+    run, _ = await run_in_db_thread(DataQualityService().run_checks, None, "gofer")
+    return LookAnswer(did=f"{run.passed_checks} of {run.total_checks} checks passed",
+                      due_at=calendar_looks.next_quality_look(now), timed=[])
 
 
 async def _preseason_market(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:

@@ -55,7 +55,7 @@ export function rangeMs(range: TimelineRange): number {
 export const LANES = [
   "pre-game", "live-stats", "post-game", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
   "availability", "late-scratch", "news", "news-claims", "scheduled-pickups", "stream-lanes", "dime-checkins", "dime-asks",
-  "player-profiles", "schedule-sync", "playoffs", "preseason-market",
+  "player-profiles", "schedule-sync", "playoffs", "preseason-market", "metrics-morning", "metrics-clean-up",
 ] as const
 export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["pre-game", "live-stats", "post-game"])
 

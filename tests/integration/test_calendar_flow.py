@@ -5,12 +5,11 @@ The calendar's jobs (services/calendar_flow.py) and the times the flows service 
 
 import asyncio
 from datetime import date, datetime, time, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from freezegun import freeze_time
 
-from db.base import db
-from db.models.data_quality_run import DataQualityRun
 from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import ALL_SKIPPED, WINDOW_CLOSED, PipelineBatch
 from pipelines import news_claims
@@ -39,8 +38,7 @@ class Ran(list):
 
 @pytest.fixture
 def calendar(integration_db, teams, monkeypatch):
-    db.create_tables([DataQualityRun], safe=True)
-    for model in (PipelineBatch, DataQualityRun, Game):
+    for model in (PipelineBatch, Game):
         model.delete().execute()
     for n, (day, tip) in enumerate([(DAY - timedelta(days=1), time(22, 0)), (DAY, time(19, 30)),
                                     (DAY + timedelta(days=1), time(19, 0))]):
@@ -57,7 +55,7 @@ def calendar(integration_db, teams, monkeypatch):
     monkeypatch.setattr(flow_timers, "last_regular_night", lambda: LAST_REGULAR)
     monkeypatch.setattr(morning_flow, "next_step", lambda day, now: morning_flow.Step("boards", max(now, et(3, 15, day.day))))
     yield ran
-    for model in (PipelineBatch, DataQualityRun, Game):
+    for model in (PipelineBatch, Game):
         model.delete().execute()
 
 
@@ -85,26 +83,18 @@ def test_with_no_game_to_come_the_day_turns_again_in_a_month(calendar):
     assert et(3, 5) + timedelta(days=29) < answer.due_at < et(3, 5) + timedelta(days=32)
 
 
-def test_the_morning_check_runs_once_a_morning(calendar, monkeypatch):
+def test_the_morning_check_runs_when_it_is_asked_and_again_when_the_answer_was_lost(calendar, monkeypatch):
     checks = []
 
     class Service:
         def run_checks(self, names, triggered_by):
             checks.append((names, triggered_by))
-            run = DataQualityRun.start_run(triggered_by=triggered_by)
-            run.mark_completed(40, 39, 1)
-            return run
+            return SimpleNamespace(total_checks=40, passed_checks=39), []
 
     monkeypatch.setattr(calendar_flow, "DataQualityService", Service)
-    with freeze_time(et(6, 50)):
-        DataQualityRun.start_run(triggered_by="manual").mark_completed(40, 40, 0)    # a person's isn't the morning's
-    with freeze_time(et(6, 59)):
-        DataQualityRun.start_run(triggered_by="gofer")        # a restart cut this one short
-    first = _look("data-quality", et(7), due_at=et(7))
-    assert first.did == "39 of 40 checks passed" and first.due_at == et(7, day=6)
-    again = _look("data-quality", et(7, 3), due_at=et(7))      # the answer was lost, or the clock's job ran too
-    assert again.did == "this morning's check has run" and again.due_at == et(7, day=6)
-    _look("data-quality", et(7, day=6), due_at=et(7, day=6))
+    for at in (et(7), et(7, 3)):
+        look = _look("data-quality", at, due_at=et(7))
+        assert look.did == "39 of 40 checks passed" and look.due_at == et(7, day=6)
     assert checks == [(None, "gofer")] * 2
 
 

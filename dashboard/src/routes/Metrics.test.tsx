@@ -15,7 +15,7 @@ import { pressed } from "@/test-helpers"
 
 const MOVES: MetricSummary = {
   service: "backend", name: "espn.move", about: "A move we sent to ESPN", unit: "ms", subject: "source",
-  rules: [{ kind: "in_a_row", count: 3, across: "team", level: "critical", title: "ESPN isn't taking our moves", do: "Check one move by hand." }],
+  rules: [{ kind: "in_a_row", count: 3, across: "team", subjects: [], level: "critical", title: "ESPN isn't taking our moves", do: "Check one move by hand." }],
   days: [
     { day: "2026-12-24", ok: 20, refused: 1, failed: 0 },
     { day: "2026-12-25", ok: 1200, refused: 0, failed: 4 },

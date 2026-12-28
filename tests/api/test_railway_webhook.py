@@ -1,7 +1,8 @@
 """
-POST /v1/webhooks/railway: a deploy that failed, crashed or ran out of memory is one critical ops
-alert, deduped per service and kind; anything else Railway sends, and a PR's preview environment,
-is answered 200 and dropped; the webhook's own token is required, and the pipeline token is not it.
+POST /v1/webhooks/railway: a deploy that failed, crashed or ran out of memory is one push to the
+owners, under one key per service, kind and half hour; anything else Railway sends, and a PR's
+preview environment, is answered 200 and dropped; the webhook's own token is required, and the
+pipeline token is not it.
 """
 
 import os
@@ -10,10 +11,12 @@ import pytest
 from pydantic import SecretStr
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from freezegun import freeze_time
 
 from api.v1 import webhooks as webhooks_api
-from api.v1.webhooks import railway_alert
+from api.v1.webhooks import railway_broke
 from core.settings import settings
+from services import owners
 
 PATH = "/v1/webhooks/railway"
 TOKEN = "railway-webhook-secret"
@@ -55,21 +58,18 @@ def _headers(token=TOKEN):
     ("Deployment.crashed", "Service crashed: api"),
     ("Deployment.oom_killed", "Service ran out of memory: api"),
 ])
-def test_breakages_become_critical_alerts(kind, title):
-    event = railway_alert(_payload(kind))
+def test_what_broke_and_what_to_do(kind, title):
+    broke = railway_broke(_payload(kind))
 
-    assert event.severity == "critical"
-    assert event.title == title
-    assert event.key == f"railway:{kind}:production:api"
-    assert event.fields["commit"] == "abcdef1"
-    assert event.fields["deployment"] == "dep-1"
-    assert "Merge pull request #1" in event.body and "more lines" not in event.body
+    assert (broke.title, broke.what) == (title, f"railway/{kind}/production/api")
+    assert "Merge pull request #1" in broke.body and "more lines" not in broke.body
+    assert "It is commit abcdef1 on main." in broke.body and "What to do: open the service on Railway" in broke.body
 
 
 @pytest.mark.unit
 def test_other_environments_say_so_and_previews_are_dropped():
-    assert railway_alert(_payload(environment="staging")).title == "Service crashed: api (staging)"
-    assert railway_alert(_payload(ephemeral=True)) is None
+    assert railway_broke(_payload(environment="staging")).title == "Service crashed: api (staging)"
+    assert railway_broke(_payload(ephemeral=True)) is None
 
 
 @pytest.mark.unit
@@ -81,51 +81,59 @@ def test_other_environments_say_so_and_previews_are_dropped():
     {"type": "Deployment.crashed", "resource": "not an object", "details": None},
     {"type": "Deployment.crashed", "details": {"commitMessage": 1, "commitHash": 7}},
 ])
-def test_nothing_broken_is_no_alert_and_odd_payloads_never_raise(payload):
-    event = railway_alert(payload)
+def test_nothing_broken_is_nothing_to_tell_and_odd_payloads_never_raise(payload):
+    broke = railway_broke(payload)
     if payload.get("type") == "Deployment.crashed":
-        assert event is not None and event.title == "Service crashed: a service"
+        assert broke is not None and broke.title == "Service crashed: a service"
     else:
-        assert event is None
+        assert broke is None
 
 
 @pytest.mark.api
-def test_route_alerts_once_per_service_and_kind(client, alerts):
-    first = client.post(PATH, json=_payload(), headers=_headers())
-    again = client.post(PATH, json=_payload(), headers=_headers())
-    other = client.post(PATH, json=_payload(service="data-platform"), headers=_headers())
+def test_a_crash_loop_is_one_push_each_half_hour(client, told):
+    """The key is what the notification service goes by: asked twice under one, it sends once."""
+    for minute in (1, 9, 28, 31):
+        with freeze_time(f"2026-12-20T05:{minute:02}:00Z"):
+            res = client.post(PATH, json=_payload(), headers=_headers())
+            assert (res.status_code, res.json()["data"]) == (200, {"told": True})
+    with freeze_time("2026-12-20T05:31:00Z"):
+        client.post(PATH, json=_payload(service="data-platform"), headers=_headers())
 
-    assert first.status_code == again.status_code == other.status_code == 200
-    assert first.json()["data"] == {"alerted": True}
-    assert again.json()["data"] == {"alerted": False}  # a crash loop is one alert
-    assert alerts.keys() == [
-        "railway:Deployment.crashed:production:api",
-        "railway:Deployment.crashed:production:data-platform",
-    ]
+    keys = [message["key"] for message in told]
+    assert keys[0] == keys[1] == keys[2] != keys[3] and len(set(keys)) == 3
+    assert {message["by"] for message in told} == {"push"}
+    # On the phone each takes the place of the one before, for its service
+    assert [message["tag"] for message in told] == ["railway/Deployment.crashed/production/api"] * 4 + [
+        "railway/Deployment.crashed/production/data-platform"]
 
 
 @pytest.mark.api
-def test_route_ignores_what_is_not_broken(client, alerts):
+def test_railway_is_asked_to_try_again_when_nobody_could_be_told(client, monkeypatch):
+    monkeypatch.setattr(owners, "tell", lambda *_, **__: False)
+    assert client.post(PATH, json=_payload(), headers=_headers()).status_code == 503
+
+
+@pytest.mark.api
+def test_route_ignores_what_is_not_broken(client, told):
     res = client.post(PATH, json=_payload("Deployment.deployed"), headers=_headers())
 
-    assert res.status_code == 200
-    assert res.json()["data"] == {"alerted": False}
-    assert alerts.events == []
+    assert (res.status_code, res.json()["data"]) == (200, {"told": False})
+    assert told == []
 
 
 @pytest.mark.api
-def test_route_needs_its_own_token(client, alerts):
+def test_route_needs_its_own_token(client, told):
     pipeline_token = os.environ.get("PIPELINE_API_TOKEN", "test-token")
 
     assert client.post(PATH, json=_payload()).status_code == 401
     assert client.post(PATH, json=_payload(), headers=_headers("wrong")).status_code == 401
     assert client.post(PATH, json=_payload(), headers=_headers(pipeline_token)).status_code == 401
-    assert alerts.events == []
+    assert told == []
 
 
 @pytest.mark.api
-def test_route_is_closed_until_its_token_is_set(client, alerts, monkeypatch):
+def test_route_is_closed_until_its_token_is_set(client, told, monkeypatch):
     monkeypatch.setattr(settings, "railway_webhook_token", None)
 
     assert client.post(PATH, json=_payload(), headers=_headers()).status_code == 503
-    assert alerts.events == []
+    assert told == []

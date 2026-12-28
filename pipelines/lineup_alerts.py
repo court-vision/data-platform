@@ -47,14 +47,10 @@ from cv_core.db.models.notifications import NotificationPreference, Notification
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from services.alert_service import AlertEvent, get_alert_service
+from services import ops_checks
 from services.backend_client import OUTCOME_UNAVAILABLE, LineupEvaluation, backend_client_from_settings
 from services.notification_service import NotificationService
 from services.pre_game_schedule import EASTERN, LINEUP_ALERTS, TeamPreGame, windows
-
-# Runs with this many `unavailable` backend answers post the ops alert.
-BACKEND_UNAVAILABLE_ALERT_THRESHOLD = 3
-BACKEND_UNAVAILABLE_ALERT_DEDUPE = timedelta(hours=6)
 
 # The two notification types that share the one-row-per-team-day dedup.
 NOTIFICATION_TYPES = ("lineup_alert", "auto_lineup")
@@ -181,7 +177,7 @@ class LineupAlertsPipeline(BasePipeline):
                     ctx.increment_failed(1, type(e).__name__)
                     continue
 
-        self._alert_if_backend_unavailable(ctx)
+        ops_checks.lineups_answered(self._unavailable_count, ctx.run_id)
 
     def _process_team(
         self,
@@ -434,27 +430,6 @@ class LineupAlertsPipeline(BasePipeline):
         if evaluation.verified is not None:
             data["verified"] = evaluation.verified
         return json.dumps(data)
-
-    def _alert_if_backend_unavailable(self, ctx: PipelineContext) -> None:
-        """Ops alert when the backend was unreachable for three or more teams this run."""
-        if self._unavailable_count < BACKEND_UNAVAILABLE_ALERT_THRESHOLD:
-            return
-        get_alert_service().notify(AlertEvent(
-            key="lineup_alerts_backend_unavailable",
-            severity="warning",
-            title="Lineup alerts: backend unavailable",
-            body=(
-                f"{self._unavailable_count} team evaluation(s) got no usable answer from the backend "
-                f"this run; those teams were logged as failed and will be retried next poll."
-            ),
-            fields={
-                "pipeline": self.config.name,
-                "run_id": str(ctx.run_id),
-                "unavailable": self._unavailable_count,
-                "backend_url": self.backend_client.base_url,
-            },
-            dedupe=BACKEND_UNAVAILABLE_ALERT_DEDUPE,
-        ))
 
     def _get_effective_prefs(self, global_prefs, team_pref):
         """Merge team override on top of global prefs. Team wins where not None."""

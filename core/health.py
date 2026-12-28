@@ -7,6 +7,7 @@ Body: `service`, `version` (git SHA[:7], "dev" locally), `environment`,
 `uptime_s`, `checks` = {name: {"ok": bool, "latency_ms"?, "error"?, ...}}.
 `database` gates the status; `calendar` is informational. Extra checks a
 caller passes (the data-platform public port's `private_server`) gate too.
+What gates is measured as well: the metric `health` (services/ops_checks.py).
 `/ping` stays a static liveness probe; Railway / Better Stack / CI use
 `/health` (`.status == "ok"`).
 """
@@ -15,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import timedelta
 from typing import Any, Iterable, Optional
 
 from fastapi.responses import JSONResponse
@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from cv_core.logging import get_logger
 from core.settings import settings
 from db.base import db
-from services.alert_service import AlertEvent, get_alert_service
+from services import ops_checks
 from cv_core.schedule_service import get_max_week
 
 DB_TIMEOUT_S = 2.0
@@ -31,9 +31,6 @@ DB_TIMEOUT_S = 2.0
 _STARTED_AT = time.monotonic()
 _DEGRADED_LOG_INTERVAL_S = 60.0
 _last_degraded_log_at = 0.0
-# `health_degraded` to the ops webhook at most once per window per process
-# (the private and public processes each alert when they see a 503).
-HEALTH_ALERT_DEDUPE = timedelta(minutes=30)
 
 
 def _probe_database() -> float:
@@ -112,29 +109,11 @@ def _log_degraded(payload: dict[str, Any]) -> None:
     get_logger("health").error("health_degraded", checks=failing_checks(payload), version=payload["version"])
 
 
-def degraded_event(payload: dict[str, Any]) -> AlertEvent:
-    failing = failing_checks(payload)
-    return AlertEvent(
-        key="health_degraded",
-        severity="critical",
-        title=f"Health degraded: {payload['service']}",
-        body="GET /health is answering 503 — " + "; ".join(
-            f"{name}: {check.get('error') or 'failing'}" for name, check in failing.items()
-        ),
-        fields={
-            "failing": ", ".join(failing) or "unknown",
-            "environment": payload["environment"],
-            "version": payload["version"],
-            "uptime_s": payload["uptime_s"],
-        },
-        dedupe=HEALTH_ALERT_DEDUPE,
-    )
-
-
 async def health_response(extra_checks: Optional[dict[str, dict[str, Any]]] = None) -> JSONResponse:
     payload = await build_health(extra_checks)
     status_code = 200 if payload["status"] == "ok" else 503
     if status_code != 200:
         _log_degraded(payload)
-        await get_alert_service().notify_async(degraded_event(payload))
+    for name in ("database", *(extra_checks or {})):
+        ops_checks.healthy(name, payload["checks"][name])
     return JSONResponse(status_code=status_code, content=payload, headers={"Cache-Control": "no-store"})

@@ -45,44 +45,32 @@ def no_season_game_log():
 
 
 # ---------------------------------------------------------------------------
-# Ops alerts: a recording AlertService with a webhook configured, installed as
-# the process singleton. `alerts.events` are the AlertEvents that were sent
-# (after dedupe), `alerts.payloads` the webhook bodies; nothing leaves the box.
+# What the code measures, and what it tells the owners: nothing leaves the box.
+# `measured("pipeline.run")` are the points of that metric since the test began,
+# `told` is each message for the owners, as services.owners.tell was given it.
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-def alerts(monkeypatch):
-    from pydantic import SecretStr
+def measured():
+    from metrics_client import recording
 
-    from core.settings import settings
-    from services import alert_service as alert_module
-    from services.alert_service import AlertService
+    with recording() as points:
+        yield lambda metric: [point for point in points if point["metric"] == metric]
 
-    class RecordingAlertService(AlertService):
-        def __init__(self):
-            super().__init__(settings, post=self._record)
-            self.events = []
-            self.payloads = []
 
-        def notify(self, event):
-            sent = super().notify(event)
-            if sent:
-                self.events.append(event)
-            return sent
+@pytest.fixture
+def told(monkeypatch):
+    from services import owners
 
-        def _record(self, url, payload):
-            self.payloads.append((url, payload))
+    messages = []
 
-        def keys(self):
-            return [event.key for event in self.events]
+    def tell(key, title, body, **how):
+        messages.append({"key": key, "title": title, "body": body, **how})
+        return True
 
-    monkeypatch.setattr(settings, "alert_webhook_url", SecretStr("https://hooks.test/cv-alerts"))
-    monkeypatch.setattr(settings, "alert_webhook_format", "discord")
-    monkeypatch.setattr(settings, "alerts_enabled", True)
-    service = RecordingAlertService()
-    monkeypatch.setattr(alert_module, "_service", service)
-    return service
+    monkeypatch.setattr(owners, "tell", tell)
+    return messages
 
 
 # ---------------------------------------------------------------------------

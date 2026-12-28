@@ -47,6 +47,7 @@ class MetricRule(ApiModel):
     kind: str
     count: int
     across: Optional[str] = Field(default=None, description="The label whose values the failures have to differ in")
+    subjects: list[str] = Field(default=[], description="Which subjects it is for. Empty: every one no other rule names")
     level: str
     title: str
     do: str

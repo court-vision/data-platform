@@ -37,7 +37,6 @@ from pipelines.gates import POST_GAME_RETRY
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, NightMemory
 from services import morning_flow, post_game, schedule_change
-from services.alert_service import get_alert_service
 from services.espn_watermark import probe_espn_watermark
 
 log = get_logger("night_flow")
@@ -163,14 +162,11 @@ async def _box_scores(night: date, times: post_game.NightTimes, answer: LookAnsw
 
 
 async def _close(night: date, times: post_game.NightTimes, memory: NightMemory, why: str) -> LookAnswer:
-    """The night's last word: whether every pipeline has run for it. One that never did is recorded and
-    alerted. (The alert goes before the row that says the night is closed, so a look taken again after a
-    crash between the two sends it again rather than never.)"""
+    """The night's last word: whether every pipeline has run for it. The owners hear of one that never did."""
     surveyed = await run_in_db_thread(post_game.survey, night, times.since)
     missing = post_game.missing_of(surveyed)
     if missing:
         log.error("post_game_incomplete", nba_date=str(night), missing=missing, ran=len(surveyed) - len(missing))
-        await get_alert_service().notify_async(post_game.incomplete_alert(night, surveyed))
     await run_in_db_thread(post_game.record_close, night, surveyed)
     log.info("post_game_closed", nba_date=str(night), why=why, missing=missing)
     if missing:

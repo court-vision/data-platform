@@ -47,15 +47,14 @@ async def run_quality_checks(
     if checks:
         check_names = [c.strip() for c in checks.split(",") if c.strip()]
 
-    run = await run_in_db_thread(_service.run_checks, check_names, triggered_by)
-    detail = await run_in_db_thread(_service.get_run, str(run.id))
-    if detail is None:
-        raise HTTPException(status_code=500, detail="Failed to load quality run details")
-
+    try:
+        run, results = await run_in_db_thread(_service.run_checks, check_names, triggered_by)
+    except LookupError as none:
+        raise HTTPException(status_code=422, detail=str(none)) from None
     return DataQualityRunResponse(
         status=ApiStatus.SUCCESS,
         message="Data quality run completed",
-        data=_to_run_detail(detail),
+        data=_to_run_detail(run.as_dict(results)),
     )
 
 

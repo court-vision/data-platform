@@ -75,13 +75,37 @@ export function formatValue(value: number | null | undefined, unit: string): str
   return unit ? `${number} ${unit}` : number
 }
 
+const NAMED = 3
+
+/** Whose failures a rule counts. One that names nobody, beside others that do, is for the rest. */
+function whose({ subjects }: MetricRule, subject: string, others: boolean): string {
+  if (!subject) return ""
+  if (subjects.length === 0) return others ? ` for any other ${subject}` : ` for one ${subject}`
+  if (subjects.length === 1) return ` for ${subjects[0]}`
+  return subjects.length <= NAMED ? ` for one of ${subjects.join(", ")}` : ` for one of ${subjects.length} ${subject}s`
+}
+
 /** When it is a problem, as a sentence. */
-export function describeRule(rule: MetricRule, subject: string): string {
+export function describeRule(rule: MetricRule, subject: string, others = false): string {
   const level = rule.level === "critical" ? "Critical" : "A warning"
   if (rule.kind !== "in_a_row") return `${level}, by the rule ${rule.kind}`
   if (rule.across) return `${level} after ${rule.count} failures in a row, each from another ${rule.across}`
-  const where = subject ? ` for one ${subject}` : ""
-  return rule.count === 1 ? `${level} at the first failure${where}` : `${level} after ${rule.count} failures in a row${where}`
+  const after = rule.count === 1 ? "at the first failure" : `after ${rule.count} failures in a row`
+  return `${level} ${after}${whose(rule, subject, others)}`
+}
+
+const plain = (rule: MetricRule) => rule.kind === "in_a_row" && !rule.across && rule.count > 1
+
+/** All of a metric's rules. One that differs from the last only in how many and whose says only those. */
+export function describeRules(rules: readonly MetricRule[], subject: string): string {
+  if (rules.length === 0) return "never an alert"
+  const others = rules.some((rule) => rule.subjects.length > 0)
+  return rules.reduce((said, rule, i) => {
+    const last = rules[i - 1]
+    if (!last) return describeRule(rule, subject, others)
+    if (plain(last) && plain(rule) && last.level === rule.level) return `${said}, ${rule.count}${whose(rule, subject, others)}`
+    return `${said}; ${describeRule(rule, subject, others)}`
+  }, "")
 }
 
 export function metricHref({ service, name }: { service: string; name: string }, window: MetricsWindow): string {
