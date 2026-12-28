@@ -1,5 +1,4 @@
 import type { Schemas } from "@/lib/api"
-import { parseUtc } from "@/lib/time"
 
 export type PipelineRun = Schemas["PipelineRunEntry"]
 export type RunsSummary = Schemas["RunsSummary"]
@@ -51,16 +50,12 @@ export function ticks(top: number): [number, number, number] {
 
 export interface Bar {
   run: PipelineRun
-  /** Seconds the bar stands for: the duration, or for a running run the time elapsed so far. */
   seconds: number
   x: number
   width: number
   y: number
   height: number
-  /**
-   * Drawn to the top of the plot rather than to scale: a stuck run, which has
-   * no length to draw, or a failed one that ran past the axis.
-   */
+  /** Drawn to the top of the plot rather than to scale: a failed run that went on past the axis. */
   over: boolean
 }
 
@@ -80,14 +75,14 @@ export const BAR_MIN_HEIGHT = 2
  * Lay the runs out as columns, oldest on the left. Every run gets a slot so a
  * gap in time is not drawn as a gap in the chart: the x axis is run order.
  */
-export function chartGeometry(runs: PipelineRun[], now: number, width: number, plotHeight: number): ChartGeometry {
+export function chartGeometry(runs: PipelineRun[], width: number, plotHeight: number): ChartGeometry {
   const ordered = [...runs].reverse()
-  const seconds = ordered.map((run) => runSeconds(run, now))
+  const seconds = ordered.map((run) => run.duration_seconds ?? 0)
   const top = niceMax(longest(ordered, seconds))
   const slot = ordered.length > 0 ? width / ordered.length : width
   const barWidth = Math.max(1, Math.min(BAR_MAX_WIDTH, slot - BAR_GAP))
   const bars = ordered.map((run, i) => {
-    const over = run.status === "stuck" || seconds[i] > top
+    const over = seconds[i] > top
     const height = over ? plotHeight : Math.max(BAR_MIN_HEIGHT, (seconds[i] / top) * plotHeight)
     return {
       run,
@@ -103,30 +98,23 @@ export function chartGeometry(runs: PipelineRun[], now: number, width: number, p
 }
 
 /**
- * The longest run the axis has to reach: of the runs that worked and the ones
- * still going. A failed run does not set it. One the service swept at startup
- * "lasted" until the next boot, hours after it hung, and would flatten every
- * other bar for as long as it stayed in the window; it is drawn `over` instead.
- * With no run of the first kind, the failed ones are all there is to scale to.
+ * The longest run the axis has to reach: of the runs that worked. One that
+ * hung for an hour before it failed would flatten every other bar for as long
+ * as it stayed in the window; it is drawn `over` instead. With no run that
+ * worked, the others are all there is to scale to.
  */
 function longest(runs: PipelineRun[], seconds: number[]): number {
-  const of = (...statuses: string[]) =>
-    Math.max(0, ...seconds.filter((_, i) => statuses.includes(runs[i].status)))
-  return of("success", "running") || of("failed")
+  const worked = seconds.filter((_, i) => runs[i].status === "success")
+  return Math.max(0, ...worked) || Math.max(0, ...seconds)
 }
 
-/**
- * A stuck run (the API's word for a row left `running` past the cutoff) has no
- * length: it is not `now - started_at` and growing, it stopped at a time
- * nobody recorded.
- */
-export function runSeconds(run: PipelineRun, now: number): number {
-  if (run.duration_seconds != null) return run.duration_seconds
-  if (run.status === "running") {
-    const started = parseUtc(run.started_at)?.getTime()
-    return started == null ? 0 : Math.max(0, (now - started) / 1000)
-  }
-  return 0
+export function statusWord(status: PipelineRun["status"]): string {
+  return status === "not_ready" ? "not ready" : status
+}
+
+/** Where Sentry has a failed run's error, whole: it is tagged with the run's id. Sentry fills in the organization itself. */
+export function sentryHref(run: PipelineRun): string {
+  return `https://sentry.io/orgredirect/organizations/:orgslug/issues/?query=${encodeURIComponent(`run_id:${run.id}`)}`
 }
 
 /**

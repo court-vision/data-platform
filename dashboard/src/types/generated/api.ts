@@ -1662,17 +1662,17 @@ export interface PipelineInfo {
   trigger_endpoint: string;
 }
 
-/** One row of nba.pipeline_runs. */
+/** One run that ended (services/pipeline_runs.py). */
 export interface PipelineRunEntry {
   /** (RFC 3339) */
-  completed_at: string | null;
+  completed_at: string;
   duration_seconds: number | null;
-  error_message: string | null;
   id: string;
-  records_processed: number;
+  records_processed: number | null;
   /** (RFC 3339) */
   started_at: string;
-  status: string;
+  status: "success" | "failed" | "not_ready";
+  why: string | null;
 }
 
 /** Over the runs returned (a window, newest first), not all time, but for last_success_at. */
@@ -1682,10 +1682,9 @@ export interface RunsSummary {
   last_success_at: string | null;
   max_duration_seconds: number | null;
   median_duration_seconds: number | null;
+  not_ready: number;
   /** (RFC 3339) */
   oldest_started_at: string | null;
-  running: number;
-  stuck: number;
   succeeded: number;
   success_rate: number | null;
   total: number;
@@ -2407,7 +2406,7 @@ export interface PipelineHealthEntry {
   last_records_processed: number | null;
   /** (RFC 3339) */
   last_run_at: string | null;
-  last_status: string | null;
+  last_status: "success" | "failed" | "not_ready" | null;
   /** (RFC 3339) */
   last_success_at: string | null;
   name: string;

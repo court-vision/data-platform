@@ -5,12 +5,12 @@ import { DurationChart } from "@/components/DurationChart"
 import { PipelineChecks } from "@/components/PipelineChecks"
 import { RunPipelineButton } from "@/components/RunPipelineButton"
 import { usePageContext } from "@/components/shell/pageContext"
-import { StateBadge, StatusBadge } from "@/components/StateBadge"
+import { StatusBadge } from "@/components/StateBadge"
 import { useNow } from "@/hooks/useNow"
 import { RUNS_REFETCH_MS, usePipelineRuns } from "@/hooks/usePipelineRuns"
 import { ApiError } from "@/lib/api"
 import { CATEGORIES } from "@/lib/pipelines"
-import { formatRate, LIMITS, parseLimit, type Limit, type PipelineInfo, type PipelineRun, type RunsSummary } from "@/lib/runs"
+import { formatRate, LIMITS, parseLimit, sentryHref, statusWord, type Limit, type PipelineInfo, type PipelineRun, type RunsSummary } from "@/lib/runs"
 import { formatCentral, formatCentralLong, formatDuration, relativeTime } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 
@@ -72,7 +72,7 @@ export function PipelineDetail() {
           <Facts pipeline={data.pipeline} />
 
           <Block title="Duration" note={`the last ${data.runs.length} runs, oldest on the left`} right={limitRail}>
-            <DurationChart runs={data.runs} now={now} />
+            <DurationChart runs={data.runs} />
           </Block>
 
           <PipelineChecks pipeline={data.pipeline.name} />
@@ -132,7 +132,7 @@ function SummaryTiles({ summary, now }: { summary: RunsSummary; now: number }) {
     <Tiles
       tiles={[
         { label: "Runs", value: String(summary.total), note: summary.oldest_started_at ? `since ${formatCentral(summary.oldest_started_at)}` : "" },
-        { label: "Success rate", value: formatRate(rate), tone: rateTone, note: `${summary.failed} failed${summary.stuck > 0 ? ` · ${summary.stuck} stuck` : ""}` },
+        { label: "Success rate", value: formatRate(rate), tone: rateTone, note: `${summary.failed} failed${summary.not_ready > 0 ? ` · ${summary.not_ready} not ready` : ""}` },
         { label: "Median duration", value: formatDuration(summary.median_duration_seconds), note: summary.max_duration_seconds != null ? `max ${formatDuration(summary.max_duration_seconds)}` : "" },
         {
           label: "Last success",
@@ -149,7 +149,7 @@ function RunsTable({ runs, now }: { runs: PipelineRun[]; now: number }) {
   return (
     <Block title="Runs" count={runs.length} note="newest first · Central time">
       {runs.length === 0 ? (
-        <p className={s.empty}>No runs recorded.</p>
+        <p className={s.empty}>No runs in the last 30 days.</p>
       ) : (
         <div className={s.bleed}>
           <table className={s.table} style={{ minWidth: "44rem" }}>
@@ -159,7 +159,7 @@ function RunsTable({ runs, now }: { runs: PipelineRun[]; now: number }) {
                 <th scope="col">Status</th>
                 <th scope="col" className={s.num}>Duration</th>
                 <th scope="col" className={s.num}>Records</th>
-                <th scope="col">Error</th>
+                <th scope="col">Why</th>
               </tr>
             </thead>
             <tbody>
@@ -169,12 +169,13 @@ function RunsTable({ runs, now }: { runs: PipelineRun[]; now: number }) {
                     <span className={s.strong}>{formatCentralLong(run.started_at)}</span>
                     <span className={s.under}>{relativeTime(run.started_at, now)}</span>
                   </td>
-                  {/* Stuck is the Data page's word and chip for the same state (lib/pipelines.ts). */}
-                  <td className={s.top}>{run.status === "stuck" ? <StateBadge state="stuck" /> : <StatusBadge status={run.status} />}</td>
-                  <td className={`${s.num} ${s.top}`}>{run.status === "running" ? "…" : formatDuration(run.duration_seconds)}</td>
-                  <td className={`${s.num} ${s.top}`}>{run.status === "success" ? run.records_processed.toLocaleString() : "—"}</td>
-                  <td className={`${s.top} ${s.errorCell}`}>
-                    <ErrorCell message={run.error_message} />
+                  <td className={s.top}>
+                    <StatusBadge status={run.status} label={statusWord(run.status)} />
+                  </td>
+                  <td className={`${s.num} ${s.top}`}>{formatDuration(run.duration_seconds)}</td>
+                  <td className={`${s.num} ${s.top}`}>{run.records_processed?.toLocaleString() ?? "—"}</td>
+                  <td className={s.top}>
+                    <Why run={run} />
                   </td>
                 </tr>
               ))}
@@ -186,18 +187,18 @@ function RunsTable({ runs, now }: { runs: PipelineRun[]; now: number }) {
   )
 }
 
-/** Short errors inline; long ones fold, with the full text one click away. */
-function ErrorCell({ message }: { message: string | null }) {
-  if (!message) return <span className={s.muted}>—</span>
-  if (message.length <= 120) return <span className={s.bad}>{message}</span>
+/** The kind of error it was. The whole of it is in Sentry, and in the logs under the same id. */
+function Why({ run }: { run: PipelineRun }) {
+  if (!run.why) return <span className={s.muted}>—</span>
+  if (run.status !== "failed") return run.why
   return (
-    <details className={s.fold}>
-      <summary className={s.bad}>
-        {message.slice(0, 120)}… <span className={s.foldHint}>(show all)</span>
-      </summary>
-      <pre className={`${s.pre} ${s.preWrap} ${s.errorFull}`}>
-        {message}
-      </pre>
-    </details>
+    <>
+      <span className={s.bad}>{run.why}</span>
+      <span className={s.under}>
+        <a href={sentryHref(run)} target="_blank" rel="noreferrer" className={s.textLink}>
+          Open in Sentry
+        </a>
+      </span>
+    </>
   )
 }

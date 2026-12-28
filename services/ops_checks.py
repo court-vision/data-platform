@@ -32,8 +32,8 @@ PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", uni
              do="Open the pipeline on the dashboard. If a later run went through, the night caught up by itself and there is "
                 "nothing to run: read the error, in case it comes back."),
     in_a_row(1, level="critical", title="A pipeline failed",
-             do="Open the pipeline on the dashboard: the run has the error. One that isn't tried again by itself can be run "
-                "from there, before the next games tip off."),
+             do="Open the pipeline on the dashboard: the run says what kind of error it was and links to it in Sentry. One "
+                "that isn't tried again by itself can be run from there, before the next games tip off."),
     in_a_row(10, subjects=POLLED, level="warning", title="A pipeline that runs all day keeps failing",
              do="Open the pipeline on the dashboard: its runs have the error. Its source may be down, or have changed."),
     often(10, of=50, subjects=POLLED, level="warning", title="A pipeline that runs all day often fails",
@@ -93,7 +93,7 @@ LEAGUE_COPY = metric("league.copy", "Our copy of a fantasy league says what ESPN
 def pipeline_ran(pipeline: str, run_id: object, seconds: float, *, processed: int = 0, lost: int = 0,
                  reasons: Mapping[str, int] = {}) -> None:
     """A run that went through, and whether it got what it went for."""
-    PIPELINE.ok(pipeline=pipeline, value=seconds * 1000)
+    PIPELINE.ok(pipeline=pipeline, value=seconds * 1000, detail={"run": str(run_id), "records": processed})
     of = processed + lost
     if lost == 0 or (processed > 0 and lost / of <= MOST_LOST):
         WHOLE.ok(pipeline=pipeline, value=lost)
