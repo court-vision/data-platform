@@ -4,9 +4,10 @@ Court Vision Data Platform — Public Interface
 Serves the pipeline monitoring dashboard on a public-facing port
 (0.0.0.0:$PORT): the React app at / (core/spa.py) and, beside it, the routes
 the dashboard calls, all token-authed: its status API, the projections editor,
-the latency page, the metrics page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
-and the engine's reprice. Live routes, cron reporting and the API docs stay on
-the private port (::8001) only.
+the latency page, the metrics page, the website page, the availability
+scorecard, the AI spend page, the pipeline triggers, the quality checks and the
+engine's reprice. Live routes, cron reporting and the API docs stay on the
+private port (::8001) only.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes
 the private process, so Railway / Better Stack (which only see this port)
@@ -34,7 +35,7 @@ from core.settings import settings
 from core.spa import DIST, EVERY_PATH, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
-from api.v1 import ai_spend, availability, dashboard, engine, latency, metrics, model_scores, pipelines, projections, quality, webhooks
+from api.v1 import ai_spend, availability, dashboard, engine, latency, metrics, model_scores, pipelines, projections, quality, webhooks, website
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -96,6 +97,7 @@ app.include_router(dashboard.router, prefix="/v1")
 app.include_router(projections.router, prefix="/v1")
 app.include_router(latency.router, prefix="/v1")
 app.include_router(metrics.router, prefix="/v1")
+app.include_router(website.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")
