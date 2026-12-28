@@ -6,7 +6,7 @@ import { useNow } from "@/hooks/useNow"
 import { LATENCY_REFETCH_MS, useRouteLatency } from "@/hooks/useLatency"
 import { useViewParams } from "@/hooks/useViewParams"
 import {
-  DEFAULT_SERVICE,
+  BACKEND,
   bucketLabel,
   bucketRows,
   drawnParts,
@@ -27,6 +27,7 @@ import {
   type RouteLatency,
   type SlowRequest,
 } from "@/lib/latency"
+import { labelOf } from "@/lib/services"
 import { formatCentral, formatCentralLong, relativeTime } from "@/lib/time"
 import { RouteTagChip, StatsTiles } from "@/routes/Latency"
 import s from "@/components/sheet.module.css"
@@ -38,7 +39,7 @@ export function LatencyRoute() {
   const route = params.get("route") ?? ""
   const method = (params.get("method") ?? "GET").toUpperCase()
   const window = parseWindow(params.get("window"))
-  const service = params.get("service") || DEFAULT_SERVICE
+  const service = params.get("service") || BACKEND
   const query = useRouteLatency(method, route, window, service)
   const now = useNow()
   const data = query.data
@@ -48,7 +49,7 @@ export function LatencyRoute() {
     return <Lost title="No route given" back={{ to: "/latency", label: "Back to latency" }} />
   }
 
-  const back = { to: latencyHref(window, service), label: "Latency" }
+  const back = { to: latencyHref(window, service), label: `Latency of ${labelOf(service)}` }
   const split = !!data?.route && hasSplit([data.route])
   const windowChoice = (
     <Choice
@@ -73,7 +74,7 @@ export function LatencyRoute() {
         meta={
           data && (
             <>
-              <span>{data.service}</span>
+              <span>{labelOf(data.service)}</span>
               <Sep />
               <span>since {formatCentral(data.since)}</span>
             </>

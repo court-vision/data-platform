@@ -1,14 +1,16 @@
+import { useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router"
 
 import { AnatomyBar, AnatomyKey } from "@/components/Anatomy"
-import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, SortHead, Tiles, type Tone } from "@/components/blocks"
+import { Block, Choice, Head, Notice, Page, Pop, RefreshNote, Sep, SheetSkeleton, SortHead, Tiles, type Tone } from "@/components/blocks"
 import { QuestionBlocks } from "@/components/QuestionBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
 import { LATENCY_REFETCH_MS, useLatency, useQuestions } from "@/hooks/useLatency"
 import { useViewParams } from "@/hooks/useViewParams"
 import {
-  DEFAULT_SERVICE,
+  ALL,
+  BACKEND,
   defaultDirection,
   drawnParts,
   externalShare,
@@ -17,6 +19,7 @@ import {
   formatTotal,
   groupsUsed,
   hasSplit,
+  latencyHref,
   parseDirection,
   parseSort,
   parseWindow,
@@ -30,15 +33,20 @@ import {
   type LatencyOverview,
   type LatencyStats,
   type LatencyWindow,
+  type ServiceLatency,
   type Sort,
 } from "@/lib/latency"
+import { metricHref } from "@/lib/metrics"
+import { homeOf, labelOf } from "@/lib/services"
 import { formatCentral } from "@/lib/time"
+import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
 import l from "@/components/latency.module.css"
 
 /**
- * How fast each route of a service answers, and where the backend's time goes:
- * ESPN, the NBA, Postgres, our own code. The service, the window and the order
+ * How fast our services answer: all of them side by side, or one of them, with
+ * where the backend's time goes (ESPN, the NBA, Postgres, our own code) and
+ * whatever else is timed. The service, the window and the order
  * (the column and its direction, set from the table's heads) live in the URL;
  * the text names the window of the data on screen, which lags the URL while
  * another loads.
@@ -48,11 +56,11 @@ export function Latency() {
   const [, setParams] = useSearchParams()
   const [params, update] = useViewParams()
   const window = parseWindow(params.get("window"))
-  const service = params.get("service") || DEFAULT_SERVICE
+  const service = params.get("service") || ALL
   const sort = parseSort(params.get("sort"))
   const direction = parseDirection(params.get("dir"), sort)
   const query = useLatency(window, service)
-  const asks = service === DEFAULT_SERVICE    // the backend alone asks the features service
+  const asks = service === BACKEND    // it alone asks the features service
   const questions = useQuestions(window, asks)
   const now = useNow()
   const data = query.data
@@ -78,11 +86,11 @@ export function Latency() {
     <Page>
       <Head
         title="Latency"
-        sub="Every request that a service answered, and how long it took. The backend's are split into where the time went: ESPN, Yahoo, the NBA, Claude, Postgres, our own services, waiting for a free slot, and our own code. The app map crawler's are left out there."
+        sub="Every request that our services answered, and how long it took. The backend's also say where the time went. The app map crawler's are left out of those."
         meta={
           data && (
             <>
-              <span>{data.service}</span>
+              <span>{data.service === ALL ? "all services" : labelOf(data.service)}</span>
               <Sep />
               <span>since {formatCentral(data.since)}</span>
             </>
@@ -91,7 +99,7 @@ export function Latency() {
         actions={
           <>
             <RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={LATENCY_REFETCH_MS} />
-            <ServiceChoice services={data?.services ?? []} service={service} onChange={(value) => update("service", value, DEFAULT_SERVICE)} />
+            <ServiceChoice services={data?.services ?? []} service={service} onChange={(value) => update("service", value, ALL)} />
           </>
         }
       />
@@ -107,6 +115,10 @@ export function Latency() {
         query.error ? null : <SheetSkeleton label="Loading latency" />
       ) : (
         data.available && <TotalsTiles totals={data.totals} window={data.window} />
+      )}
+
+      {data?.available && data.service === ALL && (
+        <ServicesBlock services={data.by_service} window={window} right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />} />
       )}
 
       {/* The questions have their own query, so they show whatever the timings' state. */}
@@ -129,14 +141,17 @@ export function Latency() {
 
       {data &&
         (data.available ? (
-          <RoutesBlock
-            data={data}
-            window={window}
-            sort={sort}
-            direction={direction}
-            onWindow={(value) => update("window", value, "24h")}
-            onSort={orderBy}
-          />
+          <>
+            <RoutesBlock
+              data={data}
+              window={window}
+              sort={sort}
+              direction={direction}
+              onWindow={(value) => update("window", value, "24h")}
+              onSort={orderBy}
+            />
+            {data.timed.length > 0 && <TimedBlock data={data} />}
+          </>
         ) : (
           <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
             <p className={s.empty}>No request timings yet. They start once the backend has made the metrics tables.</p>
@@ -150,14 +165,17 @@ function WindowChoice({ window, onChange }: { window: LatencyWindow; onChange: (
   return <Choice label="Over" options={WINDOWS} value={window} onChange={onChange} />
 }
 
-/**
- * Which service's routes are on screen. Nothing to pick while the backend alone times its requests; the way back to it
- * stays whichever services do.
- */
+/** Whose requests are on screen: everybody's, or one service's. The one in the URL is there whatever it says of itself. */
 function ServiceChoice({ services, service, onChange }: { services: string[]; service: string; onChange: (value: string) => void }) {
-  const names = [...new Set([...services, DEFAULT_SERVICE, service])]
-  if (names.length < 2) return null
-  return <Choice label="Service" options={names.map((name) => ({ key: name, label: name }))} value={service} onChange={onChange} />
+  const names = [...new Set([...services, service])].filter((name) => name !== ALL).sort((a, b) => labelOf(a).localeCompare(labelOf(b)))
+  return (
+    <Choice
+      label="Service"
+      options={[{ key: ALL, label: "All" }, ...names.map((name) => ({ key: name, label: labelOf(name) }))]}
+      value={service}
+      onChange={onChange}
+    />
+  )
 }
 
 /** A route's tag (AI, ESPN, NBA, SVC, DB, Other) as a chip in its anatomy colour; the hover text says what it waits on. */
@@ -197,8 +215,119 @@ function TotalsTiles({ totals, window }: { totals: LatencyStats; window: Latency
   return <StatsTiles stats={totals} note={`in the last ${window}`} />
 }
 
-const SPLIT_TEXT =
-  " A route's tag is what it calls: AI (Claude), ESPN, NBA, Other (Yahoo or another outside service), SVC (our own services: features, sqlmate, fantasy-writer), or DB when it only touches Postgres and Redis. The bar splits the route's average request into where its time went, as shares of it: point at it for each part's time and share, and, for ESPN, the NBA's CDN and Claude, the call's time on the wire (connecting, TLS, sending, waiting for the reply, receiving). A colour that holds several services, such as Our services, lists each one's time: a route's own page splits those on the wire too. Network (ours) is time the data spent in transit between our own pieces: the trip between the browser and the api, which the browser times and sends back, and the api's hops to Postgres, Redis and our services, taken out of their colours. Outside our code is the share of the api's own time spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services."
+const SPLIT_TEXT: readonly string[] = [
+  "A route's tag is what it calls: AI (Claude), ESPN, NBA, Other (Yahoo or another outside service), SVC (our own services: features, sqlmate, fantasy-writer), or DB when it only touches Postgres and Redis.",
+  "The bar splits the route's average request into where its time went, as shares of it. Point at it for each part's time and share, and, for ESPN, the NBA's CDN and Claude, the call's time on the wire: connecting, TLS, sending, waiting for the reply, receiving. A colour that holds several services, such as Our services, lists each one's time, and a route's own page splits those on the wire too.",
+  "Network (ours) is time the data spent in transit between our own pieces: the trip between the browser and the api, which the browser times and sends back, and the api's hops to Postgres, Redis and our services, taken out of their colours.",
+  "Outside our code is the share of the api's own time spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services.",
+]
+
+/** What the tags, the bars and the last column mean, for who asks. */
+function HowToRead() {
+  return (
+    <Pop wide align="start" trigger={<button type="button" className={l.how}>How to read the bars</button>}>
+      {SPLIT_TEXT.map((line) => (
+        <p key={line} className={l.howLine}>
+          {line}
+        </p>
+      ))}
+    </Pop>
+  )
+}
+
+/** Each service's own requests side by side, the busiest first. Its name leads to its routes. */
+function ServicesBlock({ services, window, right }: { services: ServiceLatency[]; window: LatencyWindow; right: ReactNode }) {
+  return (
+    <Block
+      title="Services"
+      count={services.length}
+      right={right}
+      text="One service's request is often part of another's: the backend asks features while a page waits for the backend."
+    >
+      {services.length === 0 ? (
+        <p className={s.empty}>No requests in this window.</p>
+      ) : (
+        <div className={s.bleed}>
+          <table className={s.table} style={{ minWidth: "36rem" }}>
+            <thead>
+              <tr>
+                <th scope="col">Service</th>
+                <th scope="col" className={s.num}>Requests</th>
+                <th scope="col" className={s.num}>p50</th>
+                <th scope="col" className={s.num}>p95</th>
+                <th scope="col" className={s.num}>p99</th>
+                <th scope="col" className={s.num}>Longest</th>
+                <th scope="col" className={s.num}>5xx</th>
+              </tr>
+            </thead>
+            <tbody>
+              {services.map((one) => (
+                <tr key={one.service}>
+                  <th scope="row">
+                    <Link to={latencyHref(window, one.service)} className={s.nameLink}>
+                      {labelOf(one.service)}
+                    </Link>
+                  </th>
+                  <td className={s.num}>{one.requests.toLocaleString()}</td>
+                  <td className={s.num}>{formatMs(one.p50_ms)}</td>
+                  <td className={s.num}>{formatMs(one.p95_ms)}</td>
+                  <td className={s.num}>{formatMs(one.p99_ms)}</td>
+                  <td className={s.num}>{formatMs(one.max_ms)}</td>
+                  <td className={`${s.num} ${one.errors > 0 ? l.bad : ""}`}>{one.errors > 0 ? one.errors.toLocaleString() : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Block>
+  )
+}
+
+/** What a service times besides its requests: a call to another, a job, a model's answer. */
+function TimedBlock({ data }: { data: LatencyOverview }) {
+  const every = data.service === ALL
+  return (
+    <Block title="Everything else we time" count={data.timed.length} note={`in the last ${data.window}`} text="Jobs, calls to others and a model's answers, the slowest first. The name leads to its days and its newest points.">
+      <div className={s.bleed}>
+        <table className={s.table} style={{ minWidth: "44rem" }}>
+          <thead>
+            <tr>
+              <th scope="col">Metric</th>
+              {every && <th scope="col">Service</th>}
+              <th scope="col" className={s.num}>Times</th>
+              <th scope="col" className={s.num}>p50</th>
+              <th scope="col" className={s.num}>p95</th>
+              <th scope="col" className={s.num}>Longest</th>
+              <th scope="col" className={s.num}>Failed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.timed.map((one) => (
+              <tr key={`${one.service} ${one.name}`}>
+                <th scope="row">
+                  <Link to={metricHref(one, "30d")} className={`${s.nameLink} ${s.mono}`}>
+                    {one.name}
+                  </Link>
+                  <span className={l.about}>{one.about}</span>
+                </th>
+                {every && <td className={l.service}>{labelOf(homeOf(one))}</td>}
+                <td className={s.num}>{one.points.toLocaleString()}</td>
+                <td className={s.num}>{formatMs(one.p50_ms)}</td>
+                <td className={s.num}>{formatMs(one.p95_ms)}</td>
+                <td className={s.num}>{formatMs(one.max_ms)}</td>
+                <td className={`${s.num} ${one.failed > 0 ? l.bad : ""}`}>{one.failed > 0 ? one.failed.toLocaleString() : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Block>
+  )
+}
+
+/** How many routes all services at once start with: the costliest are the ones worth a look. */
+const FIRST = 25
 
 function RoutesBlock({
   data,
@@ -215,9 +344,13 @@ function RoutesBlock({
   onWindow: (value: LatencyWindow) => void
   onSort: (column: Sort) => void
 }) {
-  const routes = sortRoutes(data.routes, sort, direction)
-  const split = hasSplit(routes)
-  const people = routes.some((route) => route.people > 0)
+  const [whole, setWhole] = useState(false)
+  const every = data.service === ALL
+  const sorted = sortRoutes(data.routes, sort, direction)
+  const long = every && sorted.length > FIRST
+  const routes = long && !whole ? sorted.slice(0, FIRST) : sorted
+  const split = hasSplit(data.routes)
+  const people = data.routes.some((route) => route.people > 0)
   const head = (column: Sort, label: string, num = true, title?: string) => (
     <SortHead
       column={column}
@@ -233,9 +366,14 @@ function RoutesBlock({
   return (
     <Block
       title="Routes"
-      count={routes.length}
-      right={<WindowChoice window={window} onChange={onWindow} />}
-      text={`Press a column's head to order by it, and again to turn it round. Total time is every request's time added up: what the route cost the service over the window.${split ? SPLIT_TEXT : ""}`}
+      count={sorted.length}
+      right={!every && <WindowChoice window={window} onChange={onWindow} />}
+      text={
+        <>
+          Press a column's head to order by it, and again to turn it round. Total time is every request's time added up: what the route cost over
+          the window.{split && <> {every && "Only the backend says where its time goes. "}<HowToRead /></>}
+        </>
+      }
     >
       {split && (
         <div className={l.controls}>
@@ -250,6 +388,7 @@ function RoutesBlock({
             <thead>
               <tr>
                 {split && head("tag", "Tag", false, "What the route calls: AI, then ESPN, then NBA, then Other, then SVC (our services); DB when it only touches Postgres and Redis")}
+                {every && head("service", "Service", false)}
                 {head("route", "Route", false)}
                 {head("requests", "Requests")}
                 {people && head("people", "People", true, "How many different people asked, guests included")}
@@ -264,16 +403,17 @@ function RoutesBlock({
             </thead>
             <tbody>
               {routes.map((route) => (
-                <tr key={`${route.method} ${route.route}`}>
+                <tr key={`${route.service} ${route.method} ${route.route}`}>
                   {split && (
                     <td className={l.tagCell}>
-                      <RouteTagChip parts={route.parts} />
+                      {hasSplit([route]) && <RouteTagChip parts={route.parts} />}
                     </td>
                   )}
+                  {every && <td className={l.service}>{labelOf(route.service)}</td>}
                   <th scope="row" className={l.routeCell}>
                     <span className={l.routeName}>
                       <span className={l.method}>{route.method}</span>
-                      <Link to={routeHref(route, window, data.service)} className={`${s.nameLink} ${l.path}`}>
+                      <Link to={routeHref(route, window)} className={`${s.nameLink} ${l.path}`}>
                         {route.route}
                       </Link>
                     </span>
@@ -300,6 +440,11 @@ function RoutesBlock({
             </tbody>
           </table>
         </div>
+      )}
+      {long && (
+        <button type="button" className={`${dk.btn} ${dk.btnSmall} ${l.more}`} aria-expanded={whole} onClick={() => setWhole(!whole)}>
+          {whole ? `Show the first ${FIRST}` : `Show all ${sorted.length}`}
+        </button>
       )}
     </Block>
   )

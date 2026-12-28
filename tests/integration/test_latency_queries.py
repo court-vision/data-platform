@@ -58,7 +58,7 @@ def test_overview_ranks_routes_by_time_and_averages_their_parts(timings):
     timings(RANKINGS, -1, 9999.0, {"app": 9999.0})  # after the window's end
     timings(RANKINGS, 5, 9999.0, {"app": 9999.0}, service="data-platform")  # another service
 
-    data = build_overview("24h", now=NOW)
+    data = build_overview("24h", "backend", now=NOW)
 
     assert data.available is True
     assert [r.route for r in data.routes] == [MATCHUP, RANKINGS]
@@ -79,7 +79,7 @@ def test_route_detail_has_every_slice_and_the_slowest_requests(timings):
     timings(RANKINGS, 10, 5000.0, {"app": 5000.0})
     timings(MATCHUP, 0, 9000.0, {"app": 9000.0})  # at the window's end, so outside it
 
-    data = build_route("GET", MATCHUP, "24h", now=NOW)
+    data = build_route("GET", MATCHUP, "24h", "backend", now=NOW)
 
     assert data.route.requests == 3 and data.bin_seconds == 3600
     assert len(data.series) == 25
@@ -94,8 +94,8 @@ def test_route_detail_has_every_slice_and_the_slowest_requests(timings):
 def test_before_the_metrics_tables_the_page_is_told_it_is_unavailable(integration_db):
     drop_metric_tables()
 
-    assert build_overview("24h", now=NOW).available is False
-    assert build_route("GET", MATCHUP, "1h", now=NOW).route is None
+    assert build_overview("24h", "backend", now=NOW).available is False
+    assert build_route("GET", MATCHUP, "1h", "backend", now=NOW).route is None
     assert build_questions("24h", now=NOW).available is False
 
 
@@ -110,7 +110,7 @@ def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorde
     timings(MATCHUP, 30, 30.0, {"app": 30.0}, wire={})
     timings(MATCHUP, 60 * 20, 900.0, {"espn": 800.0, "app": 100.0}, calls={"espn": 1})
 
-    [matchup] = build_overview("24h", now=NOW).routes
+    [matchup] = build_overview("24h", "backend", now=NOW).routes
 
     assert (matchup.requests, matchup.network_requests) == (4, 3)
     assert matchup.network == {"espn": {"connect": 13.3, "tls": 26.7, "reply": 126.7, "receive": 11.7,
@@ -121,7 +121,7 @@ def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorde
     assert sum(matchup.network["espn"].values()) == pytest.approx(183.3, abs=0.2)
     assert matchup.parts["espn"] == 337.5
 
-    detail = build_route("GET", MATCHUP, "24h", now=NOW)
+    detail = build_route("GET", MATCHUP, "24h", "backend", now=NOW)
     assert detail.route.network == matchup.network
     assert [r.duration_ms for r in detail.slowest] == [900.0, 500.0, 200.0, 30.0]
     old, cold = detail.slowest[0], detail.slowest[1]
@@ -134,9 +134,9 @@ def test_a_timing_sent_again_the_next_day_counts_once(timings):
     key = timings(MATCHUP, 10, 100.0, {"app": 100.0}, browser=(30.0, 60.0, 2.0))
     _point("browser.trip", -60 * 8, "ok", value=60.0, detail={"key": key, "setup": 30.0, "queued": 2.0})
 
-    [matchup] = build_overview("24h", now=NOW).routes
+    [matchup] = build_overview("24h", "backend", now=NOW).routes
     assert (matchup.requests, matchup.browser_requests) == (1, 1)
-    assert len(build_route("GET", MATCHUP, "24h", now=NOW).slowest) == 1
+    assert len(build_route("GET", MATCHUP, "24h", "backend", now=NOW).slowest) == 1
 
 
 def test_a_busy_route_keeps_the_one_connection_it_opened(timings):
@@ -148,7 +148,7 @@ def test_a_busy_route_keeps_the_one_connection_it_opened(timings):
         timings(MATCHUP, 11 + i * 0.01, 100.0, {"espn": 90.0, "app": 10.0}, calls={"espn": 1},
                 wire={"espn.reply": 90.0})
 
-    [matchup] = build_overview("24h", now=NOW).routes
+    [matchup] = build_overview("24h", "backend", now=NOW).routes
 
     assert matchup.network_requests == 2500
     assert matchup.new_connections == {"espn": pytest.approx(1 / 2500)}
@@ -176,9 +176,52 @@ def test_the_services_to_pick_from_and_how_many_people_asked(timings):
     for user in (11, 11, 24, None):
         timings(MATCHUP, 10, 50.0, {"app": 50.0}, user=user)
 
-    data = build_overview("24h", now=NOW)
+    data = build_overview("24h", "backend", now=NOW)
     assert data.services == ["backend", "live-wire"]
     assert data.routes[0].people == 2
+
+
+def _measures(*metrics):
+    for service, name, unit in metrics:
+        db.execute_sql("INSERT INTO ops.metrics (service, name, about, unit) VALUES (%s, %s, 'a thing', %s)", (service, name, unit))
+
+
+def test_all_services_at_once(timings):
+    _measures(("backend", "api.request", "ms"), ("data-platform", "api.request", "ms"), ("sqlmate", "api.request", "ms"))
+    timings(RANKINGS, 10, 100.0, {"app": 100.0}, browser=(20.0, 60.0, 10.0))
+    timings(RANKINGS, 20, 300.0, {"app": 300.0}, status=500)
+    timings(RANKINGS, 5, 40.0, None, service="data-platform")   # the same path of another service is a route of its own
+    timings("/old", 5, 40.0, None, service="gone")              # a service that no longer says what it measures
+
+    data = build_overview("24h", now=NOW)
+
+    assert (data.service, data.services) == ("all", ["backend", "data-platform", "sqlmate"])
+    assert (data.totals.requests, data.totals.errors) == (3, 1)
+    assert [(one.service, one.requests, one.errors, one.p50_ms) for one in data.by_service] == [
+        ("backend", 2, 1, 200.0), ("data-platform", 1, 0, 40.0)]
+    assert [(route.service, route.method, route.route, route.requests, route.mean_ms) for route in data.routes] == [
+        ("backend", "GET", RANKINGS, 2, 200.0), ("data-platform", "GET", RANKINGS, 1, 40.0)]
+    assert data.routes[0].parts == {"app": 200.0}
+    assert (data.routes[0].browser, data.routes[0].browser_requests) == ({"setup": 20.0, "transit": 60.0, "queued": 10.0}, 1)
+    assert data.routes[1].parts == {}
+
+    assert build_overview("24h", "backend", now=NOW).by_service == []
+
+
+def test_what_else_the_services_time(timings):
+    _measures(("backend", "api.request", "ms"), ("backend", "ai.answer", "ms"), ("backend", "espn.move", ""),
+              ("clock", "job.run", "ms"), ("clock", "job.waited", "ms"))
+    timings(RANKINGS, 10, 100.0, {"app": 100.0})
+    for minutes_ago, ms, outcome in ((10, 1000.0, "ok"), (20, 3000.0, "failed"), (60 * 25, 9000.0, "ok")):
+        _point("ai.answer", minutes_ago, outcome, value=ms)
+    _point("ai.answer", 5, "failed")            # it never came back, so it says no time
+    _point("espn.move", 10, "ok", value=5.0)    # its unit is something else
+    _point("job.run", 10, "ok", service="clock", subject="late", value=50.0)
+
+    timed = build_overview("24h", now=NOW).timed
+    assert [(one.service, one.name, one.points, one.failed, one.p50_ms, one.p95_ms, one.max_ms) for one in timed] == [
+        ("backend", "ai.answer", 2, 1, 2000.0, 2900.0, 3000.0), ("clock", "job.run", 1, 0, 50.0, 50.0, 50.0)]
+    assert [one.name for one in build_overview("24h", "clock", now=NOW).timed] == ["job.run"]
 
 
 def test_time_on_our_own_network_is_each_parts_share_over_the_requests_that_recorded_it(timings):
@@ -191,7 +234,7 @@ def test_time_on_our_own_network_is_each_parts_share_over_the_requests_that_reco
     timings(MATCHUP, 30, 80.0, {"app": 80.0}, on_wire={})
     timings(MATCHUP, 60 * 20, 120.0, {"postgres": 60.0, "app": 60.0})
 
-    [matchup] = build_overview("24h", now=NOW).routes
+    [matchup] = build_overview("24h", "backend", now=NOW).routes
 
     assert matchup.parts == {"postgres": 25.0, "features": 20.0, "app": 55.0}
     # Wire was 4 of the 40 ms of Postgres in the requests that recorded it: a tenth of its part.
@@ -201,7 +244,7 @@ def test_time_on_our_own_network_is_each_parts_share_over_the_requests_that_reco
     assert matchup.browser == {"setup": 30.0, "transit": 60.0, "queued": 2.0}
     assert matchup.browser_requests == 1
 
-    detail = build_route("GET", MATCHUP, "24h", now=NOW)
+    detail = build_route("GET", MATCHUP, "24h", "backend", now=NOW)
     assert detail.route.wire == matchup.wire and detail.route.browser == matchup.browser
     busy = [s for s in detail.series if s.requests]
     assert busy[-1].wire == {"postgres": round(40 / 3 * 0.1, 1), "features": round(80 / 3 * 0.2, 1)}
