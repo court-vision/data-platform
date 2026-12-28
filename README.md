@@ -576,7 +576,7 @@ Every pipeline execution writes a record to `nba.pipeline_runs` with:
 - Start time, end time, duration, records processed
 - Error message + traceback on failure
 
-This is what decides whether a pipeline still has to run tonight. The dashboard and the data checks read each run's point of `pipeline.run` instead, which carries the run's id and its records.
+This is what decides whether a pipeline still has to run tonight. The data checks that each pipeline ran read it too: a check's result is a point itself, and a point is never worked out from other points. The dashboard reads each run's point of `pipeline.run` instead, which carries the run's id and its records.
 
 A `running` record whose pipeline's lock nobody holds was cut off (a crash, or a deploy that stopped the old container before it was done), and is closed as `failed` on startup and by each look at a night or a morning (`services/cut_runs.py`). A deploy leaves the old container up to finish what it is on, so its run stays `running` until it ends. One that Railway stops at the end of that time stays `running` until the next such look, and holds nothing up: the pre-game job goes by the lock.
 

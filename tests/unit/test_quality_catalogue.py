@@ -39,8 +39,6 @@ BY_NAME = {check.name: check for check in CORE_SQL_CHECKS}
 
 # Read here in a check's SQL and nowhere else: their models are the backend's own (its db/models/)
 THE_BACKENDS = {"usr.scheduled_pickups"}
-# The metrics proxy writes it: what we measure, the pipelines' runs among it
-THE_PROXYS = {"ops.metric_points"}
 
 
 @pytest.mark.unit
@@ -55,7 +53,7 @@ class TestCatalogue:
 
     @pytest.mark.parametrize("check", CORE_SQL_CHECKS, ids=lambda c: c.name)
     def test_a_check_guards_a_table_some_model_declares(self, check):
-        assert check.table in MODELS or check.table in THE_BACKENDS | THE_PROXYS, (
+        assert check.table in MODELS or check.table in THE_BACKENDS, (
             f"{check.name} says it guards {check.table!r}, which is no model's table"
         )
 
@@ -66,7 +64,7 @@ class TestCatalogue:
 
     @pytest.mark.parametrize("check", TIMING_CHECKS, ids=lambda c: c.name)
     def test_a_timing_check_watches_one_registered_pipeline(self, check):
-        assert check.group == "timing" and check.table == "ops.metric_points"
+        assert check.group == "timing" and check.table == "nba.pipeline_runs"
         assert check.pipeline in PIPELINE_REGISTRY
         assert check.name == timing_check_name(PIPELINE_REGISTRY[check.pipeline].config)
 
