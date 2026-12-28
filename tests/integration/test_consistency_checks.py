@@ -16,8 +16,6 @@ from datetime import date, timedelta
 import pytest
 
 from db.base import db
-from db.models.data_quality_check import DataQualityCheck
-from db.models.data_quality_run import DataQualityRun
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
@@ -42,11 +40,6 @@ LINE = dict(reb=5, ast=6, stl=2, blk=0, tov=3, fgm=10, fga=20, fg3m=5, fg3a=12, 
 # in this database knows nothing about. Old history, which the checks let be.
 BEFORE = dict(gp=50, pts=1000, reb=250, ast=300, stl=60, blk=10, tov=150,
               fgm=350, fga=700, fg3m=200, fg3a=500, ftm=100, fta=110)
-
-
-@pytest.fixture(scope="module", autouse=True)
-def quality_tables(integration_db):
-    db.create_tables([DataQualityRun, DataQualityCheck], safe=True)
 
 
 def _season_row(player_id: int, team: str, as_of: date, games: int, pts: int) -> PlayerSeasonStats:
