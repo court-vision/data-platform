@@ -98,6 +98,11 @@ ESPN_IDS = check("espn_id.clash", "No player's ESPN id is held by somebody else'
                  do="The point's detail has the ids. Clear espn_id on the row of nba.players that has it wrongly, and the "
                     "next run gives it to the right one.")
 
+LEAGUE_COPY = check("league.copy", "Our copy of a fantasy league says what ESPN says", subject="league", level="warning",
+                    title="Our copy of a league is off",
+                    do="Search the data platform's log for league_copy_off: it says what differs. Home reads the copy, so "
+                       "if it is lineups, set LEAGUES_IN_FLOWS to false on the flows service, and Home reads ESPN again.")
+
 
 def job_ran(job: str, ok: bool, *, at: datetime, ms: int, status: Optional[int]) -> None:
     """A run that gofer reported, started `at`: a report can come late, and what counts is the order they ran in. What the

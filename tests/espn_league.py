@@ -3,6 +3,7 @@
 It keeps what the copy has to get right. A lineup set for a period carries on into the ones after it. A player's
 injury word is on every period at once. Only the period the league is in has locks. `mMatchup` has the rosters
 without stat lines and `mRoster` has them with. The moves made come with no period asked for, later ones included.
+The player pool (`kona_player_info`) lists whoever is on no team now, the most owned first.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ class EspnLeague:
         self.lineups = {1: {1: {1: 4, 2: 0, 3: 12}, 2: {4: 4, 5: 0, 6: 12}}}
         self.locked: set[int] = set()
         self.live = 0                       # stat lines, which only mRoster carries
+        self.noted = 0                      # when each player was last in the news
+        self.waivers: dict[int, int] = {}   # {player: when his waivers clear}, of who was dropped lately
         self.moves: list[dict] = []
         self.points = 100.0
         self.shuffled = False
@@ -55,7 +58,8 @@ class EspnLeague:
     def _entry(self, player: int, slot: int, period: int, stats: bool) -> dict:
         word = self.words[player]
         facts = {"id": player, "fullName": NAMES[player], "defaultPositionId": 5, "eligibleSlots": [4, 11, 12, 13],
-                 "injured": word == "OUT", "injuryStatus": word, "proTeamId": 24}
+                 "injured": word == "OUT", "injuryStatus": word, "proTeamId": 24,
+                 "lastNewsDate": self.noted}
         if stats:
             facts["stats"] = [{"id": "live", "appliedTotal": self.live}]
         return {"playerId": player, "lineupSlotId": slot, "injuryStatus": "NORMAL",
@@ -64,6 +68,8 @@ class EspnLeague:
                                     "player": facts}}
 
     def answer(self, views, period: int | None = None, headers=None) -> dict:
+        if "kona_player_info" in views:
+            return {"players": self._pool()}
         views, at = set(views), period or self.period
         said: dict = {"id": 555, "seasonId": 2027, "scoringPeriodId": at,
                       "status": {"latestScoringPeriod": self.period, "finalScoringPeriod": self.last}}
@@ -86,6 +92,15 @@ class EspnLeague:
         if "mTransactions2" in views and self.moves:
             said["transactions"] = [m for m in self.moves if period is None or m["scoringPeriodId"] == period]
         return said
+
+    def _pool(self) -> list[dict]:
+        taken = {player for lineup in self._lineup(self.period).values() for player in lineup}
+        return [{"id": player, "onTeamId": 0, "status": "WAIVERS" if player in self.waivers else "FREEAGENT",
+                 **({"waiverProcessDate": self.waivers[player]} if player in self.waivers else {}),
+                 "lineupLocked": True, "ratings": {},
+                 "player": {**self._entry(player, 0, 0, False)["playerPoolEntry"]["player"],
+                            "ownership": {"percentOwned": 10.0 - player}, "seasonOutlook": "He may play."}}
+                for player in NAMES if player not in taken]
 
     # ---- the extractor's two calls ----
 

@@ -490,7 +490,7 @@ class ESPNExtractor(BaseExtractor):
         next pair. Public leagues read with empty cookies.
         """
         params: dict[str, Any] = {"view": list(views)}
-        if scoring_period_id:
+        if scoring_period_id is not None:
             params["scoringPeriodId"] = int(scoring_period_id)
         cookies = {"espn_s2": espn_s2 or "", "SWID": swid or ""}
         endpoint = ESPN_FANTASY_ENDPOINT.format(year, league_id)
