@@ -1,11 +1,10 @@
 """
 `DataQualityService.run_checks`: the run and its results come back, and each check is one point of
 `quality.check`: how many rows were wrong, and which, by their ids. Which checks alert at once and
-which wait for the morning's email follows from their own severity. The two tables of before and
-`db.execute_sql` are stubbed: no database.
+which wait for the morning's email follows from their own severity. `db.execute_sql` is stubbed: no
+database.
 """
 
-from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -32,15 +31,9 @@ def service(monkeypatch):
             return SimpleNamespace(description=[("player_id",), ("player",), ("min",)], fetchall=lambda: ROWS)
         return SimpleNamespace(fetchone=lambda: (COUNTS[sql],))
 
-    kept = SimpleNamespace(runs=[], checks=[])
     monkeypatch.setattr(dq_module.db, "execute_sql", execute_sql)
-    monkeypatch.setattr(dq_module.db, "atomic", nullcontext)
-    monkeypatch.setattr(dq_module.DataQualityRun, "create", staticmethod(lambda **fields: kept.runs.append(fields)))
-    monkeypatch.setattr(dq_module.DataQualityCheck, "create", staticmethod(lambda **fields: kept.checks.append(fields)))
-
     svc = DataQualityService()
     svc._checks = dict(CHECKS)
-    svc.kept = kept
     return svc
 
 
@@ -74,25 +67,6 @@ def test_a_point_has_the_wrong_rows_and_nobodys_name(service, measured):
 
 
 @pytest.mark.unit
-def test_the_tables_of_before_get_the_same_run(service):
-    run, _ = service.run_checks(["crit_fail", "crit_ok"], triggered_by="manual")
-    (row,), checks = service.kept.runs, service.kept.checks
-    assert (row["id"], row["status"], row["total_checks"], row["failed_checks"]) == (run.id, "failed", 2, 1)
-    assert [(c["run_id"], c["check_name"], c["status"], c["failures"]) for c in checks] == [
-        (run.id, "crit_fail", "failed", 3), (run.id, "crit_ok", "passed", 0)]
-
-
-@pytest.mark.unit
-def test_a_run_counts_though_the_tables_of_before_are_gone(service, monkeypatch, measured):
-    def gone(**fields):
-        raise RuntimeError("relation does not exist")
-
-    monkeypatch.setattr(dq_module.DataQualityRun, "create", staticmethod(gone))
-    run, _ = service.run_checks(["crit_ok"])
-    assert run.status == "success" and len(measured("quality.check")) == 1
-
-
-@pytest.mark.unit
 def test_a_checks_own_severity_says_how_loud_it_is():
     at_once, morning = QUALITY.said["rules"]
     assert (at_once["level"], morning["level"]) == ("critical", "warning")
@@ -104,4 +78,4 @@ def test_a_checks_own_severity_says_how_loud_it_is():
 def test_no_check_of_that_name_is_no_run(service, measured):
     with pytest.raises(LookupError, match="not_a_check"):
         service.run_checks(["not_a_check"])
-    assert not measured("quality.check") and not service.kept.runs
+    assert not measured("quality.check")
