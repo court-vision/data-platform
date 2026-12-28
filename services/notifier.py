@@ -49,11 +49,12 @@ class Notifier(ServiceClient):
     def alert(self, user_id: int, key: str, alert: Alert) -> NotificationResult:
         """Send a user's alert the way they picked for its kind. `key` names this one alert: asked for twice within a day, it
         arrives once. Never raises."""
+        key = SERVICE + key
         what = {"key": key, "user_id": user_id, "team_id": alert["team_id"], "kind": alert["kind"]}
         if not self.enabled:
             self._log.warning("alert_not_sent", reason="no notification service", **what)
             return NotificationResult(False, error="no notification service is set (NOTIFIER_URL)")
-        message: notifier.Notification = {**alert, "user_id": user_id, "key": SERVICE + key, "by": "pick"}
+        message: notifier.Notification = {**alert, "user_id": user_id, "key": key, "by": "pick"}
         try:
             sent = self.send(message)
         except NoAnswer as none:
