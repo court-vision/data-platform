@@ -6,7 +6,7 @@ import { DeskFrame } from "@/desk/DeskFrame"
 import { useToken } from "@/lib/token"
 import { AiSpend } from "@/routes/AiSpend"
 import { Availability } from "@/routes/Availability"
-import { Freshness } from "@/routes/Freshness"
+import { CHECKS, Data } from "@/routes/Data"
 import { Latency } from "@/routes/Latency"
 import { LatencyRoute } from "@/routes/LatencyRoute"
 import { Message } from "@/routes/Message"
@@ -21,7 +21,6 @@ import { NotFound } from "@/routes/NotFound"
 import { ALERTS, Overview } from "@/routes/Overview"
 import { PipelineDetail } from "@/routes/PipelineDetail"
 import { Projections } from "@/routes/Projections"
-import { Quality } from "@/routes/Quality"
 import { QualityRun } from "@/routes/QualityRun"
 import { Website } from "@/routes/Website"
 
@@ -38,9 +37,9 @@ const router = createBrowserRouter([
     element: <Root />,
     children: [
       { index: true, element: <Overview /> },
-      { path: "data", element: <Freshness /> },
+      { path: "data", element: <Data /> },
       { path: "pipelines/:name", element: <PipelineDetail /> },
-      { path: "quality", element: <Quality /> },
+      { path: "quality", element: <Navigate to={`/data#${CHECKS}`} replace /> },
       { path: "quality/runs/:runId", element: <QualityRun /> },
       { path: "projections", element: <Projections /> },
       { path: "model", element: <Model /> },

@@ -5,14 +5,14 @@ import { StatusBadge } from "@/components/StateBadge"
 import { useQualityOverview } from "@/hooks/useQuality"
 import { checksForPipeline, failedThroughout, failingStreak, latestResult, resultLabel, type QualityCheckRow } from "@/lib/quality"
 import s from "./sheet.module.css"
-import o from "./overview.module.css"
+import o from "./data.module.css"
 
 /** How many of the newest quality runs a check's streak is counted over. */
 const WINDOW = 20
 
 /**
  * The quality checks that judge what one pipeline writes, with each one's
- * newest result. Quiet until the quality page's own query has answered, and
+ * newest result. Quiet until the checks' own query has answered, and
  * absent for a pipeline no check looks at: the runs are this page's subject.
  */
 export function PipelineChecks({ pipeline }: { pipeline: string }) {
@@ -22,7 +22,7 @@ export function PipelineChecks({ pipeline }: { pipeline: string }) {
   if (checks.length === 0) return null
   const failing = checks.filter((check) => failingStreak(check.results) > 0).length
   // As many runs as were asked for: there are likely older ones, so a streak
-  // that fills the window is a floor ("20+ runs"), as on the quality page.
+  // that fills the window is a floor ("20+ runs"), as on the Data page.
   const windowFull = data.runs.length >= WINDOW
 
   return (
@@ -33,7 +33,7 @@ export function PipelineChecks({ pipeline }: { pipeline: string }) {
       text={
         <>
           The quality checks that judge what this pipeline writes, as of the newest run of each.{" "}
-          <Link to="/quality" className={s.textLink}>
+          <Link to="/data#checks" className={s.textLink}>
             All checks
           </Link>
         </>

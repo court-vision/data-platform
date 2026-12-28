@@ -23,7 +23,7 @@ export function QualityRun() {
   usePageContext(missing ? "Not found" : data ? `Quality run · ${formatCentralLong(data.run.started_at)}` : "Quality run")
 
   if (missing) {
-    return <Lost title="No quality run with that id" back={{ to: "/quality", label: "Back to quality" }} />
+    return <Lost title="No quality run with that id" back={{ to: "/data#checks", label: "Back to the checks" }} />
   }
 
   return (
@@ -31,7 +31,7 @@ export function QualityRun() {
       {data ? (
         <Header data={data} now={now} />
       ) : (
-        <Head back={{ to: "/quality", label: "Quality" }} title="Quality run" meta={<span>{runId}</span>} />
+        <Head back={{ to: "/data#checks", label: "Data" }} title="Quality run" meta={<span>{runId}</span>} />
       )}
 
       {query.error && (
@@ -57,7 +57,7 @@ function Header({ data, now }: { data: QualityRunDetail; now: number }) {
   const { run } = data
   return (
     <Head
-      back={{ to: "/quality", label: "Quality" }}
+      back={{ to: "/data#checks", label: "Data" }}
       title="Quality run"
       chips={<StatusBadge status={run.status} />}
       meta={

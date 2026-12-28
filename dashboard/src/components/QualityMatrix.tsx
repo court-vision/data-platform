@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from "react"
 import { Link } from "react-router"
 
+import { Pop } from "@/components/blocks"
+import { CheckDefinition } from "@/components/CheckDefinition"
 import { failedThroughout, failingStreak, groupChecks, resultLabel, type CheckResult, type QualityCheckRow, type QualityRun } from "@/lib/quality"
 import { formatCentral } from "@/lib/time"
 import s from "./sheet.module.css"
@@ -50,9 +52,17 @@ export function QualityMatrix({ checks, runs, limit }: { checks: QualityCheckRow
                     {/* Under md the column is too narrow for both on one line: the name wraps
                         in full and the streak sits beneath it, so neither is cut to fit the other. */}
                     <span className={q.matrixLabel}>
-                      <span className={q.matrixName} title={check.name}>
-                        {check.name}
-                      </span>
+                      <Pop
+                        wide
+                        align="start"
+                        trigger={
+                          <button type="button" className={q.matrixName} title={check.name}>
+                            {check.name}
+                          </button>
+                        }
+                      >
+                        <CheckDefinition definition={check} />
+                      </Pop>
                       {streak > 0 && (
                         <span
                           className={q.streak}

@@ -1,17 +1,18 @@
-import { useEffect, useRef } from "react"
-import { useLocation } from "react-router"
+import { useRef } from "react"
 
 import { Block, Head, Notice, Page, RefreshNote, SheetSkeleton, Tiles } from "@/components/blocks"
 import { Alerts, NoneYet } from "@/components/MetricBlocks"
 import { MetricsTable } from "@/components/MetricsTable"
+import { ServiceCards } from "@/components/ServiceCards"
 import { ServiceMap } from "@/components/ServiceMap"
 import { usePageContext } from "@/components/shell/pageContext"
 import { NOW_REFETCH_MS, useMetrics, useMetricsNow } from "@/hooks/useMetrics"
 import { useNow } from "@/hooks/useNow"
+import { useOpenAt } from "@/hooks/useOpenAt"
 import { useViewParams } from "@/hooks/useViewParams"
+import { formatMs } from "@/lib/latency"
 import { parseWindow, pointsOf } from "@/lib/metrics"
 import { readings, short, type MetricsNow } from "@/lib/services"
-import { formatMs } from "@/lib/latency"
 
 /** Where a link to what is wrong leads (/metrics, which moxie's alerts and its morning email link to). */
 export const ALERTS = "alerts"
@@ -74,7 +75,8 @@ export function Overview() {
       )}
 
       {!data ? (
-        lately.error ? null : <SheetSkeleton label="Loading the services" />
+        // What each service runs is read from the service itself: with the database down it is what can still answer
+        lately.error ? <ServiceCards /> : <SheetSkeleton label="Loading the services" />
       ) : !data.available ? (
         <NoneYet />
       ) : (
@@ -99,15 +101,6 @@ function showUnder(table: HTMLElement | null) {
   if (!table || !sheet) return
   const below = table.getBoundingClientRect().top - (sheet.getBoundingClientRect().top + sheet.clientHeight / 2)
   if (below > 0) sheet.scrollBy({ top: below, behavior: "smooth" })
-}
-
-/** Brings the part of the page that the address names into view, once it is there. */
-function useOpenAt(id: string, ready: boolean) {
-  const { hash } = useLocation()
-  const wanted = ready && hash === `#${id}`
-  useEffect(() => {
-    if (wanted) document.getElementById(id)?.scrollIntoView()
-  }, [id, wanted])
 }
 
 function Totals({ data }: { data: MetricsNow }) {

@@ -26,13 +26,13 @@ export function PipelineDetail() {
   const limitRail = <LimitRail limit={limit} onChange={(size) => setParams(size === 50 ? {} : { limit: String(size) })} />
 
   if (missing) {
-    return <Lost title={`No pipeline called ${name}`} back={{ to: "/", label: "Back to the overview" }} />
+    return <Lost title={`No pipeline called ${name}`} back={{ to: "/data", label: "Back to the data" }} />
   }
 
   return (
     <Page>
       <Head
-        back={{ to: "/", label: "Overview" }}
+        back={{ to: "/data", label: "Data" }}
         title={data ? data.pipeline.display_name : name}
         chips={
           data && (
@@ -169,7 +169,7 @@ function RunsTable({ runs, now }: { runs: PipelineRun[]; now: number }) {
                     <span className={s.strong}>{formatCentralLong(run.started_at)}</span>
                     <span className={s.under}>{relativeTime(run.started_at, now)}</span>
                   </td>
-                  {/* Stuck is the Overview's word and chip for the same state (lib/pipelines.ts). */}
+                  {/* Stuck is the Data page's word and chip for the same state (lib/pipelines.ts). */}
                   <td className={s.top}>{run.status === "stuck" ? <StateBadge state="stuck" /> : <StatusBadge status={run.status} />}</td>
                   <td className={`${s.num} ${s.top}`}>{run.status === "running" ? "…" : formatDuration(run.duration_seconds)}</td>
                   <td className={`${s.num} ${s.top}`}>{run.status === "success" ? run.records_processed.toLocaleString() : "—"}</td>

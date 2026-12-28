@@ -1,5 +1,5 @@
 /*
- * The quality pages' own pieces: the checks × runs matrix and a run's
+ * The checks' own pieces, on the Data page and a run's: the checks × runs matrix and a run's
  * outcome rows. Desk tokens only.
  */
 
@@ -66,10 +66,25 @@
 
 .matrixName {
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
   font-family: var(--desk-mono), ui-monospace, monospace;
   font-size: 11.5px;
   color: var(--text);
   word-break: break-all;
+}
+
+.matrixName:hover,
+.matrixName[data-state="open"] {
+  color: var(--accent);
+}
+
+.matrixName:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .streak {
@@ -164,33 +179,17 @@
   margin-top: 14px;
 }
 
-/* ---------------------------------------------------------------- definitions */
+/* ---------------------------------------------------------------- around the matrix */
 
-.groupBlock + .groupBlock {
-  margin-top: 16px;
+.failures {
+  margin-bottom: 18px;
 }
 
-.groupText {
-  margin: 2px 0 4px;
-  font-size: 12px;
-  color: var(--text-3);
+.runs {
+  margin-top: 10px;
 }
 
-.defList {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.defList > li {
-  border-bottom: 1px solid var(--line);
-}
-
-.defList > li:last-child {
-  border-bottom: 0;
-}
-
-.defSummary {
+.runsHead {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -201,11 +200,11 @@
   font-size: 12px;
 }
 
-.defSummary::-webkit-details-marker {
+.runsHead::-webkit-details-marker {
   display: none;
 }
 
-.defSummary:hover .defName {
+.runsHead:hover {
   color: var(--accent);
 }
 
@@ -217,18 +216,6 @@
 
 details[open] > summary .chevron {
   transform: rotate(90deg);
-}
-
-.defName {
-  font-family: var(--desk-mono), ui-monospace, monospace;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text);
-  word-break: break-all;
-}
-
-.defBody {
-  padding: 2px 0 14px 20px;
 }
 
 /* ---------------------------------------------------------------- one run's outcomes */

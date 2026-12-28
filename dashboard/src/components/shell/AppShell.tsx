@@ -58,7 +58,7 @@ export function AppShell() {
  * Each page has a key that opens it (nav.ts), R refreshes what is on screen, T swaps the theme for its
  * pair; none while typing. The page keys also wait outside a form, a dialog or
  * a menu (but for the menu of pages, which shows them): a button keeps focus after a click, and "1.5" typed after "Add a
- * multiplier" must not leave the unsaved adjustment for the Overview.
+ * multiplier" must not leave the unsaved adjustment for another page.
  */
 function useShellKeys(refresh: () => void) {
   const navigate = useNavigate()

@@ -51,6 +51,11 @@ export function failedThroughout(results: readonly CheckResult[]): boolean {
 }
 
 /** The newest result a check actually has, skipping runs that left it out. */
+/** Whether no run looked at had it fail. A run it wasn't in says nothing. */
+export function passedThroughout(results: readonly CheckResult[]): boolean {
+  return results.every((result) => result === null || result === "passed")
+}
+
 export function latestResult(results: readonly CheckResult[]): CheckResult {
   return results.find((result) => result !== null) ?? null
 }

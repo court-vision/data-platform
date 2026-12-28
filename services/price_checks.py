@@ -2,7 +2,7 @@
 The little checks on prices: that a board stored in the morning, and tonight's prices through the day, have everyone
 in them. Both write what they are given, so a board of half the league is stored like any other and nobody is told.
 
-Each records to the metrics proxy (the repo moxie), which keeps it, shows it on the dashboard's Metrics page and alerts
+Each records to the metrics proxy (the repo moxie), which keeps it, shows it on the dashboard's Overview and alerts
 by the rule beside it. Nothing here stops a write, and nothing may read a check back to decide anything.
 
 Both are declared here, in one module, for a reason: this service runs as two processes (main.py and main_public.py),
@@ -26,7 +26,7 @@ if TYPE_CHECKING:       # it imports the pipelines, and one of them records here
 BOARD = check(
     "board.prices", "A board stored in the morning has the players that a board has", subject="board", level="warning",
     title="A board was stored with players missing",
-    do="Open the morning's daily_rankings run on the Pipelines page. One of ours: see whether the live projection before "
+    do="Open the morning's daily_rankings run on the dashboard's Data page. One of ours: see whether the live projection before "
        "it came out short too. One of ESPN's: its list may be short today, or have changed its shape. Once that is "
        "right, press Run on the pipeline: it stores the day's boards again.")
 # The least a board has by its source: 15 for each of the 30 teams on ours, which has had about 530 (December 2026), and

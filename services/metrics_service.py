@@ -1,6 +1,7 @@
 """
-What our services measure about themselves, for the Overview and a metric's own page, read from the four tables the metrics proxy writes (the repo moxie, the backend's migration
-0089): what each service measures, the daily totals, the points themselves and the alerts.
+What our services measure about themselves, for the Overview and a metric's own page, read from the four tables the metrics
+proxy writes (the repo moxie, the backend's migration 0089): what each service measures, the daily totals, the points
+themselves and the alerts.
 
 Counts and percentiles come from the daily totals, which are kept for good, so a window can reach further back than the
 points do. The latest points, the reasons and the last 24 hours are read from the points. A day is a UTC day, as the proxy
