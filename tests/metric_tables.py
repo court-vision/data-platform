@@ -4,7 +4,8 @@ backend owns the schema and only the proxy writes them, so `keep` stands in for 
 """
 
 import json
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
 
 from db.base import db
 
@@ -48,3 +49,11 @@ def keep(points: list[dict], service: str = "data-platform") -> None:
             "VALUES ((%s::timestamptz AT TIME ZONE 'UTC')::date, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (datetime.fromisoformat(point["at"]), point["id"], point["at"], service, point["metric"], point.get("subject", ""),
              point["outcome"], point.get("value"), as_json(point.get("labels")), point.get("why"), as_json(point.get("detail"))))
+
+
+def ran(pipeline: str, at: datetime, outcome: str = "ok", *, seconds: float = 9, why: str | None = None, **detail) -> str:
+    """The point of a pipeline's run that ended at this moment (naive: in UTC). Answers its id."""
+    id_ = str(uuid.uuid4())
+    keep([{"id": id_, "at": (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).isoformat(), "metric": "pipeline.run",
+           "subject": pipeline, "outcome": outcome, "value": seconds * 1000, "why": why, "detail": detail or None}])
+    return id_

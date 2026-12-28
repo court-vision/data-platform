@@ -1,13 +1,14 @@
 import os
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from peewee import SqliteDatabase
 
 from api.v1 import dashboard
-from cv_core.db.models.pipeline_run import PipelineRun
+from schemas.dashboard import JobRun, PipelineRunEntry
+from services.pipeline_runs import LatestRuns
 
 
 class _FakeJobManager:
@@ -138,17 +139,53 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks(mon
     # skips a call with no source due, the news-claims route one with no item
     # unread, and the daily-rankings route one whose day is stored, so without
     # ?force=true Run did nothing.
-    # The runs' table is bound to in-memory SQLite (schema stripped), empty.
-    monkeypatch.setattr(PipelineRun._meta, "schema", None)
-    monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {})
-    db = SqliteDatabase(":memory:")
-    with db.bind_ctx([PipelineRun]):
-        db.create_tables([PipelineRun])
-        rows = dashboard._build_pipeline_health()
+    _nothing_ran(monkeypatch)
+    rows = dashboard._build_pipeline_health()
 
     assert [row.name for row in rows if row.force_on_run] == [
         "availability", "news_claims", "live_projection", "daily_rankings",
     ]
+
+
+def _nothing_ran(monkeypatch) -> None:
+    monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {})
+    monkeypatch.setattr(dashboard.pipeline_runs, "latest", lambda names: {})
+    monkeypatch.setattr(dashboard, "held", lambda names: set())
+
+
+NIGHT = datetime(2026, 3, 5, 7, 0)
+
+
+def _stands(monkeypatch, status: str, *, job_at: datetime | None = None, job_result: str = "success"):
+    """The Overview's row of player_game_stats, whose newest run began at NIGHT, after two failures."""
+    _nothing_ran(monkeypatch)
+    run = PipelineRunEntry(id="r", started_at=NIGHT, completed_at=NIGHT + timedelta(seconds=9), status=status,
+                           duration_seconds=9, records_processed=240 if status == "success" else None)
+    monkeypatch.setattr(dashboard.pipeline_runs, "latest", lambda names: {"player_game_stats": LatestRuns(
+        newest=run, last_success_at=NIGHT - timedelta(days=1), error_streak=2)})
+    monkeypatch.setattr(dashboard, "held", lambda names: {"player_game_stats"} & set(names))
+    if job_at:
+        monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {"post-game": JobRun(
+            id="j", job_name="post-game", triggered_at=job_at, duration_seconds=30, result=job_result, attempts=1)})
+    return {row.name: row for row in dashboard._build_pipeline_health()}["player_game_stats"]
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("status", ["failed", "not_ready"])
+def test_a_pipeline_stands_as_its_newest_run_left_it(monkeypatch, status) -> None:
+    row = _stands(monkeypatch, status, job_at=NIGHT - timedelta(seconds=1))
+    assert (row.last_status, row.last_run_at, row.last_duration_seconds, row.last_records_processed) == (status, NIGHT, 9, None)
+    assert (row.last_success_at, row.error_streak, row.is_running) == (NIGHT - timedelta(days=1), 2, True)
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("result, status, success_at", [
+    ("success", "success", NIGHT + timedelta(hours=1, seconds=30)), ("failure", "failed", NIGHT - timedelta(days=1)),
+])
+def test_a_newer_run_of_its_job_says_how_the_pipeline_stands(monkeypatch, result, status, success_at) -> None:
+    row = _stands(monkeypatch, "success", job_at=NIGHT + timedelta(hours=1), job_result=result)
+    assert (row.last_status, row.last_run_at, row.last_duration_seconds) == (status, NIGHT + timedelta(hours=1), 30)
+    assert (row.last_success_at, row.last_records_processed, row.error_streak) == (success_at, 240, 2)
 
 
 # --- GET /v1/dashboard/services -------------------------------------------

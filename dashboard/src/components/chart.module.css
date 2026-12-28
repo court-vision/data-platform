@@ -1,6 +1,6 @@
 /*
  * The duration chart: one column per run, coloured by its status, in the desk
- * tokens. Unfinished runs (running, stuck) are hollow and dashed.
+ * tokens.
  */
 
 .figure {
@@ -45,13 +45,8 @@
   --run: var(--up);
 }
 
-[data-status="failed"],
-[data-status="stuck"] {
+[data-status="failed"] {
   --run: var(--down);
-}
-
-[data-status="running"] {
-  --run: var(--live);
 }
 
 .bar {
@@ -60,7 +55,6 @@
 
 .column {
   fill: var(--run, var(--text-3));
-  stroke: var(--run, var(--text-3));
   transition: opacity 120ms ease;
 }
 
@@ -91,12 +85,6 @@
   height: 10px;
   border-radius: calc(2px * var(--round, 1));
   background: var(--run, var(--text-3));
-}
-
-.keySwatch[data-status="running"],
-.keySwatch[data-status="stuck"] {
-  border: 1px dashed var(--run);
-  background: color-mix(in srgb, var(--run) 35%, transparent);
 }
 
 /* ---------------------------------------------------------------- a column a day, split into parts (StackedDays) */

@@ -26,6 +26,7 @@ from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import PIPELINE_REGISTRY
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.data_quality_service import TIMING_CHECKS, DataQualityService, SQLQualityCheck
+from tests.metric_tables import ran
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +54,7 @@ def quality_tables(integration_db):
 
 
 @pytest.fixture(autouse=True)
-def clean_quality_tables(quality_tables):
+def clean_quality_tables(quality_tables, metric_tables):
     """Clean quality run/check tables between tests."""
     DataQualityCheck.delete().execute()
     DataQualityRun.delete().execute()
@@ -123,13 +124,7 @@ def _seed_clean_data(game_date: date = date(2026, 2, 14)) -> None:
     # Derived from the registry the same way the service builds its checks, so a
     # newly registered pipeline can't silently break the happy path.
     for pipeline_name in TIMED_PIPELINES:
-        PipelineRun.create(
-            pipeline_name=pipeline_name,
-            started_at=datetime.utcnow(),
-            completed_at=datetime.utcnow(),
-            status="success",
-            records_processed=1,
-        )
+        ran(pipeline_name, datetime.utcnow())
 
 
 def _run_single_check(service: DataQualityService, check_name: str) -> dict:
@@ -300,13 +295,8 @@ class TestFreshnessCheck:
 
     def test_detects_no_recent_success(self, integration_db, quality_tables):
         """No successful run in 36 hours should trigger failure."""
-        PipelineRun.create(
-            pipeline_name="old_run",
-            started_at=datetime.utcnow() - timedelta(hours=48),
-            completed_at=datetime.utcnow() - timedelta(hours=48),
-            status="success",
-            records_processed=10,
-        )
+        ran("old_run", datetime.utcnow() - timedelta(hours=48))
+        ran("failed_run", datetime.utcnow() - timedelta(hours=1), "failed")
 
         service = DataQualityService()
         check = _run_single_check(service, "pipeline_runs_recent_success_freshness")
@@ -314,13 +304,7 @@ class TestFreshnessCheck:
 
     def test_recent_success_passes(self, integration_db, quality_tables):
         """A successful run within 36 hours should pass."""
-        PipelineRun.create(
-            pipeline_name="recent_run",
-            started_at=datetime.utcnow() - timedelta(hours=1),
-            completed_at=datetime.utcnow(),
-            status="success",
-            records_processed=10,
-        )
+        ran("recent_run", datetime.utcnow() - timedelta(hours=35))
 
         service = DataQualityService()
         check = _run_single_check(service, "pipeline_runs_recent_success_freshness")
@@ -535,15 +519,8 @@ def _games_on(night: date) -> None:
     )
 
 
-def _ran(pipeline: str, started_at: datetime, status: str = "success") -> None:
-    PipelineRun.create(
-        pipeline_name=pipeline, started_at=started_at, completed_at=started_at,
-        status=status, records_processed=10,
-    )
-
-
 def _eastern(night: date, hour: int) -> datetime:
-    """An Eastern wall-clock hour on a date, as the naive UTC `started_at` holds."""
+    """An Eastern wall-clock hour on a date, in UTC."""
     import pytz
 
     local = pytz.timezone("America/New_York").localize(datetime.combine(night, datetime.min.time()))
@@ -559,7 +536,7 @@ class TestGameNightTimingChecks:
 
     def test_a_night_without_games_expects_no_run(self, integration_db, quality_tables):
         """2026-11-27: Thanksgiving had no games, and every batch's check failed the day after."""
-        _ran("player_game_stats", datetime.utcnow() - timedelta(hours=40))
+        ran("player_game_stats", datetime.utcnow() - timedelta(hours=40))
 
         service = DataQualityService()
         assert _run_single_check(service, self.POST_GAME)["status"] == "passed"
@@ -575,7 +552,7 @@ class TestGameNightTimingChecks:
     def test_a_run_after_the_nights_games_passes(self, integration_db, quality_tables):
         night = _last_due_night()
         _games_on(night)
-        _ran("player_game_stats", _eastern(night, 25))   # 1 AM the next morning
+        ran("player_game_stats", _eastern(night, 25))   # 1 AM the next morning
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "passed"
 
@@ -583,14 +560,15 @@ class TestGameNightTimingChecks:
         """Its last retry can come as late as 8:45 AM Eastern on the night's own date."""
         night = _last_due_night()
         _games_on(night)
-        _ran("player_game_stats", _eastern(night, 8))
+        ran("player_game_stats", _eastern(night, 8))
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
 
     def test_a_failed_run_does_not_count(self, integration_db, quality_tables):
         night = _last_due_night()
         _games_on(night)
-        _ran("player_game_stats", _eastern(night, 25), status="failed")
+        ran("player_game_stats", _eastern(night, 25), "failed")
+        ran("player_game_stats", _eastern(night, 26), "refused")
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
 
@@ -600,10 +578,10 @@ class TestGameNightTimingChecks:
         _games_on(night)
         service = DataQualityService()
 
-        _ran("daily_actions", _eastern(night, -3))       # 9 PM the evening before
+        ran("daily_actions", _eastern(night, -3))       # 9 PM the evening before
         assert _run_single_check(service, self.PRE_GAME)["status"] == "failed"
 
-        _ran("daily_actions", _eastern(night, 10))       # 10 AM on the night's date
+        ran("daily_actions", _eastern(night, 10))       # 10 AM on the night's date
         assert _run_single_check(service, self.PRE_GAME)["status"] == "passed"
 
 
@@ -619,13 +597,13 @@ class TestDailyTimingChecks:
 
     def test_timing_check_passes_when_pipeline_ran_recently(self, integration_db, quality_tables):
         """A pipeline that ran within 24 hours should pass."""
-        _ran("news_feed", datetime.utcnow())
+        ran("news_feed", datetime.utcnow())
 
         assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "passed"
 
     def test_timing_check_fails_when_only_old_run_exists(self, integration_db, quality_tables):
         """A successful run older than 24 hours should not satisfy the timing check."""
-        _ran("news_feed", datetime.utcnow() - timedelta(hours=25))
+        ran("news_feed", datetime.utcnow() - timedelta(hours=25))
 
         assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "failed"
 

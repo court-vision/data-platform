@@ -150,7 +150,7 @@ def test_mark_failed_reports_sentry_and_a_failed_point(measured, lifecycle, monk
     assert lifecycle.events == ["connect", "close"]
 
     (run,) = measured("pipeline.run")
-    # What the error said is in the run's own row: a point holds its kind
+    # What the error said is in Sentry and the logs: a point holds its kind
     assert (run["subject"], run["outcome"], run["why"]) == ("demo", "failed", "ValueError")
     assert run["detail"] == {"run": str(FakePipelineRun.instances[0].id)} and run["value"] >= 0
     assert measured("pipeline.whole") == []
@@ -222,6 +222,8 @@ def test_successful_lifecycle_returns_partial_counters(measured, lifecycle):
     assert result.status == "success" and result.partial is True
     assert result.records_failed == 1
     assert FakePipelineRun.instances[0].records_processed == 9
+    (run,) = measured("pipeline.run")
+    assert run["detail"] == {"run": str(FakePipelineRun.instances[0].id), "records": 9}
     # 10 % failed: partial, and nothing to look at
     assert _outcomes(measured("pipeline.run") + measured("pipeline.whole")) == [("demo", "ok", None)] * 2
 

@@ -43,6 +43,11 @@ from services.quality_check import SQLQualityCheck
 
 log = get_logger("data_quality")
 
+# Each run of a pipeline is a point as it ends (services/ops_checks.py)
+_RUNS_THAT_WORKED = (
+    "SELECT 1 FROM ops.metric_points WHERE service = 'data-platform' AND metric = 'pipeline.run' AND outcome = 'ok'"
+)
+
 
 # ---------------------------------------------------------------------------
 # Structural checks — schema integrity, referential consistency, field validity
@@ -86,16 +91,13 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
     SQLQualityCheck(
         name="pipeline_runs_recent_success_freshness",
         severity="warning",
-        table="nba.pipeline_runs",
-        sql="""
-            SELECT
-              CASE
-                WHEN MAX(started_at) IS NULL THEN 1
-                WHEN MAX(started_at) < (NOW() - INTERVAL '36 hours') THEN 1
-                ELSE 0
-              END
-            FROM nba.pipeline_runs
-            WHERE status = 'success'
+        table="ops.metric_points",
+        sql=f"""
+            SELECT CASE
+                WHEN EXISTS (
+                    {_RUNS_THAT_WORKED}
+                      AND at >= NOW() - INTERVAL '36 hours'
+                ) THEN 0 ELSE 1 END
         """,
         failure_message="no successful pipeline runs in the last 36 hours",
     ),
@@ -291,8 +293,6 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
         if expectation == GAME_NIGHT:
             # The last night whose batch is due, as the consistency checks have
             # it. No games that night: nothing was due, and the check passes.
-            # `started_at` is UTC without a zone, so the night's start is taken
-            # there from Eastern.
             sql = f"""
                 SELECT CASE
                     WHEN NOT EXISTS (
@@ -300,13 +300,10 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
                         WHERE game_date = {LAST_DUE_NIGHT_SQL}
                     ) THEN 0
                     WHEN EXISTS (
-                        SELECT 1 FROM nba.pipeline_runs
-                        WHERE pipeline_name = '{name}'
-                          AND status = 'success'
-                          AND started_at >= (
-                              (({LAST_DUE_NIGHT_SQL}) + TIME '{_NIGHT_RUNS_FROM[category]}')
-                              AT TIME ZONE 'America/New_York'
-                          ) AT TIME ZONE 'UTC'
+                        {_RUNS_THAT_WORKED}
+                          AND subject = '{cls.config.name}'
+                          AND at >= (({LAST_DUE_NIGHT_SQL}) + TIME '{_NIGHT_RUNS_FROM[category]}')
+                                    AT TIME ZONE 'America/New_York'
                     ) THEN 0 ELSE 1 END
             """
             failure_message = (
@@ -316,10 +313,9 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
             sql = f"""
                 SELECT CASE
                     WHEN EXISTS (
-                        SELECT 1 FROM nba.pipeline_runs
-                        WHERE pipeline_name = '{name}'
-                          AND status = 'success'
-                          AND started_at >= NOW() - INTERVAL '24 hours'
+                        {_RUNS_THAT_WORKED}
+                          AND subject = '{cls.config.name}'
+                          AND at >= NOW() - INTERVAL '24 hours'
                     ) THEN 0 ELSE 1 END
             """
             failure_message = f"{display_name} ({category}) has not run successfully in the last 24 hours"
@@ -327,7 +323,7 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
         checks.append(SQLQualityCheck(
             name=timing_check_name(cls.config),
             severity="warning",
-            table="nba.pipeline_runs",
+            table="ops.metric_points",
             group="timing",
             pipeline=name,
             sql=sql,
