@@ -149,6 +149,18 @@ def test_only_the_newest_days_are_read_when_there_are_too_many_points(metric_tab
     assert len(found.reasons) == len(found.points) == 5 and found.reasons_since == found.points_since == found.since
 
 
+def test_a_busy_subject_that_failed_once_is_read_on_that_day_alone(metric_tables):
+    declare()
+    for days_ago in range(3):
+        day(days_ago, "manual", ok=9, failed=1)
+        point(24 * days_ago, "failed", why="full")
+        day(days_ago, "auto", ok=1000, failed=int(days_ago == 1))
+        point(24 * days_ago, "failed", subject="auto", why=f"{days_ago} days ago")      # the totals know of the middle one only
+    found = build_metric("backend", "espn.move", "7d", "failed", NOW)
+    assert {r.why: r.points for r in found.reasons} == {"full": 3, "1 days ago": 1}
+    assert [p.subject for p in found.points].count("auto") == 1
+
+
 def test_points_that_stand_for_many_dont_end_the_search_for_the_newest(metric_tables):
     """A day's totals count what its points stand for: the ten of today seem to be the hundred that the page shows."""
     declare()

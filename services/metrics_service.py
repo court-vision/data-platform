@@ -123,29 +123,32 @@ ORDER BY closed_at DESC
 LIMIT {CLOSED_ALERTS}
 """
 
-# Points are found by day, by subject and by time, not by how they ended. The daily totals say where the ones that ended some way
-# are, and naming those days keeps Postgres from opening the tables of the others.
+# Points are found by day, by subject and by time, not by how they ended. The daily totals say which subjects had some that ended
+# some way, and on which days. Those are looked up one by one (LIMIT and OFFSET keep them apart): asked for all the days and all the
+# subjects at once, Postgres would read a busy subject on every day because it failed on one.
 _WHERE_THEY_ARE_SQL = """
 SELECT day, subject, points, {ended} FROM ops.metric_days
 WHERE day >= %s AND service = %s AND metric = %s AND {ended} > 0
 ORDER BY day DESC
 """
 _THERE = """
-day = ANY(%(days)s::date[]) AND service = %(service)s AND metric = %(metric)s AND subject = ANY(%(subjects)s::text[])
+FROM unnest(%(days)s::date[], %(subjects)s::text[]) AS there (day, subject)
+CROSS JOIN LATERAL (
+    SELECT * FROM ops.metric_points AS p
+    WHERE p.day = there.day AND p.service = %(service)s AND p.metric = %(metric)s AND p.subject = there.subject AND {which}
+) AS point
 """
 
 _POINTS_SQL = f"""
-SELECT id, at, subject, outcome, value, stands_for, labels, why, detail
-FROM ops.metric_points
-WHERE {_THERE} AND (%(outcome)s::text IS NULL OR outcome = %(outcome)s::text)
+SELECT id, at, point.subject, outcome, value, stands_for, labels, why, detail
+{_THERE.format(which=f"(%(outcome)s::text IS NULL OR outcome = %(outcome)s::text) ORDER BY at DESC LIMIT {LATEST_POINTS}")}
 ORDER BY at DESC
 LIMIT {LATEST_POINTS}
 """
 
 _REASONS_SQL = f"""
 SELECT outcome, why, sum(stands_for), max(at)
-FROM ops.metric_points
-WHERE {_THERE} AND outcome <> 'ok' AND why IS NOT NULL
+{_THERE.format(which="outcome <> 'ok' AND why IS NOT NULL OFFSET 0")}
 GROUP BY outcome, why
 ORDER BY 3 DESC, 4 DESC
 LIMIT {REASONS}
@@ -299,11 +302,11 @@ def _subjects(days: list[date], one: tuple[str, str]) -> list[MetricSubject]:
 
 
 def _where_they_are(since: date, one: tuple[str, str], ended: str, enough: Optional[int] = None) -> tuple[dict[str, Any], date]:
-    """The days and subjects of the points that `ended` that way, as the queries of points take them, and the day they reach back
-    to. The days are whole and the newest, as many as it takes to have `enough`, and no more than hold READ_AT_MOST points to
-    read; the newest one always counts."""
-    days: list[date] = []
-    subjects: set[str] = set()
+    """Which subjects had points that `ended` that way on which days, as the queries of points take them, and the day they reach
+    back to. The days are whole and the newest, as many as it takes to have `enough`, and no more than hold READ_AT_MOST points
+    to read; the newest one always counts."""
+    days: list[date] = []           # a day and a subject at each place
+    subjects: list[str] = []
     to_read = found = 0
     reach = since
     rows = db.execute_sql(_WHERE_THEY_ARE_SQL.format(ended=ended), (since, *one)).fetchall()
@@ -313,10 +316,10 @@ def _where_they_are(since: date, one: tuple[str, str], ended: str, enough: Optio
         if days and (to_read > READ_AT_MOST or (enough is not None and found >= enough)):
             reach = days[-1]
             break
-        days.append(day)
-        subjects.update(subject for _, subject, _, _ in of_day)
+        days += [day] * len(of_day)
+        subjects += [subject for _, subject, _, _ in of_day]
         found += sum(n for *_, n in of_day)
-    return {"days": days, "subjects": sorted(subjects), "service": one[0], "metric": one[1]}, reach
+    return {"days": days, "subjects": subjects, "service": one[0], "metric": one[1]}, reach
 
 
 def _latest(since: date, one: tuple[str, str], outcome: Optional[Outcome]) -> tuple[list[MetricPoint], date]:
