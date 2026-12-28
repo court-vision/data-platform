@@ -9,9 +9,9 @@ and the engine's reprice. Live routes, cron reporting and the API docs stay on
 the private port (::8001) only.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes
-the private process, so Better Stack (which only sees this port) notices when
+the private process, so the watcher (which only asks this port) notices when
 the pipeline server is down. `GET /ping` here is Railway's health check: whether
-both processes answer, and nothing about the database.
+both processes are up, and nothing about the database.
 """
 
 # Apply NBA API patch early, before nba_api imports elsewhere
@@ -112,6 +112,8 @@ async def private_server_check(path: str = "/health") -> dict:
     started = time.perf_counter()
     try:
         response = await asyncio.to_thread(httpx.get, url, timeout=PRIVATE_HEALTH_TIMEOUT_S)
+    except httpx.TimeoutException as exc:
+        return {"ok": False, "error": type(exc).__name__, "timed_out": True}
     except Exception as exc:
         return {"ok": False, "error": type(exc).__name__}
     latency_ms = round((time.perf_counter() - started) * 1000, 1)
@@ -122,13 +124,15 @@ async def private_server_check(path: str = "/health") -> dict:
     return result
 
 
-# Liveness of the service, and Railway's health check: this process answers, and so does the private one. A new
-# build takes over only once it does. Railway goes on asking, and restarts a container that stops answering, so
-# this never touches the database: a restart doesn't bring Postgres back, and would cut off whatever is running.
+# Liveness of the service, and Railway's health check: this process answers, and the private one is up. A new
+# build takes over only once it is. Railway goes on asking, and restarts a container that keeps failing, so this
+# must not fail with the database: a restart doesn't bring Postgres back, and would cut off whatever is running.
+# Hence a slow private process counts as up. It takes no connections before it has started, and while Postgres
+# hangs, each request there holds its event loop for as long as a connect may take (core/db_middleware.py).
 @app.get("/ping")
 async def ping():
     private = await private_server_check("/ping")
-    if not private["ok"]:
+    if not private["ok"] and not private.get("timed_out"):
         return JSONResponse({"message": "The private server doesn't answer", **private}, status_code=503)
     return {"message": "Pong!"}
 

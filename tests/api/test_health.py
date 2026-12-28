@@ -1,7 +1,7 @@
 """
 `GET /health` on both processes: the private server reports its database and
 calendar; the public server additionally probes the private server, so a
-dead pipeline process degrades the only port Railway / Better Stack can see.
+dead pipeline process degrades the only port Railway / the watcher ask.
 """
 
 import asyncio
@@ -124,15 +124,20 @@ def test_the_private_ping_stays_static():
 
 
 @pytest.mark.api
-@pytest.mark.parametrize("private, answers", [(200, 200), (500, 503), (None, 503)])
+@pytest.mark.parametrize("private, answers", [
+    (200, 200),
+    (500, 503),
+    (httpx.ConnectError("refused"), 503),       # not started yet, or gone
+    (httpx.ReadTimeout("no answer"), 200),      # up, and held by a database that hangs
+])
 def test_the_public_ping_answers_for_both_processes_and_not_for_the_database(monkeypatch, private, answers):
     """Railway's health check: one that failed with the database would have Railway restart us for an outage."""
     asked = []
 
     def get(url, timeout):
         asked.append(str(url))
-        if private is None:
-            raise httpx.ConnectError("refused")
+        if isinstance(private, Exception):
+            raise private
         return httpx.Response(private)
 
     def no_database():
