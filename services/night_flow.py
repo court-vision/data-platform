@@ -37,6 +37,7 @@ from pipelines.gates import POST_GAME_RETRY
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, NightMemory
 from services import morning_flow, post_game, schedule_change
+from services.cut_runs import close_cut_runs
 from services.espn_watermark import probe_espn_watermark
 
 log = get_logger("night_flow")
@@ -71,6 +72,7 @@ async def _look(night: date, times: post_game.NightTimes, memory: NightMemory, n
             return waits
     memory = memory.model_copy(update={"final": True})
 
+    await run_in_db_thread(close_cut_runs)
     observe = functools.cache(probe_espn_watermark)
     found = await run_in_db_thread(post_game.look_at, night, times.since, observe, now)
     for name, decision in found.decisions.items():
