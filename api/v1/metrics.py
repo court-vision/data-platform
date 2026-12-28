@@ -1,11 +1,12 @@
 """
 Metrics
 
-The API behind the dashboard's /metrics page: what every service measures about itself, how it went, and the alerts it
-opened. Read from the tables the metrics proxy writes (the repo moxie). Everything takes the pipeline bearer token.
+The API behind the dashboard's Overview and a metric's own page: what every service measures about itself, how it went, and
+the alerts it opened. Read from the tables the metrics proxy writes (the repo moxie). Everything takes the pipeline bearer token.
 
 Routes:
     GET /v1/dashboard/metrics      — every metric over a window, and the alerts that were open in it
+    GET /v1/dashboard/metrics/now  — the last 24 hours: which services are up, what each measured, the open alerts
     GET /v1/dashboard/metrics/one  — one metric: by day, by subject, why it went wrong, and its latest points
 """
 
@@ -17,8 +18,8 @@ from fastapi import APIRouter, Query, Security
 
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
-from schemas.metrics import MetricResponse, MetricsResponse, MetricsWindow, Outcome
-from services.metrics_service import build_metric, build_overview
+from schemas.metrics import MetricResponse, MetricsNowResponse, MetricsResponse, MetricsWindow, Outcome
+from services.metrics_service import build_metric, build_now, build_overview
 
 router = APIRouter(
     prefix="/dashboard/metrics",
@@ -44,6 +45,22 @@ async def get_metrics(window: MetricsWindow = _WINDOW) -> MetricsResponse:
         still_open = sum(1 for alert in data.alerts if alert.closed_at is None)
         message = f"{len(data.metrics)} metrics, {still_open} open alerts"
     return MetricsResponse(status="success", message=message, data=data)
+
+
+@router.get("/now", response_model=MetricsNowResponse)
+async def get_metrics_now() -> MetricsNowResponse:
+    """
+    The last 24 hours of every service: its last answer to whoever asks whether
+    it is up, what it measured, with an hour's points and failures beside each
+    other, and the alerts that are open.
+    """
+    data = await run_in_db_thread(build_now)
+    if not data.available:
+        message = _NONE_YET
+    else:
+        up = sum(1 for service in data.up if service.state == "up")
+        message = f"{up} of {len(data.up)} services up, {len(data.alerts)} open alerts"
+    return MetricsNowResponse(status="success", message=message, data=data)
 
 
 @router.get("/one", response_model=MetricResponse)

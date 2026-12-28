@@ -1,9 +1,10 @@
 """
-The Metrics page's numbers, read from the four tables the metrics proxy writes (the repo moxie, the backend's migration
+What our services measure about themselves, for the Overview and a metric's own page, read from the four tables the metrics proxy writes (the repo moxie, the backend's migration
 0089): what each service measures, the daily totals, the points themselves and the alerts.
 
 Counts and percentiles come from the daily totals, which are kept for good, so a window can reach further back than the
-points do. Only the latest points and the reasons are read from the points. A day is a UTC day, as the proxy counts it.
+points do. The latest points, the reasons and the last 24 hours are read from the points. A day is a UTC day, as the proxy
+counts it.
 
 Blocking: call these through `run_in_db_thread`.
 """
@@ -12,21 +13,24 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from db.base import db
 from schemas.metrics import (
     MetricAlert,
     MetricDay,
     MetricDetail,
+    MetricNow,
     MetricPoint,
     MetricReason,
     MetricRule,
+    MetricsNow,
     MetricsOverview,
     MetricSubject,
     MetricSummary,
     MetricsWindow,
     Outcome,
+    ServiceUp,
 )
 
 DAYS: dict[str, int] = {"7d": 7, "30d": 30, "90d": 90}
@@ -34,6 +38,10 @@ STEPS = 8           # buckets each time a value doubles, as the proxy cuts them 
 LATEST_POINTS = 100
 REASONS = 20
 CLOSED_ALERTS = 100
+HOURS = 24
+# gofer's watcher says how each service is every ten minutes, and at once when that changes. After two that didn't come we
+# don't know: the watcher or the metrics proxy is silent, not the service.
+UP_FOR = timedelta(minutes=25)
 
 _ALERT = """
     id, service, metric, subject, level, title, what_to_do, why, opened_at, last_at, failures, closed_at, closed_by, quiet,
@@ -126,6 +134,36 @@ ORDER BY 3 DESC, 4 DESC
 LIMIT {REASONS}
 """
 
+# The last 24 hours, from the points. The day picks the table's partitions.
+_LATELY = "day >= (%(since)s AT TIME ZONE 'UTC')::date AND at > %(since)s AND at <= %(until)s"
+
+_HOURS_SQL = f"""
+SELECT service, metric, ceil(extract(epoch FROM at - %(since)s) / 3600)::int - 1,
+       sum(stands_for) FILTER (WHERE outcome = 'ok'), sum(stands_for) FILTER (WHERE outcome = 'refused'),
+       sum(stands_for) FILTER (WHERE outcome = 'failed'), max(at)
+FROM ops.metric_points
+WHERE {_LATELY}
+GROUP BY 1, 2, 3
+"""
+
+_LATELY_SIZES_SQL = f"""
+SELECT service, metric, percentile_cont(0.5) WITHIN GROUP (ORDER BY value), percentile_cont(0.95) WITHIN GROUP (ORDER BY value),
+       max(value)
+FROM ops.metric_points
+WHERE {_LATELY} AND value IS NOT NULL
+GROUP BY 1, 2
+"""
+
+_UP_SQL = f"""
+SELECT DISTINCT ON (service, subject) CASE service WHEN 'watcher' THEN subject ELSE 'postgres' END, at, outcome, value, why
+FROM ops.metric_points
+WHERE {_LATELY} AND ((service = 'watcher' AND metric = 'service.up')
+                     OR (service = 'data-platform' AND metric = 'health' AND subject = 'database'))
+ORDER BY service, subject, at DESC
+"""
+
+_UNITS_SQL = "SELECT service, name, unit FROM ops.metrics WHERE gone_at IS NULL ORDER BY service, name"
+
 
 def metrics_available() -> bool:
     row = db.execute_sql("SELECT to_regclass('ops.metric_days')").fetchone()
@@ -137,18 +175,22 @@ def snapshot():
     return db.atomic(isolation_level="REPEATABLE READ")
 
 
+def _open_alerts(one: tuple[str, ...] = ()) -> list[MetricAlert]:
+    return [MetricAlert(**row) for row in _named(_OPEN_ALERTS_SQL.format(only=_ONLY if one else ""), one)]
+
+
 def _alerts(since: date, one: tuple[str, ...] = ()) -> tuple[list[MetricAlert], int]:
     """The open ones, then the latest of those that closed since; and how many closed in all."""
-    only, midnight = _ONLY if one else "", datetime.combine(since, time.min, timezone.utc)
-    found, closed = [], 0
-    for sql, bounds in ((_OPEN_ALERTS_SQL, one), (_CLOSED_ALERTS_SQL, (midnight, *one))):
-        cursor = db.execute_sql(sql.format(only=only), bounds)
-        names = [column[0] for column in cursor.description]
-        for row in cursor.fetchall():
-            alert = dict(zip(names, row))
-            closed = alert.pop("closed_in_all", closed)
-            found.append(MetricAlert(**alert))
-    return found, closed
+    midnight = datetime.combine(since, time.min, timezone.utc)
+    closed = _named(_CLOSED_ALERTS_SQL.format(only=_ONLY if one else ""), (midnight, *one))
+    in_all = [row.pop("closed_in_all") for row in closed]
+    return _open_alerts(one) + [MetricAlert(**row) for row in closed], max(in_all, default=0)
+
+
+def _named(sql: str, params: tuple) -> list[dict[str, Any]]:
+    cursor = db.execute_sql(sql, params)
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
 
 
 def _histograms(rows: Iterable[tuple]) -> dict[tuple, Counter]:
@@ -188,6 +230,49 @@ def build_overview(window: MetricsWindow, now: Optional[datetime] = None) -> Met
         with snapshot():
             found.alerts, found.closed_alerts = _alerts(days[0])
             found.metrics = _metrics(days)
+    return found
+
+
+def _lately(bounds: Mapping[str, datetime], units: Mapping[tuple[str, str], str]) -> list[MetricNow]:
+    """Every metric that somebody still measures and that had a point, by service and name."""
+    sizes = {(service, metric): rest for service, metric, *rest in db.execute_sql(_LATELY_SIZES_SQL, bounds)}
+    found: dict[tuple[str, str], MetricNow] = {}
+    for service, metric, hour, ok, refused, failed, last_at in db.execute_sql(_HOURS_SQL, bounds):
+        key = (service, metric)
+        if key not in units:
+            continue
+        p50, p95, longest = sizes.get(key, (None, None, None))
+        now = found.setdefault(key, MetricNow(service=service, name=metric, unit=units[key], last_at=last_at, p50=p50, p95=p95,
+                                              longest=longest, hours=[0] * HOURS, failed_hours=[0] * HOURS))
+        counts = [int(n or 0) for n in (ok, refused, failed)]
+        now.ok, now.refused, now.failed = now.ok + counts[0], now.refused + counts[1], now.failed + counts[2]
+        now.hours[hour], now.failed_hours[hour] = sum(counts), counts[2]
+        now.last_at = max(now.last_at, last_at)
+    return [found[key] for key in sorted(found)]
+
+
+def _up(bounds: Mapping[str, datetime], until: datetime) -> list[ServiceUp]:
+    found = []
+    for service, at, outcome, ms, why in db.execute_sql(_UP_SQL, bounds):
+        state = "unknown" if until - at > UP_FOR else "up" if outcome == "ok" else "down"
+        found.append(ServiceUp(service=service, state=state, at=at, ms=ms, why=why))
+    return sorted(found, key=lambda up: up.service)
+
+
+def build_now(now: Optional[datetime] = None) -> MetricsNow:
+    """The last 24 hours of every service: whether it is up, what it measured and hour by hour how much of it failed, and
+    what is wrong now."""
+    until = now or datetime.now(timezone.utc)
+    since = until - timedelta(hours=HOURS)
+    bounds = {"since": since, "until": until}
+    found = MetricsNow(since=since, until=until, available=metrics_available())
+    if found.available:
+        with snapshot():
+            units = {(service, name): unit for service, name, unit in db.execute_sql(_UNITS_SQL)}
+            found.services = sorted({service for service, _ in units})
+            found.up = _up(bounds, until)
+            found.metrics = _lately(bounds, units)
+            found.alerts = _open_alerts()
     return found
 
 

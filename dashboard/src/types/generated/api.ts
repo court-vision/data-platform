@@ -918,6 +918,65 @@ export interface MetricRule {
   title: string;
 }
 
+export interface MetricsNowResponse {
+  data: MetricsNow;
+  message: string;
+  status: string;
+}
+
+export interface MetricsNow {
+  /** The open ones, the newest first */
+  alerts: MetricAlert[];
+  /** False until the backend has made the tables */
+  available: boolean;
+  /** Those with a point in the last 24 hours */
+  metrics: MetricNow[];
+  /** Every service that says what it measures */
+  services: string[];
+  /** (RFC 3339) */
+  since: string;
+  /** (RFC 3339) */
+  until: string;
+  up: ServiceUp[];
+}
+
+/** One metric over the last 24 hours, read from its points. */
+export interface MetricNow {
+  failed: number;
+  /** How many of those failed */
+  failed_hours: number[];
+  /** How many points in each of the 24 hours, oldest first */
+  hours: number[];
+  /** Its latest point (RFC 3339) */
+  last_at: string;
+  longest: number | null;
+  name: string;
+  ok: number;
+  /** Read from the daily histograms, so within 5% */
+  p50: number | null;
+  p95: number | null;
+  refused: number;
+  service: string;
+  unit: string;
+}
+
+/**
+ * The last answer of one service to whoever asks it whether it is up: gofer's watcher, and for
+ * Postgres we ourselves.
+ */
+export interface ServiceUp {
+  /** (RFC 3339) */
+  at: string;
+  /** How long the answer took */
+  ms: number | null;
+  /** As the watcher names it */
+  service: string;
+  /** unknown: nobody has said for a while, so it is the asking that stopped */
+  state: "up" | "down" | "unknown";
+  /** Why it isn't up */
+  why: string | null;
+}
+
 export interface MetricResponse {
   data: MetricDetail;
   message: string;
@@ -2679,6 +2738,10 @@ export interface components {
     "MetricSummary": MetricSummary;
     "MetricDay": MetricDay;
     "MetricRule": MetricRule;
+    "MetricsNowResponse": MetricsNowResponse;
+    "MetricsNow": MetricsNow;
+    "MetricNow": MetricNow;
+    "ServiceUp": ServiceUp;
     "MetricResponse": MetricResponse;
     "MetricDetail": MetricDetail;
     "MetricPoint": MetricPoint;
@@ -2973,6 +3036,15 @@ export interface routes {
     };
     takes: undefined;
     answers: MetricsResponse;
+  };
+  /**
+   * The last 24 hours of every service: its last answer to whoever asks whether it is up, what it
+   * measured, with an hour's points and failures beside each other, and the alerts that are open.
+   */
+  "GET /v1/dashboard/metrics/now": {
+    query: undefined;
+    takes: undefined;
+    answers: MetricsNowResponse;
   };
   /**
    * One metric over the window: its days (empty ones included), each of its subjects, the reasons its

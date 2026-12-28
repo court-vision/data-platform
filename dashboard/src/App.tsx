@@ -1,4 +1,4 @@
-import { createBrowserRouter, RouterProvider } from "react-router"
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router"
 
 import { AppShell } from "@/components/shell/AppShell"
 import { TokenGate } from "@/components/shell/TokenGate"
@@ -13,13 +13,12 @@ import { Message } from "@/routes/Message"
 import { MessageCall } from "@/routes/MessageCall"
 import { Messages } from "@/routes/Messages"
 import { Metric } from "@/routes/Metric"
-import { Metrics } from "@/routes/Metrics"
 import { Model } from "@/routes/Model"
 import { ModelChance } from "@/routes/ModelChance"
 import { ModelIdeas } from "@/routes/ModelIdeas"
 import { ModelVersions } from "@/routes/ModelVersions"
 import { NotFound } from "@/routes/NotFound"
-import { Overview } from "@/routes/Overview"
+import { ALERTS, Overview } from "@/routes/Overview"
 import { PipelineDetail } from "@/routes/PipelineDetail"
 import { Projections } from "@/routes/Projections"
 import { Quality } from "@/routes/Quality"
@@ -50,7 +49,7 @@ const router = createBrowserRouter([
       { path: "model/versions", element: <ModelVersions /> },
       { path: "latency", element: <Latency /> },
       { path: "latency/route", element: <LatencyRoute /> },
-      { path: "metrics", element: <Metrics /> },
+      { path: "metrics", element: <Navigate to={`/#${ALERTS}`} replace /> },
       { path: "metrics/:service/:name", element: <Metric /> },
       { path: "website", element: <Website /> },
       { path: "availability", element: <Availability /> },
