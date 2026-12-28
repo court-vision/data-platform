@@ -80,7 +80,7 @@ function route(path: string, p95: number): RouteLatency {
 
 function routesOf(service: string, routes: RouteLatency[]): LatencyOverview {
   return {
-    service, services: ["backend"], window: "24h", since: "2026-12-24T18:00:00Z", until: UNTIL, available: true, by_service: [], timed: [], routes,
+    service, services: ["backend"], window: "24h", since: "2026-12-24T18:00:00Z", until: UNTIL, available: true, by_day: false, by_service: [], timed: [], routes,
     totals: { requests: 0, errors: 0, p50_ms: null, p95_ms: null, p99_ms: null, mean_ms: null, max_ms: null },
   }
 }

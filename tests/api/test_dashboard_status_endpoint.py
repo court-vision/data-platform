@@ -168,7 +168,8 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks(run
 def test_a_job_that_went_well_never_hides_a_pipelines_own_failure(run_tables, monkeypatch, own, job, shown) -> None:
     ran = datetime(2026, 12, 28, 8, 20)
     PipelineRun.create(id=uuid.uuid4(), pipeline_name="analyst", started_at=ran, completed_at=ran, status=own)
-    next_look = JobRun(id="1", job_name="daily-rankings", triggered_at=ran + timedelta(minutes=5), result=job, duration_seconds=0.01)
+    next_look = JobRun(id="1", job_name="daily-rankings", triggered_at=ran + timedelta(minutes=5), result=job,
+                       duration_seconds=0.01, attempts=1)
     monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {"daily-rankings": next_look})
 
     analyst = next(row for row in dashboard._build_pipeline_health() if row.name == "analyst")

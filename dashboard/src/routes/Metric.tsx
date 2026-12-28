@@ -101,6 +101,7 @@ export function Metric() {
           {data.reasons.length > 0 && <Reasons data={data} now={now} />}
           <Points
             points={data.points}
+            note={sinceNote(data.points_since, data.since)}
             metric={metric}
             outcome={outcome}
             loading={query.isPlaceholderData}
@@ -166,9 +167,14 @@ function Subjects({ data, metric }: { data: MetricDetail; metric: MetricSummary 
   )
 }
 
+/** Says so when they were looked for on the newest days only, because the whole window holds too many points to read. */
+function sinceNote(first: string | null, since: string): string {
+  return first && first > since ? `, since ${formatDay(first)} (more is too much to read at once)` : ""
+}
+
 function Reasons({ data, now }: { data: MetricDetail; now: number }) {
   return (
-    <Block title="Why not" count={data.reasons.length} note="the most common first">
+    <Block title="Why not" count={data.reasons.length} note={`the most common first${sinceNote(data.reasons_since, data.since)}`}>
       <div className={s.bleed}>
         <table className={s.table}>
           <thead>
@@ -199,12 +205,15 @@ function Reasons({ data, now }: { data: MetricDetail; now: number }) {
 
 export function Points({
   points,
+  note = "",
   metric,
   outcome,
   loading,
   onOutcome,
 }: {
   points: MetricPoint[]
+  /** What there is to say about how far back they were looked for. */
+  note?: string
   metric: MetricSummary
   outcome: OutcomeChoice
   /** `points` are the last window's or filter's, there until this one's answer comes. */
@@ -215,7 +224,7 @@ export function Points({
     <Block
       title="Latest points"
       count={loading ? undefined : points.length}
-      note="Central time"
+      note={`Central time${loading ? "" : note}`}
       right={<Choice label="Show" options={OUTCOME_CHOICES} value={outcome} onChange={onOutcome} />}
     >
       {points.length === 0 ? (

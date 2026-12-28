@@ -15,7 +15,8 @@ from typing import Optional
 
 from db.base import db
 from schemas.latency import FailedQuestion, LatencyWindow, Question, QuestionsOverview, QuestionTimes
-from services.latency_service import available, snapshot, window_bounds
+from services.latency_service import available, window_bounds
+from services.metric_reads import snapshot
 
 FAILURES = 20
 

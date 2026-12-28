@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from db.base import db
 from schemas.dashboard import JobRun, SchedulerBucket, SchedulerRunsData
-from services.latency_service import snapshot
+from services.metric_reads import snapshot
 
 # Until December 29, 2026 gofer reported its runs to this service, which sent the points
 SERVICES = ["clock", "flows", "data-platform"]
@@ -42,33 +42,26 @@ _RUNS = f"""
 
 _RECENT_SQL = _RUNS + "ORDER BY at DESC LIMIT %(limit)s"
 
-# Every run in the window, counted per job and column. `retried` is the timeline's own word for a success that took more
+# The runs a mark can open: each job-and-column's newest, and its newest few that failed or were retried. Each carries what its
+# column holds, so that every run in the window is read once. `retried` is the timeline's own word for a success that took more
 # than one attempt.
-_COUNTS_SQL = f"""
-SELECT job_name,
-       floor(extract(epoch FROM triggered_at) / %(seconds)s)::bigint AS col,
-       count(*) AS runs,
-       count(*) FILTER (WHERE result = 'failure') AS failed,
-       count(*) FILTER (WHERE result <> 'failure' AND attempts > 1) AS retried,
-       min(triggered_at) AS first_triggered_at,
-       max(triggered_at) AS last_triggered_at
-FROM ({_RUNS}) AS run
-GROUP BY job_name, col
-ORDER BY job_name, col
-"""
-
-# The runs a mark can open: each job-and-column's newest, and its newest few that failed or were retried. Bounded by the
-# columns, not by the runs.
-_OPENED_SQL = f"""
-SELECT id, job_name, triggered_at, duration_seconds, result, http_status, attempts, why, request
+_COUNTED_SQL = f"""
+SELECT *
 FROM (
     SELECT run.*,
-           row_number() OVER (PARTITION BY job_name, col ORDER BY triggered_at DESC) AS newest,
-           row_number() OVER (PARTITION BY job_name, col, troubled ORDER BY triggered_at DESC) AS newest_of_its_kind
+           row_number() OVER newest_first AS newest,
+           row_number() OVER (PARTITION BY job_name, col, troubled ORDER BY triggered_at DESC) AS newest_of_its_kind,
+           count(*) OVER slot AS runs,
+           count(*) FILTER (WHERE result = 'failure') OVER slot AS failed,
+           count(*) FILTER (WHERE result <> 'failure' AND attempts > 1) OVER slot AS retried,
+           min(triggered_at) OVER slot AS first_triggered_at,
+           max(triggered_at) OVER slot AS last_triggered_at
     FROM (
-        SELECT *, floor(extract(epoch FROM triggered_at) / %(seconds)s) AS col, (result = 'failure' OR attempts > 1) AS troubled
+        SELECT *, floor(extract(epoch FROM triggered_at) / %(seconds)s)::bigint AS col,
+               (result = 'failure' OR attempts > 1) AS troubled
         FROM ({_RUNS}) AS run
     ) AS run
+    WINDOW slot AS (PARTITION BY job_name, col), newest_first AS (PARTITION BY job_name, col ORDER BY triggered_at DESC)
 ) AS ranked
 WHERE newest = 1 OR (troubled AND newest_of_its_kind <= %(listed)s)
 ORDER BY triggered_at DESC
@@ -91,9 +84,10 @@ ORDER BY job_name, triggered_at DESC
 
 
 def _rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-    cursor = db.execute_sql(sql, {"services": SERVICES, **params})
-    names = [column[0] for column in cursor.description]
-    return [dict(zip(names, row)) for row in cursor.fetchall()]
+    with snapshot():  # for its limit: a read that takes too long is stopped
+        cursor = db.execute_sql(sql, {"services": SERVICES, **params})
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row)) for row in cursor.fetchall()]
 
 
 def recent(hours: int, limit: Optional[int] = None) -> list[JobRun]:
@@ -117,17 +111,14 @@ def counted(hours: int, now: Optional[datetime] = None) -> SchedulerRunsData:
     """
     now = now or datetime.now(timezone.utc)
     seconds = hours * 3600 // COLUMNS
-    params = {"since": now - timedelta(hours=hours), "seconds": seconds, "listed": LISTED}
-    # One snapshot for both reads: a run that came between them would open from a mark whose counts leave it out.
-    with snapshot():
-        columns = _rows(_COUNTS_SQL, params)
-        opened = _rows(_OPENED_SQL, params)
+    opened = _rows(_COUNTED_SQL, {"since": now - timedelta(hours=hours), "seconds": seconds, "listed": LISTED})
+    columns = sorted((run for run in opened if run["newest"] == 1), key=lambda run: (run["job_name"], run["col"]))
     return SchedulerRunsData(
         hours=hours,
-        runs=[JobRun(**row) for row in opened],
+        runs=[JobRun(**run) for run in opened],
         buckets=[
-            SchedulerBucket(start=datetime.fromtimestamp(column.pop("col") * seconds, timezone.utc).replace(tzinfo=None), **column)
-            for column in columns
+            SchedulerBucket(start=datetime.fromtimestamp(run["col"] * seconds, timezone.utc).replace(tzinfo=None), **run)
+            for run in columns
         ],
         bucket_seconds=seconds,
         truncated=False,  # nothing is cut: what is not carried is counted

@@ -4,16 +4,19 @@ proxy writes (the repo moxie, the backend's migration 0089): what each service m
 themselves and the alerts.
 
 Counts and percentiles come from the daily totals, which are kept for good, so a window can reach further back than the
-points do. The latest points, the reasons and the last 24 hours are read from the points. A day is a UTC day, as the proxy
-counts it.
+points do. The latest points, the reasons and the last 24 hours are read from the points, no more of them than
+services/metric_reads.py allows. A day is a UTC day, as the proxy counts it.
 
 Blocking: call these through `run_in_db_thread`.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
+from itertools import accumulate, groupby
+from math import ceil, floor
 from typing import Any, Iterable, Mapping, Optional
 
 from db.base import db
@@ -33,6 +36,7 @@ from schemas.metrics import (
     Outcome,
     ServiceUp,
 )
+from services.metric_reads import READ_AT_MOST, snapshot
 
 DAYS: dict[str, int] = {"7d": 7, "30d": 30, "90d": 90}
 STEPS = 8           # buckets each time a value doubles, as the proxy cuts them (moxie's internal/store/days.go)
@@ -57,16 +61,17 @@ def window_days(window: MetricsWindow, now: Optional[datetime] = None) -> list[d
 
 
 def percentile(buckets: Mapping[str, int], share: float) -> Optional[float]:
-    """The value that `share` of them are at or under, from a histogram: the middle of the bucket it falls in. Bucket
+    """The value that `share` of them are at or under, from a histogram, which takes a value for the middle of its bucket.
+    Between two values it goes that far from the one to the other, as Postgres' percentile_cont does with the points. Bucket
     `b<n>` holds 2^(n/8) up to 2^((n+1)/8), and "0" what is not above zero."""
     sized = sorted((float("-inf") if key == "0" else int(key[1:]), n) for key, n in buckets.items())
-    wanted = share * sum(n for _, n in sized)
-    seen = 0
-    for step, n in sized:
-        seen += n
-        if n and seen >= wanted:
-            return 2 ** ((step + 0.5) / STEPS)          # 0.0 for the bucket of what is not above zero
-    return None
+    ends = list(accumulate(n for _, n in sized))
+    if not ends or not ends[-1]:
+        return None
+    place = share * (ends[-1] - 1)
+    under, over = (2 ** ((sized[bisect_right(ends, nth)][0] + 0.5) / STEPS)     # 0.0 for the bucket of what is not above zero
+                   for nth in (floor(place), ceil(place)))
+    return under + (over - under) * (place - floor(place))
 
 
 def _sizes(buckets: Mapping[str, int], longest: Optional[float]) -> dict[str, Optional[float]]:
@@ -118,18 +123,32 @@ ORDER BY closed_at DESC
 LIMIT {CLOSED_ALERTS}
 """
 
+# Points are found by day, by subject and by time, not by how they ended. The daily totals say which subjects had some that ended
+# some way, and on which days. Those are looked up one by one (LIMIT and OFFSET keep them apart): asked for all the days and all the
+# subjects at once, Postgres would read a busy subject on every day because it failed on one.
+_WHERE_THEY_ARE_SQL = """
+SELECT day, subject, points, {ended} FROM ops.metric_days
+WHERE day >= %s AND service = %s AND metric = %s AND {ended} > 0
+ORDER BY day DESC
+"""
+_THERE = """
+FROM unnest(%(days)s::date[], %(subjects)s::text[]) AS there (day, subject)
+CROSS JOIN LATERAL (
+    SELECT * FROM ops.metric_points AS p
+    WHERE p.day = there.day AND p.service = %(service)s AND p.metric = %(metric)s AND p.subject = there.subject AND {which}
+) AS point
+"""
+
 _POINTS_SQL = f"""
-SELECT id, at, subject, outcome, value, stands_for, labels, why, detail
-FROM ops.metric_points
-WHERE day >= %s AND service = %s AND metric = %s {{outcome}}
+SELECT id, at, point.subject, outcome, value, stands_for, labels, why, detail
+{_THERE.format(which=f"(%(outcome)s::text IS NULL OR outcome = %(outcome)s::text) ORDER BY at DESC LIMIT {LATEST_POINTS}")}
 ORDER BY at DESC
 LIMIT {LATEST_POINTS}
 """
 
 _REASONS_SQL = f"""
 SELECT outcome, why, sum(stands_for), max(at)
-FROM ops.metric_points
-WHERE day >= %s AND service = %s AND metric = %s AND outcome <> 'ok' AND why IS NOT NULL
+{_THERE.format(which="outcome <> 'ok' AND why IS NOT NULL OFFSET 0")}
 GROUP BY outcome, why
 ORDER BY 3 DESC, 4 DESC
 LIMIT {REASONS}
@@ -169,11 +188,6 @@ _UNITS_SQL = "SELECT service, name, unit FROM ops.metrics WHERE gone_at IS NULL 
 def metrics_available() -> bool:
     row = db.execute_sql("SELECT to_regclass('ops.metric_days')").fetchone()
     return bool(row and row[0])
-
-
-def snapshot():
-    """One snapshot for a page's several queries, so its counts, days and alerts are of the same moment."""
-    return db.atomic(isolation_level="REPEATABLE READ")
 
 
 def _open_alerts(one: tuple[str, ...] = ()) -> list[MetricAlert]:
@@ -287,6 +301,52 @@ def _subjects(days: list[date], one: tuple[str, str]) -> list[MetricSubject]:
     return sorted(found, key=lambda s: (-s.failed, -(s.ok + s.refused + s.failed), s.subject))
 
 
+def _where_they_are(since: date, one: tuple[str, str], ended: str, enough: Optional[int] = None) -> tuple[dict[str, Any], date]:
+    """Which subjects had points that `ended` that way on which days, as the queries of points take them, and the day they reach
+    back to. The days are whole and the newest, as many as it takes to have `enough`, and no more than hold READ_AT_MOST points
+    to read; the newest one always counts."""
+    days: list[date] = []           # a day and a subject at each place
+    subjects: list[str] = []
+    to_read = found = 0
+    reach = since
+    rows = db.execute_sql(_WHERE_THEY_ARE_SQL.format(ended=ended), (since, *one)).fetchall()
+    for day, group in groupby(rows, key=lambda row: row[0]):
+        of_day = list(group)
+        to_read += sum(points for _, _, points, _ in of_day)
+        if days and (to_read > READ_AT_MOST or (enough is not None and found >= enough)):
+            reach = days[-1]
+            break
+        days += [day] * len(of_day)
+        subjects += [subject for _, subject, _, _ in of_day]
+        found += sum(n for *_, n in of_day)
+    return {"days": days, "subjects": subjects, "service": one[0], "metric": one[1]}, reach
+
+
+def _latest(since: date, one: tuple[str, str], outcome: Optional[Outcome]) -> tuple[list[MetricPoint], date]:
+    """The newest of them, and the first day that they were looked for on: `since`, unless there may be more before it."""
+    found: list[MetricPoint] = []
+    # The totals count what the points stand for. Where only a share is sent, days that seem to hold enough may not.
+    for enough in (LATEST_POINTS, None):
+        there, reach = _where_they_are(since, one, outcome or "points", enough)
+        found = [MetricPoint(id=str(id_), at=at, subject=subject, outcome=ended, value=value, stands_for=stands_for,
+                             labels=labels or {}, why=why, detail=detail)
+                 for id_, at, subject, ended, value, stands_for, labels, why, detail
+                 in db.execute_sql(_POINTS_SQL, {**there, "outcome": outcome})]
+        if len(found) == LATEST_POINTS:
+            return found, since
+        if reach == since:
+            break
+    return found, reach
+
+
+def _reasons(since: date, one: tuple[str, str]) -> tuple[list[MetricReason], date]:
+    """Why they were refused or failed, and the first day that this is of."""
+    there, reach = _where_they_are(since, one, "refused + failed")
+    reasons = [MetricReason(outcome=ended, why=why, points=int(n), last_at=last_at)
+               for ended, why, n, last_at in db.execute_sql(_REASONS_SQL, there)]
+    return reasons, reach
+
+
 def build_metric(service: str, name: str, window: MetricsWindow, outcome: Optional[Outcome] = None,
                  now: Optional[datetime] = None) -> MetricDetail:
     """One metric: by day, by subject, why things went wrong, and its latest points (of one outcome, when asked)."""
@@ -301,12 +361,6 @@ def build_metric(service: str, name: str, window: MetricsWindow, outcome: Option
             return found
         found.alerts, found.closed_alerts = _alerts(days[0], one)
         found.subjects = _subjects(days, one)
-        found.reasons = [MetricReason(outcome=ended, why=why, points=int(n), last_at=last_at)
-                         for ended, why, n, last_at in db.execute_sql(_REASONS_SQL, (days[0], *one))]
-        latest = _POINTS_SQL.format(outcome="AND outcome = %s" if outcome else "")
-        found.points = [
-            MetricPoint(id=str(id_), at=at, subject=subject, outcome=ended, value=value, stands_for=stands_for,
-                        labels=labels or {}, why=why, detail=detail)
-            for id_, at, subject, ended, value, stands_for, labels, why, detail
-            in db.execute_sql(latest, (days[0], *one, *((outcome,) if outcome else ())))]
+        found.reasons, found.reasons_since = _reasons(days[0], one)
+        found.points, found.points_since = _latest(days[0], one, outcome)
     return found

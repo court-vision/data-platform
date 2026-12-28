@@ -18,6 +18,7 @@ from services.latency_service import (
     stats,
     total_time,
     window_bounds,
+    _Totals,
 )
 
 NOW = datetime(2026, 10, 20, 18, 30, tzinfo=timezone.utc)
@@ -60,6 +61,27 @@ def test_the_series_covers_every_slice_of_the_window_oldest_first():
     assert (last.requests, last.errors, last.p50_ms, last.p95_ms) == (4, 1, 100.0, 250.0)
     assert last.parts == {"espn": 150.0, "app": 10.0}
     assert series[0].requests == 0 and series[0].p50_ms is None and series[0].parts == {}
+
+
+@pytest.mark.unit
+def test_a_window_of_days_starts_with_the_first_of_them_and_has_todays():
+    assert window_bounds("24h", NOW) == (NOW - timedelta(hours=24), NOW)
+    assert window_bounds("7d", NOW) == (datetime(2026, 10, 14, tzinfo=timezone.utc), NOW)
+    assert window_bounds("30d", NOW) == (datetime(2026, 9, 21, tzinfo=timezone.utc), NOW)
+
+
+@pytest.mark.unit
+def test_daily_totals_add_up():
+    totals = _Totals()
+    assert totals.stats().requests == 0 and totals.stats().p50_ms is None and totals.stats().mean_ms is None
+    totals.add(3, 1, 2, 300.0, 200.0, {"b53": 1, "b61": 1})      # one of the three never said how long it took
+    totals.add(1, 0, 1, 210.0, 210.0, {"b61": 1})
+    found = totals.stats()
+    assert (found.requests, found.errors, found.mean_ms, found.max_ms) == (4, 1, 170.0, 210.0)
+    assert found.p50_ms == found.p99_ms == pytest.approx(206.0, rel=0.05)       # the middle of its bucket
+    longest = _Totals()
+    longest.add(1, 0, 1, 198.0, 198.0, {"b61": 1})
+    assert longest.stats().p50_ms == 198.0                                      # never past the longest
 
 
 @pytest.mark.unit

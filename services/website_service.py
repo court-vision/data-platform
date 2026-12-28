@@ -18,7 +18,8 @@ from typing import Mapping, Optional, get_args
 from db.base import db
 from schemas.metrics import MetricsWindow
 from schemas.website import Vital, WebsiteCount, WebsiteDay, WebsiteDesk, WebsiteOverview, WebsitePage, WebsiteVital
-from services.metrics_service import metrics_available, snapshot, window_days
+from services.metric_reads import snapshot
+from services.metrics_service import metrics_available, window_days
 
 POINTS_KEPT = 30        # days
 JUDGED_AT = 0.75        # web vitals are judged by what three in four visits were at or under

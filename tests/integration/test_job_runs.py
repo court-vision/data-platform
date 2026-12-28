@@ -9,14 +9,13 @@ games a night. A day and a week of them have to come back whole, and small.
 
 from __future__ import annotations
 
-import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from db.base import db
-from services import job_runs
+from services import job_runs, metric_reads
 from tests.metric_tables import TABLES, drop_metric_tables
 
 pytestmark = pytest.mark.integration
@@ -211,36 +210,10 @@ def test_runs_are_newest_first(firings):
     assert times == sorted(times, reverse=True)
 
 
-def test_a_run_that_comes_between_the_two_reads_is_in_neither(firings, monkeypatch):
-    """Counts and runs come from one snapshot: a failure that comes in while the window is read must not open from a mark
-    whose counts say all went well."""
-    late = (NOW - timedelta(seconds=58)).replace(tzinfo=None)  # off the 5-second grid
-    mine = str(uuid.uuid4())
-
-    def elsewhere():
-        with db.connection_context():  # this thread's own connection, autocommit
-            _keep([("live-stats", late)], id=mine, outcome="failed", status="503")
-
-    real_rows = job_runs._rows
-    reads = []
-
-    def rows(sql, params):
-        if reads:  # the first read is done: the run lands before the second
-            sender = threading.Thread(target=elsewhere)
-            sender.start()
-            sender.join()
-        reads.append(sql)
-        return real_rows(sql, params)
-
-    monkeypatch.setattr(job_runs, "_rows", rows)
-    try:
-        data = job_runs.counted(24, now=NOW)
-    finally:
-        db.execute_sql("DELETE FROM ops.metric_points WHERE id = %s", (mine,))
-
-    assert len(reads) == 2
-    assert sum(b.runs for b in data.buckets) == len(_within(firings, 24))
-    assert all(run.triggered_at != late for run in data.runs)
+def test_a_read_that_takes_too_long_is_stopped(firings, monkeypatch):
+    monkeypatch.setattr(metric_reads, "CUT_OFF_MS", 1)
+    with pytest.raises(metric_reads.TooSlowToReadError):
+        job_runs.counted(WEEK, now=NOW)
 
 
 def test_the_newest_run_of_each_job(firings):
