@@ -17,6 +17,7 @@ import {
   madeOf,
   mayBe,
   NOBODY,
+  named,
   pinLabel,
   search,
   tokens,
@@ -31,6 +32,15 @@ const who = (side: Party[]) => side.map((party) => party.name)
 describe("a type in words", () => {
   test("each message in it is apart, and a word in quotes is only a word", () => {
     expect(tokens('{text: Player[]} | "Player"', new Set(["Player"]))).toEqual([{ text: "{text: " }, { text: "Player", type: "Player" }, { text: '[]} | "Player"' }])
+  })
+
+  test("another document's message says whose it is, and is none of this one's", () => {
+    const text = "features/DeskView without ms | Player"
+    expect(tokens(text, new Set(["Player", "DeskView"]))).toEqual([
+      { text: "features/DeskView", type: "DeskView", of: "features" }, { text: " without ms | " }, { text: "Player", type: "Player" },
+    ])
+    expect(named(text, new Set(["Player", "DeskView"]))).toEqual(["Player"])
+    expect(tokens('"SG/SF"', new Set())).toEqual([{ text: '"SG/SF"' }])
   })
 
   test("what a field may be, and what its value has to be", () => {
