@@ -19,6 +19,8 @@ The boards wait for the night's box scores until 10 AM ET, and are then built on
 The pricing engine is poked as soon as the boards are in, and again when the morning comes to rest with
 something stored: that covers the analyst's notes, and a look whose answer never arrived. (A look that finds
 nothing to run says the same however often it is asked. One that ran a pipeline can say so only once.)
+
+The mornings from services/plan_times.FROM on are run as plans instead (services/plans.py).
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from pipelines.daily_rankings import WAIT_UNTIL_HOUR_ET, stored_on
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, Timer
 from schemas.pipeline import PipelineResult
-from services import model_tuning, post_game
+from services import model_tuning, plan_times, post_game
 from services.cut_runs import close_cut_runs
 from cv_core.schedule_service import get_season_phase
 
@@ -57,6 +59,8 @@ ENGINE_READS = ("live_projection", "daily_rankings", analyst.NAME)     # what ea
 
 def timer(day: date, now: datetime) -> Timer:
     """The morning's time: when the day starts, or now once it has."""
+    if plan_times.takes(day):
+        return plan_times.timer("morning", day, max(now, at_et(day, STARTS_AT_ET)))
     return Timer(object="Morning", key=day.isoformat(), due_at=max(now, at_et(day, STARTS_AT_ET)))
 
 
@@ -71,6 +75,8 @@ class Step:
 
 async def look(day: date, req: Look) -> LookAnswer:
     """One look at a day's rankings: run its next step, or say when there is one."""
+    if plan_times.takes(day):
+        return plan_times.hand_over("morning", day)
     now = datetime.now(timezone.utc)
     await run_in_db_thread(close_cut_runs)
     step = await run_in_db_thread(next_step, day, now)

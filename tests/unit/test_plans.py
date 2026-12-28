@@ -14,7 +14,7 @@ from pipelines.config import PipelineCategory
 from schemas.common import ApiStatus
 from schemas.flows import RunAnswer, RunPipeline, Timer
 from schemas.pipeline import PipelineResult
-from services import flow_timers, live_games, model_tuning, plans, schedule_change
+from services import flow_timers, live_games, model_tuning, plan_times, plans, schedule_change
 
 pytestmark = pytest.mark.unit
 
@@ -143,7 +143,7 @@ def test_the_scores_call_for_the_tuning_that_is_due(ran):
     assert (step.pipeline, step.after, step.tries) == ("model_refit", [], 1)
     assert not ran["run"]("model_refit", plan="morning").reprice
     # Put in force by a run whose answer was lost: the next one says so
-    ran["live"] = plans.at_et(datetime.now(plans.EASTERN).date(), plans.MORNING_STARTS_ET) + timedelta(seconds=1)
+    ran["live"] = plans.at_et(datetime.now(plans.EASTERN).date(), plan_times.MORNING_STARTS_ET) + timedelta(seconds=1)
     assert ran["run"]("model_trial", plan="morning").reprice
     ran["result"] = {"status": ApiStatus.ERROR, "error": "no"}
     assert ran["run"]("model_score", plan="morning").then == []

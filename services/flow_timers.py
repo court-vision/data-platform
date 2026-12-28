@@ -20,7 +20,7 @@ from db.models.nba.pipeline_batch import PipelineBatch
 from pipelines import news_claims
 from pipelines.game_history import GameHistoryPipeline
 from schemas.flows import Timer, Timers
-from services import calendar_looks, league_flow, morning_flow, post_game
+from services import calendar_looks, league_flow, morning_flow, plan_times, post_game
 
 # The one news reader there is
 NEWS_READER = "nba"
@@ -47,15 +47,19 @@ def _all(now: datetime) -> list[Timer]:
 
 def day_timers(day: date, now: datetime) -> list[Timer]:
     """What a day that has begun sets: its rankings, and its night if there are games."""
+    if plan_times.takes(day):
+        return [*plan_times.morning(day, now), *plan_times.night(day, now)]
     morning = morning_flow.next_step(day, now)
     rankings = [Timer(object="Morning", key=day.isoformat(), due_at=morning.at)] if morning is not None else []
     return [*rankings, *_night(day, now)]
 
 
 def on_the_schedule(now: datetime) -> list[Timer]:
-    """This service's times that a change to the NBA's schedule can move. A night whose looks have begun has its own."""
+    """This service's times that a change to the NBA's schedule can move. A night whose looks have begun has its own
+    (and a plan that has begun pays no heed)."""
     day = fantasy_day(now)
-    tonight = [] if PipelineBatch.started("post_game", day) else _night(day, now)
+    begun = not plan_times.takes(day) and PipelineBatch.started("post_game", day)
+    tonight = [] if begun else _night(day, now)
     return [_calendar("day-turn", next_day_turn(now)), *tonight]
 
 
@@ -70,6 +74,8 @@ def _night(night: date, now: datetime) -> list[Timer]:
     """A night's next look, unless it has no games or is closed: now once its looks have begun, since a look
     says itself when the next one is. Before that it is the fallback, an hour after the games should have
     ended, for a night live stats never calls final."""
+    if plan_times.takes(night):
+        return plan_times.night(night, now)
     times = post_game.times(night, now)
     if times is None or PipelineBatch.closed("post_game", night):
         return []
