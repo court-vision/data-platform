@@ -167,6 +167,23 @@ describe("Latency's services", () => {
     expect(html).not.toContain(">Service<")
   })
 
+  test("one that isn't on screen can be picked, though no other times its requests", () => {
+    const html = render(<Latency />, "/latency", (client) =>
+      client.setQueryData(latencyQuery("24h").queryKey, overview({ services: ["data-platform"], routes: [] })))
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*data-platform</)
+    expect(html).toMatch(pressed("backend"))
+  })
+
+  test("a window that can't be loaded keeps the way to a shorter one, and back to the backend", () => {
+    const html = render(<Latency />, "/latency?service=sqlmate&window=30d", (client) => {
+      client.setDefaultOptions({ queries: { retryOnMount: false } })
+      client.getQueryCache().build(client, { queryKey: latencyQuery("30d", "sqlmate").queryKey }).setState({ status: "error", error: new Error("timed out") })
+    })
+    expect(html).toContain("Could not load the timings: timed out")
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*24h</)
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*backend</)
+  })
+
   test("how many people used a route has its column once a service knows who asks", () => {
     const page = (routes: RouteLatency[]) =>
       render(<Latency />, "/latency?sort=people", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview({ routes })))

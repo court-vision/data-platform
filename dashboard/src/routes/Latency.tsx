@@ -119,6 +119,13 @@ export function Latency() {
         />
       )}
 
+      {/* A long window can be too much to answer: a shorter one stays a click away. */}
+      {!data && query.error && (
+        <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
+          <p className={s.empty}>Nothing loaded. A shorter window may be answered.</p>
+        </Block>
+      )}
+
       {data &&
         (data.available ? (
           <RoutesBlock
@@ -142,10 +149,14 @@ function WindowChoice({ window, onChange }: { window: LatencyWindow; onChange: (
   return <Choice label="Over" options={WINDOWS} value={window} onChange={onChange} />
 }
 
-/** Which service's routes are on screen. Nothing to pick while only one times its requests. */
+/**
+ * Which service's routes are on screen. Nothing to pick while that one alone times its requests. With no answer to say
+ * which services do, the way back to the backend stays.
+ */
 function ServiceChoice({ services, service, onChange }: { services: string[]; service: string; onChange: (value: string) => void }) {
-  if (services.length < 2) return null
-  return <Choice label="Service" options={services.map((name) => ({ key: name, label: name }))} value={service} onChange={onChange} />
+  const names = [...new Set([...(services.length > 0 ? services : [DEFAULT_SERVICE]), service])]
+  if (names.length < 2) return null
+  return <Choice label="Service" options={names.map((name) => ({ key: name, label: name }))} value={service} onChange={onChange} />
 }
 
 /** A route's tag (AI, ESPN, NBA, SVC, DB, Other) as a chip in its anatomy colour; the hover text says what it waits on. */
