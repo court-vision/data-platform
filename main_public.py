@@ -9,8 +9,9 @@ and the engine's reprice. Live routes, cron reporting and the API docs stay on
 the private port (::8001) only.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes
-the private process, so Railway / Better Stack (which only see this port)
-notice when the pipeline server is down.
+the private process, so Better Stack (which only sees this port) notices when
+the pipeline server is down. `GET /ping` here is Railway's health check: whether
+both processes answer, and nothing about the database.
 """
 
 # Apply NBA API patch early, before nba_api imports elsewhere
@@ -23,6 +24,7 @@ from contextlib import asynccontextmanager
 import httpx
 import metrics_client
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from cv_core.correlation_middleware import RequestContextMiddleware
 from core.db_middleware import DatabaseMiddleware
@@ -104,9 +106,9 @@ app.include_router(engine.router, prefix="/v1/internal")
 app.include_router(webhooks.router, prefix="/v1")
 
 
-async def private_server_check() -> dict:
-    """`GET /health` on the private process (main.py) from this one."""
-    url = settings.private_health_url
+async def private_server_check(path: str = "/health") -> dict:
+    """`GET /health` (or `path`) on the private process (main.py) from this one."""
+    url = httpx.URL(settings.private_health_url).copy_with(path=path)
     started = time.perf_counter()
     try:
         response = await asyncio.to_thread(httpx.get, url, timeout=PRIVATE_HEALTH_TIMEOUT_S)
@@ -120,9 +122,14 @@ async def private_server_check() -> dict:
     return result
 
 
-# Liveness only; never touches the database
+# Liveness of the service, and Railway's health check: this process answers, and so does the private one. A new
+# build takes over only once it does. Railway goes on asking, and restarts a container that stops answering, so
+# this never touches the database: a restart doesn't bring Postgres back, and would cut off whatever is running.
 @app.get("/ping")
 async def ping():
+    private = await private_server_check("/ping")
+    if not private["ok"]:
+        return JSONResponse({"message": "The private server doesn't answer", **private}, status_code=503)
     return {"message": "Pong!"}
 
 

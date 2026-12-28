@@ -333,8 +333,8 @@ def summarize_runs(runs: list[PipelineRunEntry], *, last_success_at: Optional[da
     Counts and durations over the window. Pure: tested without a database.
 
     Durations are those of the runs that worked. A failed run's is how long it
-    took to fail, and one swept at startup (PipelineRun.reset_stale_runs) ends
-    at the next boot, hours after the work stopped.
+    took to fail, and one that was cut off (services/cut_runs.py) ends when it
+    was noticed, maybe hours after the work stopped.
 
     `last_success_at` is the caller's, from all time: a window of nothing but
     failures does not mean the pipeline has never succeeded.
@@ -761,8 +761,8 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
     PipelineRun is the authoritative source (records actual execution results
     including record counts and error messages). CronJobRun is written by the
     gofer after each HTTP trigger and reflects recency accurately even
-    when PipelineRun records stop being written (e.g. after a service restart
-    that called reset_stale_runs()).
+    when PipelineRun records stop being written (e.g. after a restart
+    that cut one off).
 
     When CronJobRun.triggered_at is more recent than PipelineRun.started_at,
     CronJobRun data is used for last_run_at and last_status. PipelineRun data
