@@ -1,7 +1,7 @@
 """
 `GET /health` on both processes: the private server reports its database and
 calendar; the public server additionally probes the private server, so a
-dead pipeline process degrades the only port Railway / Better Stack can see.
+dead pipeline process degrades the only port Railway / the watcher ask.
 """
 
 import asyncio
