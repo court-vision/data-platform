@@ -253,7 +253,8 @@ DAILY = "daily"
 _NIGHT_RUNS_FROM = {"pre_game": "06:00", "live": "06:00", "post_game": "12:00"}
 
 # The two pre-game automations run on the teams that have them switched on (services/pre_game_schedule.py), so a night has
-# a run to expect only while some team does. What a team's own row (o) leaves empty is the account's (a) to say.
+# a run to expect only while some team does. What a team's own row (o) leaves empty is the account's (a) to say. The
+# provider is read from the team's league_info, as the schedule reads it: a team may have no row in usr.leagues.
 _SWITCHED_ON = {
     "daily_actions": "coalesce(o.daily_actions_level, a.daily_actions_level) = 'act'",
     "lineup_alerts": "coalesce(o.lineup_alerts_enabled, a.lineup_alerts_enabled)",
@@ -297,10 +298,11 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
             nobody = f"""
                     WHEN NOT EXISTS (
                         SELECT 1 FROM usr.teams t
-                        LEFT JOIN usr.leagues l ON l.id = t.league_id
                         LEFT JOIN usr.notification_preferences a ON a.user_id = t.user_id
                         LEFT JOIN usr.notification_team_preferences o ON o.user_id = t.user_id AND o.team_id = t.team_id
-                        WHERE coalesce(l.provider, 'espn') = 'espn' AND {_SWITCHED_ON[name]}
+                        WHERE CASE WHEN t.league_info IS JSON OBJECT
+                                   THEN coalesce(t.league_info::json ->> 'provider', 'espn') = 'espn' END
+                          AND {_SWITCHED_ON[name]}
                     ) THEN 0""" if name in _SWITCHED_ON else ""
             sql = f"""
                 SELECT CASE
