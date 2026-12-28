@@ -642,17 +642,35 @@ export interface LatencyResponse {
 export interface LatencyOverview {
   /** False until the backend's migration has created the metrics tables */
   available: boolean;
+  /** Of all services: each one, the busiest first */
+  by_service: ServiceLatency[];
   /** Most total time first (requests × mean) */
   routes: RouteLatency[];
+  /** Whose requests these are: a service's, or `all` of theirs */
   service: string;
   /** Every service that measures its requests */
   services: string[];
   /** (RFC 3339) */
   since: string;
+  /** What else they time, in ms, the slowest first */
+  timed: TimedMetric[];
   totals: LatencyStats;
   /** (RFC 3339) */
   until: string;
   window: "1h" | "24h" | "7d" | "30d";
+}
+
+/** All of one service's requests over the window. */
+export interface ServiceLatency {
+  /** Requests answered with a 5xx */
+  errors: number;
+  max_ms: number | null;
+  mean_ms: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  p99_ms: number | null;
+  requests: number;
+  service: string;
 }
 
 /** One route (method + path template) over the window. */
@@ -688,6 +706,7 @@ export interface RouteLatency {
   people: number;
   requests: number;
   route: string;
+  service: string;
   /**
    * Mean ms per request on our own network, by bucket: a share of that bucket's part, never added to
    * it
@@ -695,6 +714,18 @@ export interface RouteLatency {
   wire: { [key: string]: number };
   /** Requests that recorded their time on our own network */
   wire_requests: number;
+}
+
+/** Something else that a service times: a call to another, a job, a model's answer. */
+export interface TimedMetric {
+  about: string;
+  failed: number;
+  max_ms: number | null;
+  name: string;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  points: number;
+  service: string;
 }
 
 /** Response times over a set of requests. Percentiles are None with no requests. */
@@ -916,6 +947,65 @@ export interface MetricRule {
   /** Which subjects it is for. Empty: every one no other rule names */
   subjects: string[];
   title: string;
+}
+
+export interface MetricsNowResponse {
+  data: MetricsNow;
+  message: string;
+  status: string;
+}
+
+export interface MetricsNow {
+  /** The open ones, the newest first */
+  alerts: MetricAlert[];
+  /** False until the backend has made the tables */
+  available: boolean;
+  /** Those with a point in the last 24 hours */
+  metrics: MetricNow[];
+  /** Every service that says what it measures */
+  services: string[];
+  /** (RFC 3339) */
+  since: string;
+  /** (RFC 3339) */
+  until: string;
+  up: ServiceUp[];
+}
+
+/** One metric over the last 24 hours, read from its points. */
+export interface MetricNow {
+  failed: number;
+  /** How many of those failed */
+  failed_hours: number[];
+  /** How many points in each of the 24 hours, oldest first */
+  hours: number[];
+  /** Its latest point (RFC 3339) */
+  last_at: string;
+  longest: number | null;
+  name: string;
+  ok: number;
+  /** Read from the daily histograms, so within 5% */
+  p50: number | null;
+  p95: number | null;
+  refused: number;
+  service: string;
+  unit: string;
+}
+
+/**
+ * The last answer of one service to whoever asks it whether it is up: gofer's watcher, and for
+ * Postgres we ourselves.
+ */
+export interface ServiceUp {
+  /** (RFC 3339) */
+  at: string;
+  /** How long the answer took */
+  ms: number | null;
+  /** As the watcher names it */
+  service: string;
+  /** unknown: nobody has said for a while, so it is the asking that stopped */
+  state: "up" | "down" | "unknown";
+  /** Why it isn't up */
+  why: string | null;
 }
 
 export interface MetricResponse {
@@ -2645,7 +2735,9 @@ export interface components {
     "TableWriter": TableWriter;
     "LatencyResponse": LatencyResponse;
     "LatencyOverview": LatencyOverview;
+    "ServiceLatency": ServiceLatency;
     "RouteLatency": RouteLatency;
+    "TimedMetric": TimedMetric;
     "LatencyStats": LatencyStats;
     "QuestionsResponse": QuestionsResponse;
     "QuestionsOverview": QuestionsOverview;
@@ -2662,6 +2754,10 @@ export interface components {
     "MetricSummary": MetricSummary;
     "MetricDay": MetricDay;
     "MetricRule": MetricRule;
+    "MetricsNowResponse": MetricsNowResponse;
+    "MetricsNow": MetricsNow;
+    "MetricNow": MetricNow;
+    "ServiceUp": ServiceUp;
     "MetricResponse": MetricResponse;
     "MetricDetail": MetricDetail;
     "MetricPoint": MetricPoint;
@@ -2899,13 +2995,13 @@ export interface routes {
   /**
    * Every route that answered in the window: its request count, 5xx count, p50/p95/p99, and the mean
    * request split into where the time went. Routes are ordered by the time they cost the service
-   * (requests × mean).
+   * (requests × mean). Of all services at once, each one's own numbers too, and what else they time.
    */
   "GET /v1/dashboard/latency": {
     query: {
       /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
       window?: "1h" | "24h" | "7d" | "30d";
-      /** The service whose routes they are. Left out, it reads as "backend". */
+      /** The service whose requests they are, or `all` of theirs. Left out, it reads as "all". */
       service?: string;
     };
     takes: undefined;
@@ -2937,7 +3033,7 @@ export interface routes {
       method?: string;
       /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
       window?: "1h" | "24h" | "7d" | "30d";
-      /** The service whose routes they are. Left out, it reads as "backend". */
+      /** The service whose route it is. Left out, it reads as "backend". */
       service?: string;
     };
     takes: undefined;
@@ -2954,6 +3050,15 @@ export interface routes {
     };
     takes: undefined;
     answers: MetricsResponse;
+  };
+  /**
+   * The last 24 hours of every service: its last answer to whoever asks whether it is up, what it
+   * measured, with an hour's points and failures beside each other, and the alerts that are open.
+   */
+  "GET /v1/dashboard/metrics/now": {
+    query: undefined;
+    takes: undefined;
+    answers: MetricsNowResponse;
   };
   /**
    * One metric over the window: its days (empty ones included), each of its subjects, the reasons its
@@ -3194,7 +3299,7 @@ export interface routes {
     answers: QualityRunDetailResponse;
   };
   /**
-   * gofer's job runs over a longer window than the status payload's six hours, for the Overview's
+   * gofer's job runs over a longer window than the status payload's six hours, for the Data page's
    * range selector. Newest first, without the response bodies. Up to 6 hours: every run, and
    * `truncated` says the window held more than the cap. Past that (the selector's 24 hours, 3 and 7
    * days): `buckets` counts every run per job and column of the timeline, and `runs` carries only the

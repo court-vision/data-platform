@@ -1,5 +1,6 @@
 """
-Metrics page schemas: what every service measures about itself, how it went by day, and the alerts it opened.
+The metrics' schemas: what every service measures about itself, how it went by day and in the last 24 hours, and the alerts
+it opened.
 
 The rows come from the four ops.* tables that the metrics proxy writes (the repo moxie; the tables are the backend's
 migration 0089). A metric describes and never decides: this page and an alert are the only things that read one.
@@ -19,6 +20,7 @@ from schemas.common import ApiModel
 
 MetricsWindow = Literal["7d", "30d", "90d"]
 Outcome = Literal["ok", "refused", "failed"]
+UpState = Literal["up", "down", "unknown"]
 
 
 class MetricCounts(ApiModel):
@@ -101,6 +103,43 @@ class MetricsResponse(ApiModel):
     status: str
     message: str
     data: MetricsOverview
+
+
+class MetricNow(MetricCounts):
+    """One metric over the last 24 hours, read from its points."""
+
+    service: str
+    name: str
+    unit: str = ""
+    last_at: datetime = Field(description="Its latest point")
+    hours: list[int] = Field(description="How many points in each of the 24 hours, oldest first")
+    failed_hours: list[int] = Field(description="How many of those failed")
+
+
+class ServiceUp(ApiModel):
+    """The last answer of one service to whoever asks it whether it is up: gofer's watcher, and for Postgres we ourselves."""
+
+    service: str = Field(description="As the watcher names it")
+    state: UpState = Field(description="unknown: nobody has said for a while, so it is the asking that stopped")
+    at: datetime
+    ms: Optional[float] = Field(default=None, description="How long the answer took")
+    why: Optional[str] = Field(default=None, description="Why it isn't up")
+
+
+class MetricsNow(ApiModel):
+    since: datetime
+    until: datetime
+    available: bool = Field(description="False until the backend has made the tables")
+    services: list[str] = Field(default_factory=list, description="Every service that says what it measures")
+    up: list[ServiceUp] = Field(default_factory=list)
+    metrics: list[MetricNow] = Field(default_factory=list, description="Those with a point in the last 24 hours")
+    alerts: list[MetricAlert] = Field(default_factory=list, description="The open ones, the newest first")
+
+
+class MetricsNowResponse(ApiModel):
+    status: str
+    message: str
+    data: MetricsNow
 
 
 class MetricSubject(MetricCounts):

@@ -321,19 +321,22 @@ export function Pop({
   open,
   onOpenChange,
   align = "end",
+  wide = false,
 }: {
   trigger: ReactNode
   children: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
   align?: "start" | "center" | "end"
+  /** For something with lines of its own, such as SQL. */
+  wide?: boolean
 }) {
   const container = useDeskPortal()
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Portal container={container}>
-        <Popover.Content className={`${dk.menu} ${s.pop}`} align={align} sideOffset={6} collisionPadding={8}>
+        <Popover.Content className={`${dk.menu} ${s.pop} ${wide ? s.popWide : ""}`} align={align} sideOffset={6} collisionPadding={8}>
           {children}
         </Popover.Content>
       </Popover.Portal>

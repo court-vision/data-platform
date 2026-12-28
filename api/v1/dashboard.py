@@ -381,7 +381,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
         )
         for r in rows
     ]
-    # All time, as the Overview row reads it: not only the rows above.
+    # All time, as the Data page's row reads it: not only the rows above.
     latest_success = PipelineRun.get_latest_successful(db_name)
     last_success_at = (latest_success.completed_at or latest_success.started_at) if latest_success else None
     return PipelineRunsData(
@@ -404,7 +404,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 # capped at 8,000, which a day of noon tips still passes.
 SCHEDULER_DEFAULT_HOURS = 6
 SCHEDULER_MAX_HOURS = 7 * 24
-# A window of up to 6 hours (?hours=1..6; the Overview's own six ride on the
+# A window of up to 6 hours (?hours=1..6; the Data page's own six ride on the
 # status payload) still comes as rows: at most some 5,000 at the 5-second tick.
 SCHEDULER_MAX_RUNS = 8000
 SCHEDULER_ROWS_MAX_HOURS = SCHEDULER_DEFAULT_HOURS
@@ -427,7 +427,7 @@ async def get_scheduler_runs(
 ) -> SchedulerRunsResponse:
     """
     gofer's job runs over a longer window than the status payload's
-    six hours, for the Overview's range selector. Newest first, without the
+    six hours, for the Data page's range selector. Newest first, without the
     response bodies.
 
     Up to 6 hours: every run, and `truncated` says the window held more than

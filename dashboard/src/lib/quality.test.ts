@@ -9,10 +9,12 @@ import {
   groupChecks,
   latestResult,
   parseQualityLimit,
+  passedThroughout,
   resultLabel,
   sampleCell,
   sampleRows,
   summarizeLatest,
+  type CheckResult,
   type QualityCheckRow,
   type QualityOutcome,
 } from "@/lib/quality"
@@ -169,6 +171,11 @@ test("checksForPipeline keeps the checks that judge that pipeline's output", () 
   expect(checksForPipeline(checks, "player_game_stats").map((c) => c.name)).toEqual(["season_vs_log", "ranges"])
   expect(checksForPipeline(checks, "player_season_stats").map((c) => c.name)).toEqual(["season_vs_log"])
   expect(checksForPipeline(checks, "lineup_alerts")).toEqual([])
+})
+
+test("a check passed throughout when every run it was in had it pass, and it was in one", () => {
+  const rows: CheckResult[][] = [["passed", null, "passed"], ["passed", "failed"], ["error", "passed"], [null, null], []]
+  expect(rows.map(passedThroughout)).toEqual([true, false, false, false, false])
 })
 
 test("parseQualityLimit accepts only the offered sizes", () => {

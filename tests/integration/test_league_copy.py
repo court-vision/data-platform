@@ -22,6 +22,7 @@ from tests.espn_league import EspnLeague
 pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 12, 24, 17, 0, tzinfo=timezone.utc)       # ESPN's period 66 of 2026-27
+FREE_STOOD = (league_copy.FREE_AGENT_VIEWS, 0, False)           # the free agents, asked about and as they were
 
 
 @pytest.fixture
@@ -104,6 +105,8 @@ def test_it_reads_back_as_espn_answers_it(league, espn):
         read, live = copies.read(league, period).answer, espn.answer(league_copy.VIEWS, period)
         for team in live["teams"]:
             del team["watchList"]       # one manager's own
+            for entry in team["roster"]["entries"]:
+                del entry["playerPoolEntry"]["player"]["lastNewsDate"]      # nobody's
         assert read["teams"] == live["teams"] and read["scoringPeriodId"] == live["scoringPeriodId"]
         assert (read["status"], read["settings"]) == (live["status"], live["settings"])
     assert copies.read(league, 90) is None and copies.read(league, 0) is None and copies.read(league + 1) is None
@@ -114,7 +117,7 @@ def test_a_league_that_stands_is_one_empty_answer(league, espn):
     espn.asked.clear()
     espn.live += 1      # a live stat line isn't the copy's business
     look(league, NOW + timedelta(seconds=10))
-    assert espn.asked == [(league_copy.VIEWS, None, False)]
+    assert sorted(espn.asked) == [FREE_STOOD, (league_copy.VIEWS, None, False)]
     assert (kept(league).version, kept(league).checked_at) == (1, NOW + timedelta(seconds=10))
 
 
@@ -190,11 +193,45 @@ def test_what_is_nobodys_or_one_managers_own_is_no_change(league, espn):
                        "scoringPeriodId": 66})
     espn.asked.clear()
     look(league, NOW + timedelta(seconds=20))
-    assert espn.asked[0] == (league_copy.VIEWS, None, True)     # ESPN said it had changed
+    assert (league_copy.VIEWS, None, True) in espn.asked        # ESPN said it had changed
     # The first move of the day adds the (empty) list of moves; the claim itself is not in it
     assert kept(league).answer["transactions"] == []
     assert set(versions(league).values()) == {1}
     assert "rosterForMatchupPeriod" not in kept(league).answer["schedule"][0]["home"]
+
+
+def test_a_note_on_a_player_is_no_change(league, espn):
+    look(league)
+    espn.noted += 1
+    look(league, NOW + timedelta(seconds=10))
+    assert kept(league).version == 1 and set(versions(league).values()) == {1}
+
+
+def test_the_free_agents_are_kept_with_what_is_said_of_them_now(league, espn):
+    look(league)
+    assert copies.read(league).free_agents == [
+        {"id": 7, "onTeamId": 0, "status": "FREEAGENT",
+         "player": {"id": 7, "fullName": "Free Agent", "defaultPositionId": 5, "eligibleSlots": [4, 11, 12, 13],
+                    "injured": False, "injuryStatus": "ACTIVE", "proTeamId": 24}}]
+    espn.set_lineup(1, {3: None, 7: 12}, kind="FREEAGENT")
+    espn.waivers[3] = 1798300800000
+    look(league, NOW + timedelta(seconds=10))
+    [dropped] = copies.read(league).free_agents
+    assert (dropped["id"], dropped["status"], dropped["waiverProcessDate"]) == (3, "WAIVERS", 1798300800000)
+
+
+def test_the_log_names_the_fields_that_moved_and_not_what_they_say(league, espn, monkeypatch):
+    lines = []
+    monkeypatch.setattr(league_copy.log, "info", lambda event, **more: lines.append((event, more)), raising=False)
+    look(league)
+    espn.words[1], espn.words[7] = "OUT", "DAY_TO_DAY"
+    espn.points += 5
+    look(league, NOW + timedelta(seconds=10))
+    first, second = [more for event, more in lines if event == "league_copy_changed"]
+    assert (first["copy_version"], first["moved"]) == (1, ()) and second["copy_version"] == 2
+    assert second["moved"] == (
+        "free_agents.player.injuryStatus", "schedule.home.totalPoints",
+        "teams.roster.entries.playerPoolEntry.player.injured", "teams.roster.entries.playerPoolEntry.player.injuryStatus")
 
 
 def test_the_season_s_last_days_are_the_last_kept(league, espn):
@@ -219,7 +256,8 @@ def test_a_private_league_is_read_with_the_first_sign_in_espn_takes(espn):
         {"id": 1, "name": "Team 1", "owners": ["{1}"]}, {"id": 2, "name": "Team 2", "owners": ["{2}"]}]
     espn.asked.clear()
     look(league, NOW + timedelta(seconds=10))       # and with that one first from then on
-    assert espn.asked == [(league_copy.VIEWS, None, False)] and kept(league).read_as_team_id == 2
+    assert sorted(espn.asked) == [FREE_STOOD, (league_copy.VIEWS, None, False)]
+    assert kept(league).read_as_team_id == 2
 
 
 def test_a_league_no_member_can_read_waits(espn):
@@ -247,6 +285,55 @@ def test_a_look_that_was_overtaken_reads_again(league, espn):
     look(league, NOW + timedelta(seconds=10))
     assert league_copy.store(known, stale, NOW) is None
     assert lineup(league)[3] == (11, "ACTIVE") and kept(league).version == 2
+
+
+# ---- somebody who waits ---------------------------------------------------------------------
+
+
+def test_who_waits_gets_the_league_as_it_is_now_and_the_next_day_and_the_others_come_after(league, espn):
+    look(league)
+    espn.set_lineup(1, {3: 11})
+    espn.asked.clear()
+    at = NOW + timedelta(minutes=5)
+    answer = look(league, at, asked_at=at, open_until=at + timedelta(minutes=3), mark=None)
+    assert sorted(espn.asked) == sorted([(league_copy.VIEWS, None, True), (league_copy.AHEAD_VIEWS, 67, True), FREE_STOOD])
+    assert [lineup(league, p)[3] for p in (66, 67, 68)] == [(11, "ACTIVE"), (11, "ACTIVE"), (12, "ACTIVE")]
+    assert (kept(league).checked_at, kept(league).days_checked_at) == (at, None)
+    assert answer.due_at == at and answer.mark is None      # the comparison isn't theirs to wait for either
+    espn.asked.clear()
+    assert look(league, at, open_until=at + timedelta(minutes=3)).due_at == at + timedelta(seconds=10)
+    assert len(espn.asked) == 2 + 14 and lineup(league, 68)[3] == (11, "ACTIVE")
+    assert kept(league).days_checked_at == at
+
+
+def test_who_waits_for_a_league_that_stands_leaves_the_days_as_they_were(league, espn):
+    look(league)
+    at = NOW + timedelta(minutes=5)
+    espn.asked.clear()
+    answer = look(league, at, asked_at=at, open_until=at + timedelta(minutes=3))
+    assert sorted(espn.asked) == [FREE_STOOD, (league_copy.VIEWS, None, False)]
+    assert answer.due_at == at + timedelta(seconds=10) and kept(league).days_checked_at == NOW
+
+
+def test_a_look_made_since_they_began_to_wait_answers_them_too(league, espn):
+    look(league, NOW)
+    espn.asked.clear()
+    look(league, NOW + timedelta(seconds=1), asked_at=NOW - timedelta(milliseconds=5))
+    assert espn.asked == [] and kept(league).checked_at == NOW
+
+
+def test_who_waits_for_a_league_never_read_has_it_read(league, espn):
+    answer = look(league, asked_at=NOW, open_until=NOW + timedelta(minutes=3))
+    assert set(versions(league)) == {66, 67} and kept(league).days_checked_at is None and answer.due_at == NOW
+    look(league)
+    assert set(versions(league)) == set(range(66, 81))
+
+
+def test_the_last_check_says_when_and_whose_sign_in(league, espn):
+    assert copies.last_check(league) is None
+    look(league)
+    assert copies.last_check(league) == copies.Check(NOW, 1)
+    assert copies.read(league).user_id == 1             # and the copy says so itself
 
 
 # ---- when it is looked at -------------------------------------------------------------------
@@ -299,6 +386,14 @@ def test_a_copy_that_is_off_says_so(league, espn, said):
     [(event, more)] = said
     assert event == "league_copy_off" and more["count"] == 6
     assert more["first"][0]["copy"] is None
+
+
+def test_a_free_agent_who_is_gone_is_a_difference(league, espn, said):
+    look(league)
+    LeagueCopy.update(free_agents=[]).where(LeagueCopy.league == league).execute()
+    look(league, NOW + timedelta(minutes=5), mark=None)
+    [(event, more)] = said
+    assert event == "league_copy_off" and more["first"][0]["what"] == "free agent 7"
 
 
 def test_a_check_that_fails_costs_the_look_nothing(league, espn, said, monkeypatch):

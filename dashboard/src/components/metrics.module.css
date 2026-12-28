@@ -84,6 +84,10 @@
   min-height: 2px;
 }
 
+.quiet {
+  margin-top: 12px;
+}
+
 .why {
   overflow-wrap: anywhere;
 }

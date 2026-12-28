@@ -3,7 +3,8 @@ Our one live copy of each fantasy league (Backboard row `next-infra-project`): a
 changed, and storing what did. The only place that writes `usr.league_copies` and `usr.league_copy_days`;
 `cv_core.db.league_copy` reads them.
 
-    refresh(league)     ask, and store what has changed
+    refresh(league)                 ask, and store what has changed
+    refresh(league, since=then)     the same for somebody who is waiting, unless it has been asked since `then`
 
 **One read is the whole league.** `VIEWS` answers with the teams, their rosters for the scoring period the league
 is in, the matchups, the standings, the settings and the moves made. ESPN gives each answer a fingerprint (its
@@ -15,12 +16,21 @@ has the same rosters without them.
 answer has changed, since a lineup set for a later day shows up there as a move, and once an hour whatever
 happened, for what no move tells of. Each has a fingerprint too, so one that stands costs next to nothing.
 
+**The free agents are a read of their own** (`FREE_AGENT_VIEWS`): the most owned players no team has. It goes out
+beside the league's own.
+
+**Somebody who is waiting** (a page about to draw the league) gets the league and its free agents as they are now,
+in two reads at once, and the next period with them: a move made after a day's first game counts from there. The
+rest of the periods ahead aren't asked about then: when the league has changed, the copy says that they are owed
+(`days_checked_at` is empty), and the next look asks.
+
 **A period that ends is read once more**, as it ended, and then never again.
 
 **The version goes up when something kept has changed**, not whenever ESPN says so. What isn't kept: the
-matchups' own roster lists, whose order ESPN shuffles and which nothing reads, and what ESPN shows only the
-manager it belongs to (a waiver claim that hasn't run, a watch list, a member's own settings), because everyone
-in the league reads one copy.
+matchups' own roster lists, whose order ESPN shuffles and which nothing reads; when a player was last in the news,
+which moves all day and nothing reads either; and what ESPN shows only the manager it belongs to (a waiver claim
+that hasn't run, a watch list, a member's own settings), because everyone in the league reads one copy. The log says
+which fields moved (`moved`), so that one more of the kind is seen.
 
 Everything here blocks: the database half (`_load`, `store`) and ESPN's (`_ask`) each run in a thread, and no
 connection to the database is held while ESPN is asked.
@@ -31,7 +41,7 @@ from __future__ import annotations
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
@@ -40,6 +50,7 @@ from peewee import JOIN, fn
 from core.settings import settings
 from cv_core.crypto import CredentialDecryptionError
 from cv_core.db import credentials
+from cv_core.db.league_copy import FREE_AGENTS
 from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
 from cv_core.db.models.leagues import League
 from cv_core.db.models.teams import Team
@@ -52,10 +63,22 @@ from pipelines.extractors.espn import ESPNExtractor, LeagueAnswer, ProviderAuthE
 
 log = get_logger("league_copy")
 
+NO_SEASON = 1900            # ESPN leaves out a player's stat lines only when asked for a season he didn't play
 VIEWS = ("mTeam", "mMatchup", "mSettings", "mTransactions2", "mStandings", "mSchedule")
 AHEAD_VIEWS = ("mMatchup",)
 # mMatchup comes with the season's matchups: none of them, for the rosters alone
 NO_MATCHUPS = {"x-fantasy-filter": json.dumps({"schedule": {"filterMatchupPeriodIds": {"value": [999]}}})}
+
+FREE_AGENT_VIEWS = ("kona_player_info",)
+# The most owned first, and none of their stat lines. In period 0 a player's lock doesn't follow his game, so the
+# answer stands through a night
+FREE_AGENT_PERIOD = 0
+FREE_AGENTS_ALONE = {"x-fantasy-filter": json.dumps({"players": {
+    "filterStatus": {"value": ["FREEAGENT", "WAIVERS"]}, "limit": FREE_AGENTS,
+    "sortPercOwned": {"sortPriority": 1, "sortAsc": False},
+    "sortDraftRanks": {"sortPriority": 100, "sortAsc": True, "value": "STANDARD"},
+    "filterStatsForExternalIds": {"value": [NO_SEASON]}, "filterStatsForSourceIds": {"value": [0]},
+    "filterStatsForSplitTypeIds": {"value": [0]}}})}
 
 # How many periods ahead are kept (the furthest a lineup is planned here), and how many that ended while
 # nobody was looking are still read as they ended
@@ -71,6 +94,12 @@ SIDES = ("home", "away")
 NOT_EVERYONES = frozenset({"watchList", "draftStrategy"})
 ROSTERS_OF_A_MATCHUP = frozenset({"rosterForMatchupPeriod", "rosterForMatchupPeriodDelayed",
                                   "rosterForCurrentScoringPeriod"})
+# What is kept of a free agent: whether he can be had, and since when; and who he is
+OF_A_FREE_AGENT = ("id", "onTeamId", "status", "waiverProcessDate")
+FACTS_OF_A_FREE_AGENT = ("id", "fullName", "defaultPositionId", "eligibleSlots", "proTeamId", "injured", "injuryStatus")
+# ESPN moves it with every note on a player
+NEWS = "lastNewsDate"
+MOVED = 20                  # fields that moved, named in the log
 
 
 class LeagueUnreadable(Exception):
@@ -96,7 +125,9 @@ class Known:
     period: Optional[int] = None
     last_period: Optional[int] = None   # the season's
     etag: Optional[str] = None
-    ahead_checked_at: Optional[datetime] = None
+    free_agents_etag: Optional[str] = None
+    checked_at: Optional[datetime] = None
+    ahead_checked_at: Optional[datetime] = None                       # None: they are owed a read
     etags: dict[int, Optional[str]] = field(default_factory=dict)     # of each period kept
 
 
@@ -106,6 +137,7 @@ class Reading:
 
     sign_in: SignIn
     league: LeagueAnswer
+    free_agents: LeagueAnswer
     period: int
     periods: dict[int, LeagueAnswer]
     ahead_asked: bool
@@ -119,8 +151,10 @@ class Copied:
     version: int
     period: int
     last_period: Optional[int]
-    changed: tuple[str, ...]            # "league", and the periods by number
+    changed: tuple[str, ...]            # "league", "free agents", and the periods by number
     read_as: SignIn
+    moved: tuple[str, ...] = ()         # the names of the fields that did, of the league as it is now
+    ahead_owed: bool = False            # the periods ahead haven't been asked about since it changed
 
 
 # ------------------------------- which leagues ------------------------------- #
@@ -152,8 +186,8 @@ def _load(league_id: int) -> Optional[Known]:
     if league is None:
         return None
     copy = (LeagueCopy
-            .select(LeagueCopy.version, LeagueCopy.scoring_period_id, LeagueCopy.etag, LeagueCopy.read_as,
-                    LeagueCopy.days_checked_at,
+            .select(LeagueCopy.version, LeagueCopy.scoring_period_id, LeagueCopy.etag, LeagueCopy.free_agents_etag,
+                    LeagueCopy.read_as, LeagueCopy.checked_at, LeagueCopy.days_checked_at,
                     LAST_PERIOD.alias("last_period"))
             .where(LeagueCopy.league == league_id).namedtuples().first())
     teams = sorted(Team.select().where((Team.league == league_id) & of_an_account()).order_by(Team.team_id),
@@ -167,8 +201,9 @@ def _load(league_id: int) -> Optional[Known]:
     etags = (LeagueCopyDay.select(LeagueCopyDay.scoring_period_id, LeagueCopyDay.etag)
              .where((LeagueCopyDay.league == league_id)
                     & (LeagueCopyDay.scoring_period_id >= copy.scoring_period_id)).tuples())
-    return Known(league_id, known.espn_id, known.season, sign_ins, copy.version, copy.scoring_period_id,
-                 copy.last_period, copy.etag, copy.days_checked_at, dict(etags))
+    return replace(known, version=copy.version, period=copy.scoring_period_id, last_period=copy.last_period,
+                   etag=copy.etag, free_agents_etag=copy.free_agents_etag, checked_at=copy.checked_at,
+                   ahead_checked_at=copy.days_checked_at, etags=dict(etags))
 
 
 def _sign_in(team: Team) -> Optional[SignIn]:
@@ -184,34 +219,38 @@ def _sign_in(team: Team) -> Optional[SignIn]:
 # ------------------------------- asking ESPN ------------------------------- #
 
 
-def _ask(known: Known, now: datetime, espn: ESPNExtractor) -> Reading:
+def _ask(known: Known, now: datetime, espn: ESPNExtractor, *, awaited: bool = False) -> Reading:
     for sign_in in known.sign_ins:
         try:
-            return _ask_as(sign_in, known, now, espn)
+            return _ask_as(sign_in, known, now, espn, awaited)
         except ProviderAuthError as refused:
             log.warning("league_copy_refused", league_id=known.league_id, team_id=sign_in.team_id,
                         status_code=refused.status_code)
     raise LeagueUnreadable(f"ESPN refused all {len(known.sign_ins)} sign-ins for league {known.league_id}")
 
 
-def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor) -> Reading:
+def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor, awaited: bool) -> Reading:
     def ask(views: Iterable[str], period: Optional[int] = None, **how) -> LeagueAnswer:
         return espn.ask_league(known.espn_id, sign_in.espn_s2, sign_in.swid, known.season, tuple(views), period, **how)
 
-    league = ask(VIEWS, etag=known.etag)
-    if league.payload is not None:
-        period, last = _period(league.payload), _last_period(league.payload)
-    else:
-        assert known.period is not None     # ESPN only says "as it was" of a league we have
-        period, last = known.period, known.last_period
-    ahead_asked = (league.payload is not None or known.ahead_checked_at is None
-                   or now - known.ahead_checked_at >= AHEAD_EVERY)
-    wanted = range(period + 1, min(period + AHEAD, last or period + AHEAD) + 1) if ahead_asked else range(0)
-    ended = range(max(known.period, period - BEHIND), period) if known.period is not None else range(0)
     with ThreadPoolExecutor(AT_ONCE) as pool:
+        free_agents = pool.submit(ask, FREE_AGENT_VIEWS, FREE_AGENT_PERIOD, etag=known.free_agents_etag,
+                                  headers=FREE_AGENTS_ALONE)
+        league = ask(VIEWS, etag=known.etag)
+        if league.payload is not None:
+            period, last = _period(league.payload), _last_period(league.payload)
+        else:
+            assert known.period is not None     # ESPN only says "as it was" of a league we have
+            period, last = known.period, known.last_period
+        ahead_due = (league.payload is not None or known.ahead_checked_at is None
+                     or now - known.ahead_checked_at >= AHEAD_EVERY)
+        furthest = period + (1 if awaited else AHEAD)
+        wanted = range(period + 1, min(furthest, last or furthest) + 1) if ahead_due else range(0)
+        ended = range(max(known.period, period - BEHIND), period) if known.period is not None else range(0)
         asked = {p: pool.submit(ask, AHEAD_VIEWS, p, etag=known.etags.get(p), headers=NO_MATCHUPS)
                  for p in (*ended, *wanted)}
-    return Reading(sign_in, league, period, {p: answer.result() for p, answer in asked.items()}, ahead_asked)
+    return Reading(sign_in, league, free_agents.result(), period, {p: answer.result() for p, answer in asked.items()},
+                   ahead_due and not awaited)
 
 
 def _period(payload: dict) -> int:
@@ -248,8 +287,39 @@ def _without_its_rosters(side: dict) -> dict:
 def rosters(payload: dict) -> list[dict]:
     """Every team's roster in the answer, in the order of the teams. One not drafted yet is empty."""
     return [{"id": team["id"], "roster": {**(team.get("roster") or {}), "entries": [
-        {**entry, "pendingTransactionIds": None} for entry in (team.get("roster") or {}).get("entries") or []]}}
+        _entry(entry) for entry in (team.get("roster") or {}).get("entries") or []]}}
         for team in payload.get("teams") or []]
+
+
+def _entry(entry: dict) -> dict:
+    pool = entry["playerPoolEntry"]
+    player = {k: v for k, v in pool["player"].items() if k != NEWS}
+    return {**entry, "pendingTransactionIds": None, "playerPoolEntry": {**pool, "player": player}}
+
+
+def free_agents(payload: dict) -> list[dict]:
+    """The players no team has, in ESPN's order, with what is kept of each."""
+    return [{**{k: found[k] for k in OF_A_FREE_AGENT if k in found},
+             "player": {k: found["player"][k] for k in FACTS_OF_A_FREE_AGENT if k in found["player"]}}
+            for found in payload.get("players") or []]
+
+
+def moved(before: object, after: object, at: str = "") -> set[str]:
+    """The names of the fields that differ between two answers, never what they say: `teams.roster.entries` for
+    players who came or went, `schedule.home.totalPoints` for a score."""
+    if before == after:
+        return set()
+    if isinstance(before, dict) and isinstance(after, dict):
+        return {name for key in before.keys() | after.keys()
+                for name in moved(before.get(key), after.get(key), f"{at}.{_name(key)}" if at else _name(key))}
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        return {name for old, new in zip(before, after) for name in moved(old, new, at)}
+    return {at}
+
+
+def _name(key: str) -> str:
+    """A field's name; a number or an id that stands in place of one is `#`."""
+    return key if key.isidentifier() else "#"
 
 
 def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
@@ -259,23 +329,27 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
     found = {p: rosters(answer.payload) for p, answer in reading.periods.items() if answer.payload is not None}
     if league is not None:
         found[period] = rosters(league)
+    answer = without_rosters(league) if league is not None else None
+    free = free_agents(reading.free_agents.payload) if reading.free_agents.payload is not None else None
+    ahead_owed = not reading.ahead_asked and (league is not None or known.ahead_checked_at is None)
     with db.atomic():
-        held = LeagueCopy.select(LeagueCopy.version).where(LeagueCopy.league == known.league_id).for_update().scalar()
-        if (held or 0) != known.version:
+        copy = LeagueCopy.select(LeagueCopy.version, LeagueCopy.answer, LeagueCopy.free_agents).where(
+            LeagueCopy.league == known.league_id).for_update().namedtuples().first()
+        if (copy.version if copy is not None else 0) != known.version:
             return None
         before = dict(LeagueCopyDay.select(LeagueCopyDay.scoring_period_id, LeagueCopyDay.teams).where(
             (LeagueCopyDay.league == known.league_id) & LeagueCopyDay.scoring_period_id.in_([0, *found])).tuples())
         changed = [p for p in sorted(found) if before.get(p) != found[p]]
-        answer = without_rosters(league) if league is not None else None
-        league_changed = answer is not None and answer != LeagueCopy.select(LeagueCopy.answer).where(
-            LeagueCopy.league == known.league_id).scalar()
-        version = known.version + (1 if changed or league_changed else 0)
+        league_changed = answer is not None and (copy is None or answer != copy.answer)
+        free_changed = free is not None and (copy is None or free != copy.free_agents)
+        version = known.version + (1 if changed or league_changed or free_changed else 0)
 
-        row = {"scoring_period_id": period, "etag": reading.league.etag, "read_as": reading.sign_in.team_id,
-               "checked_at": now, **({"days_checked_at": now} if reading.ahead_asked else {}),
-               **({"answer": answer} if league_changed else {}),
+        row = {"scoring_period_id": period, "etag": reading.league.etag, "free_agents_etag": reading.free_agents.etag,
+               "read_as": reading.sign_in.team_id, "checked_at": now,
+               **({"days_checked_at": now} if reading.ahead_asked else {"days_checked_at": None} if ahead_owed else {}),
+               **({"answer": answer} if league_changed else {}), **({"free_agents": free} if free_changed else {}),
                **({"version": version, "changed_at": now} if version > known.version else {})}
-        if held is not None:
+        if copy is not None:
             LeagueCopy.update(**row).where(LeagueCopy.league == known.league_id).execute()
         elif LeagueCopy.insert(league=known.league_id, **row).on_conflict_ignore().execute() is None:
             return None
@@ -294,12 +368,22 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
             elif p != period:
                 LeagueCopyDay.update(etag=etag).where((LeagueCopyDay.league == known.league_id)
                                                       & (LeagueCopyDay.scoring_period_id == p)).execute()
-    last = _last_period(league) if league is not None else known.last_period
-    return Copied(known, version, period, last, (*(["league"] if league_changed else []), *map(str, changed)), reading.sign_in)
+    names = set()
+    if copy is not None:        # what is new altogether has no field that moved
+        names |= moved(copy.answer, answer) if league_changed else set()
+        names |= moved(copy.free_agents, free, "free_agents") if free_changed else set()
+        names |= moved(before[period], found[period], "teams") if period in changed and period in before else set()
+    return Copied(
+        known, version, period, _last_period(league) if league is not None else known.last_period,
+        (*(["league"] if league_changed else []), *(["free agents"] if free_changed else []), *map(str, changed)),
+        reading.sign_in, tuple(sorted(names)[:MOVED]), ahead_owed)
 
 
-async def refresh(league_id: int, espn: ESPNExtractor) -> Optional[Copied]:
+async def refresh(league_id: int, espn: ESPNExtractor, *, since: Optional[datetime] = None) -> Optional[Copied]:
     """Ask ESPN whether the league has changed, and store what did. None when there is no such league to keep.
+
+    `since` is when somebody began to wait for it. Of the periods ahead only the next is asked about then, and
+    nothing is when the league has been since: that look answers this one too.
 
     Raises LeagueUnreadable when ESPN takes no member's sign-in, and what the extractor raises when ESPN doesn't
     answer. Either way the copy is as it was, and says when it was last checked."""
@@ -307,12 +391,16 @@ async def refresh(league_id: int, espn: ESPNExtractor) -> Optional[Copied]:
         known = await run_in_db_thread(_load, league_id)
         if known is None:
             return None
+        if since is not None and known.checked_at is not None and known.checked_at >= since:
+            assert known.period is not None
+            return Copied(known, known.version, known.period, known.last_period, (), known.sign_ins[0],
+                          ahead_owed=known.ahead_checked_at is None)
         now = datetime.now(timezone.utc)
-        reading = await asyncio.to_thread(_ask, known, now, espn)
+        reading = await asyncio.to_thread(_ask, known, now, espn, awaited=since is not None)
         copied = await run_in_db_thread(store, known, reading, now)
         if copied is not None:
             if copied.changed:
-                log.info("league_copy_changed", league_id=league_id, version=copied.version, period=copied.period,
-                         changed=copied.changed)
+                log.info("league_copy_changed", league_id=league_id, copy_version=copied.version, period=copied.period,
+                         changed=copied.changed, moved=copied.moved)
             return copied
     raise RuntimeError(f"other looks at league {league_id} kept storing it first")

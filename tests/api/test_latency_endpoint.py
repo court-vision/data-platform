@@ -27,7 +27,7 @@ _AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-t
 SINCE = datetime(2026, 10, 19, 18, 0, tzinfo=timezone.utc)
 UNTIL = datetime(2026, 10, 20, 18, 0, tzinfo=timezone.utc)
 ROUTE = RouteLatency(
-    method="GET", route="/v1/matchups/live/{team_id}", requests=40, errors=1,
+    service="backend", method="GET", route="/v1/matchups/live/{team_id}", requests=40, errors=1,
     p50_ms=180.0, p95_ms=900.0, p99_ms=1400.0, mean_ms=260.0, max_ms=1500.0,
     parts={"espn": 200.0, "postgres": 20.0, "app": 40.0}, calls={"espn": 1.0, "postgres": 3.0},
 )
@@ -78,14 +78,14 @@ def test_needs_the_pipeline_token(client):
     assert client.get("/v1/dashboard/latency/questions").status_code in (401, 403)
 
 
-def test_overview_defaults_to_a_day_of_the_backend(client):
+def test_overview_defaults_to_a_day_of_every_service(client):
     response = client.get("/v1/dashboard/latency", headers=_AUTH)
 
     assert response.status_code == 200
     body = response.json()
     assert body["message"] == "40 requests over 1 routes in 24h"
     assert body["data"]["routes"][0]["parts"] == {"espn": 200.0, "postgres": 20.0, "app": 40.0}
-    assert client.calls == [("overview", "24h", "backend")]
+    assert client.calls == [("overview", "24h", "all")]
 
 
 def test_an_unknown_window_is_refused(client):

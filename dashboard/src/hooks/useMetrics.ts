@@ -27,6 +27,22 @@ export function useMetrics(window: MetricsWindow) {
   return useQuery({ ...metricsQuery(window), enabled: token !== null })
 }
 
+/** The map of the services is watched, not read once: what a service sends is there within seconds. */
+export const NOW_REFETCH_MS = 15_000
+
+export const metricsNowQuery = queryOptions({
+  queryKey: [...KEY, "now"] as const,
+  queryFn: async () => (await apiFetch<Schemas["MetricsNowResponse"]>(`${BASE}/now`)).data,
+  refetchInterval: NOW_REFETCH_MS,
+  retry: retryRead,
+})
+
+/** The last 24 hours of every service: whether it is up, what it measured, and the open alerts. */
+export function useMetricsNow() {
+  const token = useToken()
+  return useQuery({ ...metricsNowQuery, enabled: token !== null })
+}
+
 export function metricQuery(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {
   return queryOptions({
     queryKey: [...KEY, "one", service, name, window, outcome] as const,
