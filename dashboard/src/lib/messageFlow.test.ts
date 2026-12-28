@@ -86,19 +86,30 @@ describe("the layout", () => {
     }
   })
 
-  test("a label sits in the middle of its line, or beside what would cover it there", () => {
+  /** The pairs of labels, and of a label and a box, that cover each other. */
+  const covered = (drawn: Flow) => {
+    const { boxes, lines } = layout(drawn, 1040)
+    const labels = lines.map(({ from, to, label, x, y }) => {
+      const w = label.length * 6.4 + 12
+      return { id: `${from}-${to}`, x: x - w / 2, y: y - 9, w, h: 18 }
+    })
+    const meet = (a: (typeof labels)[number], b: (typeof labels)[number]) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    return labels.flatMap((one, i) => [...boxes, ...labels.slice(i + 1)].filter((other) => meet(one, other)).map((other) => [one.id, other.id]))
+  }
+
+  test("a label sits in the middle of its line, or at the nearest place that nothing covers", () => {
     const { lines } = layout(drawing(["a", "b"]), 1040)
     expect(lines.map(({ label, x, y }) => ({ label, x, y }))).toEqual([{ label: "1", x: 520, y: 23 }])
 
-    // features' line to the page runs behind the backend's box, and the platform's crosses it
-    const crowded = drawing(["features", "backend"], ["features", "platform"], ["features", "page"], ["backend", "page"], ["platform", "page"], ["platform", "clock"])
-    const { boxes, lines: many } = layout(crowded, 1040)
-    const middle = many.find((one) => one.from === "features" && one.to === "page")!
-    expect(middle.x).not.toBe(520)
-    const covers = (one: { x: number; y: number }, x: number, y: number, w: number, h: number) => one.x > x && one.x < x + w && one.y > y && one.y < y + h
-    for (const one of many) {
-      expect(boxes.some((b) => covers(one, b.x, b.y, b.w, b.h))).toBe(false)
-      expect(many.some((other) => other !== one && covers(one, other.x - 9, other.y - 9, 18, 18))).toBe(false)
-    }
+    // features' line to the page runs behind the boxes between them
+    expect(covered(drawing(["features", "backend"], ["features", "platform"], ["features", "page"], ["backend", "page"], ["platform", "page"], ["platform", "clock"]))).toEqual([])
+  })
+
+  test("with next to no room, a label looks along its whole line, and is never under a box", () => {
+    const crowded = drawing(["a", "b"], ["b", "c"], ["b", "e"], ["b", "f"], ["b", "g"], ["c", "d"], ["c", "g"], ["d", "f"], ["d", "g"], ["e", "g"], ["f", "g"])
+    crowded.edges = crowded.edges.map((edge) => ({ ...edge, document: edge.from }))
+    const pairs = covered(crowded)
+    expect(pairs.flat().filter((id) => !id.includes("-"))).toEqual([])
+    expect(pairs.flat()).not.toContain("c-g") // free only near its end
   })
 })

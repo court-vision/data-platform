@@ -130,8 +130,8 @@ const DOWN = { h: 44, gap: 6, between: 58 }
 const MOST = 1040
 /** A label's height, and its width: so much a letter, and its padding. */
 const LABEL = { h: 18, letter: 6.4, pad: 12 }
-/** How far along its line a label may sit, the middle first. */
-const PLACES = [0.5, ...[0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35].flatMap((off) => [0.5 - off, 0.5 + off])]
+/** How far along its line a label may sit: all of it, from the middle out. */
+const PLACES = [0.5, ...Array.from({ length: 50 }, (_, i) => (i + 1) / 100).flatMap((off) => [0.5 - off, 0.5 + off])]
 
 /** A contract of a service that has several goes by its name too. */
 function labelOf(flow: Flow, edge: FlowEdge): string {
@@ -174,7 +174,7 @@ export function layout(flow: Flow, width: number): Layout {
     return (here.indexOf(edge) + 1) / (here.length + 1) * (down ? b.w : b.h)
   }
 
-  const taken: Rect[] = [...boxes]
+  const labels: Rect[] = []
   const lines = flow.edges.filter((edge) => edge.from !== edge.to).map((edge) => {
     const [a, b] = [box.get(edge.from)!, box.get(edge.to)!]
     const [x1, y1] = down ? [a.x + port(edge, "from"), a.y + a.h] : [a.x + a.w, a.y + port(edge, "from")]
@@ -190,8 +190,10 @@ export function layout(flow: Flow, width: number): Layout {
       const [x, y] = [near * x1 + far * x2 + bend * cx, near * y1 + far * y2 + bend * cy]
       return { x: x - size.w / 2, y: y - size.h / 2, ...size }
     })
-    const place = places.find((one) => !taken.some((other) => meet(one, other))) ?? places[0]
-    taken.push(place)
+    // Where there is no room at all, a number may touch another, and still never goes under a box
+    const clearOf = (those: Rect[]) => places.find((one) => !those.some((other) => meet(one, other)))
+    const place = clearOf([...boxes, ...labels]) ?? clearOf(boxes) ?? places[0]
+    labels.push(place)
 
     return {
       ...edge,
