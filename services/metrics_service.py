@@ -127,12 +127,12 @@ LIMIT {REASONS}
 """
 
 
-def _available() -> bool:
+def metrics_available() -> bool:
     row = db.execute_sql("SELECT to_regclass('ops.metric_days')").fetchone()
     return bool(row and row[0])
 
 
-def _snapshot():
+def snapshot():
     """One snapshot for a page's several queries, so its counts, days and alerts are of the same moment."""
     return db.atomic(isolation_level="REPEATABLE READ")
 
@@ -183,9 +183,9 @@ def _metrics(days: list[date], one: tuple[str, ...] = ()) -> list[MetricSummary]
 def build_overview(window: MetricsWindow, now: Optional[datetime] = None) -> MetricsOverview:
     """Everything that is measured, over the window, and the alerts that were open in it."""
     days = window_days(window, now)
-    found = MetricsOverview(window=window, since=days[0], until=days[-1], available=_available())
+    found = MetricsOverview(window=window, since=days[0], until=days[-1], available=metrics_available())
     if found.available:
-        with _snapshot():
+        with snapshot():
             found.alerts, found.closed_alerts = _alerts(days[0])
             found.metrics = _metrics(days)
     return found
@@ -205,11 +205,11 @@ def build_metric(service: str, name: str, window: MetricsWindow, outcome: Option
                  now: Optional[datetime] = None) -> MetricDetail:
     """One metric: by day, by subject, why things went wrong, and its latest points (of one outcome, when asked)."""
     days = window_days(window, now)
-    found = MetricDetail(window=window, since=days[0], until=days[-1], available=_available())
+    found = MetricDetail(window=window, since=days[0], until=days[-1], available=metrics_available())
     if not found.available:
         return found
     one = (service, name)
-    with _snapshot():
+    with snapshot():
         found.metric = next(iter(_metrics(days, one)), None)
         if found.metric is None:
             return found

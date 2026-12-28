@@ -172,6 +172,16 @@ describe("Latency's services", () => {
       client.setQueryData(latencyQuery("24h").queryKey, overview({ services: ["data-platform"], routes: [] })))
     expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*data-platform</)
     expect(html).toMatch(pressed("backend"))
+
+    const picked = render(<Latency />, "/latency?service=data-platform", (client) =>
+      client.setQueryData(latencyQuery("24h", "data-platform").queryKey, overview({ service: "data-platform", services: ["data-platform"], routes: [QUERY] })))
+    expect(picked).toMatch(/<button[^>]*>(?:<[^>]*>)*backend</)
+  })
+
+  test("a shorter window can be picked while a long one still loads", () => {
+    const loading = (path: string) => render(<Latency />, path, () => {})
+    expect(loading("/latency?service=sqlmate&window=30d")).toMatch(/<button[^>]*>(?:<[^>]*>)*24h</)
+    expect(loading("/latency?window=30d").split(">Over<")).toHaveLength(2)
   })
 
   test("a window that can't be loaded keeps the way to a shorter one, and back to the backend", () => {

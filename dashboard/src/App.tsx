@@ -24,6 +24,7 @@ import { PipelineDetail } from "@/routes/PipelineDetail"
 import { Projections } from "@/routes/Projections"
 import { Quality } from "@/routes/Quality"
 import { QualityRun } from "@/routes/QualityRun"
+import { Website } from "@/routes/Website"
 
 /** The gate lives inside the router, so a deep link survives signing in. */
 function Root() {
@@ -51,6 +52,7 @@ const router = createBrowserRouter([
       { path: "latency/route", element: <LatencyRoute /> },
       { path: "metrics", element: <Metrics /> },
       { path: "metrics/:service/:name", element: <Metric /> },
+      { path: "website", element: <Website /> },
       { path: "availability", element: <Availability /> },
       { path: "ai-spend", element: <AiSpend /> },
       { path: "messages", element: <Messages /> },

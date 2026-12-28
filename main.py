@@ -31,7 +31,7 @@ from core.telemetry import init_sentry
 from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
 from services.cut_runs import close_cut_runs
-from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, cron, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine
+from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, cron, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine, website
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -100,6 +100,7 @@ app.include_router(dashboard.router, prefix="/v1")
 app.include_router(projections.router, prefix="/v1")
 app.include_router(latency.router, prefix="/v1")
 app.include_router(metrics.router, prefix="/v1")
+app.include_router(website.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")
