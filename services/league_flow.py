@@ -3,9 +3,12 @@ A fantasy league as a durable flow on Restate (Backboard row `next-infra-project
 the league, which holds when ESPN is next asked whether it has changed.
 
     backend  ->  League/{league}/open       somebody has it open: asked about every few seconds until then
+    backend  ->  League/{league}/refresh    a page is about to draw it, and waits: asked about now
     flows    ->  here, a look               services/league_copy.py asks, and stores what has changed
 
-Nothing reads the copy yet but the check that holds it against a live read (services/league_copy_check.py).
+A look that somebody waits for (`asked_at`) leaves the periods after the next to another, which is then due at once.
+Home reads the copy (the backend's services/league_reader.py). While the other desks still read ESPN themselves, the
+two are held against each other (services/league_copy_check.py).
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ async def look(league_id: int, req: Look) -> LookAnswer:
     now = datetime.now(timezone.utc)
     is_open = req.open_until is not None and req.open_until > now
     try:
-        copied = await league_copy.refresh(league_id, _espn)
+        copied = await league_copy.refresh(league_id, _espn, since=req.asked_at)
     except league_copy.LeagueUnreadable as refused:
         # Its members have to sign in at ESPN again: asking faster changes nothing
         log.warning("league_unreadable", league_id=league_id, error=str(refused))
@@ -47,8 +50,10 @@ async def look(league_id: int, req: Look) -> LookAnswer:
         return _answer(f"ESPN didn't answer: {unanswered}", now + (UNANSWERED if is_open else EVERY))
     if copied is None:
         return _answer("no league of ours this season", None)
-    checked = await league_copy_check.when_due(league_id, copied, _espn, req.mark)
     did = f"version {copied.version}, changed: {', '.join(copied.changed)}" if copied.changed else "nothing has changed"
+    if copied.ahead_owed:
+        return _answer(f"{did}; the periods ahead are next", now)
+    checked = None if req.asked_at else await league_copy_check.when_due(league_id, copied, _espn, req.mark)
     over = copied.last_period is not None and copied.period > copied.last_period
     if over and not is_open:
         return _answer(f"{did}; the season is over", None, checked)

@@ -1,10 +1,12 @@
 """
-Holding our copy of a league against ESPN, until the app reads from the copy (Backboard row `next-infra-project`,
-step 3, which takes this file out): every half hour one scoring period, in turn, is read live, the way the app
-reads a lineup, and each team's lineup in it has to be the one the copy tells.
+Holding our copy of a league against ESPN, until everything in the app reads from the copy (Backboard row
+`next-infra-project`, step 3, which then takes this file out): every half hour one scoring period, in turn, is read
+live, the way the app reads a lineup, and each team's lineup in it has to be the one the copy tells. So do the free
+agents, read again without their fingerprint.
 
 One that differs is looked at again first, since the league may have changed between the two reads. If it still
-differs it is logged as `league_copy_off`, an error, with what differs; otherwise as `league_copy_compared`.
+differs it is logged as `league_copy_off`, an error, with what differs, and the check `league.copy` fails; otherwise
+it is logged as `league_copy_compared`.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from cv_core.db import league_copy as copies
 from cv_core.logging import get_logger
 from db.base import run_in_db_thread
 from pipelines.extractors.espn import ESPNExtractor
-from services import league_copy
+from services import league_copy, ops_checks
 
 log = get_logger("league_copy_check")
 
@@ -52,18 +54,24 @@ async def _compare(league_id: int, copied: league_copy.Copied, period: int, espn
     for again in (False, True):
         live = await asyncio.to_thread(
             espn.get_league, known.espn_id, member.espn_s2, member.swid, known.season, LIVE_VIEWS, period)
+        listed = await asyncio.to_thread(
+            espn.ask_league, known.espn_id, member.espn_s2, member.swid, known.season, league_copy.FREE_AGENT_VIEWS,
+            league_copy.FREE_AGENT_PERIOD, headers=league_copy.FREE_AGENTS_ALONE)
         if again:
             await league_copy.refresh(league_id, espn)
         copy = await run_in_db_thread(copies.read, league_id, period)
         if copy is None:
             log.info("league_copy_not_kept", league_id=league_id, period=period)
             return
-        found = differences(live, copy.answer)
+        found = differences(live, copy.answer) + free_differences(
+            league_copy.free_agents(listed.payload or {}), copy.free_agents or [])
         if not found:
-            log.info("league_copy_compared", league_id=league_id, period=period, version=copy.version,
-                     teams=len(live.get("teams") or []), settled=again)
+            log.info("league_copy_compared", league_id=league_id, period=period, copy_version=copy.version,
+                     teams=len(live.get("teams") or []), free_agents=len(copy.free_agents or []), settled=again)
+            ops_checks.LEAGUE_COPY.ok(league=league_id)
             return
     log.error("league_copy_off", league_id=league_id, period=period, count=len(found), first=found[:SAID])
+    ops_checks.LEAGUE_COPY.failed(f"{len(found)} differences in period {period}", league=league_id)
 
 
 def differences(live: dict, copy: dict) -> list[dict[str, Any]]:
@@ -71,6 +79,14 @@ def differences(live: dict, copy: dict) -> list[dict[str, Any]]:
     ours, theirs = _seen(copy), _seen(live)
     return [{"what": what, "live": theirs.get(what), "copy": ours.get(what)}
             for what in sorted(ours.keys() | theirs.keys()) if ours.get(what) != theirs.get(what)]
+
+
+def free_differences(live: list[dict], copy: list[dict]) -> list[dict[str, Any]]:
+    """Each free agent who is in only one of the two lists, or isn't the same in both. Their order is ESPN's count of
+    owners, which nothing here goes by."""
+    ours, theirs = {p["id"]: p for p in copy}, {p["id"]: p for p in live}
+    return [{"what": f"free agent {player}", "live": theirs.get(player), "copy": ours.get(player)}
+            for player in sorted(ours.keys() | theirs.keys()) if ours.get(player) != theirs.get(player)]
 
 
 def _seen(answer: dict) -> dict[str, Any]:
