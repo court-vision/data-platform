@@ -28,6 +28,7 @@ DIST = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
 IMMUTABLE = "public, max-age=31536000, immutable"
 REVALIDATE = "no-cache"
 
+EVERY_PATH = "/{path:path}"     # the page's route: no API request, so its times are left out of what we measure
 NOT_APP_PREFIXES = ("v1/", "assets/")
 NOT_APP_PATHS = frozenset({"v1", "assets", "health", "ping", "openapi.json", "docs", "redoc"})
 
@@ -68,7 +69,7 @@ def mount_dashboard(app: FastAPI, dist: Path = DIST) -> bool:
 
     app.mount("/assets", ImmutableStaticFiles(directory=root / "assets"), name="dashboard-assets")
 
-    @app.api_route("/{path:path}", methods=ALL_METHODS, include_in_schema=False)
+    @app.api_route(EVERY_PATH, methods=ALL_METHODS, include_in_schema=False)
     async def dashboard_app(path: str, request: Request) -> FileResponse:
         # Matching every path also switches off Starlette's trailing-slash
         # redirect, so /health/ must be refused here too: answered with the

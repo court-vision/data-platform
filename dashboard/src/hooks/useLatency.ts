@@ -4,63 +4,63 @@ import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { LatencyWindow } from "@/lib/latency"
 import { useToken } from "@/lib/token"
 
-/** The backend writes its timings every 10 s; a minute is fresh enough for a page read by eye. */
+/** Requests are measured within seconds; a minute is fresh enough for a page read by eye. */
 export const LATENCY_REFETCH_MS = 60_000
 
 const KEY = ["dashboard", "latency"] as const
 const BASE = "/v1/dashboard/latency"
 
-export function latencyQuery(window: LatencyWindow) {
+export function latencyQuery(window: LatencyWindow, service: string) {
   return queryOptions({
-    queryKey: [...KEY, window] as const,
-    queryFn: async () => (await apiFetch<Schemas["LatencyResponse"]>(`${BASE}?window=${window}`)).data,
+    queryKey: [...KEY, "routes", service, window] as const,
+    queryFn: async () => (await apiFetch<Schemas["LatencyResponse"]>(`${BASE}?${new URLSearchParams({ window, service }).toString()}`)).data,
     refetchInterval: LATENCY_REFETCH_MS,
-    // Another window's routes stay on screen while this one loads, so the
-    // window buttons (and the focus on them) do not drop out under a skeleton.
+    // What was on screen stays while another window or service loads, so the
+    // buttons (and the focus on them) do not drop out under a skeleton.
     placeholderData: (previous) => previous,
     retry: retryRead,
   })
 }
 
-/** Every backend route over the window, the costliest first. */
-export function useLatency(window: LatencyWindow) {
+/** Every route of a service over the window, the costliest first. */
+export function useLatency(window: LatencyWindow, service: string) {
   const token = useToken()
-  return useQuery({ ...latencyQuery(window), enabled: token !== null })
+  return useQuery({ ...latencyQuery(window, service), enabled: token !== null })
 }
 
-export function routeLatencyQuery(method: string, route: string, window: LatencyWindow) {
+export function routeLatencyQuery(method: string, route: string, window: LatencyWindow, service: string) {
   return queryOptions({
-    queryKey: [...KEY, "route", method, route, window] as const,
+    queryKey: [...KEY, "route", service, method, route, window] as const,
     queryFn: async () => {
-      const params = new URLSearchParams({ method, route, window })
+      const params = new URLSearchParams({ method, route, window, service })
       return (await apiFetch<Schemas["RouteLatencyResponse"]>(`${BASE}/route?${params.toString()}`)).data
     },
     refetchInterval: LATENCY_REFETCH_MS,
     // Only the same route's other window stands in while a window loads.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[3] === method && previousQuery?.queryKey[4] === route ? previous : undefined,
+      previousQuery && [service, method, route].every((part, i) => previousQuery.queryKey[3 + i] === part) ? previous : undefined,
     retry: retryRead,
   })
 }
 
 /** One route: its times over the window and its slowest requests. */
-export function useRouteLatency(method: string, route: string, window: LatencyWindow) {
+export function useRouteLatency(method: string, route: string, window: LatencyWindow, service: string) {
   const token = useToken()
-  return useQuery({ ...routeLatencyQuery(method, route, window), enabled: token !== null && route !== "" })
+  return useQuery({ ...routeLatencyQuery(method, route, window, service), enabled: token !== null && route !== "" })
 }
 
-export function shadowQuery(window: LatencyWindow) {
+export function questionsQuery(window: LatencyWindow) {
   return queryOptions({
-    queryKey: [...KEY, "shadow", window] as const,
-    queryFn: async () => (await apiFetch<Schemas["ShadowResponse"]>(`${BASE}/shadow?window=${window}`)).data,
+    queryKey: [...KEY, "questions", window] as const,
+    queryFn: async () => (await apiFetch<Schemas["QuestionsResponse"]>(`${BASE}/questions?window=${window}`)).data,
     refetchInterval: LATENCY_REFETCH_MS,
     placeholderData: (previous) => previous,
     retry: retryRead,
   })
 }
 
-/** The Rust optimizer shadow over the window: each question's verdicts and both sides' times. */
-export function useShadow(window: LatencyWindow) {
+/** What the backend asked the features service over the window. */
+export function useQuestions(window: LatencyWindow, wanted: boolean) {
   const token = useToken()
-  return useQuery({ ...shadowQuery(window), enabled: token !== null })
+  return useQuery({ ...questionsQuery(window), enabled: token !== null && wanted })
 }

@@ -8,9 +8,11 @@ whether `bun run build` has been run in this checkout.
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from metrics_client import recording
+from metrics_client.asgi import QUIET, Timed
 
 from core.middleware import setup_middleware
-from core.spa import IMMUTABLE, REVALIDATE, mount_dashboard
+from core.spa import EVERY_PATH, IMMUTABLE, REVALIDATE, mount_dashboard
 
 INDEX_HTML = "<!doctype html><title>dashboard</title><div id=root></div>"
 BUNDLE_JS = "console.log('bundle')"
@@ -145,3 +147,32 @@ class TestWithoutABuild:
     def test_an_empty_dist_directory_counts_as_no_build(self, tmp_path):
         (tmp_path / "dist").mkdir()
         assert mount_dashboard(FastAPI(), tmp_path / "dist") is False
+
+
+@pytest.mark.api
+def test_the_pages_and_a_scanners_guesses_are_no_api_requests(dist):
+    """As main_public.py times its requests: the route that takes every path would count both."""
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(Timed, quiet={*QUIET, EVERY_PATH})
+
+    @app.get("/v1/dashboard/status")
+    async def status():
+        return {}
+
+    assert mount_dashboard(app, dist) is True
+    client = TestClient(app)
+    with recording() as points:
+        for path in ("/", "/latency", "/favicon.svg", "/assets/index-abc123.js", "/wp-login.php", "/v1/none", "/v1/dashboard/status"):
+            client.get(path)
+        client.post("/wp-login.php")
+    assert [(point["metric"], point.get("subject")) for point in points] == [("api.request", "GET /v1/dashboard/status")]
+
+
+@pytest.mark.api
+def test_the_public_app_leaves_that_route_out():
+    import main
+    import main_public
+
+    settings = {app: [each.kwargs for each in app.user_middleware if each.cls is Timed] for app in (main.app, main_public.app)}
+    assert settings == {main.app: [{}], main_public.app: [{"quiet": {*QUIET, EVERY_PATH}}]}
+    assert all(app.user_middleware[0].cls is Timed for app in settings), "the outermost one, so that it times the others too"

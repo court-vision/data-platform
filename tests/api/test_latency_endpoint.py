@@ -1,7 +1,6 @@
 """
-/v1/dashboard/latency: token-gated, the window and route passed through to
-the service, and an honest message when the backend has not created the table
-yet. The service is stubbed; its SQL runs in tests/integration.
+/v1/dashboard/latency: token-gated, the window, the route and the service passed
+through, and an honest message when the backend has not created the tables yet. The service is stubbed; its SQL runs in tests/integration.
 """
 
 import os
@@ -15,11 +14,11 @@ from api.v1 import latency
 from schemas.latency import (
     LatencyOverview,
     LatencyStats,
+    Question,
+    QuestionsOverview,
+    QuestionTimes,
     RouteLatency,
     RouteLatencyDetail,
-    ShadowEndpoint,
-    ShadowOverview,
-    ShadowTimes,
 )
 
 pytestmark = pytest.mark.api
@@ -43,7 +42,7 @@ def client(monkeypatch):
 
     def overview(window, service):
         calls.append(("overview", window, service))
-        return LatencyOverview(service=service, window=window, since=SINCE, until=UNTIL, available=True,
+        return LatencyOverview(service=service, services=[service], window=window, since=SINCE, until=UNTIL, available=True,
                                totals=LatencyStats(requests=40, errors=1, p50_ms=180.0), routes=[ROUTE])
 
     def route(method, path, window, service):
@@ -56,38 +55,37 @@ def client(monkeypatch):
     monkeypatch.setattr(latency, "build_overview", overview)
     monkeypatch.setattr(latency, "build_route", route)
 
-    def shadow(window):
-        calls.append(("shadow", window))
-        line = ShadowEndpoint(endpoint="stream_line", runs=12, same=10, mismatch=1, failed=1, compared=11,
-                              python=ShadowTimes(p50_ms=900.0), rust=ShadowTimes(p50_ms=200.0),
-                              service=ShadowTimes(), speedup=4.5, answered={"python": 12})
-        return ShadowOverview(window=window, since=SINCE, until=UNTIL, available=shadow.available,
-                              endpoints=[line] if shadow.available else [], issues=[])
+    def questions(window):
+        calls.append(("questions", window))
+        line = Question(question="stream_plan", answered=11, failed=1, not_asked=2, trip=QuestionTimes(p50_ms=200.0),
+                        service=QuestionTimes(), last_at=UNTIL)
+        return QuestionsOverview(window=window, since=SINCE, until=UNTIL, available=questions.available,
+                                 questions=[line] if questions.available else [], failures=[])
 
-    shadow.available = True
-    monkeypatch.setattr(latency, "build_shadow", shadow)
+    questions.available = True
+    monkeypatch.setattr(latency, "build_questions", questions)
     app = FastAPI()
     app.include_router(latency.router, prefix="/v1")
     test_client = TestClient(app)
     test_client.calls = calls
-    test_client.shadow = shadow
+    test_client.questions = questions
     return test_client
 
 
 def test_needs_the_pipeline_token(client):
     assert client.get("/v1/dashboard/latency").status_code in (401, 403)
     assert client.get("/v1/dashboard/latency/route", params={"route": "/v1/x"}).status_code in (401, 403)
-    assert client.get("/v1/dashboard/latency/shadow").status_code in (401, 403)
+    assert client.get("/v1/dashboard/latency/questions").status_code in (401, 403)
 
 
-def test_overview_defaults_to_a_day_of_the_api(client):
+def test_overview_defaults_to_a_day_of_the_backend(client):
     response = client.get("/v1/dashboard/latency", headers=_AUTH)
 
     assert response.status_code == 200
     body = response.json()
     assert body["message"] == "40 requests over 1 routes in 24h"
     assert body["data"]["routes"][0]["parts"] == {"espn": 200.0, "postgres": 20.0, "app": 40.0}
-    assert client.calls == [("overview", "24h", "api")]
+    assert client.calls == [("overview", "24h", "backend")]
 
 
 def test_an_unknown_window_is_refused(client):
@@ -100,7 +98,7 @@ def test_route_detail_takes_the_template_as_a_query_parameter(client):
 
     assert response.status_code == 200
     assert response.json()["data"]["route"]["route"] == "/v1/matchups/live/{team_id}"
-    assert client.calls == [("route", "GET", "/v1/matchups/live/{team_id}", "7d", "api")]
+    assert client.calls == [("route", "GET", "/v1/matchups/live/{team_id}", "7d", "backend")]
 
 
 def test_a_route_with_no_requests_says_so(client):
@@ -112,30 +110,36 @@ def test_a_route_with_no_requests_says_so(client):
 
 def test_before_the_backend_migration_the_page_is_told_why_it_is_empty(client, monkeypatch):
     monkeypatch.setattr(latency, "build_overview", lambda window, service: LatencyOverview(
-        service=service, window=window, since=SINCE, until=UNTIL, available=False, totals=LatencyStats(), routes=[]))
+        service=service, services=[], window=window, since=SINCE, until=UNTIL, available=False, totals=LatencyStats(), routes=[]))
 
     body = client.get("/v1/dashboard/latency", headers=_AUTH).json()
 
     assert body["data"]["available"] is False
-    assert "ops.request_timings" in body["message"]
+    assert "metrics tables" in body["message"]
 
 
-def test_the_shadow_takes_the_window_and_counts_its_runs(client):
-    response = client.get("/v1/dashboard/latency/shadow", params={"window": "7d"}, headers=_AUTH)
+def test_another_service_can_be_picked(client):
+    client.get("/v1/dashboard/latency", params={"service": "sqlmate"}, headers=_AUTH)
+    client.get("/v1/dashboard/latency/route", params={"route": "/query", "method": "POST", "service": "sqlmate"}, headers=_AUTH)
+    assert client.calls == [("overview", "24h", "sqlmate"), ("route", "POST", "/query", "24h", "sqlmate")]
+
+
+def test_the_questions_take_the_window_and_are_counted(client):
+    response = client.get("/v1/dashboard/latency/questions", params={"window": "7d"}, headers=_AUTH)
 
     assert response.status_code == 200
     body = response.json()
-    assert body["message"] == "12 shadow runs in 7d: 11 compared, 1 mismatched"
-    [line] = body["data"]["endpoints"]
-    assert (line["endpoint"], line["speedup"], line["python"]["p50_ms"]) == ("stream_line", 4.5, 900.0)
-    assert client.calls == [("shadow", "7d")]
-    assert client.get("/v1/dashboard/latency/shadow", params={"window": "2d"}, headers=_AUTH).status_code == 422
+    assert body["message"] == "11 answered and 1 failed in 7d"
+    [line] = body["data"]["questions"]
+    assert (line["question"], line["not_asked"], line["trip"]["p50_ms"]) == ("stream_plan", 2, 200.0)
+    assert client.calls == [("questions", "7d")]
+    assert client.get("/v1/dashboard/latency/questions", params={"window": "2d"}, headers=_AUTH).status_code == 422
 
 
-def test_before_the_backend_migration_the_shadow_is_told_why_it_is_empty(client):
-    client.shadow.available = False
+def test_before_the_metrics_tables_the_questions_say_why_there_are_none(client):
+    client.questions.available = False
 
-    body = client.get("/v1/dashboard/latency/shadow", headers=_AUTH).json()
+    body = client.get("/v1/dashboard/latency/questions", headers=_AUTH).json()
 
     assert body["data"]["available"] is False
-    assert "ops.optimizer_shadows" in body["message"]
+    assert "metrics tables" in body["message"]

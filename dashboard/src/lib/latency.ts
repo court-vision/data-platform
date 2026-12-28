@@ -21,11 +21,19 @@ export function parseWindow(raw: string | null): LatencyWindow {
   return WINDOWS.some((option) => option.key === raw) ? (raw as LatencyWindow) : "24h"
 }
 
+/** The service the page opens on. The only one so far that says where a request's time went. */
+export const DEFAULT_SERVICE = "backend"
+
+/** Whether any of the routes says where its time went. One that says only how long it took has nothing to split. */
+export function hasSplit(routes: Pick<RouteLatency, "parts">[]): boolean {
+  return routes.some((route) => Object.keys(route.parts).length > 0)
+}
+
 /** A column the route table can be ordered by: its head is the control. */
-export type Sort = "tag" | "route" | "requests" | "time" | "p50" | "p95" | "p99" | "errors" | "outside"
+export type Sort = "tag" | "route" | "requests" | "people" | "time" | "p50" | "p95" | "p99" | "errors" | "outside"
 export type Direction = "asc" | "desc"
 
-const SORT_KEYS: readonly Sort[] = ["tag", "route", "requests", "time", "p50", "p95", "p99", "errors", "outside"]
+const SORT_KEYS: readonly Sort[] = ["tag", "route", "requests", "people", "time", "p50", "p95", "p99", "errors", "outside"]
 
 /** The order "time" (the default) and "p95"/"requests" (from before the heads) addresses keep working. */
 export function parseSort(raw: string | null): Sort {
@@ -52,6 +60,8 @@ function sortValue(route: RouteLatency, sort: Exclude<Sort, "route">): number | 
       return ROUTE_TAGS.indexOf(routeTag(route.parts))
     case "requests":
       return route.requests
+    case "people":
+      return route.people
     case "time":
       return totalTime(route)
     case "p50":
@@ -489,11 +499,20 @@ export function formatCalls(calls: number | null | undefined): string {
   return `${rounded} ${rounded === 1 ? "call" : "calls"}`
 }
 
-/** The route page's address for one route, keeping the window. */
-export function routeHref(route: Pick<RouteLatency, "method" | "route">, window: LatencyWindow): string {
+/** The route page's address for one route, keeping the window and the service. */
+export function routeHref(route: Pick<RouteLatency, "method" | "route">, window: LatencyWindow, service = DEFAULT_SERVICE): string {
   const params = new URLSearchParams({ method: route.method, route: route.route })
   if (window !== "24h") params.set("window", window)
+  if (service !== DEFAULT_SERVICE) params.set("service", service)
   return `/latency/route?${params.toString()}`
+}
+
+/** The way back from a route's page to the table it was opened from. */
+export function latencyHref(window: LatencyWindow, service: string): string {
+  const params = new URLSearchParams()
+  if (window !== "24h") params.set("window", window)
+  if (service !== DEFAULT_SERVICE) params.set("service", service)
+  return params.size > 0 ? `/latency?${params.toString()}` : "/latency"
 }
 
 /** One row per bucket for a route's mean request: the table under the anatomy, biggest first. */
