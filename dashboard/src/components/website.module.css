@@ -1,0 +1,37 @@
+/*
+ * The Website page: the first two hues of the reference palette, as the AI spend page has them (aiSpend.module.css). One
+ * for whatever is a single series, and the second only for guests beside those who are signed in. Every bar has its number
+ * in the cell beside it.
+ */
+
+.viz {
+  --v-1: #2a78d6;
+  --v-2: #eb6834;
+}
+
+[data-scheme="dark"] .viz {
+  --v-1: #3987e5;
+  --v-2: #d95926;
+}
+
+/* How many of the most there are, from one edge */
+.barCell {
+  width: 40%;
+  min-width: 6rem;
+}
+
+.bar {
+  display: block;
+  height: 8px;
+  min-width: 2px;
+  border-radius: 0 calc(4px * var(--round, 1)) calc(4px * var(--round, 1)) 0;
+  background: var(--v-1);
+}
+
+.about {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-3);
+}

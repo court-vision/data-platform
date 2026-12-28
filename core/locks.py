@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import zlib
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from db.base import db
 from cv_core.logging import get_logger
@@ -78,6 +78,17 @@ def pipeline_lock(name: str) -> Iterator[None]:
         yield
     finally:
         _release(name, key)
+
+
+def held(names: Iterable[str]) -> set[str]:
+    """Which of these pipelines' locks some session holds now, in this process or another."""
+    by_key = {lock_key(name) % 2**32: name for name in names}      # pg_locks shows the int4 key unsigned
+    rows = db.execute_sql(
+        "SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = %s "
+        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        (NAMESPACE,),
+    ).fetchall()
+    return {by_key[key] for (key,) in rows if key in by_key}
 
 
 def _release(name: str, key: int) -> None:

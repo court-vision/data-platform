@@ -30,7 +30,8 @@ from core.settings import settings
 from core.telemetry import init_sentry
 from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
-from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine
+from services.cut_runs import close_cut_runs
+from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine, website
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -60,10 +61,7 @@ async def lifespan(app: FastAPI):
     except FileNotFoundError as e:
         log.warning("calendar_unavailable", season=settings.nba_season, error=str(e))
 
-    from cv_core.db.models.pipeline_run import PipelineRun
-    reset_count = PipelineRun.reset_stale_runs()
-    if reset_count:
-        log.warning("stale_runs_reset", count=reset_count)
+    close_cut_runs()
 
     # Each of the two processes sends its own points to the metrics proxy
     metrics_client.start("data-platform", url=settings.metrics_url,
@@ -101,6 +99,7 @@ app.include_router(dashboard.router, prefix="/v1")
 app.include_router(projections.router, prefix="/v1")
 app.include_router(latency.router, prefix="/v1")
 app.include_router(metrics.router, prefix="/v1")
+app.include_router(website.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")

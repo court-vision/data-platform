@@ -51,6 +51,7 @@ data-platform/
 │   ├── dashboard.py         # Pipeline monitoring dashboard (/v1/dashboard/*)
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── metrics.py           # What our services measure about themselves (/v1/dashboard/metrics*)
+│   ├── website.py           # Visits to courtvision.dev, as our own pages count them (/v1/dashboard/website)
 │   ├── model_scores.py      # How the pricing model did, its ideas and its refits (/v1/dashboard/model*)
 │   ├── night_prices.py      # Keeps tonight's prices when the engine has priced again (/v1/internal/night-prices)
 │   └── quality.py           # Data quality check endpoints (/v1/internal/quality/*)
@@ -295,7 +296,7 @@ VITE_DEV_TOKEN=<pipeline token> bun run dev    # the variable is optional: it sk
 
 Response models the dashboard consumes extend `schemas.common.ApiModel`, so fields with defaults are `required` in the schema and come out as `field: T | null` rather than `field?: T | null`.
 
-**Pages.** Each page is a client-side route in `src/App.tsx`, a tab in `src/components/shell/nav.ts` (the number keys open them in order), and its own `/v1/dashboard/*` endpoint (but Messages, which reads GitHub), so a slow query on one page never slows another's poll:
+**Pages.** Each page is a client-side route in `src/App.tsx`, a tab in `src/components/shell/nav.ts` (the number keys open them in order, and W the eleventh), and its own `/v1/dashboard/*` endpoint (but Messages, which reads GitHub), so a slow query on one page never slows another's poll:
 
 | Route | Endpoint | What it shows |
 |---|---|---|
@@ -315,6 +316,7 @@ Response models the dashboard consumes extend `schemas.common.ApiModel`, so fiel
 | `/messages/:document/:name`, `/messages/:document/calls/*` | the same | One message: its fields, words or cases, who sends it and who reads it, in which calls, and which of its fields are new since a reader's pin. One call: its address, or that it is a command, who makes it, and what it takes and answers written out |
 | `/metrics` Metrics | `/metrics?window=` (60 s) | What our services measure about themselves, sent through [moxie](https://github.com/court-vision/moxie): the alerts open now with what to do about each, those that closed in the window, and one row for each metric with how its points ended by day. `?window=7d\|90d` is in the URL (30 days without it) |
 | `/metrics/:service/:name` | `/metrics/one?service=&name=&window=&outcome=` (60 s) | One metric: when it becomes an alert, its points by day and by subject, the reasons the others gave, and its newest points with their labels. `?window=` and `?show=failed\|refused\|ok` are in the URL |
+| `/website` Website | `/website?window=` (60 s) | Who opens courtvision.dev: visitors by day, where they came from, their countries and devices, the pages they open, how fast those are for them (the web vitals, at three in four visits), how many take each step from a look as a guest to a first move, and who uses the app and which desks. `?window=7d\|90d` is in the URL (30 days without it) |
 
 **Look.** The dashboard is built like one of the frontend's desks: the same bar (the scoreboard logo in the theme's colors with COURTVISION, the pages as tabs, refresh, the theme picker), the same status line (keys, and what each service is running), the same twelve themes in light/dark pairs (Neutral first and the default, the logo's black, white and gray; T swaps a theme for its pair; Harvest and Hearth bring their fall leaves, Peppermint and Evergreen their Christmas trim: lights under the bar, snow, trees and presents above the status line) and the same type (Geist, Geist Mono, the Chakra Petch wordmark, and the faces Chalk, Blacktop, Harvest, Hearth, Peppermint and Evergreen set; the Christmas pair also sets a display face, Berkshire Swash, for the tabs and a page's title, and the Neutral pair sets Chakra Petch). The token page (no token yet) wears the neutral logo, as the frontend's sign-in does. Pages are made from `src/components/blocks.tsx` (head, stat tiles, ruled blocks, chips, rails, popovers) styled by CSS modules in the desk tokens; Tailwind is there for its preflight only, as in the frontend.
 
@@ -431,6 +433,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard/latency/questions` | Token | What the backend asked the features service over the `?window=`, by question, with the newest failures (`services/question_service.py`) |
 | `GET` | `/v1/dashboard/metrics` | Token | Every metric a service has said it measures, how its points ended on each day of the `?window=` (`7d`, `30d`, `90d`; default 30), typical and slow values, and the alerts open or closed in it (`services/metrics_service.py`). Days are UTC. Reads moxie's tables (`ops.metric*`, `ops.alerts`) and writes nothing; `available` is false until the backend's migration has made them |
 | `GET` | `/v1/dashboard/metrics/one` | Token | One metric of `?service=` and `?name=` over the `?window=`: the same by day and by subject, why points went wrong, and its newest 100 points, all or only those of one `?outcome=` |
+| `GET` | `/v1/dashboard/website` | Token | Visits to the website over the `?window=` (`7d`, `30d`, `90d`; default 30), from what the backend measures (`services/website_service.py`). Read from moxie's daily totals, which are kept for good; countries and speeds come from the points and so reach back 30 days at most |
 | `GET` | `/v1/dashboard/pipelines/{name}/runs` | Token | One pipeline's registry config and its newest runs (`?limit=`, 1–200, default 50) with a summary over that window; only `last_success_at` is all-time. A row left `running` past the two-hour cutoff of `PipelineRun.is_running` has the status `stuck`. 404 for a name not in the registry |
 | `GET` | `/v1/dashboard/scheduler` | Token | gofer job runs over the last `?hours=` (1–168, default 24), newest first, from the points of its metric `job.run` (`services/job_runs.py`): how long a run took, what it was answered, why it failed in a few fixed words, and the request id its call has in the logs. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Overview's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer has about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours |
 | `GET` | `/v1/dashboard/quality` | Token | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
@@ -481,8 +484,8 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/` | Service info |
-| `GET` | `/ping` | Liveness only (static; never touches the database) |
-| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). Railway and the watcher go by the status code; CI asserts `.status == "ok"` |
+| `GET` | `/ping` | Liveness only; never touches the database. On the public port it answers for both processes (503 when the private one refuses, or answers with an error), and is Railway's health check |
+| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). The watcher goes by the status code; CI asserts `.status == "ok"` |
 
 ## Pipeline Architecture
 
@@ -576,7 +579,7 @@ Every pipeline execution writes a record to `nba.pipeline_runs` with:
 - Start time, end time, duration, records processed
 - Error message + traceback on failure
 
-Stale `running` records (from crashed processes) are reset to `failed` on startup.
+A `running` record whose pipeline's lock nobody holds was cut off (a crash, or a deploy that stopped the old container before it was done), and is closed as `failed` on startup and by each look at a night or a morning (`services/cut_runs.py`). A deploy leaves the old container up to finish what it is on, so its run stays `running` until it ends. One that Railway stops at the end of that time stays `running` until the next such look, and holds nothing up: the pre-game job goes by the lock.
 
 Every batch **decision** writes a record to `nba.pipeline_batches` — which pipelines a look chose to run, which it skipped and why (the reason slugs from `pipelines/gates.py`), and how each turned out once it finished. `pipeline_runs` records the runs that happened; this records the ones that didn't, which is the half that was missing when `daily_matchup_scores` went five days without running and the evidence had to be reconstructed from the shape of the data it failed to write (`docs/PENDING_PROD_CHECKS.md` #3).
 
@@ -696,6 +699,8 @@ Deployed on Railway. The container runs `entrypoint.sh`, which starts:
 
 - **Private server** (`::8001`, IPv6) — reachable only on Railway's internal network by gofer and backend
 - **Public server** (`0.0.0.0:$PORT`) — routed from `data.courtvision.dev`; serves the dashboard UI only
+
+A deploy may go in at any hour, games included. Railway's settings for the service make that so: the health check `/ping` (a build whose two servers don't both start never replaces the one that serves; it doesn't fail with the database, since Railway goes on asking and would restart the container) and 120 seconds to drain (the old container finishes the pipelines and requests it is on; a night's pipelines take at most about 35 each, a read of the news about 95). A run that is cut off all the same, a long model refit say, is closed and run again (`services/cut_runs.py`).
 
 Environment variables are set as Railway service variables. `DATABASE_URL` uses Railway's private PostgreSQL URL.
 

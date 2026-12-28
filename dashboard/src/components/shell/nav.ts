@@ -1,11 +1,11 @@
-import { Activity, Coins, Database, FlaskConical, Gauge, SlidersHorizontal, Target, Timer, UserX, Waypoints, type LucideIcon } from "lucide-react"
+import { Activity, Coins, Database, FlaskConical, Gauge, Globe, SlidersHorizontal, Target, Timer, UserX, Waypoints, type LucideIcon } from "lucide-react"
 
 export interface Page {
   to: string
   label: string
-  /** Shown instead of the label on a phone or a tablet, where ten words do not fit the bar. */
+  /** Shown instead of the label on a phone or a tablet, where eleven words do not fit the bar. */
   icon: LucideIcon
-  /** The number key that opens it. */
+  /** The key that opens it. Not R or T, which are taken (AppShell.tsx). */
   key: string
 }
 
@@ -21,6 +21,7 @@ export const PAGES: readonly Page[] = [
   { to: "/model", label: "Model", icon: Target, key: "8" },
   { to: "/messages", label: "Messages", icon: Waypoints, key: "9" },
   { to: "/metrics", label: "Metrics", icon: Gauge, key: "0" },
+  { to: "/website", label: "Website", icon: Globe, key: "w" },
 ]
 
 /**
