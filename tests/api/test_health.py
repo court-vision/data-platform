@@ -6,6 +6,7 @@ dead pipeline process degrades the only port Railway / the watcher ask.
 
 import asyncio
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from freezegun import freeze_time
@@ -116,11 +117,36 @@ def test_private_health_url_targets_the_ipv6_loopback():
 
 
 @pytest.mark.api
-@pytest.mark.parametrize("app", [main.app, main_public.app])
-def test_ping_stays_static(app):
-    res = TestClient(app).get("/ping")
+def test_the_private_ping_stays_static():
+    res = TestClient(main.app).get("/ping")
     assert res.status_code == 200
     assert res.json() == {"message": "Pong!"}
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("private, answers", [
+    (200, 200),
+    (500, 503),
+    (httpx.ConnectError("refused"), 503),       # not started yet, or gone
+    (httpx.ReadTimeout("no answer"), 200),      # up, and held by a database that hangs
+])
+def test_the_public_ping_answers_for_both_processes_and_not_for_the_database(monkeypatch, private, answers):
+    """Railway's health check: one that failed with the database would have Railway restart us for an outage."""
+    asked = []
+
+    def get(url, timeout):
+        asked.append(str(url))
+        if isinstance(private, Exception):
+            raise private
+        return httpx.Response(private)
+
+    def no_database():
+        raise AssertionError("the health check asked the database")
+
+    monkeypatch.setattr(main_public.httpx, "get", get)
+    monkeypatch.setattr(health_module, "_probe_database", no_database)
+    assert TestClient(main_public.app).get("/ping").status_code == answers
+    assert asked == ["http://[::1]:8001/ping"]
 
 
 # ---- the metric `health` ------------------------------------------------------

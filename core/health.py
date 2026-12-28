@@ -8,8 +8,9 @@ Body: `service`, `version` (git SHA[:7], "dev" locally), `environment`,
 `database` gates the status; `calendar` is informational. Extra checks a
 caller passes (the data-platform public port's `private_server`) gate too.
 What gates is measured as well: the metric `health` (services/ops_checks.py).
-`/ping` stays a static liveness probe; Railway / the watcher / CI use
-`/health` (`.status == "ok"`).
+`/ping` never touches the database: Railway's health check asks the public
+port's, which answers for both processes (main_public.py). The watcher and CI
+use `/health` (CI: `.status == "ok"`).
 """
 
 from __future__ import annotations

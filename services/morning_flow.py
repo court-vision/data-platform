@@ -38,6 +38,7 @@ from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, Timer
 from schemas.pipeline import PipelineResult
 from services import model_tuning, post_game
+from services.cut_runs import close_cut_runs
 from cv_core.schedule_service import get_season_phase
 
 STARTS_AT_ET = time(3, 15)                  # after the fantasy day's turn at 3 AM ET, and the engine's rerun for it
@@ -70,6 +71,7 @@ class Step:
 async def look(day: date, req: Look) -> LookAnswer:
     """One look at a day's rankings: run its next step, or say when there is one."""
     now = datetime.now(timezone.utc)
+    await run_in_db_thread(close_cut_runs)
     step = await run_in_db_thread(next_step, day, now)
     if step is None or step.at > now:
         did = f"nothing to run until {clock_et(step.at)} ({step.what})" if step else "nothing is left to do"

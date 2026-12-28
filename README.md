@@ -491,8 +491,8 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/` | Service info |
-| `GET` | `/ping` | Liveness only (static; never touches the database) |
-| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). Railway and the watcher go by the status code; CI asserts `.status == "ok"` |
+| `GET` | `/ping` | Liveness only; never touches the database. On the public port it answers for both processes (503 when the private one refuses, or answers with an error), and is Railway's health check |
+| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). The watcher goes by the status code; CI asserts `.status == "ok"` |
 
 ## Pipeline Architecture
 
@@ -586,7 +586,7 @@ Every pipeline execution writes a record to `nba.pipeline_runs` with:
 - Start time, end time, duration, records processed
 - Error message + traceback on failure
 
-Stale `running` records (from crashed processes) are reset to `failed` on startup.
+A `running` record whose pipeline's lock nobody holds was cut off (a crash, or a deploy that stopped the old container before it was done), and is closed as `failed` on startup and by each look at a night or a morning (`services/cut_runs.py`). A deploy leaves the old container up to finish what it is on, so its run stays `running` until it ends. One that Railway stops at the end of that time stays `running` until the next such look, and holds nothing up: the pre-game job goes by the lock.
 
 Every batch **decision** writes a record to `nba.pipeline_batches` — which pipelines the trigger chose to run, which it skipped and why (the reason slugs from `pipelines/gates.py`), and how each turned out once the background job finished. `pipeline_runs` records the runs that happened; this records the ones that didn't, which is the half that was missing when `daily_matchup_scores` went five days without running and the evidence had to be reconstructed from the shape of the data it failed to write (`docs/PENDING_PROD_CHECKS.md` #3).
 
@@ -732,6 +732,8 @@ Deployed on Railway. The container runs `entrypoint.sh`, which starts:
 
 - **Private server** (`::8001`, IPv6) — reachable only on Railway's internal network by gofer and backend
 - **Public server** (`0.0.0.0:$PORT`) — routed from `data.courtvision.dev`; serves the dashboard UI only
+
+A deploy may go in at any hour, games included. Railway's settings for the service make that so: the health check `/ping` (a build whose two servers don't both start never replaces the one that serves; it doesn't fail with the database, since Railway goes on asking and would restart the container) and 120 seconds to drain (the old container finishes the pipelines and requests it is on; a night's pipelines take at most about 35 each, a read of the news about 95). A run that is cut off all the same, a long model refit say, is closed and run again (`services/cut_runs.py`).
 
 Environment variables are set as Railway service variables. `DATABASE_URL` uses Railway's private PostgreSQL URL.
 
