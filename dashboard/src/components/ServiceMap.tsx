@@ -7,6 +7,7 @@ import {
   CARD_HEIGHT,
   corner,
   describeLine,
+  describeState,
   draw,
   figureOf,
   layout,
@@ -22,7 +23,7 @@ import {
   type State,
 } from "@/lib/services"
 import { formatMs } from "@/lib/latency"
-import { formatClockCentral, relativeTime } from "@/lib/time"
+import { formatClockCentral } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import m from "./serviceMap.module.css"
 
@@ -114,14 +115,6 @@ export function ServiceMap({ now, selected, onSelect }: Props) {
 }
 
 const WORDS: Record<State, string | null> = { up: null, down: "down", unknown: "no word", asleep: "asleep" }
-
-function describeState({ state, up }: Reading, until: string): string {
-  const asked = up ? relativeTime(up.at, Date.parse(until)) : ""
-  if (state === "up") return up ? `Up: it answered ${asked}${up.ms == null ? "" : `, in ${formatMs(up.ms)}`}` : "Up: what it says arrives"
-  if (state === "down") return `Down: ${up?.why ?? "it doesn't answer"}`
-  if (state === "asleep") return "Nobody asks it whether it is up, since that would wake it"
-  return up ? `Nobody has said how it is since ${asked}: the watcher or moxie is silent` : "Nobody has said how it is yet"
-}
 
 function Card({
   bars,

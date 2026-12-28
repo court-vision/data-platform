@@ -85,6 +85,12 @@ describe("readings", () => {
     expect([...all.keys()].at(-1)).toBe("something-new")
     expect(all.get("something-new")!.service.figures.length).toBeGreaterThan(0)
   })
+
+  test("so does one the watcher asks under a name that no card goes by", () => {
+    const all = readings(now({ up: [up("api"), up("the-website", "down")] }))
+    expect([...all.keys()].at(-1)).toBe("the-website")
+    expect([all.get("the-website")!.state, all.has("api")]).toEqual(["down", false])
+  })
 })
 
 describe("figures", () => {

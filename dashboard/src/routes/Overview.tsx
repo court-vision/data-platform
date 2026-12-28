@@ -1,10 +1,11 @@
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
 
 import { Block, Head, Notice, Page, RefreshNote, SheetSkeleton, Tiles } from "@/components/blocks"
 import { Alerts, NoneYet } from "@/components/MetricBlocks"
 import { MetricsTable } from "@/components/MetricsTable"
 import { ServiceCards } from "@/components/ServiceCards"
 import { ServiceMap } from "@/components/ServiceMap"
+import { ServicePanel } from "@/components/ServicePanel"
 import { usePageContext } from "@/components/shell/pageContext"
 import { NOW_REFETCH_MS, useMetrics, useMetricsNow } from "@/hooks/useMetrics"
 import { useNow } from "@/hooks/useNow"
@@ -29,11 +30,18 @@ export function Overview() {
   const data = lately.data
   useOpenAt(ALERTS, data !== undefined && metrics.data !== undefined)
 
-  const table = useRef<HTMLDivElement>(null)
+  const picked = data && service !== null ? readings(data).get(service) : undefined
+  const under = useRef<HTMLDivElement>(null)
+  // A click brings the panel into view once it is there; an address that names a service opens at the top
+  const clicked = useRef(false)
   const pick = (key: string | null) => {
+    clicked.current = key !== null
     update("service", key, "")
-    if (key !== null) requestAnimationFrame(() => showUnder(table.current))
   }
+  useEffect(() => {
+    if (clicked.current) showUnder(under.current)
+    clicked.current = false
+  }, [service])
 
   const alerts = data && (
     <div id={ALERTS}>
@@ -48,22 +56,19 @@ export function Overview() {
   // A critical one is what this page is opened for
   const critical = data?.alerts.some((alert) => alert.level === "critical")
   const measured = metrics.data?.available && (
-    <div ref={table}>
-      <MetricsTable
-        data={metrics.data}
-        window={window}
-        onWindow={(value) => update("window", value, "30d")}
-        service={service}
-        onEvery={() => pick(null)}
-      />
-    </div>
+    <MetricsTable
+      data={metrics.data}
+      window={window}
+      onWindow={(value) => update("window", value, "30d")}
+      service={picked ? service : null}
+    />
   )
 
   return (
     <Page>
       <Head
         title="Overview"
-        sub="Every service, what it measured over the last 24 hours, and what one asks another. Pick one to see its metrics."
+        sub="Every service, what it measured over the last 24 hours, and what one asks another. Pick one to see it up close."
         actions={<RefreshNote updatedAt={lately.dataUpdatedAt} fetching={lately.isFetching} now={now} intervalMs={NOW_REFETCH_MS} />}
       />
 
@@ -86,20 +91,24 @@ export function Overview() {
           <Block title="Services" note="the last 24 hours, an hour a bar">
             <ServiceMap now={data} selected={service} onSelect={pick} />
           </Block>
-          {service !== null && measured}
-          {!critical && alerts}
-          {service === null && measured}
+          {picked && (
+            <div ref={under}>
+              <ServicePanel data={data} reading={picked} now={now} window={window} onEvery={() => pick(null)} />
+            </div>
+          )}
+          {!critical && !picked && alerts}
+          {measured}
         </>
       )}
     </Page>
   )
 }
 
-/** Brings the metrics of the service that was picked up to the middle of the page, so that the map they were picked on stays above them. */
-function showUnder(table: HTMLElement | null) {
-  const sheet = table?.closest("main")
-  if (!table || !sheet) return
-  const below = table.getBoundingClientRect().top - (sheet.getBoundingClientRect().top + sheet.clientHeight / 2)
+/** Brings what stands under the map up to the middle of the page, so that the map it was picked on stays above it. */
+function showUnder(panel: HTMLElement | null) {
+  const sheet = panel?.closest("main")
+  if (!panel || !sheet) return
+  const below = panel.getBoundingClientRect().top - (sheet.getBoundingClientRect().top + sheet.clientHeight / 2)
   if (below > 0) sheet.scrollBy({ top: below, behavior: "smooth" })
 }
 

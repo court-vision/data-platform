@@ -1,6 +1,7 @@
 import type { Schemas } from "@/lib/api"
 import { formatMs } from "@/lib/latency"
 import { formatValue, pointsOf } from "@/lib/metrics"
+import { relativeTime } from "@/lib/time"
 
 export type MetricsNow = Schemas["MetricsNow"]
 export type MetricNow = Schemas["MetricNow"]
@@ -94,7 +95,7 @@ export interface Reading {
   alerts: number
 }
 
-/** Every service with its last 24 hours: the ones the map knows, in its order, then any other that measures something. */
+/** Every service with its last 24 hours: the ones the map knows, in its order, then any other that measures something or is asked whether it is up. */
 export function readings(now: MetricsNow): Map<string, Reading> {
   const found = new Map<string, Reading>()
   const ofService = (key: string): Reading => {
@@ -117,6 +118,9 @@ export function readings(now: MetricsNow): Map<string, Reading> {
   }
   for (const key of KNOWN.keys()) ofService(key)
   for (const key of now.services) ofService(key)
+  // One the watcher has under a name that no card goes by: a card of its own says so
+  const heard = new Set([...found.values()].map(({ up }) => up?.service))
+  for (const { service } of now.up) if (!heard.has(service)) ofService(service)
   for (const metric of now.metrics) {
     const of = ofService(homeOf(metric))
     of.metrics.push(metric)
@@ -132,6 +136,15 @@ export function readings(now: MetricsNow): Map<string, Reading> {
 function watching(now: MetricsNow): State {
   const said = now.up.filter((one) => one.service !== "postgres")
   return said.some((one) => one.state !== "unknown") ? "up" : "unknown"
+}
+
+/** How a service is, in a sentence. */
+export function describeState({ state, up }: Reading, until: string): string {
+  const asked = up ? relativeTime(up.at, Date.parse(until)) : ""
+  if (state === "up") return up ? `Up: it answered ${asked}${up.ms == null ? "" : `, in ${formatMs(up.ms)}`}` : "Up: what it says arrives"
+  if (state === "down") return `Down: ${up?.why ?? "it doesn't answer"}`
+  if (state === "asleep") return "Nobody asks it whether it is up, since that would wake it"
+  return up ? `Nobody has said how it is since ${asked}: the watcher or moxie is silent` : "Nobody has said how it is yet"
 }
 
 /** 1,204 as it is, then 12.3k and 1.2M: a card and a line have little room. */

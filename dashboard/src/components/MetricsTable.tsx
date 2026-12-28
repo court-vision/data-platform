@@ -16,11 +16,10 @@ interface Props {
   onWindow: (value: MetricsWindow) => void
   /** Only this service's, or null for every one. */
   service: string | null
-  onEvery: () => void
 }
 
 /** What our services measure about themselves, a row a metric. The ones that had nothing in the window are folded away. */
-export function MetricsTable({ data, window, onWindow, service, onEvery }: Props) {
+export function MetricsTable({ data, window, onWindow, service }: Props) {
   const [quietToo, setQuietToo] = useState(false)
   const measured = data.metrics.filter((metric) => service === null || homeOf(metric) === service)
   const busy = measured.filter((metric) => pointsOf(metric) > 0)
@@ -31,16 +30,7 @@ export function MetricsTable({ data, window, onWindow, service, onEvery }: Props
       title={service === null ? "What we measure" : `What we measure of ${labelOf(service)}`}
       count={shown.length}
       note={`${formatDay(data.since)} to ${formatDay(data.until)}, days in UTC`}
-      right={
-        <>
-          {service !== null && (
-            <button type="button" className={`${dk.btn} ${dk.btnSmall}`} onClick={onEvery}>
-              Every service
-            </button>
-          )}
-          <Choice label="Over" options={WINDOWS} value={window} onChange={onWindow} />
-        </>
-      }
+      right={<Choice label="Over" options={WINDOWS} value={window} onChange={onWindow} />}
       text="One row for each metric. A refusal is a normal no, such as ESPN not moving a locked player, and no rule counts it. The strip has a column for each day, with failures in red."
     >
       {measured.length === 0 ? (
