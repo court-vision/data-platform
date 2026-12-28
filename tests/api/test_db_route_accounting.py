@@ -37,7 +37,7 @@ NO_DB_ROUTES = {
     "/{path:path}",
     "/v1/dashboard",
     "/v1/dashboard/services",
-    "/v1/webhooks/railway",  # reads only on the alert sender's own thread and connection
+    "/v1/webhooks/railway",  # reads nothing here: the notification service finds the owners
 }
 
 
@@ -110,9 +110,9 @@ def test_the_service_cards_and_the_redirect_answer_while_the_database_is_down(ap
 
 
 # Railway's webhook reports outages, Postgres going down among them: on the public
-# app it must answer (and send to a Discord webhook) without a connection.
+# app it must answer, and tell the owners, without a connection.
 @pytest.mark.api
-def test_the_railway_webhook_answers_while_the_database_is_down(monkeypatch, alerts):
+def test_the_railway_webhook_answers_while_the_database_is_down(monkeypatch, told):
     from pydantic import SecretStr
 
     from core.settings import settings
@@ -125,12 +125,11 @@ def test_the_railway_webhook_answers_while_the_database_is_down(monkeypatch, ale
                "resource": {"environment": {"name": "production"}, "service": {"name": "api"}}}
 
     ignored = client.post("/v1/webhooks/railway", json={"type": "Deployment.deployed"}, headers=auth)
-    assert ignored.status_code == 200 and ignored.json()["data"] == {"alerted": False}
+    assert ignored.status_code == 200 and ignored.json()["data"] == {"told": False}
 
     sent = client.post("/v1/webhooks/railway", json=crashed, headers=auth)
-    assert sent.status_code == 200 and sent.json()["data"] == {"alerted": True}
-    assert alerts.keys() == ["railway:Deployment.crashed:production:api"]
-    assert alerts.payloads and alerts.payloads[0][0] == "https://hooks.test/cv-alerts"
+    assert sent.status_code == 200 and sent.json()["data"] == {"told": True}
+    assert [message["title"] for message in told] == ["Service crashed: api"]
 
     # still token-authed
     assert client.post("/v1/webhooks/railway", json=crashed).status_code == 401

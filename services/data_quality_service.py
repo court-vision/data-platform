@@ -1,7 +1,7 @@
 """
 Data Quality Service
 
-Runs SQL-based data quality checks and stores run/check history.
+Runs SQL-based data quality checks, and reads back what they found.
 
 Check groups:
   STRUCTURAL_CHECKS   — schema integrity, referential consistency, field validity
@@ -9,40 +9,39 @@ Check groups:
                         already due (services/consistency_checks.py)
   TIMING_CHECKS       — per pipeline, whether it ran when a run was due (generated from registry)
 
-A failed check that knows how (`sample_sql`) keeps its first few offending rows
-in `details`, beside the count.
+Each check of a run is a point of the metric `quality.check` in the metrics proxy (the repo
+moxie), whose value is how many rows were wrong. A failed check that knows how (`sample_sql`)
+sends its first few offending rows along, and the points of one run share the label `run`. A
+critical check that fails, or that could not run, reaches the owners at once; a warning one is
+in the morning's email. The dashboard's quality pages read the points, which are kept for 30
+days. Running the checks only reads, so running them twice does no harm.
 
-Alerting (`quality_critical`): once a run is recorded, every critical check that
-failed (or could not execute) posts one critical alert (services.alert_service:
-a push to the owners), deduped per check for 24 h. The morning run gofer
-starts (`triggered_by=gofer`, the data-quality job) also sends one
-`quality_warnings` alert, a warning (an email to the owners), listing every
-warning-severity check that failed; a run started by hand or from the
-dashboard doesn't.
+Until the pages have read the points for a week and the two agree, each run is also kept in the
+tables that the points replace (`_keep_as_before`): nba.data_quality_runs and _checks.
 """
 
 from __future__ import annotations
 
 import json
 import time
-from datetime import date, datetime, timedelta
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Optional
 
+import metrics_client
+from metrics_client import in_a_row, metric
+
+from cv_core.db.models.nba.players import Player
+from cv_core.logging import get_logger
 from db.base import db
 from db.models.data_quality_check import DataQualityCheck
 from db.models.data_quality_run import DataQualityRun
-from services.alert_service import AlertEvent, get_alert_service
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.quality_check import SQLQualityCheck
 
-QUALITY_ALERT_DEDUPE = timedelta(hours=24)
-# Who starts the morning run (gofer's data-quality job): only its runs send
-# the morning's list of failed warning checks. The GitHub workflow said "schedule";
-# gofer sends "cron-runner", its old name, until its rename deploys.
-SCHEDULED_TRIGGERS = frozenset({"gofer", "cron-runner", "schedule"})
-# The morning list: once a day, whatever reruns the morning brings.
-QUALITY_WARNINGS_DEDUPE = timedelta(hours=20)
+log = get_logger("data_quality")
 
 
 # ---------------------------------------------------------------------------
@@ -349,6 +348,18 @@ CORE_SQL_CHECKS: tuple[SQLQualityCheck, ...] = (
 )
 
 
+QUALITY = metric(
+    "quality.check", "A data check: how many rows were wrong", subject="check", unit="rows", alert=[
+        in_a_row(1, subjects=[check.name for check in CORE_SQL_CHECKS if check.severity == "critical"], level="critical",
+                 title="Stored data is wrong",
+                 do="Open the newest run on the dashboard's Quality page: it says which rows, and which pipelines write that "
+                    "table. What the app shows from it is wrong until they are put right."),
+        in_a_row(1, level="warning", title="A data check failed",
+                 do="Open the newest run on the dashboard's Quality page: it says which rows, and which pipelines write that "
+                    "table. If the source has it right by now, run that pipeline again."),
+    ])
+
+
 def _json_safe(value: Any) -> Any:
     """A sampled cell as something `json.dumps` takes."""
     if isinstance(value, (date, datetime)):
@@ -358,6 +369,92 @@ def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     return str(value)
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """How one check of a run went."""
+
+    check_name: str
+    at: datetime
+    status: str                     # passed, failed, or error: it could not run
+    severity: str
+    failures: int
+    message: Optional[str]
+    sample: Optional[list[dict[str, Any]]]
+    duration_ms: int
+
+    def as_dict(self) -> dict[str, Any]:
+        details = None
+        if self.status == "failed":
+            details = {"failures": self.failures, **({"sample": self.sample} if self.sample else {})}
+        return {
+            "check_name": self.check_name,
+            "status": self.status,
+            "severity": self.severity,
+            "failures": self.failures,
+            "message": self.message,
+            "details": details,
+            "duration_ms": self.duration_ms,
+        }
+
+
+@dataclass(frozen=True)
+class QualityRun:
+    """One run of the checks, or of some of them."""
+
+    id: str
+    triggered_by: str
+    started_at: datetime
+    completed_at: datetime
+    total_checks: int
+    passed_checks: int
+
+    @property
+    def failed_checks(self) -> int:
+        return self.total_checks - self.passed_checks
+
+    @property
+    def status(self) -> str:
+        return "failed" if self.failed_checks else "success"
+
+    @property
+    def duration_seconds(self) -> float:
+        return (self.completed_at - self.started_at).total_seconds()
+
+    def as_dict(self, results: Optional[list[CheckResult]] = None) -> dict[str, Any]:
+        run = {
+            "run_id": self.id,
+            "status": self.status,
+            "started_at": self.started_at.isoformat(),
+            "completed_at": self.completed_at.isoformat(),
+            "duration_seconds": self.duration_seconds,
+            "total_checks": self.total_checks,
+            "passed_checks": self.passed_checks,
+            "failed_checks": self.failed_checks,
+            "triggered_by": self.triggered_by,
+            "error_message": None,
+        }
+        return run if results is None else {**run, "checks": [result.as_dict() for result in results]}
+
+
+_OF_THE_CHECKS = "FROM ops.metric_points WHERE service = 'data-platform' AND metric = 'quality.check'"
+_RUNS_SQL = f"""
+    SELECT labels->>'run', min(labels->>'by'), min(at),
+           max(at + make_interval(secs => coalesce((detail->>'ms')::float8, 0) / 1000)),
+           count(*), count(*) FILTER (WHERE outcome = 'ok')
+    {_OF_THE_CHECKS}
+    GROUP BY 1
+    ORDER BY 3 DESC
+    LIMIT %s
+"""
+_STATUS_SQL = "CASE WHEN outcome = 'ok' THEN 'passed' WHEN labels ? 'broke' THEN 'error' ELSE 'failed' END"
+_RESULTS_SQL = f"SELECT subject, labels->>'run', {_STATUS_SQL} {_OF_THE_CHECKS} AND labels->>'run' = ANY(%s)"
+_RUN_SQL = f"""
+    SELECT subject, at, {_STATUS_SQL}, value, why, detail
+    {_OF_THE_CHECKS} AND labels->>'run' = %s
+    ORDER BY at, subject
+"""
 
 
 class DataQualityService:
@@ -377,240 +474,145 @@ class DataQualityService:
         self,
         check_names: list[str] | None = None,
         triggered_by: str = "manual",
-    ) -> DataQualityRun:
+    ) -> tuple[QualityRun, list[CheckResult]]:
+        """Runs them all, or those named, and sends what they found: it can be read back once this returns, or as soon as
+        the metrics proxy answers again. A LookupError when none is named that there is."""
         if check_names:
             selected_checks = [self._checks[name] for name in check_names if name in self._checks]
+            if not selected_checks:
+                raise LookupError(f"there is no check named {' or '.join(check_names)}")
         else:
             selected_checks = list(CORE_SQL_CHECKS)
 
-        run = DataQualityRun.start_run(triggered_by=triggered_by)
-        passed = 0
-        failed = 0
-        critical_failures: list[dict[str, Any]] = []
-        warning_failures: list[dict[str, Any]] = []
+        run_id, started_at = str(uuid.uuid4()), datetime.now(timezone.utc)
+        results = [self._run_check(check) for check in selected_checks]
+        run = QualityRun(
+            id=run_id, triggered_by=triggered_by, started_at=started_at, completed_at=datetime.now(timezone.utc),
+            total_checks=len(results), passed_checks=sum(result.status == "passed" for result in results),
+        )
+        for result in results:
+            self._record(run, result)
+        if not metrics_client.flush(5):
+            log.warning("quality_run_not_sent_yet", run_id=run_id)
+        self._keep_as_before(run, results)
+        return run, results
 
+    def _run_check(self, check: SQLQualityCheck) -> CheckResult:
+        at, start = datetime.now(timezone.utc), time.perf_counter()
+        status, failures, message, sample = "passed", 0, None, None
         try:
-            for check in selected_checks:
-                start = time.perf_counter()
-                check_status = "passed"
-                failures = 0
-                message = None
-                details: dict[str, Any] | None = None
-
-                try:
-                    cursor = db.execute_sql(check.sql)
-                    row = cursor.fetchone()
-                    failures = self._coerce_failures(row[0] if row else 0)
-                    if failures > 0:
-                        check_status = "failed"
-                        message = check.failure_message
-                        details = {"failures": failures, **self._sample(check)}
-                except Exception as exc:
-                    check_status = "error"
-                    failures = 1
-                    message = f"check execution error: {exc}"
-                    details = {"error": str(exc)}
-
-                duration_ms = int((time.perf_counter() - start) * 1000)
-
-                DataQualityCheck.create(
-                    run_id=run.id,
-                    check_name=check.name,
-                    status=check_status,
-                    severity=check.severity,
-                    failures=failures,
-                    message=message,
-                    details_json=json.dumps(details) if details else None,
-                    duration_ms=duration_ms,
-                )
-
-                if check_status == "passed":
-                    passed += 1
-                else:
-                    failed += 1
-                    failure = {
-                        "name": check.name,
-                        "status": check_status,
-                        "failures": failures,
-                        "message": message,
-                    }
-                    if check.severity == "critical":
-                        critical_failures.append(failure)
-                    else:
-                        warning_failures.append(failure)
-
-            run.mark_completed(
-                total_checks=len(selected_checks),
-                passed_checks=passed,
-                failed_checks=failed,
-            )
+            row = db.execute_sql(check.sql).fetchone()
+            failures = self._coerce_failures(row[0] if row else 0)
+            if failures > 0:
+                status, message, sample = "failed", check.failure_message, self._sample(check)
         except Exception as exc:
-            run.mark_completed(
-                total_checks=len(selected_checks),
-                passed_checks=passed,
-                failed_checks=failed + 1,
-                error_message=str(exc),
-            )
-
-        self._alert_critical(run, critical_failures)
-        if triggered_by in SCHEDULED_TRIGGERS:
-            self._alert_warnings(run, warning_failures)
-        return run
+            status, failures, message = "error", 1, f"the check itself broke: {type(exc).__name__}"
+            log.error("quality_check_broke", check=check.name, error=str(exc))
+        return CheckResult(check_name=check.name, at=at, status=status, severity=check.severity, failures=failures,
+                           message=message, sample=sample, duration_ms=int((time.perf_counter() - start) * 1000))
 
     @staticmethod
-    def _sample(check: SQLQualityCheck) -> dict[str, Any]:
-        """The first offending rows of a failed check, for its `details`.
+    def _sample(check: SQLQualityCheck) -> Optional[list[dict[str, Any]]]:
+        """The first offending rows of a failed check.
 
-        Never changes the verdict: the count already failed the check, so a
-        sample that cannot be fetched is recorded as such and nothing more.
+        Never changes the verdict: the count already failed the check, so one
+        that cannot be fetched is logged and nothing more.
         """
         if not check.sample_sql:
-            return {}
+            return None
         try:
             cursor = db.execute_sql(check.sample_sql)
             columns = [column[0] for column in cursor.description]
-            rows = [
-                {name: _json_safe(value) for name, value in zip(columns, row)}
-                for row in cursor.fetchall()
-            ]
-            return {"sample": rows}
+            return [{name: _json_safe(value) for name, value in zip(columns, row)} for row in cursor.fetchall()]
         except Exception as exc:
-            return {"sample_error": str(exc)}
+            log.warning("quality_sample_broke", check=check.name, error=str(exc))
+            return None
 
     @staticmethod
-    def _alert_critical(run: DataQualityRun, critical_failures: list[dict[str, Any]]) -> None:
-        """One `quality_critical` alert per failed/errored critical check (never raises)."""
-        alerts = get_alert_service()
-        for failure in critical_failures:
-            alerts.notify(AlertEvent(
-                key=f"quality_critical:{failure['name']}",
-                severity="critical",
-                title=f"Data quality: {failure['name']}",
-                body=failure["message"] or "critical check failed",
-                fields={
-                    "check": failure["name"],
-                    "status": failure["status"],
-                    "failures": failure["failures"],
-                    "triggered_by": run.triggered_by,
-                    "run_id": str(run.id),
-                },
-                dedupe=QUALITY_ALERT_DEDUPE,
-            ))
+    def _record(run: QualityRun, result: CheckResult) -> None:
+        labels: dict[str, Any] = {"check": result.check_name, "run": run.id, "by": run.triggered_by}
+        detail: dict[str, Any] = {"ms": result.duration_ms}
+        if result.sample:       # a point holds ids: `_named` finds the names again
+            detail["sample"] = [{name: cell for name, cell in row.items() if name != "player"} for row in result.sample]
+        if result.status == "passed":
+            QUALITY.ok(value=0, detail=detail, at=result.at, **labels)
+        elif result.status == "failed":
+            QUALITY.failed(result.message or "", value=result.failures, detail=detail, at=result.at, **labels)
+        else:
+            QUALITY.failed(result.message or "", detail=detail, at=result.at, broke="yes", **labels)
 
     @staticmethod
-    def _alert_warnings(run: DataQualityRun, warning_failures: list[dict[str, Any]]) -> None:
-        """The morning's one `quality_warnings` alert (a warning: an email), listing each warning check
-        that failed with what it says; nothing when none did (never raises)."""
-        if not warning_failures:
-            return
-        count = len(warning_failures)
-        lines = [f"{count} data check{'s' if count != 1 else ''} failed this morning:", ""]
-        for failure in warning_failures:
-            note = failure["message"] or failure["status"]
-            lines.append(f"- {failure['name']} ({failure['failures']}): {note}")
-        lines += ["", "Each one's offending rows are on the dashboard's Quality page."]
-        get_alert_service().notify(AlertEvent(
-            key="quality_warnings",
-            severity="warning",
-            title=f"{count} data check{'s' if count != 1 else ''} to look at",
-            body="\n".join(lines),
-            fields={"run_id": str(run.id), "triggered_by": run.triggered_by},
-            dedupe=QUALITY_WARNINGS_DEDUPE,
-        ))
+    def _keep_as_before(run: QualityRun, results: list[CheckResult]) -> None:
+        """The same run in the two tables that the points replace, to hold one to the other for a week. Then this goes, with
+        both models, and a migration of the backend's drops the tables."""
+        def then(at: datetime) -> datetime:
+            return at.astimezone(timezone.utc).replace(tzinfo=None)
 
-    def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        rows = (
-            DataQualityRun.select()
-            .order_by(DataQualityRun.started_at.desc())
-            .limit(limit)
-        )
-        return [self._serialize_run(r) for r in rows]
+        try:
+            with db.atomic():
+                DataQualityRun.create(
+                    id=run.id, status=run.status, triggered_by=run.triggered_by, started_at=then(run.started_at),
+                    completed_at=then(run.completed_at), total_checks=run.total_checks, passed_checks=run.passed_checks,
+                    failed_checks=run.failed_checks)
+                for result in results:
+                    details = result.as_dict()["details"]
+                    DataQualityCheck.create(
+                        run_id=run.id, check_name=result.check_name, status=result.status, severity=result.severity,
+                        failures=result.failures, message=result.message, duration_ms=result.duration_ms,
+                        details_json=json.dumps(details) if details else None,
+                        created_at=then(result.at + timedelta(milliseconds=result.duration_ms)))
+        except Exception as exc:
+            log.warning("quality_run_not_kept_as_before", run_id=run.id, error=str(exc))
+
+    def list_runs(self, limit: int | None = 20) -> list[dict[str, Any]]:
+        """The newest runs first, or every one there is."""
+        return [run.as_dict() for run in self._runs(limit)]
+
+    @staticmethod
+    def _runs(limit: int | None) -> list[QualityRun]:
+        return [QualityRun(*row) for row in db.execute_sql(_RUNS_SQL, (limit,)).fetchall()]
 
     def results_for_runs(self, run_ids: list[str]) -> dict[str, dict[str, str]]:
         """check_name -> {run_id: status} across the given runs, in one query."""
         if not run_ids:
             return {}
-        rows = (
-            DataQualityCheck
-            .select(DataQualityCheck.check_name, DataQualityCheck.run_id, DataQualityCheck.status)
-            .where(DataQualityCheck.run_id.in_(run_ids))
-            .tuples()
-        )
         results: dict[str, dict[str, str]] = {}
-        for check_name, run_id, status in rows:
-            results.setdefault(check_name, {})[str(run_id)] = status
+        for check_name, run_id, status in db.execute_sql(_RESULTS_SQL, (run_ids,)).fetchall():
+            results.setdefault(check_name, {})[run_id] = status
         return results
 
     def neighbours(self, run_id: str) -> tuple[str | None, str | None]:
         """(the run before, the run after) by start time: for stepping through runs."""
-        run = DataQualityRun.get_or_none(DataQualityRun.id == run_id)
-        if run is None:
+        ids = [run.id for run in self._runs(None)]
+        if run_id not in ids:
             return None, None
-        older = (
-            DataQualityRun.select(DataQualityRun.id)
-            .where(DataQualityRun.started_at < run.started_at)
-            .order_by(DataQualityRun.started_at.desc())
-            .first()
-        )
-        newer = (
-            DataQualityRun.select(DataQualityRun.id)
-            .where(DataQualityRun.started_at > run.started_at)
-            .order_by(DataQualityRun.started_at.asc())
-            .first()
-        )
-        return (str(older.id) if older else None, str(newer.id) if newer else None)
+        at = ids.index(run_id)
+        return (ids[at + 1] if at + 1 < len(ids) else None, ids[at - 1] if at else None)
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        run = (
-            DataQualityRun.select()
-            .where(DataQualityRun.id == run_id)
-            .first()
-        )
+        run = next((run for run in self._runs(None) if run.id == run_id), None)
         if run is None:
             return None
-
-        checks = (
-            DataQualityCheck.select()
-            .where(DataQualityCheck.run_id == run.id)
-            .order_by(DataQualityCheck.id.asc())
-        )
-
-        payload = self._serialize_run(run)
-        payload["checks"] = [self._serialize_check(c) for c in checks]
-        return payload
-
-    @staticmethod
-    def _serialize_run(run: DataQualityRun) -> dict[str, Any]:
-        return {
-            "run_id": str(run.id),
-            "status": run.status,
-            "started_at": run.started_at.isoformat(),
-            "completed_at": run.completed_at.isoformat() if run.completed_at else None,
-            "duration_seconds": run.duration_seconds,
-            "total_checks": run.total_checks,
-            "passed_checks": run.passed_checks,
-            "failed_checks": run.failed_checks,
-            "triggered_by": run.triggered_by,
-            "error_message": run.error_message,
-        }
+        results = []
+        for check_name, at, status, wrong, why, detail in db.execute_sql(_RUN_SQL, (run_id,)).fetchall():
+            check, detail = self._checks.get(check_name), detail or {}
+            results.append(CheckResult(
+                check_name=check_name, at=at, status=status, severity=check.severity if check else "warning",
+                failures=1 if wrong is None else int(wrong), message=why, sample=detail.get("sample"),
+                duration_ms=int(detail.get("ms") or 0)))
+        self._named([row for result in results for row in result.sample or []])
+        return run.as_dict(results)
 
     @staticmethod
-    def _serialize_check(check: DataQualityCheck) -> dict[str, Any]:
-        details = None
-        if check.details_json:
-            try:
-                details = json.loads(check.details_json)
-            except json.JSONDecodeError:
-                details = {"raw": check.details_json}
-        return {
-            "check_name": check.check_name,
-            "status": check.status,
-            "severity": check.severity,
-            "failures": check.failures,
-            "message": check.message,
-            "details": details,
-            "duration_ms": check.duration_ms,
-        }
+    def _named(rows: list[dict[str, Any]]) -> None:
+        """Puts each player's name in his row, beside the id that the point has."""
+        ids = {row["player_id"] for row in rows if row.get("player_id") is not None}
+        names = dict(Player.select(Player.id, Player.name).where(Player.id.in_(ids)).tuples()) if ids else {}
+        for row in rows:
+            if (player := row.get("player_id")) in names:
+                cells = [(name, cell) for name, cell in row.items() if name != "player_id"]
+                row.clear()
+                row.update([("player_id", player), ("player", names[player]), *cells])
 
     @staticmethod
     def _coerce_failures(value: Any) -> int:

@@ -232,7 +232,7 @@ class TestNightlyCapture:
             pipeline.execute(c)
         assert [w[1] for w in pipeline.store.writes] == [59]
 
-    def test_preseason_is_skipped_not_waited_for(self, pipeline, monkeypatch, alerts):
+    def test_preseason_is_skipped_not_waited_for(self, pipeline, monkeypatch):
         teams(monkeypatch, team_row(1))
         pipeline.espn_extractor = FakeExtractor(latest=0)
         c = ctx()

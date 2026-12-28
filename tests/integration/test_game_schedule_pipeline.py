@@ -71,7 +71,7 @@ EARLY_FINAL = _rows(EARLY, NIGHT, ("DET", 97, "W"), ("MEM", 89, "L"))
 
 
 @pytest.mark.integration
-def test_a_score_behind_the_final_box_score_is_held_back_and_the_run_retried(slate, alerts):
+def test_a_score_behind_the_final_box_score_is_held_back_and_the_run_retried(slate, measured):
     """2026-12-03 06:15 UTC, as it happened: the log had the late game at 104-107."""
     _snapshot(LATE, 2, 55, home=104, away=107)
     _snapshot(LATE, 3, 70, home=122, away=124)
@@ -81,7 +81,7 @@ def test_a_score_behind_the_final_box_score_is_held_back_and_the_run_retried(sla
     # Not a success, so the next post-game poll runs it again.
     assert result.status == ApiStatus.ERROR
     assert LATE in result.error
-    assert alerts.keys() == ["pipeline_waiting:game_schedule"]
+    assert [(point["subject"], point["outcome"]) for point in measured("pipeline.run")] == [("game_schedule", "refused")]
 
     late = Game.get_by_id(LATE)
     assert (late.status, late.home_score, late.away_score) == ("scheduled", None, None)

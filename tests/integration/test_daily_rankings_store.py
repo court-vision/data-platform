@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 
 import pytest
-from metrics_client import recording
 
 from cv_core.resilience import NetworkError
 from db.base import db
@@ -159,16 +158,13 @@ def test_it_waits_for_last_nights_box_scores_then_stops_waiting(monkeypatch):
     assert stored_on(TODAY).complete
 
 
-def test_each_board_that_is_stored_is_checked_and_one_that_is_kept_is_not():
+def test_each_board_that_is_stored_is_checked_and_one_that_is_kept_is_not(measured):
     """Three players here, so each is short: the check says so, and the day is stored all the same."""
-    with recording() as points:
-        assert _run().status == ApiStatus.SUCCESS
-    assert [(p["subject"], p["outcome"], p["value"]) for p in points] == [
-        ("cv points", "failed", 3), ("cv categories", "failed", 3),
-        ("espn points", "failed", 2), ("espn categories", "failed", 2)]
-    with recording() as points:
-        assert _run().status == ApiStatus.SUCCESS
-    assert points == [] and stored_on(TODAY).complete
+    assert _run().status == ApiStatus.SUCCESS
+    short = [("cv points", "failed", 3), ("cv categories", "failed", 3), ("espn points", "failed", 2), ("espn categories", "failed", 2)]
+    assert [(p["subject"], p["outcome"], p["value"]) for p in measured("board.prices")] == short
+    assert _run().status == ApiStatus.SUCCESS
+    assert len(measured("board.prices")) == len(short) and stored_on(TODAY).complete
 
 
 def test_no_game_day_behind_it_never_waits():

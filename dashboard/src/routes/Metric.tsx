@@ -10,7 +10,7 @@ import { useViewParams } from "@/hooks/useViewParams"
 import {
   countTop,
   describeDay,
-  describeRule,
+  describeRules,
   formatValue,
   OUTCOME_CHOICES,
   OUTCOMES,
@@ -55,7 +55,7 @@ export function Metric() {
             <>
               <span>{service}</span>
               <Sep />
-              <span>{metric.rules.length === 0 ? "never an alert" : metric.rules.map((rule) => describeRule(rule, metric.subject)).join("; ")}</span>
+              <span>{describeRules(metric.rules, metric.subject)}</span>
             </>
           )
         }

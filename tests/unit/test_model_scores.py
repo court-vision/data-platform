@@ -174,15 +174,17 @@ def test_only_the_last_four_weeks_count():
     assert _keys(ms.findings(nights, nights[19].game_date)) == ["points_high"]
 
 
-def test_a_finding_is_new_once():
+def test_what_the_two_weeks_before_had_is_found_lately():
     right = [_night(i) for i in range(28)]
     # two points high from here on: it takes a while to be more than luck
     nights = right + [_night(28 + i, lean=2.0) for i in range(20)]
-    first = [i for i in range(29, len(nights) + 1) if ms.new_findings(nights[:i])]
-    assert len(first) == 1 and _keys(ms.new_findings(nights[:first[0]])) == ["points_high"]
-    # a season caught up on in one go has nothing new to say about what it always had
-    assert ms.new_findings([_night(i, lean=2.0) for i in range(30)]) == []
-    assert ms.new_findings([]) == []
+    first = next(i for i in range(29, len(nights) + 1) if ms.findings(nights[:i]))
+    assert ms.lately_found(nights[:first]) == set() and ms.lately_found(nights[:first + 1]) == {"points_high"}
+    # level again: it stays found lately for as long as the four weeks had it, and two weeks more
+    level = nights + [_night(48 + i) for i in range(60)]
+    last = max(i for i in range(first, len(level) + 1) if ms.findings(level[:i]))
+    since = [i for i in range(last + 1, len(level) + 1) if ms.lately_found(level[:i])]
+    assert since == list(range(last + 1, last + 1 + ms.FINDING_QUIET_DAYS))
 
 
 # ---- the page -------------------------------------------------------------------------

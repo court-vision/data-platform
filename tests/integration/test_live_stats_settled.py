@@ -217,7 +217,7 @@ def test_a_final_taken_back_starts_the_margin_again(integration_db):
 
 
 @pytest.mark.integration
-def test_a_failed_run_does_not_settle_what_it_wrote(integration_db, alerts):
+def test_a_failed_run_does_not_settle_what_it_wrote(integration_db):
     night = Night(KNICKS, LAKERS)
     night.games[KNICKS].update(status=3, players=[_player(BRUNSON, "Jalen Brunson", 20)])
     night.games[LAKERS].update(status=3, players=[_player(HART, "Josh Hart", 8)])

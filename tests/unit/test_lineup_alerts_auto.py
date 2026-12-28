@@ -346,7 +346,7 @@ def test_other_auth_sounding_reasons_add_the_credentials_hint(pipeline, reason):
 
 
 @pytest.mark.unit
-def test_unavailable_logs_failed_without_email_and_counts_toward_the_ops_alert(pipeline):
+def test_unavailable_logs_failed_without_email_and_counts_toward_the_check(pipeline):
     user, pref = make_user()
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(
@@ -566,7 +566,7 @@ def test_nobody_opted_in_anywhere_is_an_empty_list(pipeline):
 
 
 @pytest.mark.unit
-def test_three_unavailable_teams_raise_the_ops_alert(pipeline, in_window, alerts):
+def test_three_unavailable_teams_are_something_to_look_at(pipeline, in_window, measured):
     user, _ = make_user()
     for _ in range(3):
         make_team(user)
@@ -579,16 +579,13 @@ def test_three_unavailable_teams_raise_the_ops_alert(pipeline, in_window, alerts
 
     assert pipeline._unavailable_count == 3
     assert ctx.records_failed == 3
-    assert alerts.keys() == ["lineup_alerts_backend_unavailable"]
-    event = alerts.events[0]
-    assert event.severity == "warning"
-    assert event.dedupe.total_seconds() == 6 * 3600
-    assert event.fields["unavailable"] == 3
-    assert event.fields["backend_url"] == "http://api.railway.internal:8080"
+    (point,) = measured("lineup_alerts.backend")
+    assert (point["outcome"], point["value"], point["why"]) == ("failed", 3, "3 teams got no answer")
+    assert point["detail"] == {"run": str(ctx.run_id)}
 
 
 @pytest.mark.unit
-def test_two_unavailable_teams_do_not_alert_and_the_counter_resets_per_run(pipeline, in_window, alerts):
+def test_two_unavailable_teams_are_not_and_the_counter_resets_per_run(pipeline, in_window, measured):
     user, _ = make_user()
     for _ in range(2):
         make_team(user)
@@ -598,11 +595,11 @@ def test_two_unavailable_teams_do_not_alert_and_the_counter_resets_per_run(pipel
 
     pipeline.execute(PipelineContext("lineup_alerts"))
     assert pipeline._unavailable_count == 2
-    assert alerts.events == []
 
     pipeline.backend_client = FakeBackendClient(evaluation("noop", moves=[], unfilled=[]))
     pipeline.execute(PipelineContext("lineup_alerts"))
     assert pipeline._unavailable_count == 0
+    assert [(point["outcome"], point["value"]) for point in measured("lineup_alerts.backend")] == [("ok", 2), ("ok", 0)]
 
 
 @pytest.mark.unit

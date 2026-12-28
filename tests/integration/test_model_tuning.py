@@ -45,13 +45,13 @@ class Engine(StandIn):
 
 
 @pytest.fixture(autouse=True)
-def engine(clean_integration_tables, monkeypatch):
+def engine(clean_integration_tables, monkeypatch, told):
     db.create_tables([ModelVersion, ModelScore, MorningInputs], safe=True)
     kept = (ModelScore, MorningInputs, PipelineRun)
     for model in kept:
         model.delete().execute()
     stand_in = Engine()
-    stand_in.wrong, stand_in.told = [], []
+    stand_in.wrong = []
     monkeypatch.setattr(model_trial, "engine_client_from_settings", lambda: stand_in)
     monkeypatch.setattr(model_versions, "engine_client_from_settings", lambda: stand_in)
     monkeypatch.setattr(model_tuning, "findings", lambda nights: stand_in.wrong)
@@ -59,11 +59,7 @@ def engine(clean_integration_tables, monkeypatch):
     for module in (model_tuning, model_trial):
         monkeypatch.setattr(module.settings, "nba_season", SEASON)
 
-    class Alerts:
-        def notify(self, event):
-            stand_in.told.append(event)
-
-    monkeypatch.setattr(model_trial, "get_alert_service", Alerts)
+    stand_in.told = told
     yield stand_in
     db.drop_tables([ModelVersion])
     for model in kept:
@@ -161,8 +157,8 @@ def test_one_that_held_goes_live_and_the_owner_hears_of_it(engine):
     assert (row.adopted_by, model_versions.listing(FILE).in_force) == ("trial", one)
     assert row.adopted_at is not None and row.trial_ended_at is not None and row.dropped_at is None
     [event] = engine.told
-    assert (event.key, event.severity) == (f"model_live:{one}", "notice")
-    assert "0.11% closer" in event.body and "7 new nights" in event.body and "Dec 26 to Jan 1" in event.body
+    assert (event["key"], event["by"]) == (f"model-live/{one}", "email") and event["url"].endswith(f"?version={one}")
+    assert "0.11% closer" in event["body"] and "7 new nights" in event["body"] and "Dec 26 to Jan 1" in event["body"]
     assert model_tuning.next_run(SINCE) is None                 # it is live: the next comes in four weeks
     # gone back from: it is not tried or put in force again by itself
     model_versions.drop(one, FILE)

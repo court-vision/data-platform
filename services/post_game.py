@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Callable, Iterable, Optional
 
+import metrics_client
 import pytz
 
 from cv_core.logging import get_logger
@@ -34,7 +35,7 @@ from pipelines.gates import (
 )
 from cv_core import schedule_service
 from services import espn_watermark
-from services.alert_service import AlertEvent
+from services import ops_checks
 from services.espn_watermark import EspnObservation
 
 log = get_logger("post_game")
@@ -43,9 +44,6 @@ EASTERN = pytz.timezone("US/Eastern")
 
 # What the engine and the morning's boards read of a night: its game log and its season lines.
 GAME_LOG_PIPELINES = ("player_game_stats", "player_season_stats")
-# Keyed per NBA date, so this is belt-and-braces over the durable `PipelineBatch.swept` latch: long
-# enough that a restart mid-sweep cannot produce a second message for the same night.
-INCOMPLETE_DEDUPE = timedelta(hours=12)
 
 
 # ------------------------------- the night's times ------------------------------- #
@@ -212,37 +210,16 @@ def missing_of(surveyed: dict[str, dict]) -> list[str]:
 
 
 def record_close(night: date, surveyed: dict[str, dict]) -> None:
-    """The night's closing row, which `PipelineBatch.swept` reads."""
-    missing = missing_of(surveyed)
-    PipelineBatch.open("post_game", night, WINDOW_CLOSED, "incomplete" if missing else "complete", surveyed,
-                       alerted=bool(missing))
+    """The night's closing row, which `PipelineBatch.swept` reads, and the owners hear when a pipeline never ran.
 
+    That is the check that was missing when `daily_matchup_scores` went five days without running (PENDING_PROD_CHECKS #3):
+    each poll correctly decided there was nothing to do, and nothing asked whether the night as a whole had come up empty.
 
-def incomplete_alert(night: date, surveyed: dict[str, dict]) -> AlertEvent:
-    """What the owners are told of a night whose window closed with pipelines that never ran.
-
-    This is the check that was missing when `daily_matchup_scores` went five days without running
-    (PENDING_PROD_CHECKS #3): each poll correctly decided there was nothing to do, and nothing asked
-    whether the night as a whole had come up empty.
+    No look comes back to a closed night, so what is missing is sent before the row is there, and not only queued.
     """
     missing = missing_of(surveyed)
-    return AlertEvent(
-        key=f"post_game_incomplete:{night}",
-        severity="critical",
-        title=f"Post-game pipelines never ran for {night}",
-        body=(
-            f"The post-game window has closed and {len(missing)} of {len(surveyed)} "
-            f"pipelines have no successful run for this NBA date: {', '.join(missing)}. "
-            "That data is not coming back on its own — a manual "
-            "`?force=true&date=` trigger is the only way to fill it. "
-            "Run it before the next slate tips off: season totals have no "
-            "as-of date, so a backfill during the games writes tonight's "
-            "under the old date."
-        ),
-        fields={
-            "nba_date": str(night),
-            "missing": ", ".join(missing),
-            "ran": len(surveyed) - len(missing),
-        },
-        dedupe=INCOMPLETE_DEDUPE,
-    )
+    ops_checks.night_closed(night, missing)
+    if missing and not metrics_client.flush(5):
+        log.warning("post_game_night_not_sent_yet", nba_date=str(night), missing=missing)
+    PipelineBatch.open("post_game", night, WINDOW_CLOSED, "incomplete" if missing else "complete", surveyed,
+                       alerted=bool(missing))

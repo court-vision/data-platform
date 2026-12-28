@@ -10,7 +10,7 @@ own morning (`days_ahead` 0), and one each for the lines stored a week and four
 weeks before it.
 
 What is stored is sums, so any stretch of nights is read by adding rows up.
-This module is that reading, for the dashboard's Model page and for the alert:
+This module is that reading, for the dashboard's Model page and for what we measure of it:
 
     miss      how far off a line is, on average, whichever way
     lean      how far it runs high (over 0) or low, on average: the part of a
@@ -24,9 +24,10 @@ This module is that reading, for the dashboard's Model page and for the alert:
 
 One night says next to nothing: about 150 lines land some 1.1 points either
 side of the truth by luck, as far as the model has ever leaned. So what the
-page calls out, and what sends an alert, is only what has lasted
-(`findings`): over `FINDING_DAYS` days, clear of the noise and large enough to
-matter. A finding is new when no night of the two weeks before had it.
+page calls out, and what the morning's email tells of (services/ops_checks.py),
+is only what has lasted (`findings`): over `FINDING_DAYS` days, clear of the
+noise and large enough to matter. A finding is over once no night of the two
+weeks before has had it.
 
 Blocking DB: call the builders through `run_in_db_thread`.
 """
@@ -63,7 +64,7 @@ from schemas.model_scores import (
 # The mornings a night is judged on: its own, a week before, four weeks before
 DAYS_AHEAD = (0, 7, 28)
 
-# What the page calls out, and what alerts: over this many days, from this many nights,
+# What the page calls out, and what the owners hear of: over this many days, from this many nights,
 FINDING_DAYS = 28
 FINDING_NIGHTS = 10
 # clear of the noise by this many times over, and at least this large
@@ -72,7 +73,7 @@ FINDING_POINTS = 0.5
 FINDING_MINUTES = 0.5
 FINDING_CHANCE = 0.04
 FINDING_CHANCE_PLAYERS = 150
-# A finding none of the windows ending in these days had is a new one
+# A finding that none of the windows ending in these days had is over
 FINDING_QUIET_DAYS = 14
 # A lean the page marks as more than luck
 CLEAR = 2.0
@@ -367,16 +368,10 @@ def findings(nights: Sequence[Night], until: Optional[date] = None) -> list[Mode
     return out
 
 
-def new_findings(nights: Sequence[Night]) -> list[ModelFinding]:
-    """The newest night's findings that no window ending in the `FINDING_QUIET_DAYS` before it had:
-    one that comes and goes at the edge of the noise is not news each time."""
-    now = findings(nights)
-    if not now:
-        return []
-    newest = nights[-1].game_date
-    before = {found.key for night in nights[:-1] if night.game_date >= newest - timedelta(days=FINDING_QUIET_DAYS)
-              for found in findings(nights, night.game_date)}
-    return [found for found in now if found.key not in before]
+def lately_found(nights: Sequence[Night]) -> set[str]:
+    """What the windows ending in the `FINDING_QUIET_DAYS` before the newest night had, by key."""
+    since = nights[-1].game_date - timedelta(days=FINDING_QUIET_DAYS)
+    return {found.key for night in nights[:-1] if night.game_date >= since for found in findings(nights, night.game_date)}
 
 
 # ------------------------------- the page ------------------------------- #

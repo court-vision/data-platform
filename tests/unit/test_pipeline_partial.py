@@ -1,15 +1,15 @@
 """
-Partial success: `increment_failed` makes a successful run `partial`, the
-result carries the counters, and `pipeline_partial` alerts only when nothing
-succeeded or more than 20 % of attempts failed. A raising pipeline goes
-through `BasePipeline._run_sync` to `mark_failed` -> Sentry + `pipeline_failed`,
-unless what it raised is `DataNotReady`: a failed run still, but a warning
-under its own key and nothing to Sentry.
+Partial success: `increment_failed` makes a successful run `partial` and the
+result carries the counters. Each run is measured as it ends: `pipeline.run`
+says whether it went through, `pipeline.whole` whether it got nearly all of
+what it went for (services/ops_checks.py). A raising pipeline goes through
+`BasePipeline._run_sync` to `mark_failed` -> Sentry and a failed point, unless
+what it raised is `DataNotReady`: a failed run still, but a normal no and
+nothing to Sentry.
 """
 
 import threading
 import uuid
-from datetime import timedelta
 
 import pytest
 from structlog.testing import capture_logs
@@ -21,8 +21,12 @@ from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 
 
+def _outcomes(points) -> list[tuple]:
+    return [(point["subject"], point["outcome"], point.get("why")) for point in points]
+
+
 @pytest.mark.unit
-def test_increment_failed_marks_the_run_partial(alerts):
+def test_increment_failed_marks_the_run_partial(measured):
     ctx = PipelineContext("demo")
     ctx.increment_records(8)
     ctx.increment_failed(2, "team_processing_error")
@@ -34,60 +38,37 @@ def test_increment_failed_marks_the_run_partial(alerts):
     assert result.partial is True
     assert (result.records_processed, result.records_failed, result.records_skipped) == (8, 2, 1)
     assert result.message == "demo completed successfully — 2 of 10 records failed (team_processing_error=2)"
-    assert alerts.events == []  # exactly 20 % is not "more than 20 %"
+    (whole,) = measured("pipeline.whole")
+    assert (whole["outcome"], whole["value"]) == ("ok", 2)      # exactly 20 % is not "more than 20 %"
 
 
 @pytest.mark.unit
-def test_clean_run_is_not_partial(alerts):
+def test_clean_run_is_not_partial(measured):
     ctx = PipelineContext("demo")
     ctx.increment_records(3)
     result = ctx.mark_success()
     assert result.partial is False
     assert result.records_failed == 0 and result.records_skipped == 0
     assert result.message == "demo completed successfully"
-    assert alerts.events == []
+    assert _outcomes(measured("pipeline.run") + measured("pipeline.whole")) == [("demo", "ok", None)] * 2
 
 
 @pytest.mark.unit
-def test_alerts_when_nothing_succeeded(alerts):
+@pytest.mark.parametrize("got, lost, reason, why", [
+    (0, 3, "RuntimeError", "3 of 3 lost: RuntimeError 3"),              # nothing succeeded
+    (7, 3, "upsert_failed", "3 of 10 lost: upsert_failed 3"),           # more than a fifth
+])
+def test_a_run_that_lost_a_lot_is_not_whole(measured, got, lost, reason, why):
     ctx = PipelineContext("demo")
-    ctx.increment_failed(3, "RuntimeError")
+    ctx.increment_records(got)
+    ctx.increment_failed(lost, reason)
 
-    result = ctx.mark_success()
+    assert ctx.mark_success().partial is True
 
-    assert result.partial is True
-    assert alerts.keys() == ["pipeline_partial:demo"]
-    event = alerts.events[0]
-    assert event.severity == "warning"
-    assert event.dedupe == timedelta(hours=24)
-    assert "nothing succeeded" in event.body
-    assert event.fields["failed"] == 3 and event.fields["processed"] == 0
-
-
-@pytest.mark.unit
-def test_alerts_when_more_than_a_fifth_failed(alerts):
-    ctx = PipelineContext("demo")
-    ctx.increment_records(7)
-    ctx.increment_failed(3, "upsert_failed")
-
-    ctx.mark_success()
-
-    assert alerts.keys() == ["pipeline_partial:demo"]
-    assert "30% of attempts" in alerts.events[0].body
-    assert alerts.events[0].fields["reasons"] == "upsert_failed=3"
-
-
-@pytest.mark.unit
-def test_partial_alert_is_deduped_per_pipeline(alerts):
-    for _ in range(2):
-        ctx = PipelineContext("demo")
-        ctx.increment_failed(1, "x")
-        ctx.mark_success()
-    other = PipelineContext("other")
-    other.increment_failed(1, "x")
-    other.mark_success()
-
-    assert alerts.keys() == ["pipeline_partial:demo", "pipeline_partial:other"]
+    assert _outcomes(measured("pipeline.run")) == [("demo", "ok", None)]
+    (whole,) = measured("pipeline.whole")
+    assert (whole["outcome"], whole["why"], whole["value"]) == ("failed", why, lost)
+    assert whole["detail"] == {"run": str(ctx.run_id)}
 
 
 # ---- full lifecycle through BasePipeline._run_sync (DB stubbed) ---------------
@@ -148,7 +129,7 @@ def lifecycle(monkeypatch):
 
 
 @pytest.mark.unit
-def test_mark_failed_reports_sentry_and_alerts(alerts, lifecycle, monkeypatch):
+def test_mark_failed_reports_sentry_and_a_failed_point(measured, lifecycle, monkeypatch):
     captured = []
     monkeypatch.setattr(context_module.sentry_sdk, "is_initialized", lambda: True)
     monkeypatch.setattr(context_module.sentry_sdk, "capture_exception", lambda exc: captured.append(exc))
@@ -168,36 +149,15 @@ def test_mark_failed_reports_sentry_and_alerts(alerts, lifecycle, monkeypatch):
     assert FakePipelineRun.instances[0].status == "failed"
     assert lifecycle.events == ["connect", "close"]
 
-    assert alerts.keys() == ["pipeline_failed:demo"]
-    event = alerts.events[0]
-    assert event.severity == "critical"
-    assert event.title == "Pipeline failed: Demo Pipeline"
-    assert event.body == "ValueError: bad row"
-    assert event.dedupe == timedelta(hours=6)
-    assert event.fields["run_id"] == str(FakePipelineRun.instances[0].id)
-    assert event.fields["records_processed"] == 4
-    assert event.fields["category"] == "post_game"
+    (run,) = measured("pipeline.run")
+    # What the error said is in the run's own row: a point holds its kind
+    assert (run["subject"], run["outcome"], run["why"]) == ("demo", "failed", "ValueError")
+    assert run["detail"] == {"run": str(FakePipelineRun.instances[0].id)} and run["value"] >= 0
+    assert measured("pipeline.whole") == []
 
 
 @pytest.mark.unit
-def test_repeated_failures_alert_once_per_window(alerts, lifecycle, monkeypatch):
-    monkeypatch.setattr(context_module.sentry_sdk, "is_initialized", lambda: False)
-
-    class Boom(BasePipeline):
-        config = _config("live_game_stats")
-
-        def execute(self, ctx):
-            raise RuntimeError("boxscore down")
-
-    for _ in range(5):
-        assert Boom()._run_sync().status == "error"
-
-    assert alerts.keys() == ["pipeline_failed:live_game_stats"]
-    assert len(FakePipelineRun.instances) == 5  # every run is still recorded
-
-
-@pytest.mark.unit
-def test_a_pipeline_waiting_on_its_data_is_a_failed_run_but_not_a_crash(alerts, lifecycle, monkeypatch):
+def test_a_pipeline_waiting_on_its_data_is_a_failed_run_but_not_a_crash(measured, lifecycle, monkeypatch):
     captured = []
     monkeypatch.setattr(context_module.sentry_sdk, "is_initialized", lambda: True)
     monkeypatch.setattr(context_module.sentry_sdk, "capture_exception", lambda exc: captured.append(exc))
@@ -224,22 +184,11 @@ def test_a_pipeline_waiting_on_its_data_is_a_failed_run_but_not_a_crash(alerts, 
     assert by_event["pipeline_not_ready"]["log_level"] == "warning"
     assert "pipeline_failed" not in by_event
 
-    assert alerts.keys() == ["pipeline_waiting:demo"]
-    event = alerts.events[0]
-    assert event.severity == "warning"
-    assert event.title == "Pipeline waiting: Demo Pipeline"
-    assert event.body.endswith("Data not ready yet — will retry.")
-    assert event.dedupe == timedelta(hours=6)
-    assert event.fields["run_id"] == str(FakePipelineRun.instances[0].id)
+    assert _outcomes(measured("pipeline.run")) == [("demo", "refused", "its source isn't in yet")]
 
 
 @pytest.mark.unit
-def test_a_night_of_waiting_does_not_mask_a_real_failure(alerts, lifecycle, monkeypatch):
-    """The crash after three not-ready polls still alerts as critical.
-
-    On one key, the first not-ready poll took `pipeline_failed`'s six-hour
-    dedupe window with it, and the real failure later that night was dropped.
-    """
+def test_a_night_of_waiting_does_not_mask_a_real_failure(measured, lifecycle, monkeypatch):
     captured = []
     monkeypatch.setattr(context_module.sentry_sdk, "is_initialized", lambda: True)
     monkeypatch.setattr(context_module.sentry_sdk, "capture_exception", lambda exc: captured.append(exc))
@@ -254,14 +203,13 @@ def test_a_night_of_waiting_does_not_mask_a_real_failure(alerts, lifecycle, monk
     for _ in range(4):
         assert Season()._run_sync().status == "error"
 
-    assert alerts.keys() == ["pipeline_waiting:demo", "pipeline_failed:demo"]
-    assert [event.severity for event in alerts.events] == ["warning", "critical"]
+    assert [outcome for _, outcome, _ in _outcomes(measured("pipeline.run"))] == ["refused"] * 3 + ["failed"]
     assert [type(exc).__name__ for exc in captured] == ["KeyError"]
     assert [run.status for run in FakePipelineRun.instances] == ["failed"] * 4
 
 
 @pytest.mark.unit
-def test_successful_lifecycle_returns_partial_counters(alerts, lifecycle):
+def test_successful_lifecycle_returns_partial_counters(measured, lifecycle):
     class Mostly(BasePipeline):
         config = _config()
 
@@ -274,12 +222,13 @@ def test_successful_lifecycle_returns_partial_counters(alerts, lifecycle):
     assert result.status == "success" and result.partial is True
     assert result.records_failed == 1
     assert FakePipelineRun.instances[0].records_processed == 9
-    assert alerts.events == []  # 10 % failed: partial but below the alert threshold
+    # 10 % failed: partial, and nothing to look at
+    assert _outcomes(measured("pipeline.run") + measured("pipeline.whole")) == [("demo", "ok", None)] * 2
 
 
 @pytest.mark.unit
-def test_alerting_runs_on_the_pipeline_thread(alerts, lifecycle):
-    """notify() is sync and runs inside _run_sync's worker thread — no event loop needed."""
+def test_measuring_works_on_the_pipeline_thread(measured, lifecycle):
+    """Recording is sync and runs inside _run_sync's worker thread: no event loop needed."""
     seen = {}
 
     class Boom(BasePipeline):
@@ -294,4 +243,4 @@ def test_alerting_runs_on_the_pipeline_thread(alerts, lifecycle):
     worker.join()
 
     assert seen["thread"] != threading.get_ident()
-    assert alerts.keys() == ["pipeline_failed:demo"]
+    assert _outcomes(measured("pipeline.run")) == [("demo", "failed", "RuntimeError")]

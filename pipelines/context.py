@@ -9,7 +9,7 @@ from __future__ import annotations
 import traceback
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Optional, Any
 
 import pytz
@@ -20,12 +20,7 @@ from cv_core.nba_calendar import nba_date_et
 from cv_core.db.models.pipeline_run import PipelineRun
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
-from services.alert_service import AlertEvent, get_alert_service
-
-# A successful run alerts (`pipeline_partial`, warning) when nothing succeeded
-# or more than this share of attempted records failed.
-PARTIAL_ALERT_FAILED_SHARE = 0.20
-PARTIAL_ALERT_DEDUPE = timedelta(hours=24)
+from services import ops_checks
 
 
 @dataclass
@@ -157,8 +152,8 @@ class PipelineContext:
         Mark pipeline as successful and return result.
 
         A run with `records_failed > 0` is still a success but `partial`; the
-        message names the failure reasons and a `pipeline_partial` alert goes
-        out when nothing succeeded or the failed share exceeds 20 %.
+        message names the failure reasons, and services/ops_checks.py says when
+        so much was lost that somebody should look.
 
         Args:
             message: Optional custom success message
@@ -197,7 +192,8 @@ class PipelineContext:
                 failed_share=round(self.failed_share, 3),
                 failure_reasons=self.failure_reasons,
             )
-            self._alert_partial()
+        ops_checks.pipeline_ran(self.pipeline_name, self.run_id, duration, processed=self.records_processed,
+                                lost=self.records_failed, reasons=self.failure_reasons)
 
         return PipelineResult(
             status=ApiStatus.SUCCESS,
@@ -210,31 +206,6 @@ class PipelineContext:
             records_skipped=self.records_skipped,
             partial=partial,
         )
-
-    def _alert_partial(self) -> None:
-        """`pipeline_partial` (warning) when nothing succeeded or > 20 % of attempts failed."""
-        nothing_succeeded = self.records_processed == 0
-        if not nothing_succeeded and self.failed_share <= PARTIAL_ALERT_FAILED_SHARE:
-            return
-        reasons = self._format_reasons(self.failure_reasons)
-        get_alert_service().notify(AlertEvent(
-            key=f"pipeline_partial:{self.pipeline_name}",
-            severity="warning",
-            title=f"Pipeline partial: {self.pipeline_name}",
-            body=(
-                f"{self.records_failed} of {self.records_processed + self.records_failed} records failed "
-                f"({'nothing succeeded' if nothing_succeeded else f'{self.failed_share:.0%} of attempts'}): {reasons}"
-            ),
-            fields={
-                "pipeline": self.pipeline_name,
-                "run_id": str(self.run_id),
-                "processed": self.records_processed,
-                "failed": self.records_failed,
-                "skipped": self.records_skipped,
-                "reasons": reasons,
-            },
-            dedupe=PARTIAL_ALERT_DEDUPE,
-        ))
 
     def mark_failed(self, error: Exception, waiting: bool = False) -> PipelineResult:
         """
@@ -267,6 +238,7 @@ class PipelineContext:
                 traceback=tb,
             )
             self._report_failure(error)
+        ops_checks.pipeline_failed(self.pipeline_name, self.run_id, duration, error, waiting=waiting)
 
         return PipelineResult(
             status=ApiStatus.ERROR,

@@ -5,10 +5,9 @@ matrix), stepping between runs, and both page payloads end to end.
 
 from __future__ import annotations
 
-import json
 import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -16,55 +15,33 @@ from fastapi.testclient import TestClient
 
 from api.v1 import dashboard
 from core.middleware import setup_middleware
-from db.base import db
-from db.models.data_quality_check import DataQualityCheck
-from db.models.data_quality_run import DataQualityRun
 from services.data_quality_service import DataQualityService
+from tests.metric_tables import keep
 
 RANGES = "player_game_stats_stat_ranges_valid"      # structural, critical
 OWNERSHIP = "player_ownership_ran_for_last_game_night"   # timing, warning
 
 
-@pytest.fixture(scope="session")
-def quality_tables(integration_db):
-    db.create_tables([DataQualityRun, DataQualityCheck], safe=True)
-    yield
-
-
-@pytest.fixture(autouse=True)
-def clean_quality_tables(quality_tables):
-    DataQualityCheck.delete().execute()
-    DataQualityRun.delete().execute()
-    yield
-
-
-def _run(minutes_ago: int, checks: list[tuple[str, str, str, int]]) -> str:
-    """A finished run `minutes_ago`, with (name, status, severity, failures) checks."""
-    started = datetime.utcnow() - timedelta(minutes=minutes_ago)
-    failed = sum(1 for _, status, _, _ in checks if status != "passed")
-    run = DataQualityRun.create(
-        status="failed" if failed else "success", triggered_by="schedule",
-        started_at=started, completed_at=started + timedelta(seconds=5),
-        total_checks=len(checks), passed_checks=len(checks) - failed, failed_checks=failed,
-    )
-    for name, status, severity, failures in checks:
-        DataQualityCheck.create(
-            run=run, check_name=name, status=status, severity=severity, failures=failures,
-            message=None if status == "passed" else "something is wrong",
-            details_json=None if status == "passed" else json.dumps({"failures": failures}),
-            duration_ms=3,
-        )
-    return str(run.id)
+def _run(minutes_ago: int, checks: list[tuple[str, str, int]]) -> str:
+    """A finished run `minutes_ago`, with (name, status, failures) checks."""
+    started, run_id = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago), str(uuid.uuid4())
+    keep([{
+        "id": str(uuid.uuid4()), "at": (started + timedelta(seconds=n)).isoformat(), "metric": "quality.check", "subject": name,
+        "outcome": "ok" if status == "passed" else "failed", "value": None if status == "error" else failures,
+        "labels": {"run": run_id, "by": "gofer", **({"broke": "yes"} if status == "error" else {})},
+        "why": None if status == "passed" else "something is wrong", "detail": {"ms": 3000},
+    } for n, (name, status, failures) in enumerate(checks)])
+    return run_id
 
 
 @pytest.fixture
-def three_runs() -> tuple[str, str, str]:
-    oldest = _run(180, [(RANGES, "failed", "critical", 4)])
-    middle = _run(120, [(RANGES, "passed", "critical", 0), (OWNERSHIP, "failed", "warning", 1)])
+def three_runs(metric_tables) -> tuple[str, str, str]:
+    oldest = _run(180, [(RANGES, "failed", 4)])
+    middle = _run(120, [(RANGES, "passed", 0), (OWNERSHIP, "failed", 1)])
     newest = _run(60, [
-        (RANGES, "passed", "critical", 0),
-        (OWNERSHIP, "failed", "warning", 1),
-        ("a_check_since_removed", "error", "critical", 1),
+        (RANGES, "passed", 0),
+        (OWNERSHIP, "failed", 1),
+        ("a_check_since_removed", "error", 1),
     ])
     return oldest, middle, newest
 
@@ -94,7 +71,7 @@ class TestNeighbours:
         assert service.neighbours(oldest) == (None, middle)
         assert service.neighbours(newest) == (middle, None)
 
-    def test_an_unknown_run_has_none(self):
+    def test_an_unknown_run_has_none(self, metric_tables):
         assert DataQualityService().neighbours(str(uuid.uuid4())) == (None, None)
 
 
@@ -120,7 +97,7 @@ class TestOverview:
         assert [run.run_id for run in data.runs] == [newest, middle]
         assert all(len(row.results) == 2 for row in data.checks)
 
-    def test_no_runs_yet_still_lists_the_checks(self):
+    def test_no_runs_yet_still_lists_the_checks(self, metric_tables):
         data = dashboard._build_quality_overview(limit=20)
         assert data.runs == [] and len(data.checks) == len(DataQualityService().checks())
 
@@ -139,8 +116,10 @@ class TestRunDetail:
         assert ownership.definition.group == "timing" and ownership.definition.pipelines == ["player_ownership"]
         assert ranges.status == "passed" and ranges.definition.table == "nba.player_game_stats"
         assert (data.older_run_id, data.newer_run_id) == (middle, None)
+        # From the first check's start to the last one's end
+        assert (data.run.duration_seconds, data.run.triggered_by) == (5.0, "gofer")
 
-    def test_an_unknown_run_is_none(self):
+    def test_an_unknown_run_is_none(self, metric_tables):
         assert dashboard._build_quality_run(str(uuid.uuid4())) is None
 
     @pytest.mark.parametrize("run_id", [

@@ -562,17 +562,20 @@ class TestOwnershipAgainstTheNightBefore:
         assert failing() == {}
 
 
+@pytest.mark.usefixtures("proxy")
 class TestAFailedCheckKeepsItsOffendingRows:
     def _run(self, name: str) -> dict:
         service = DataQualityService()
         # The service's catalogue judges the nights before today; pin this one
         # check to the world's night instead.
         service._checks = {c.name: c for c in build_consistency_checks(through=NIGHT)}
-        run = service.run_checks(check_names=[name], triggered_by="test")
-        outcome, = service.get_run(str(run.id))["checks"]
+        run, (result,) = service.run_checks(check_names=[name], triggered_by="test")
+        # What the run found, and what is read back of it: a point has the ids, and the names come back by them
+        outcome, = service.get_run(run.id)["checks"]
+        assert outcome == result.as_dict()
         return outcome
 
-    def test_the_sample_is_stored_beside_the_count(self, world):
+    def test_the_sample_is_kept_beside_the_count(self, world):
         Game.update(home_score=44).where(Game.game_id == GAME).execute()
 
         outcome = self._run(SCORE)
@@ -596,12 +599,3 @@ class TestAFailedCheckKeepsItsOffendingRows:
     def test_a_passing_check_keeps_nothing(self, world):
         outcome = self._run(SCORE)
         assert (outcome["status"], outcome["details"]) == ("passed", None)
-
-    def test_a_warning_does_not_alert(self, world, monkeypatch):
-        sent = []
-        monkeypatch.setattr(
-            "services.data_quality_service.get_alert_service",
-            lambda: type("Alerts", (), {"notify": lambda self, event: sent.append(event)})(),
-        )
-        Game.update(home_score=44).where(Game.game_id == GAME).execute()
-        assert self._run(SCORE)["status"] == "failed" and sent == []

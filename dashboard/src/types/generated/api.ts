@@ -930,6 +930,8 @@ export interface MetricRule {
   do: string;
   kind: string;
   level: string;
+  /** Which subjects it is for. Empty: every one no other rule names */
+  subjects: string[];
   title: string;
 }
 
@@ -3374,11 +3376,9 @@ export interface routes {
    * + smoke tests). Called by gofer daily at 2AM CST and available for manual dashboard triggers. When
    * source=manual the endpoint self-records to cron_job_runs so the result appears in the scheduler
    * timeline and deployments section immediately. Gofer triggered runs are recorded by gofer's
-   * reporter instead. Any dispatch failing answers **502** `{status: "error", data: outcomes}` (so the
-   * gofer records a failure and its streak alert can fire) and posts a `deploy_dispatch_failed` alert
-   * to the ops webhook. Requires: GITHUB_DEPLOY_TOKEN — GitHub PAT with repo + workflow scopes
-   * BACKEND_GITHUB_REPO — e.g. "username/backend" DATA_PLATFORM_GITHUB_REPO — e.g.
-   * "username/data-platform"
+   * reporter instead. Any dispatch failing answers **502** `{status: "error", data: outcomes}`.
+   * Requires: GITHUB_DEPLOY_TOKEN — GitHub PAT with repo + workflow scopes BACKEND_GITHUB_REPO — e.g.
+   * "username/backend" DATA_PLATFORM_GITHUB_REPO — e.g. "username/data-platform"
    */
   "POST /v1/internal/pipelines/deploy": {
     query: {
@@ -3855,7 +3855,10 @@ export interface routes {
     takes: undefined;
     answers: DataQualityRunResponse;
   };
-  /** One Railway event. 200 whatever it was (Railway retries anything else, three times). */
+  /**
+   * One Railway event. 200 unless the owners should hear of it and couldn't be told: Railway tries
+   * again then.
+   */
   "POST /v1/webhooks/railway": {
     query: undefined;
     takes: { [key: string]: unknown };
