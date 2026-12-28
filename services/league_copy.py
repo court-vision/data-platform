@@ -21,8 +21,12 @@ beside the league's own.
 
 **Somebody who is waiting** (a page about to draw the league) gets the league and its free agents as they are now,
 in two reads at once, and the next period with them: a move made after a day's first game counts from there. The
-rest of the periods ahead aren't asked about then: when the league has changed, the copy says that they are owed
-(`days_checked_at` is empty), and the next look asks.
+rest of the periods ahead aren't asked about then.
+
+**After a move the periods ahead are owed a read**, and the copy says so (`days_checked_at` is empty): whoever draws
+one of them reads ESPN itself until they have had it. The look that saw the move asks, unless somebody waited for it,
+and the next one asks again: ESPN's answers can trail a move by a moment (TRAILS), and one that did would otherwise
+stand for an hour.
 
 **A period that ends is read once more**, as it ended, and then never again.
 
@@ -86,6 +90,8 @@ AHEAD = 14
 BEHIND = 14
 # How often every period ahead is asked about when nothing says one has changed
 AHEAD_EVERY = timedelta(hours=1)
+# How far ESPN's answers may trail a move: a second at most in the 80 we sent in the week to Dec 28, 2026
+TRAILS = timedelta(seconds=5)
 # ESPN reads at once, for the periods ahead
 AT_ONCE = 6
 
@@ -126,6 +132,7 @@ class Known:
     last_period: Optional[int] = None   # the season's
     etag: Optional[str] = None
     free_agents_etag: Optional[str] = None
+    changed_at: Optional[datetime] = None
     checked_at: Optional[datetime] = None
     ahead_checked_at: Optional[datetime] = None                       # None: they are owed a read
     etags: dict[int, Optional[str]] = field(default_factory=dict)     # of each period kept
@@ -154,7 +161,8 @@ class Copied:
     changed: tuple[str, ...]            # "league", "free agents", and the periods by number
     read_as: SignIn
     moved: tuple[str, ...] = ()         # the names of the fields that did, of the league as it is now
-    ahead_owed: bool = False            # the periods ahead haven't been asked about since it changed
+    ahead_asked: bool = False           # every period ahead has been asked about
+    ahead_owed: bool = False            # but they are to be asked about (again): somebody has made a move
 
 
 # ------------------------------- which leagues ------------------------------- #
@@ -187,7 +195,7 @@ def _load(league_id: int) -> Optional[Known]:
         return None
     copy = (LeagueCopy
             .select(LeagueCopy.version, LeagueCopy.scoring_period_id, LeagueCopy.etag, LeagueCopy.free_agents_etag,
-                    LeagueCopy.read_as, LeagueCopy.checked_at, LeagueCopy.days_checked_at,
+                    LeagueCopy.read_as, LeagueCopy.changed_at, LeagueCopy.checked_at, LeagueCopy.days_checked_at,
                     LAST_PERIOD.alias("last_period"))
             .where(LeagueCopy.league == league_id).namedtuples().first())
     teams = sorted(Team.select().where((Team.league == league_id) & of_an_account()).order_by(Team.team_id),
@@ -202,8 +210,8 @@ def _load(league_id: int) -> Optional[Known]:
              .where((LeagueCopyDay.league == league_id)
                     & (LeagueCopyDay.scoring_period_id >= copy.scoring_period_id)).tuples())
     return replace(known, version=copy.version, period=copy.scoring_period_id, last_period=copy.last_period,
-                   etag=copy.etag, free_agents_etag=copy.free_agents_etag, checked_at=copy.checked_at,
-                   ahead_checked_at=copy.days_checked_at, etags=dict(etags))
+                   etag=copy.etag, free_agents_etag=copy.free_agents_etag, changed_at=copy.changed_at,
+                   checked_at=copy.checked_at, ahead_checked_at=copy.days_checked_at, etags=dict(etags))
 
 
 def _sign_in(team: Team) -> Optional[SignIn]:
@@ -336,7 +344,6 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
         found[period] = rosters(league)
     answer = without_rosters(league) if league is not None else None
     free = free_agents(reading.free_agents.payload) if reading.free_agents.payload is not None else None
-    ahead_owed = not reading.ahead_asked and (league is not None or known.ahead_checked_at is None)
     with db.atomic():
         copy = LeagueCopy.select(LeagueCopy.version, LeagueCopy.answer, LeagueCopy.free_agents).where(
             LeagueCopy.league == known.league_id).for_update().namedtuples().first()
@@ -348,10 +355,14 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
         league_changed = answer is not None and (copy is None or answer != copy.answer)
         free_changed = free is not None and (copy is None or free != copy.free_agents)
         version = known.version + (1 if changed or league_changed or free_changed else 0)
+        moves_made = copy is not None and league is not None and (
+            period != known.period or _moves(answer, found[period]) != _moves(copy.answer, before.get(period) or []))
+        ahead_stands = reading.ahead_asked and (known.changed_at is None or now - known.changed_at >= TRAILS)
+        ahead_owed = moves_made or (known.ahead_checked_at is None and not ahead_stands)
 
         row = {"scoring_period_id": period, "etag": reading.league.etag, "free_agents_etag": reading.free_agents.etag,
                "read_as": reading.sign_in.team_id, "checked_at": now,
-               **({"days_checked_at": now} if reading.ahead_asked else {"days_checked_at": None} if ahead_owed else {}),
+               **({"days_checked_at": None} if ahead_owed else {"days_checked_at": now} if reading.ahead_asked else {}),
                **({"answer": answer} if league_changed else {}), **({"free_agents": free} if free_changed else {}),
                **({"version": version, "changed_at": now} if version > known.version else {})}
         if copy is not None:
@@ -381,7 +392,14 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
     return Copied(
         known, version, period, _last_period(league) if league is not None else known.last_period,
         (*(["league"] if league_changed else []), *(["free agents"] if free_changed else []), *map(str, changed)),
-        reading.sign_in, tuple(sorted(names)[:MOVED]), ahead_owed)
+        reading.sign_in, tuple(sorted(names)[:MOVED]), reading.ahead_asked, ahead_owed)
+
+
+def _moves(answer: Optional[dict], teams: list[dict]) -> tuple[object, set[tuple]]:
+    """What shows that somebody has made a move: the moves themselves, and who is where. A lock, an injury word or a
+    score is none, and leaves the periods ahead as they are."""
+    return (answer or {}).get("transactions"), {(team["id"], entry["playerId"], entry["lineupSlotId"])
+                                                for team in teams for entry in team["roster"]["entries"]}
 
 
 async def refresh(league_id: int, espn: ESPNExtractor, *, since: Optional[datetime] = None) -> Optional[Copied]:

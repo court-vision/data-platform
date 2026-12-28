@@ -131,6 +131,48 @@ def test_a_lineup_set_for_a_later_day_changes_it_and_the_days_after(league, espn
     assert lineup(league, 68)[1] == (4, "ACTIVE") and lineup(league, 69)[1] == (12, "ACTIVE")
 
 
+def test_the_days_ahead_are_asked_about_once_more_after_a_move(league, espn, monkeypatch):
+    """ESPN's answer about a day can trail the move that changed it."""
+    look(league)
+    trailing = [espn.answer(league_copy.AHEAD_VIEWS, day, league_copy.NO_MATCHUPS) for day in range(67, 81)]
+    espn.set_lineup(1, {3: 11}, 69)
+    answer = espn.answer
+    monkeypatch.setattr(espn, "answer", lambda views, period=None, headers=None:
+                        trailing[period - 67] if period else answer(views, period, headers))
+    at = NOW + timedelta(minutes=5)
+    assert look(league, at).due_at == at + timedelta(seconds=10)
+    assert lineup(league, 69)[3][0] == 12 and copies.ahead(league, range(66, 90), 1).keys() == {67}
+
+    monkeypatch.setattr(espn, "answer", answer)
+    at += timedelta(seconds=10)
+    assert look(league, at).due_at == at + timedelta(minutes=15)
+    assert lineup(league, 69)[3][0] == 11 and copies.ahead(league, range(66, 90), 1).keys() == {*range(67, 81)}
+
+
+def test_what_no_manager_did_leaves_the_days_ahead_as_they_are(league, espn):
+    """Locks, scores and injury words move all through a night of games."""
+    look(league)
+    espn.locked, espn.points, espn.words[1] = {1, 2}, 120.0, "OUT"
+    at = NOW + timedelta(minutes=5)
+    assert look(league, at, asked_at=at).due_at == at + timedelta(minutes=15)
+    assert kept(league).version == 2 and copies.ahead(league, [70]).keys() == {70}
+
+
+def test_the_days_ahead_are_read_together_and_for_one_team(league, espn):
+    look(league)
+    espn.set_lineup(1, {3: 11}, 69)
+    look(league, NOW + timedelta(seconds=10))
+    look(league, NOW + timedelta(seconds=20))
+    league_now = copies.read(league).answer
+    for team, period in ((1, 68), (1, 69), (2, 69)):
+        [found] = copies.ahead(league, [67, period], team)[period]
+        [whole] = [t for t in copies.read(league, period).answer["teams"] if t["id"] == team]
+        assert copies.as_answered({**league_now, "teams": [{"id": team, "name": f"Team {team}"}]}, period, [found],
+                                  as_now=league_now["teams"])["teams"][0]["roster"] == whole["roster"]
+    assert [t["id"] for t in copies.ahead(league, [69])[69]] == [1, 2]
+    assert copies.ahead(league, [65, 66, 90]) == copies.ahead(league, [69], 3) == copies.ahead(league + 1, [69]) == {}
+
+
 def test_an_injury_word_is_on_every_day_ahead_at_once(league, espn, monkeypatch):
     look(league)
     answer = espn.answer
@@ -151,6 +193,7 @@ def test_a_player_picked_up_for_tomorrow_is_there_from_tomorrow(league, espn):
     espn.set_lineup(1, {3: None, 7: 12}, 67, kind="FREEAGENT")
     look(league, NOW + timedelta(seconds=10))
     assert set(lineup(league, 66)) == {1, 2, 3} and set(lineup(league, 67)) == {1, 2, 7}
+    look(league, NOW + timedelta(seconds=20))
     # Nobody has him today, so his word comes with the days that do, which are asked about every hour
     espn.words[7] = "DAY_TO_DAY"
     look(league, NOW + timedelta(minutes=30))
@@ -302,10 +345,11 @@ def test_who_waits_gets_the_league_as_it_is_now_and_the_next_day_and_the_others_
     assert [lineup(league, p)[3] for p in (66, 67, 68)] == [(11, "ACTIVE"), (11, "ACTIVE"), (12, "ACTIVE")]
     assert (kept(league).checked_at, kept(league).days_checked_at) == (at, None)
     assert answer.due_at == at and answer.mark is None      # the comparison isn't theirs to wait for either
-    espn.asked.clear()
-    assert look(league, at, open_until=at + timedelta(minutes=3)).due_at == at + timedelta(seconds=10)
-    assert len(espn.asked) == 2 + 14 and lineup(league, 68)[3] == (11, "ACTIVE")
-    assert kept(league).days_checked_at == at
+    for asked, at, stands in ((2 + 14, at, None), (2 + 14, at + timedelta(seconds=10), at + timedelta(seconds=10))):
+        espn.asked.clear()
+        assert look(league, at, open_until=at + timedelta(minutes=3)).due_at == at + timedelta(seconds=10)
+        assert len(espn.asked) == asked and lineup(league, 68)[3] == (11, "ACTIVE")
+        assert kept(league).days_checked_at == stands
 
 
 def test_who_waits_for_a_league_that_stands_leaves_the_days_as_they_were(league, espn):
@@ -379,7 +423,8 @@ def test_a_season_that_is_over_is_not_asked_about_again(league, espn):
     espn.period, espn.last = 174, 174
     assert look(league).due_at == NOW + timedelta(minutes=15) and league_flow.timers(NOW)
     espn.turn()
-    assert look(league).due_at is None and league_flow.timers(NOW) == []
+    assert look(league).due_at == NOW + timedelta(seconds=10) and league_flow.timers(NOW) == []
+    assert look(league, NOW + timedelta(seconds=10)).due_at is None
     assert look(league, open_until=NOW + timedelta(minutes=1)).due_at == NOW + timedelta(seconds=10)
 
 
