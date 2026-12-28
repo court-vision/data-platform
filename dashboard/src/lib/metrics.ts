@@ -113,6 +113,13 @@ export function metricHref({ service, name }: { service: string; name: string },
   return window === "30d" ? path : `${path}?window=${window}`
 }
 
+/** The alerts of several answers, each once. One that has ended in any of them has ended: a problem that comes back is another alert. */
+export function eachOnce(alerts: readonly MetricAlert[]): MetricAlert[] {
+  const found = new Map<number, MetricAlert>()
+  for (const alert of alerts) if (!found.has(alert.id) || alert.closed_at != null) found.set(alert.id, alert)
+  return [...found.values()]
+}
+
 export function openAlerts(alerts: readonly MetricAlert[]): MetricAlert[] {
   return alerts.filter((alert) => alert.closed_at == null)
 }

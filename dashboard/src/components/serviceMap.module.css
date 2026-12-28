@@ -1,0 +1,289 @@
+/*
+ * The Overview's map of the services: a card each, and the lines between them. Red is only what failed or is down, green
+ * only what is up or happening now.
+ */
+
+.map {
+  position: relative;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity 120ms ease;
+}
+
+.line[data-lit="true"] {
+  stroke: var(--text-2);
+}
+
+.line[data-lit="false"] {
+  opacity: 0.35;
+}
+
+/* What had a point in the last two minutes: dashes that run the way it goes. */
+.moving {
+  stroke: var(--live);
+  stroke-dasharray: 3 13;
+  animation: run 1.1s linear infinite;
+}
+
+@keyframes run {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving {
+    animation: none;
+  }
+}
+
+.lineLabel {
+  position: absolute;
+  padding: 1px 4px;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--text-2);
+  white-space: nowrap;
+  cursor: default;
+  transition: opacity 120ms ease;
+}
+
+.lineLabel[data-side="above"] {
+  transform: translate(-50%, calc(-100% - 3px));
+}
+
+.lineLabel[data-side="beside"] {
+  transform: translate(5px, -50%);
+}
+
+.lineLabel[data-lit="false"] {
+  opacity: 0.45;
+}
+
+/* ---------------------------------------------------------------- the cards */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 639.98px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.behind {
+  margin: 22px 0 8px;
+}
+
+.card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  padding: 9px 11px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: calc(7px * var(--round, 1));
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.card:hover {
+  background: var(--surface-2);
+}
+
+.card[data-state="down"] {
+  border-color: var(--down);
+}
+
+.card[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 18px;
+}
+
+.dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+.dot[data-state="up"] {
+  background: var(--live);
+  box-shadow: none;
+}
+
+.dot[data-state="down"] {
+  background: var(--down);
+  box-shadow: none;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.word,
+.alerts {
+  flex-shrink: 0;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.word {
+  margin-left: auto;
+}
+
+.alerts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--warn);
+}
+
+.role {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-3);
+}
+
+.card[data-state="down"] .word,
+.card[data-state="down"] .role {
+  color: var(--down);
+}
+
+.figures {
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+  margin-top: 7px;
+  overflow: hidden;
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.value,
+.figureLabel {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  line-height: 17px;
+}
+
+.value[data-bad] {
+  color: var(--down);
+}
+
+.figureLabel {
+  font-size: 9.5px;
+  line-height: 13px;
+  color: var(--text-3);
+}
+
+/* Two cards to a row on a phone, or five beside each other on a small laptop: three figures have 150 pixels. */
+@container (max-width: 180px) {
+  .figures {
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .value {
+    font-size: 11.5px;
+  }
+
+  .figureLabel {
+    font-size: 9px;
+  }
+}
+
+/* ---------------------------------------------------------------- an hour a bar */
+
+.hours {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 22px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+
+.grid .hours {
+  margin-top: 8px;
+}
+
+.hour {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+  min-width: 0;
+  height: 100%;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+.fine,
+.failed {
+  flex-shrink: 0;
+  min-height: 2px;
+  border-radius: 1px 1px 0 0;
+}
+
+.fine {
+  background: color-mix(in srgb, var(--text-3) 70%, transparent);
+}
+
+.failed {
+  background: var(--down);
+}

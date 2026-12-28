@@ -7,7 +7,7 @@ Postgres, our own code, ...). Read from our own metrics, one point per request.
 Everything takes the pipeline bearer token.
 
 Routes:
-    GET /v1/dashboard/latency           — every route over a window, slowest overall first
+    GET /v1/dashboard/latency           — every route over a window, slowest overall first, of one service or of all
     GET /v1/dashboard/latency/route     — one route: its times over the window and its slowest requests
     GET /v1/dashboard/latency/questions — what the backend asks the features service: how often, how fast, what failed
 """
@@ -19,7 +19,7 @@ from fastapi import APIRouter, Query, Security
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.latency import LatencyResponse, LatencyWindow, QuestionsResponse, RouteLatencyResponse
-from services.latency_service import SERVICE, build_overview, build_route
+from services.latency_service import ALL, build_overview, build_route
 from services.question_service import build_questions
 
 router = APIRouter(
@@ -29,18 +29,19 @@ router = APIRouter(
 )
 
 _WINDOW = Query("24h", description="How far back: 1h, 24h, 7d or 30d")
-_SERVICE = Query(SERVICE, max_length=40, description="The service whose routes they are")
-
+_SERVICES = Query(ALL, max_length=40, description="The service whose requests they are, or `all` of theirs")
+_SERVICE = Query("backend", max_length=40, description="The service whose route it is")
 
 _UNAVAILABLE = "Nothing is measured yet: the backend has not created the metrics tables"
 
 
 @router.get("", response_model=LatencyResponse)
-async def get_latency(window: LatencyWindow = _WINDOW, service: str = _SERVICE) -> LatencyResponse:
+async def get_latency(window: LatencyWindow = _WINDOW, service: str = _SERVICES) -> LatencyResponse:
     """
     Every route that answered in the window: its request count, 5xx count,
     p50/p95/p99, and the mean request split into where the time went. Routes
-    are ordered by the time they cost the service (requests × mean).
+    are ordered by the time they cost the service (requests × mean). Of all
+    services at once, each one's own numbers too, and what else they time.
     """
     data = await run_in_db_thread(build_overview, window, service)
     if not data.available:

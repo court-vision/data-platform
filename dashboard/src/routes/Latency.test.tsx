@@ -19,7 +19,7 @@ const routeLatencyQuery = (method: string, route: string, window: LatencyWindow,
 // by hand, and is read as text.
 
 const MATCHUP: RouteLatency = {
-  method: "GET", route: "/v1/matchups/live/{team_id}", requests: 40, people: 0, errors: 2,
+  service: "backend", method: "GET", route: "/v1/matchups/live/{team_id}", requests: 40, people: 0, errors: 2,
   p50_ms: 180, p95_ms: 900, p99_ms: 1400, mean_ms: 260, max_ms: 1500,
   parts: { espn: 200, postgres: 20, app: 35, wait: 5 }, calls: { espn: 1, postgres: 3 },
   network: { espn: { connect: 10, tls: 30, send: 1, reply: 140, receive: 15, other: 4 } }, network_requests: 40,
@@ -27,7 +27,7 @@ const MATCHUP: RouteLatency = {
   wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
 }
 const RANKINGS: RouteLatency = {
-  method: "GET", route: "/v1/rankings", requests: 1200, people: 0, errors: 0,
+  service: "backend", method: "GET", route: "/v1/rankings", requests: 1200, people: 0, errors: 0,
   p50_ms: 7, p95_ms: 30, p99_ms: 45, mean_ms: 8, max_ms: 80,
   parts: { postgres: 3, app: 5 }, calls: { postgres: 2 }, network: {}, network_requests: 1200, new_connections: {},
   open_ms: {}, wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
@@ -37,7 +37,7 @@ function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
   return {
     service: "backend", services: ["backend"], window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
     totals: { requests: 1240, errors: 2, p50_ms: 9, p95_ms: 400, p99_ms: 1100, mean_ms: 18, max_ms: 1500 },
-    routes: [MATCHUP, RANKINGS],
+    by_service: [], timed: [], routes: [MATCHUP, RANKINGS],
     ...overrides,
   }
 }
@@ -64,7 +64,7 @@ function sortedBy(html: string): [string, string] | null {
 
 describe("Latency", () => {
   test("lists the routes costliest first, each with its split and a link to its page", () => {
-    const html = render(<Latency />, "/latency", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview()))
+    const html = render(<Latency />, "/latency?service=backend", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview()))
 
     // 40 × 260 ms beats 1,200 × 8 ms.
     expect(routeNames(html)).toEqual(["/v1/matchups/live/{team_id}", "/v1/rankings"])
@@ -89,7 +89,7 @@ describe("Latency", () => {
 
   test("ordered by tag, the routes group by what they call", () => {
     const chat: RouteLatency = { ...RANKINGS, route: "/v1/internal/ai/chat", method: "POST", requests: 3, mean_ms: 5000, parts: { claude: 4800, app: 200 } }
-    const html = render(<Latency />, "/latency?sort=tag", (client) =>
+    const html = render(<Latency />, "/latency?service=backend&sort=tag", (client) =>
       client.setQueryData(latencyQuery("24h").queryKey, overview({ routes: [RANKINGS, MATCHUP, chat] })),
     )
     expect(routeNames(html)).toEqual(["/v1/internal/ai/chat", "/v1/matchups/live/{team_id}", "/v1/rankings"])
@@ -97,7 +97,7 @@ describe("Latency", () => {
   })
 
   test("the order and the window come from the URL", () => {
-    const html = render(<Latency />, "/latency?window=7d&sort=requests", (client) =>
+    const html = render(<Latency />, "/latency?service=backend&window=7d&sort=requests", (client) =>
       client.setQueryData(latencyQuery("7d").queryKey, overview({ window: "7d" })),
     )
     expect(routeNames(html)).toEqual(["/v1/rankings", "/v1/matchups/live/{team_id}"])
@@ -107,11 +107,11 @@ describe("Latency", () => {
 
   test("a column's head orders the table either way", () => {
     const fill = (client: QueryClient) => client.setQueryData(latencyQuery("24h").queryKey, overview())
-    const fewest = render(<Latency />, "/latency?sort=requests&dir=asc", fill)
+    const fewest = render(<Latency />, "/latency?service=backend&sort=requests&dir=asc", fill)
     expect(routeNames(fewest)).toEqual(["/v1/matchups/live/{team_id}", "/v1/rankings"])
     expect(sortedBy(fewest)).toEqual(["Requests", "ascending"])
 
-    const byName = render(<Latency />, "/latency?sort=route", fill)
+    const byName = render(<Latency />, "/latency?service=backend&sort=route", fill)
     expect(routeNames(byName)).toEqual(["/v1/matchups/live/{team_id}", "/v1/rankings"])
     expect(sortedBy(byName)).toEqual(["Route", "ascending"])
 
@@ -122,7 +122,7 @@ describe("Latency", () => {
 
   test("while another window loads, the text names the window of the numbers on screen", () => {
     // The 30d answer has not landed: the 24h one stands in for it.
-    const html = render(<Latency />, "/latency?window=30d", (client) =>
+    const html = render(<Latency />, "/latency?service=backend&window=30d", (client) =>
       client.setQueryData(latencyQuery("30d").queryKey, overview({ window: "24h" })),
     )
     expect(html).toContain("in the last 24h")
@@ -131,7 +131,7 @@ describe("Latency", () => {
   })
 
   test("before the backend writes any timings, the page says so", () => {
-    const html = render(<Latency />, "/latency", (client) =>
+    const html = render(<Latency />, "/latency?service=backend", (client) =>
       client.setQueryData(latencyQuery("24h").queryKey, overview({ available: false, routes: [] })),
     )
     expect(html).toContain("No request timings yet.")
@@ -141,7 +141,7 @@ describe("Latency", () => {
 
 describe("Latency's services", () => {
   const QUERY: RouteLatency = {
-    ...RANKINGS, method: "POST", route: "/query", requests: 90, errors: 3, mean_ms: 40, parts: {}, calls: {}, network_requests: 0,
+    ...RANKINGS, service: "sqlmate", method: "POST", route: "/query", requests: 90, errors: 3, mean_ms: 40, parts: {}, calls: {}, network_requests: 0,
   }
 
   test("the picker lists every service that times its requests, and the one in the URL is pressed", () => {
@@ -162,46 +162,96 @@ describe("Latency's services", () => {
     expect(html).toContain(">3.60 s</td>")
   })
 
-  test("with one service there is nothing to pick", () => {
-    const html = render(<Latency />, "/latency", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview()))
-    expect(html).not.toContain(">Service<")
-  })
-
-  test("one that isn't on screen can be picked, though no other times its requests", () => {
-    const html = render(<Latency />, "/latency", (client) =>
+  test("the service in the URL can be left, whatever times its requests", () => {
+    const html = render(<Latency />, "/latency?service=backend", (client) =>
       client.setQueryData(latencyQuery("24h").queryKey, overview({ services: ["data-platform"], routes: [] })))
-    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*data-platform</)
     expect(html).toMatch(pressed("backend"))
-
-    const picked = render(<Latency />, "/latency?service=data-platform", (client) =>
-      client.setQueryData(latencyQuery("24h", "data-platform").queryKey, overview({ service: "data-platform", services: ["data-platform"], routes: [QUERY] })))
-    expect(picked).toMatch(/<button[^>]*>(?:<[^>]*>)*backend</)
+    for (const other of ["All", "data platform"]) expect(html).toMatch(new RegExp(`<button[^>]*>(?:<[^>]*>)*${other}<`))
   })
 
   test("a shorter window can be picked while a long one still loads", () => {
     const loading = (path: string) => render(<Latency />, path, () => {})
     expect(loading("/latency?service=sqlmate&window=30d")).toMatch(/<button[^>]*>(?:<[^>]*>)*24h</)
-    expect(loading("/latency?window=30d").split(">Over<")).toHaveLength(2)
+    expect(loading("/latency?service=backend&window=30d").split(">Over<")).toHaveLength(2)
   })
 
-  test("a window that can't be loaded keeps the way to a shorter one, and back to the backend", () => {
+  test("a window that can't be loaded keeps the way to a shorter one, and back to them all", () => {
     const html = render(<Latency />, "/latency?service=sqlmate&window=30d", (client) => {
       client.setDefaultOptions({ queries: { retryOnMount: false } })
       client.getQueryCache().build(client, { queryKey: latencyQuery("30d", "sqlmate").queryKey }).setState({ status: "error", error: new Error("timed out") })
     })
     expect(html).toContain("Could not load the timings: timed out")
     expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*24h</)
-    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*backend</)
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*All</)
   })
 
   test("how many people used a route has its column once a service knows who asks", () => {
     const page = (routes: RouteLatency[]) =>
-      render(<Latency />, "/latency?sort=people", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview({ routes })))
+      render(<Latency />, "/latency?service=backend&sort=people", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview({ routes })))
     const html = page([{ ...MATCHUP, people: 3 }, { ...RANKINGS, people: 21 }])
     expect(sortedBy(html)).toEqual(["People", "descending"])
     expect(routeNames(html)).toEqual(["/v1/rankings", "/v1/matchups/live/{team_id}"])
     expect(html).toContain(">21</td>")
     expect(page([MATCHUP, RANKINGS])).not.toContain(">People<")
+  })
+})
+
+describe("Latency of all services", () => {
+  const QUERY: RouteLatency = { ...RANKINGS, service: "sqlmate", method: "POST", route: "/query", requests: 90, errors: 3, parts: {}, calls: {} }
+  const every = (overrides: Partial<LatencyOverview> = {}) =>
+    overview({
+      service: "all", services: ["backend", "sqlmate"], routes: [MATCHUP, QUERY],
+      by_service: [
+        { service: "backend", requests: 40, errors: 0, p50_ms: 180, p95_ms: 900, p99_ms: 1400, mean_ms: 260, max_ms: 1500 },
+        { service: "sqlmate", requests: 90, errors: 3, p50_ms: 7, p95_ms: 30, p99_ms: 45, mean_ms: 8, max_ms: 80 },
+      ],
+      timed: [{ service: "backend", name: "browser.trip", about: "The way between a page and the backend", points: 1204, failed: 2, p50_ms: 52, p95_ms: 210, max_ms: 4100 }],
+      ...overrides,
+    })
+  const page = (data: LatencyOverview, search = "") =>
+    render(<Latency />, `/latency${search}`, (client) => client.setQueryData(latencyQuery(data.window, "all").queryKey, data))
+  const row = (html: string, words: string) => html.split("<tr").find((part) => part.includes(words))!
+
+  test("it is what the page opens on: each service beside the others, its name leading to its own", () => {
+    const html = page(every())
+    expect(html).toMatch(pressed("All"))
+    const sqlmate = row(html.split('aria-label="Services"')[1], ">sqlmate<")
+    expect(sqlmate).toContain('href="/latency?service=sqlmate"')
+    expect(sqlmate).toContain(">7.0 ms</td>")
+    expect(sqlmate).toMatch(/class="num bad">3</)
+    expect(page(every({ window: "7d" }), "?window=7d")).toContain('href="/latency?window=7d&amp;service=sqlmate"')
+  })
+
+  test("a route says whose it is, and only one that says where its time went has a tag and a bar", () => {
+    const html = page(every())
+    expect(routeNames(html)).toEqual([MATCHUP.route, "/query"])
+    const [matchup, query] = [row(html, MATCHUP.route), row(html, ">/query<")]
+    expect(matchup).toContain(">backend</td>")
+    expect(matchup).toContain('data-group="espn"')
+    expect(query).toContain(">sqlmate</td>")
+    expect(query).not.toContain("data-group=")
+    expect(query).toContain('service=sqlmate"')
+    expect(html).not.toContain("Questions to features")
+  })
+
+  test("of many routes the costliest are shown, with the way to the rest", () => {
+    const routes = Array.from({ length: 40 }, (_, i) => ({ ...QUERY, route: `/q${i}`, requests: 1000 - i }))
+    const html = page(every({ routes }))
+    expect(routeNames(html)).toEqual(routes.slice(0, 25).map((r) => r.route))
+    expect(html).toContain(">Show all 40</button>")
+    // One service's own are all there
+    expect(routeNames(render(<Latency />, "/latency?service=sqlmate", (client) =>
+      client.setQueryData(latencyQuery("24h", "sqlmate").queryKey, overview({ service: "sqlmate", routes }))))).toHaveLength(40)
+  })
+
+  test("whatever else is timed is under them, by the service it is about", () => {
+    const html = page(every())
+    const trip = row(html.split('aria-label="Everything else we time"')[1], "browser.trip")
+    expect(trip).toContain('href="/metrics/backend/browser.trip"')
+    expect(trip).toContain(">website</td>")
+    expect(trip).toContain(">52 ms</td>")
+    expect(trip).toContain(">4.10 s</td>")
+    expect(page(every({ timed: [] }))).not.toContain("Everything else we time")
   })
 })
 
@@ -228,7 +278,7 @@ function questions(overrides: Partial<QuestionsOverview> = {}): QuestionsOvervie
 
 describe("Latency's questions to features", () => {
   function page(data: QuestionsOverview | null, window: LatencyWindow = "24h"): string {
-    return render(<Latency />, window === "24h" ? "/latency" : `/latency?window=${window}`, (client) => {
+    return render(<Latency />, window === "24h" ? "/latency?service=backend" : `/latency?service=backend&window=${window}`, (client) => {
       client.setQueryData(latencyQuery(window).queryKey, overview({ window }))
       if (data) client.setQueryData(questionsQuery(window).queryKey, data)
     })
@@ -271,7 +321,7 @@ describe("Latency's questions to features", () => {
   })
 
   test("they show whatever the timings' state", () => {
-    const html = render(<Latency />, "/latency", (client) => client.setQueryData(questionsQuery("24h").queryKey, questions()))
+    const html = render(<Latency />, "/latency?service=backend", (client) => client.setQueryData(questionsQuery("24h").queryKey, questions()))
     expect(html).toContain("Loading latency")
     expect(html).toContain("1,249 answered in the last 24h")
   })
@@ -417,7 +467,7 @@ describe("LatencyRoute", () => {
     )
     expect(html).toContain("No GET requests to this route in the last 1h.")
     expect(html).toMatch(pressed("1h"))
-    expect(html).toContain('href="/latency?window=1h"')
+    expect(html).toContain('href="/latency?window=1h&amp;service=backend"')
   })
 
   test("a route of a service that says only how long it took", () => {

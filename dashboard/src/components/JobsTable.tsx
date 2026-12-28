@@ -3,7 +3,7 @@ import { StatusBadge } from "@/components/StateBadge"
 import type { Schemas } from "@/lib/api"
 import { formatCentral, formatDuration, relativeTime } from "@/lib/time"
 import s from "./sheet.module.css"
-import j from "./overview.module.css"
+import j from "./data.module.css"
 
 type Job = Schemas["PipelineJobInfo"]
 

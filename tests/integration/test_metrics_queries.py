@@ -14,8 +14,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from db.base import db
-from tests.metric_tables import drop_metric_tables
-from services.metrics_service import _CLOSED_ALERTS_SQL, build_metric, build_overview
+from tests.metric_tables import drop_metric_tables, keep
+from services.metrics_service import _CLOSED_ALERTS_SQL, build_metric, build_now, build_overview
 
 pytestmark = pytest.mark.integration
 
@@ -131,3 +131,61 @@ def test_before_the_backend_has_made_the_tables(integration_db):
     drop_metric_tables()
     assert build_overview("7d", NOW).available is False
     assert build_metric("backend", "espn.move", "7d", None, NOW).available is False
+
+
+def lately(minutes_ago, metric, outcome="ok", *, service="backend", **more):
+    keep([{"id": str(uuid.uuid4()), "at": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "metric": metric, "outcome": outcome,
+           **more}], service)
+
+
+def test_the_last_24_hours_of_every_metric_hour_by_hour(metric_tables):
+    declare("api.request")
+    declare("engine.build", "features")
+    declare("quiet.one", "sqlmate")
+    declare("no.longer", gone_at=NOW)
+    for minutes_ago, ms, outcome in ((0, 10, "ok"), (59, 20, "ok"), (61, 30, "refused"), (24 * 60 - 1, 940, "failed")):
+        lately(minutes_ago, "api.request", outcome, value=ms, subject="GET /v1/rankings")
+    lately(24 * 60, "api.request", "failed", value=9999)            # just before the first hour
+    lately(-1, "api.request", "failed", value=9999)                 # after the last
+    lately(5, "engine.build", service="features")
+    lately(5, "no.longer")
+
+    found = build_now(NOW)
+    assert (found.since, found.until) == (NOW - timedelta(days=1), NOW)
+    assert found.services == ["backend", "features", "sqlmate"]
+    requests, build = found.metrics
+    assert (requests.service, requests.name, requests.unit, requests.last_at) == ("backend", "api.request", "ms", NOW)
+    assert (requests.ok, requests.refused, requests.failed) == (2, 1, 1)
+    assert requests.hours == [1, *[0] * 21, 1, 2] and requests.failed_hours == [1, *[0] * 23]
+    assert (requests.p50, requests.longest) == (25, 940) and requests.p95 == pytest.approx(803.5)
+    assert (build.name, build.p50, build.hours[-1]) == ("engine.build", None, 1)
+
+
+def test_a_point_that_stands_for_many_counts_as_many(metric_tables):
+    declare()
+    point(1, stands_for=20)
+    assert build_now(NOW).metrics[0].ok == 20 and build_now(NOW).metrics[0].hours[-2:] == [20, 0]
+
+
+def test_a_service_nobody_asked_lately_is_unknown_not_down(metric_tables):
+    def said(minutes_ago, service, outcome="ok", **more):
+        lately(minutes_ago, "service.up", outcome, service="watcher", subject=service, **more)
+
+    said(12, "clock", "failed", why="answered 503")
+    said(2, "clock", value=4.5)
+    said(20, "flows")
+    said(9, "flows", "failed", why="no answer in time")
+    said(26, "restate", "failed", why="no answer in time")
+    lately(1, "health", service="data-platform", subject="database", value=1.5)
+    lately(1, "health", "failed", service="data-platform", subject="private_server")
+    lately(1, "service.up", service="backend", subject="impostor")
+
+    assert [(up.service, up.state, up.ms, up.why) for up in build_now(NOW).up] == [
+        ("clock", "up", 4.5, None), ("flows", "down", None, "no answer in time"), ("postgres", "up", 1.5, None),
+        ("restate", "unknown", None, "no answer in time")]
+
+
+def test_only_the_open_alerts_come_with_the_last_24_hours(metric_tables):
+    alert("open since long", opened=60)
+    alert("closed an hour ago", opened=1, closed=1 / 24)
+    assert [a.title for a in build_now(NOW).alerts] == ["open since long"]

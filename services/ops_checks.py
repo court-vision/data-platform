@@ -2,7 +2,7 @@
 The little checks on this service's own work: that its jobs and pipelines run, that a night closes complete, that the
 pricing model stays level. What used to send an alert by itself is a metric here, with its rule and what to do beside it.
 
-Each records to the metrics proxy (the repo moxie), which keeps it, shows it on the dashboard's Metrics page, and tells the
+Each records to the metrics proxy (the repo moxie), which keeps it, shows it on the dashboard's Overview, and tells the
 owners: a critical one at once and again when it is over, a warning in the morning's one email. Recording returns at once and
 never raises, and nothing may read a point back to decide anything. The data checks' own metric is beside them
 (services/data_quality_service.py).
@@ -41,7 +41,7 @@ OF_A_JOB = 2
 
 _keeps_failing = partial(
     in_a_row, level="critical", title="A job of gofer's keeps failing",
-    do="Find it on the scheduler's timeline, on the dashboard's Overview: each failed run has the answer it got. If the "
+    do="Find it on the scheduler's timeline, on the dashboard's Data page: each failed run has the answer it got. If the "
        "service behind it is down, see its deploys on Railway.")
 
 JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit="ms", alert=[
@@ -74,7 +74,7 @@ MOST_LOST = 0.2                 # more than this share of what a run went for is
 
 NIGHT = metric("post_game.night", "A night whose post-game window closed", alert=in_a_row(
     1, level="critical", title="A night closed with post-game pipelines that never ran",
-    do="Run the ones it names from the Pipelines page, for that date, before the next games tip off. Nothing fills them in "
+    do="Run the ones it names from the Data page, for that date, before the next games tip off. Nothing fills them in "
        "later, and season totals taken during the games would be tonight's under the old date."))
 
 HEALTH = metric("health", "What this service needs answers it", subject="check", unit="ms", alert=in_a_row(

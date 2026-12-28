@@ -1,24 +1,13 @@
 import type { Schemas } from "@/lib/api"
-import { CATEGORIES } from "@/lib/pipelines"
 import { daysBetween, formatDay } from "@/lib/time"
 
 export type TableFreshness = Schemas["TableFreshness"]
 export type FreshnessData = Schemas["FreshnessData"]
 export type FreshnessState = TableFreshness["state"]
 
-/** What needs a look first. */
-export const STATE_ORDER: readonly FreshnessState[] = ["stale", "error", "empty", "fresh", "idle", "unjudged"]
-
-const categoryRank = new Map<string, number>(CATEGORIES.map((category, i) => [category.key, i]))
-
-/** Stale first, then by the writer's category (live → scheduled), then by table name. */
-export function sortByUrgency(tables: TableFreshness[]): TableFreshness[] {
-  return [...tables].sort(
-    (a, b) =>
-      STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) ||
-      (categoryRank.get(a.category) ?? 99) - (categoryRank.get(b.category) ?? 99) ||
-      a.table.localeCompare(b.table),
-  )
+/** Behind the schedule, without a row, or not to be read. */
+export function needsALook({ state }: TableFreshness): boolean {
+  return state === "stale" || state === "error" || state === "empty"
 }
 
 export type FreshnessSummary = Record<FreshnessState, number> & { total: number }
@@ -27,30 +16,6 @@ export function summarizeFreshness(tables: TableFreshness[]): FreshnessSummary {
   const summary: FreshnessSummary = { total: tables.length, fresh: 0, stale: 0, idle: 0, empty: 0, unjudged: 0, error: 0 }
   for (const table of tables) summary[table.state] += 1
   return summary
-}
-
-export type TileTone = "plain" | "good" | "bad" | "warn" | "quiet"
-
-export interface SummaryTile {
-  label: string
-  value: number
-  tone: TileTone
-}
-
-/**
- * The four tiles above the table. A table whose freshness query failed is
- * counted with the stale ones: both need a look, and an error in no tile reads
- * as "nothing stale". A zero is quiet, so a page with nothing judged (or
- * nothing readable) is not green.
- */
-export function summaryTiles(summary: FreshnessSummary): SummaryTile[] {
-  const broken = summary.stale + summary.error
-  return [
-    { label: "Tables", value: summary.total, tone: "plain" },
-    { label: "Fresh", value: summary.fresh, tone: summary.fresh > 0 ? "good" : "quiet" },
-    { label: summary.error > 0 ? "Stale / error" : "Stale", value: broken, tone: broken > 0 ? "bad" : "quiet" },
-    { label: "Empty", value: summary.empty, tone: summary.empty > 0 ? "warn" : "quiet" },
-  ]
 }
 
 /** How many game days a stale table is behind, or null when it is not judged stale. */

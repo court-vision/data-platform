@@ -190,6 +190,6 @@ describe("QualityRun", () => {
     query.setState({ status: "error", error: new ApiError(404, "Quality run not found"), fetchStatus: "idle" })
     const html = render(client)
     expect(html).toContain("No quality run with that id")
-    expect(html).toContain('href="/quality"')
+    expect(html).toContain('href="/data#checks"')
   })
 })

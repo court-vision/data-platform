@@ -363,10 +363,10 @@ QUALITY = metric(
     "quality.check", "A data check: how many rows were wrong", subject="check", unit="rows", alert=[
         in_a_row(1, subjects=[check.name for check in CORE_SQL_CHECKS if check.severity == "critical"], level="critical",
                  title="Stored data is wrong",
-                 do="Open the newest run on the dashboard's Quality page: it says which rows, and which pipelines write that "
+                 do="Open the newest run on the dashboard's Data page: it says which rows, and which pipelines write that "
                     "table. What the app shows from it is wrong until they are put right."),
         in_a_row(1, level="warning", title="A data check failed",
-                 do="Open the newest run on the dashboard's Quality page: it says which rows, and which pipelines write that "
+                 do="Open the newest run on the dashboard's Data page: it says which rows, and which pipelines write that "
                     "table. If the source has it right by now, run that pipeline again."),
     ])
 

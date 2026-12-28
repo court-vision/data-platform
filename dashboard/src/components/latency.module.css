@@ -340,3 +340,47 @@ tr > td.warn {
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------- all services */
+
+/* Under a metric's name, what it times. */
+.about {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.service {
+  white-space: nowrap;
+}
+
+.more {
+  margin-top: 12px;
+}
+
+/* A question in the middle of a sentence, which opens its answer. */
+.how {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.how:hover {
+  color: var(--text);
+}
+
+.howLine {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.howLine + .howLine {
+  margin-top: 8px;
+}
