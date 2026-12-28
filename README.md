@@ -297,7 +297,7 @@ VITE_DEV_TOKEN=<pipeline token> bun run dev    # the variable is optional: it sk
 
 Response models the dashboard consumes extend `schemas.common.ApiModel`, so fields with defaults are `required` in the schema and come out as `field: T | null` rather than `field?: T | null`.
 
-**Pages.** Each page is a client-side route in `src/App.tsx`, a tab in `src/components/shell/nav.ts` (the number keys open them in order), and its own `/v1/dashboard/*` endpoint (but Messages, which reads GitHub), so a slow query on one page never slows another's poll:
+**Pages.** Each page is a client-side route in `src/App.tsx`, a tab in `src/components/shell/nav.ts` (the number keys open them in order, and W the eleventh), and its own `/v1/dashboard/*` endpoint (but Messages, which reads GitHub), so a slow query on one page never slows another's poll:
 
 | Route | Endpoint | What it shows |
 |---|---|---|
