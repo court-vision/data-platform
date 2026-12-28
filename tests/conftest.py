@@ -1,6 +1,7 @@
 import os
 from datetime import date, time
 
+import psycopg2
 import pytest
 from freezegun import freeze_time
 
@@ -10,6 +11,33 @@ os.environ.setdefault("DATABASE_URL", "postgresql://cv:cv@localhost:5432/cv_test
 os.environ.setdefault("PIPELINE_API_TOKEN", "test-token")
 # Deterministic season for the suite (settings would derive it from today's date)
 os.environ.setdefault("NBA_SEASON", "2025-26")
+
+
+# ---------------------------------------------------------------------------
+# Only a test marked `integration` or `quality` has a database. Any other stands in for what is read or written, but the code
+# around that still takes a connection: this is the one it gets, and nothing can be asked on it.
+# ---------------------------------------------------------------------------
+
+
+class NoDatabase:
+    closed = 0
+    server_version = 160000
+
+    def cursor(self, *_args, **_kwargs):
+        raise psycopg2.OperationalError("this test has no database: mark it `integration`, or stand in for what reads or writes")
+
+
+@pytest.fixture(autouse=True)
+def no_database(request):
+    if any(request.node.get_closest_marker(mark) for mark in ("integration", "quality")):
+        yield
+        return
+    from db.base import db
+
+    with pytest.MonkeyPatch.context() as patch:         # not the `monkeypatch` fixture: see no_season_game_log
+        patch.setattr(db, "_connect", NoDatabase)
+        patch.setattr(db, "_close", lambda *_args, **_kwargs: None)
+        yield
 
 
 # ---------------------------------------------------------------------------

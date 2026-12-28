@@ -10,6 +10,7 @@ nothing to Sentry.
 
 import threading
 import uuid
+from contextlib import nullcontext
 
 import pytest
 from structlog.testing import capture_logs
@@ -124,6 +125,7 @@ def lifecycle(monkeypatch):
     FakePipelineRun.instances = []
     stub_db = StubDB()
     monkeypatch.setattr(base_module, "db", stub_db)
+    monkeypatch.setattr(base_module, "pipeline_lock", lambda _name: nullcontext())
     monkeypatch.setattr(context_module, "PipelineRun", FakePipelineRun)
     return stub_db
 
