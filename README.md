@@ -492,7 +492,7 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 |---|---|---|
 | `GET` | `/` | Service info |
 | `GET` | `/ping` | Liveness only (static; never touches the database) |
-| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). Railway, Better Stack and CI assert `.status == "ok"` |
+| `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). Railway and the watcher go by the status code; CI asserts `.status == "ok"` |
 
 ## Pipeline Architecture
 
