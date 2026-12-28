@@ -5,7 +5,6 @@ database; the endpoint test stubs the query, and the builder's tests stub the
 three reads it makes.
 """
 
-import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -19,8 +18,9 @@ from core.settings import settings
 from cv_core.db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
 from pipelines import PIPELINE_REGISTRY, PipelineCategory
 from schemas.dashboard import PipelineInfo, PipelineRunEntry, PipelineRunsData
+from tests.dashboard_sign_in import signed_in
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 
 
 def _make_app() -> FastAPI:

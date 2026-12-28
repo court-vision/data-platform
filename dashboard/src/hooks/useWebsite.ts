@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
 import type { MetricsWindow } from "@/lib/metrics"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 export const WEBSITE_REFETCH_MS = 60_000
 
@@ -19,6 +19,6 @@ export function websiteQuery(window: MetricsWindow) {
 
 /** Who opens the website, what they open, how fast it is for them and how far they get. */
 export function useWebsite(window: MetricsWindow) {
-  const token = useToken()
-  return useQuery({ ...websiteQuery(window), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...websiteQuery(window), enabled: signedIn })
 }

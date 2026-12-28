@@ -2,9 +2,9 @@ import { createBrowserRouter, RouterProvider } from "react-router"
 
 import { AppShell } from "@/components/shell/AppShell"
 import { Moved } from "@/components/shell/Moved"
-import { TokenGate } from "@/components/shell/TokenGate"
+import { SignIn } from "@/components/shell/SignIn"
 import { DeskFrame } from "@/desk/DeskFrame"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 import { AiSpend } from "@/routes/AiSpend"
 import { Availability } from "@/routes/Availability"
 import { CHECKS, Data } from "@/routes/Data"
@@ -27,8 +27,8 @@ import { Website } from "@/routes/Website"
 
 /** The gate lives inside the router, so a deep link survives signing in. */
 function Root() {
-  const token = useToken()
-  return token === null ? <TokenGate /> : <AppShell />
+  const signedIn = useSignedIn()
+  return signedIn ? <AppShell /> : <SignIn />
 }
 
 // Client-side routes. main_public.py answers any path outside /v1 and /assets

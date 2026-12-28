@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
 import type { LatencyWindow } from "@/lib/latency"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** A minute is fresh enough for a page read by eye. A week or a month changes less. */
 export function latencyRefetchMs(window: LatencyWindow): number {
@@ -26,8 +26,8 @@ export function latencyQuery(window: LatencyWindow, service: string) {
 
 /** Every route of a service over the window, the costliest first. */
 export function useLatency(window: LatencyWindow, service: string) {
-  const token = useToken()
-  return useQuery({ ...latencyQuery(window, service), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...latencyQuery(window, service), enabled: signedIn })
 }
 
 export function routeLatencyQuery(method: string, route: string, window: LatencyWindow, service: string) {
@@ -47,8 +47,8 @@ export function routeLatencyQuery(method: string, route: string, window: Latency
 
 /** One route: its times over the window and its slowest requests. */
 export function useRouteLatency(method: string, route: string, window: LatencyWindow, service: string) {
-  const token = useToken()
-  return useQuery({ ...routeLatencyQuery(method, route, window, service), enabled: token !== null && route !== "" })
+  const signedIn = useSignedIn()
+  return useQuery({ ...routeLatencyQuery(method, route, window, service), enabled: signedIn && route !== "" })
 }
 
 export function questionsQuery(window: LatencyWindow) {
@@ -63,6 +63,6 @@ export function questionsQuery(window: LatencyWindow) {
 
 /** What the backend asked the features service over the window. */
 export function useQuestions(window: LatencyWindow, wanted: boolean) {
-  const token = useToken()
-  return useQuery({ ...questionsQuery(window), enabled: token !== null && wanted })
+  const signedIn = useSignedIn()
+  return useQuery({ ...questionsQuery(window), enabled: signedIn && wanted })
 }

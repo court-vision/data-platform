@@ -190,11 +190,13 @@ ALLOWED_ORIGINS = [
 ]
 
 
-def setup_middleware(app: FastAPI) -> None:
-    """Register the exception handlers and CORS."""
+def setup_middleware(app: FastAPI, *, other_origins: bool = True) -> None:
+    """Register the exception handlers and CORS. Without `other_origins` no other site's page may read an answer."""
     for exc_class in (AppError, StarletteHTTPException, RequestValidationError, OperationalError, InterfaceError, Exception):
         app.add_exception_handler(exc_class, handle_error)
 
+    if not other_origins:
+        return
     app.add_middleware(
         CORSMiddleware,
         allow_origins=ALLOWED_ORIGINS,

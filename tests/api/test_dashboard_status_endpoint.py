@@ -1,4 +1,3 @@
-import os
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +8,7 @@ from peewee import SqliteDatabase
 from api.v1 import dashboard
 from db.models.nba.cron_job_run import CronJobRun
 from cv_core.db.models.pipeline_run import PipelineRun
+from tests.dashboard_sign_in import signed_in
 
 
 class _FakeJobManager:
@@ -43,7 +43,7 @@ def test_dashboard_root_redirects_to_the_app() -> None:
 
 
 @pytest.mark.api
-def test_dashboard_status_requires_bearer_token() -> None:
+def test_dashboard_status_asks_for_the_sign_in() -> None:
     client = TestClient(_make_app())
     res = client.get("/v1/dashboard/status")
     assert res.status_code in (401, 403)
@@ -113,11 +113,7 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
     monkeypatch.setattr(dashboard, "get_job_manager", lambda: _FakeJobManager())
 
     client = TestClient(_make_app())
-    token = os.environ.get("PIPELINE_API_TOKEN", "test-token")
-    res = client.get(
-        "/v1/dashboard/status",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    res = client.get("/v1/dashboard/status", headers=signed_in())
 
     assert res.status_code == 200
     body = res.json()
@@ -162,7 +158,7 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks() -
 
 # --- GET /v1/dashboard/services -------------------------------------------
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 
 
 @pytest.mark.api

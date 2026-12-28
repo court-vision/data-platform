@@ -7,7 +7,7 @@ by pipelines/model_score.py, read by services/model_scores.py), every line whole
 beside what happened (nba.night_lines: services/model_lines.py), and what has
 been tried on it (/model/ideas, which the engine keeps: services/model_ideas.py)
 and its refits (/model/versions, from nba.model_versions: services/model_versions.py).
-Takes the pipeline bearer token.
+Takes the dashboard's sign-in (core/dashboard_auth.py).
 
 Routes:
     GET /v1/dashboard/model                       — a stretch of nights: misses, chances, groups, night by night
@@ -29,7 +29,7 @@ from typing import Callable, Optional, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, Security
 
-from cv_core.pipeline_auth import verify_pipeline_token
+from core.dashboard_auth import signed_in
 from db.base import run_in_db_thread
 from schemas.model_ideas import ModelIdeasResponse
 from schemas.model_lines import LineNightResponse, LinePlayerResponse, LineSeasonResponse
@@ -43,7 +43,7 @@ Got = TypeVar("Got")
 router = APIRouter(
     prefix="/dashboard/model",
     tags=["model"],
-    dependencies=[Security(verify_pipeline_token)],
+    dependencies=[Security(signed_in)],
 )
 
 # A regular season is under six months

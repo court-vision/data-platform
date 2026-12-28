@@ -30,15 +30,15 @@ gofer  ──POST──►  data-platform (port 8001)  ──writes──►  Po
 | Resilience | tenacity (retry), circuitbreaker |
 | Logging | structlog (JSON + console modes) |
 | Emails and pushes | gofer's `notifier` |
-| Auth | Bearer token (`PIPELINE_API_TOKEN`) |
+| Auth | Between services a bearer token (`PIPELINE_API_TOKEN`); the dashboard's page has a key of its own (`DASHBOARD_KEY`) |
 | Container | Docker (python:3.12-slim-bookworm) |
 
 ## Directory Structure
 
 ```
 data-platform/
-├── main.py                  # Private app (port 8001) — all routes
-├── main_public.py           # Public app (port 8080) — dashboard + triggers only
+├── main.py                  # Private app (port 8001) — what our services ask of this one
+├── main_public.py           # Public app (port 8080) — the dashboard, its routes, and Railway's webhook
 ├── entrypoint.sh            # Starts both servers in the same container
 ├── Dockerfile
 ├── pyproject.toml
@@ -50,6 +50,8 @@ data-platform/
 │   ├── live.py              # Live schedule endpoint for gofer (/v1/live/*)
 │   ├── live_plays.py        # Reads the plays of the games in play, answers what changed (/v1/internal/live-plays)
 │   ├── dashboard.py         # Pipeline monitoring dashboard (/v1/dashboard/*)
+│   ├── sign_in.py           # Signing in to it (core/dashboard_auth.py says how that works)
+│   ├── by_hand.py           # What its buttons set off, handed on to the private app
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── metrics.py           # What our services measure about themselves (/v1/dashboard/metrics*)
 │   ├── website.py           # Visits to courtvision.dev, as our own pages count them (/v1/dashboard/website)
@@ -209,7 +211,8 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `DATABASE_URL` | Yes | — | PostgreSQL connection URL (e.g. `postgresql://user:pass@host/db`) |
-| `PIPELINE_API_TOKEN` | Yes | — | Bearer token required by all `/v1/internal/*` endpoints |
+| `PIPELINE_API_TOKEN` | Yes | — | Bearer token required by all `/v1/internal/*` endpoints. Our services share it, and no browser gets it |
+| `DASHBOARD_KEY` | On the public server | — | What the dashboard is signed in to with, and the only thing that takes it: at least 32 characters (`openssl rand -hex 32`). A sign-in lasts 90 days in that browser; a new key ends them all. Unset → nobody can sign in, and the page says so |
 | `DB_POOL_STALE_TIMEOUT_SECONDS` | No | `3600` | Age, from when it was opened, at which the pool drops a connection. Was 300: every connection died at five minutes and the next burst reconnected one at a time |
 | `ESPN_YEAR` | No | derived (season end year, e.g. `2027`) | ESPN Fantasy season year; set to pin |
 | `ESPN_LEAGUE_ID` | No | `993431466` | ESPN Fantasy league ID |
@@ -266,8 +269,8 @@ source .venv/bin/activate
 ```
 
 This starts two Uvicorn processes:
-- **Private** (`::8001`) — full app with all routes (pipeline triggers, live schedule, dashboard, quality)
-- **Public** (`0.0.0.0:8080`) — dashboard and pipeline triggers only, no live route, no API docs and no `/openapi.json`. Its schema comes from `python scripts/export_openapi.py` (offline, no database), which is what the dashboard's types are generated from
+- **Private** (`::8001`) — what our services ask, `/v1/internal/*`, with the shared token
+- **Public** (`0.0.0.0:8080`) — the dashboard with its own routes, `/v1/dashboard/*`, behind the page's sign-in, and Railway's webhook. No `/v1/internal/*`, no API docs and no `/openapi.json`. Its schema comes from `python scripts/export_openapi.py` (offline, no database), which is what the dashboard's types are generated from
 
 ### Dashboard (React app)
 
@@ -275,16 +278,21 @@ This starts two Uvicorn processes:
 
 ```bash
 # terminal 1 — the API the app calls (8080 is the features service locally)
-uvicorn main_public:app --port 8002
+DASHBOARD_KEY=$(openssl rand -hex 32 | tee /dev/stderr) uvicorn main_public:app --port 8002    # prints the key to sign in with
 
 # terminal 2 — Vite on :5173, proxying /v1 to :8002, so one origin and no CORS
 cd dashboard && bun install
-VITE_DEV_TOKEN=<pipeline token> bun run dev    # the variable is optional: it skips the token prompt, dev only
+bun run dev
+
+# terminal 3 — only for the buttons that run something: the private app, where the public one looks for it
+uvicorn main:app --host ::1 --port 8001
 ```
+
+With `VITE_DEV_SIGNED_IN=1` the page starts past its sign-in (dev only), for a browser test that makes up the answers.
 
 | Command (in `dashboard/`) | What it does |
 |---|---|
-| `bun run build` | `tsc`, `vite build`, then `scripts/check-build.ts`, which fails the build when a desk theme listed in `themes.ts` has no token block in the CSS or the desk fonts are undefined (either paints the page wrong, with no error), or a dev token reached the bundle (the build sets `VITE_DEV_TOKEN` to a sentinel and looks for it) |
+| `bun run build` | `tsc`, `vite build`, then `scripts/check-build.ts`, which fails the build when a desk theme listed in `themes.ts` has no token block in the CSS or the desk fonts are undefined (either paints the page wrong, with no error) |
 | `bun run test` | Unit tests for the pure logic (`src/lib`) and the pages, rendered to markup with no DOM. `bunfig.toml` preloads `src/test-setup.ts`, which turns each CSS module into a map from every class to its own name, so a test reads `class="row"` |
 | `bun run take-look` | Downloads the frontend's look (see Look below). `dev`, `build`, `typecheck` and `test` do it first, so it is seldom run by hand |
 | `bun run generate:api` | Writes `src/types/generated/api.ts` from the public app in this checkout, with [typestry](https://github.com/court-vision/typestry)'s generator |
@@ -334,7 +342,7 @@ pyright                       # What is sent to the features service and read fr
 
 ## API Endpoints
 
-All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_TOKEN>` header.
+All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_TOKEN>` header, and are on the private port only.
 
 ### Pipeline Triggers
 
@@ -415,39 +423,44 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/` and any path outside `/v1`, `/assets` | None | The React dashboard (public port only; `core/spa.py`). Client-side routes all get `index.html` |
 | `GET` | `/assets/*` | None | Its content-hashed bundles and fonts, cached as immutable |
 | `GET` | `/v1/dashboard` | None | Redirects to `/`, where the Jinja dashboard used to be |
-| `GET` | `/v1/dashboard/status` | Token | Pipeline health, cron runs, quality runs, batch jobs |
-| `GET` | `/v1/dashboard/services` | Token | Running version, environment and uptime of this service and the backend |
-| `GET` | `/v1/dashboard/freshness` | Token | What date each pipeline's table runs through, when it was last written, and a verdict (`fresh`, `stale`, `idle`, `empty`, `unjudged`, `error`) against the game days in `nba.games` — the schedule, never the results, so a failed batch cannot move its own mark (`services/freshness_service.py`) |
-| `GET` | `/v1/dashboard/projections` | Token | Every projected player: the statistical line, ESPN's, the blend and the final line, his live adjustment, and where the final line ranks in standard points and standard 9-cat beside ESPN's ranks. The pricing engine works the lines out from the pipeline's own inputs (`POST /v1/preseason`), so the page reflects a save at once; `unpublished` counts the players the published snapshot has not caught up with. 503 when the engine can't be asked. In season each row also carries `live` (his line in this morning's live projection) and `note` (his live season note, with how it stands today) |
-| `POST` | `/v1/dashboard/projections/preview` | Token | One player's final line and ranks under a proposed adjustment (or with none). Writes nothing. The pricing engine works out both leagues, as it stands and with the change in place; 503 when it can't be asked |
-| `PUT` | `/v1/dashboard/projections/{player_id}/adjustment` | Token | Save a new version of the player's adjustment (the old one is kept, superseded), then run `cv-projection` |
-| `DELETE` | `/v1/dashboard/projections/{player_id}/adjustment` | Token | Retire the live adjustment (kept, marked retired), then run `cv-projection`. 404 when there is none |
-| `GET` | `/v1/dashboard/projections/{player_id}/adjustments` | Token | Every version of the player's adjustment and of his season note this season, newest first |
-| `POST` | `/v1/dashboard/projections/note/preview` | Token | One player's live projection this morning as it stands and under a proposed season note (or with none): his line, the games he is expected to play from here, and the stretches they are averaged over. A line, not a rank. Writes nothing. The pricing engine prices both sides (`POST /v1/morning/try`); 503 when it can't be asked, 404 for a player the live projection does not carry |
-| `PUT` | `/v1/dashboard/projections/{player_id}/note` | Token | Save a new version of the player's season note (a return date or a season written off; minutes and usage that hold through a date or until a teammate plays; evidence, confidence, a review date, two weeks on by default). His preseason adjustment is not touched. Then run `live-projection` forced, so the day's snapshot is rebuilt with it |
-| `DELETE` | `/v1/dashboard/projections/{player_id}/note` | Token | Retire the live season note (kept, marked retired), then rebuild the day's live projection. 404 when there is none |
-| `GET` | `/v1/dashboard/projections/{player_id}/news` | Token | The player's stored news of the last three weeks, newest first: what a season note can cite as evidence |
-| `GET` | `/v1/dashboard/projections/analyst` | Token | The analyst's morning digest (`?day=`, the newest morning with reads when omitted): every read with why the player was picked, what it came to, the note it left and the items it rests on, what it says against a note written by hand, the player without the analyst's notes beside the same player with them (`in_shadow` says which of the two everybody saw that morning), the widest moves between the two points boards, and the month's spend on reads from the backend's ledger. Runs nothing |
-| `GET` | `/v1/dashboard/model` | Token | How far off the pricing model's lines were over the last `?days=` (the season when omitted), on lines stored `?ahead=` 0, 7 or 28 days before each night: points, minutes and every stat, whether they ran high or low and how much of that luck could be, how often players given each chance to play did, the same by group, night by night, and what has been wrong for long enough to call out (`services/model_scores.py`) |
-| `GET` | `/v1/dashboard/model/nights/{game_date}` | Token | One night, player by player: every price his game had that day (`nba.night_prices`; the morning's stored line alone for a night whose prices were not kept) and what he did, the widest miss of the last price first. 404 for a night with no score |
-| `GET` | `/v1/dashboard/model/lines` | Token | Projected against actual (`services/model_lines.py`): every scored night of the season, summed over the players who played, for fantasy points, minutes and every stat; the same after each step the engine builds a line in, with the ideas behind the step; and what went live in the model between two nights |
-| `GET` | `/v1/dashboard/model/lines/nights/{game_date}` | Token | The same for one night, player by player (`nba.night_lines`). 404 for a night with none |
-| `GET` | `/v1/dashboard/model/lines/players/{player_id}` | Token | And for one player's nights this season. 404 for a player with none |
-| `GET` | `/v1/dashboard/model/ideas` | Token | What has been tried on the pricing model: every idea with its runs on past seasons, each held to the model that was live, on one scoreboard, and what was measured before there was one. The engine's build carries the list and the log (`POST /v1/experiments`, the features repo's `engine/experiments/`), so nothing is stored here (`services/model_ideas.py`). 503 when the engine can't be asked |
-| `GET` | `/v1/dashboard/model/versions` | Token | Every refit of the pricing model's numbers (`nba.model_versions`, `services/model_versions.py`): how it did against the version in force when it was fitted, what it moved, whether it passes, and which one the engine prices from now, and how the one on trial is doing on new games. A refit counts only for the file of numbers the engine's build carries, which the engine is asked for: 503 when it can't be |
-| `POST` | `/v1/dashboard/model/versions/{id}/adopt` | Token | Have the engine price from that version, and tell it to price again. 404 for one there is none of; 409 for one that does not pass, one that did harm on new games, one of an older model, and the one in force |
-| `POST` | `/v1/dashboard/model/versions/{id}/drop` | Token | Go back from the version in force to the one adopted before it, or to the numbers the engine was built with. 409 when it is not the one in force |
-| `GET` | `/v1/dashboard/latency` | Token | Every route of a `?service=`, or of all of them (`all`, when omitted), over the `?window=` (`1h`, `24h`, `7d`, `30d`), costliest first; of all of them, each service's own numbers too; whatever else they time in ms; and the services that time their requests (`services/latency_service.py`). Reads moxie's tables; a route's `people` is how many different people used it in the window |
-| `GET` | `/v1/dashboard/latency/route` | Token | One route (`?method=`, `?route=`) of a `?service=` (`backend` when omitted): its times by slice of the window and its slowest requests |
-| `GET` | `/v1/dashboard/latency/questions` | Token | What the backend asked the features service over the `?window=`, by question, with the newest failures (`services/question_service.py`) |
-| `GET` | `/v1/dashboard/metrics` | Token | Every metric a service has said it measures, how its points ended on each day of the `?window=` (`7d`, `30d`, `90d`; default 30), typical and slow values, and the alerts open or closed in it (`services/metrics_service.py`). Days are UTC. Reads moxie's tables (`ops.metric*`, `ops.alerts`) and writes nothing; `available` is false until the backend's migration has made them |
-| `GET` | `/v1/dashboard/metrics/now` | Token | The last 24 hours of every service: each metric's points by hour, how they ended and how long they took, whether each service is up as `watcher` said it last (unknown once that is 25 minutes old; `postgres` is what data-platform says of it), and the open alerts |
-| `GET` | `/v1/dashboard/metrics/one` | Token | One metric of `?service=` and `?name=` over the `?window=`: the same by day and by subject, why points went wrong, and its newest 100 points, all or only those of one `?outcome=` |
-| `GET` | `/v1/dashboard/website` | Token | Visits to the website over the `?window=` (`7d`, `30d`, `90d`; default 30), from what the backend measures (`services/website_service.py`). Read from moxie's daily totals, which are kept for good; countries and speeds come from the points and so reach back 30 days at most |
-| `GET` | `/v1/dashboard/pipelines/{name}/runs` | Token | One pipeline's registry config and its newest runs (`?limit=`, 1–200, default 50) with a summary over that window; only `last_success_at` is all-time. A row left `running` past the two-hour cutoff of `PipelineRun.is_running` has the status `stuck`. 404 for a name not in the registry |
-| `GET` | `/v1/dashboard/scheduler` | Token | gofer job runs over the last `?hours=` (1–168, default 24), newest first, without response bodies. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Data page's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer reports about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours with bodies |
-| `GET` | `/v1/dashboard/quality` | Token | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
-| `GET` | `/v1/dashboard/quality/runs/{run_id}` | Token | One run's outcomes, errors and failures first, each with its definition (`null` once the check is gone from the code), and the ids of the runs before and after. 404 for an unknown or malformed id |
+| `POST` | `/v1/dashboard/sign-in` | `DASHBOARD_KEY`, as `{"key"}` | A cookie that no script can read, which every route marked Sign-in asks for (`core/dashboard_auth.py`) |
+| `POST` | `/v1/dashboard/sign-out` | None | Takes it back |
+| `POST` | `/v1/dashboard/pipelines/{name}/run` | Sign-in | Run one pipeline (`?date=` for a backfill, `?force=true` past its own gate). This and the two below are handed on to the private server (`api/v1/by_hand.py`), and answered when it has |
+| `POST` | `/v1/dashboard/quality/run` | Sign-in | Run every data check |
+| `POST` | `/v1/dashboard/engine/reprice` | Sign-in | Have the pricing engine price again |
+| `GET` | `/v1/dashboard/status` | Sign-in | Pipeline health, cron runs, quality runs, batch jobs |
+| `GET` | `/v1/dashboard/services` | Sign-in | Running version, environment and uptime of this service and the backend |
+| `GET` | `/v1/dashboard/freshness` | Sign-in | What date each pipeline's table runs through, when it was last written, and a verdict (`fresh`, `stale`, `idle`, `empty`, `unjudged`, `error`) against the game days in `nba.games` — the schedule, never the results, so a failed batch cannot move its own mark (`services/freshness_service.py`) |
+| `GET` | `/v1/dashboard/projections` | Sign-in | Every projected player: the statistical line, ESPN's, the blend and the final line, his live adjustment, and where the final line ranks in standard points and standard 9-cat beside ESPN's ranks. The pricing engine works the lines out from the pipeline's own inputs (`POST /v1/preseason`), so the page reflects a save at once; `unpublished` counts the players the published snapshot has not caught up with. 503 when the engine can't be asked. In season each row also carries `live` (his line in this morning's live projection) and `note` (his live season note, with how it stands today) |
+| `POST` | `/v1/dashboard/projections/preview` | Sign-in | One player's final line and ranks under a proposed adjustment (or with none). Writes nothing. The pricing engine works out both leagues, as it stands and with the change in place; 503 when it can't be asked |
+| `PUT` | `/v1/dashboard/projections/{player_id}/adjustment` | Sign-in | Save a new version of the player's adjustment (the old one is kept, superseded), then run `cv-projection` |
+| `DELETE` | `/v1/dashboard/projections/{player_id}/adjustment` | Sign-in | Retire the live adjustment (kept, marked retired), then run `cv-projection`. 404 when there is none |
+| `GET` | `/v1/dashboard/projections/{player_id}/adjustments` | Sign-in | Every version of the player's adjustment and of his season note this season, newest first |
+| `POST` | `/v1/dashboard/projections/note/preview` | Sign-in | One player's live projection this morning as it stands and under a proposed season note (or with none): his line, the games he is expected to play from here, and the stretches they are averaged over. A line, not a rank. Writes nothing. The pricing engine prices both sides (`POST /v1/morning/try`); 503 when it can't be asked, 404 for a player the live projection does not carry |
+| `PUT` | `/v1/dashboard/projections/{player_id}/note` | Sign-in | Save a new version of the player's season note (a return date or a season written off; minutes and usage that hold through a date or until a teammate plays; evidence, confidence, a review date, two weeks on by default). His preseason adjustment is not touched. Then run `live-projection` forced, so the day's snapshot is rebuilt with it |
+| `DELETE` | `/v1/dashboard/projections/{player_id}/note` | Sign-in | Retire the live season note (kept, marked retired), then rebuild the day's live projection. 404 when there is none |
+| `GET` | `/v1/dashboard/projections/{player_id}/news` | Sign-in | The player's stored news of the last three weeks, newest first: what a season note can cite as evidence |
+| `GET` | `/v1/dashboard/projections/analyst` | Sign-in | The analyst's morning digest (`?day=`, the newest morning with reads when omitted): every read with why the player was picked, what it came to, the note it left and the items it rests on, what it says against a note written by hand, the player without the analyst's notes beside the same player with them (`in_shadow` says which of the two everybody saw that morning), the widest moves between the two points boards, and the month's spend on reads from the backend's ledger. Runs nothing |
+| `GET` | `/v1/dashboard/model` | Sign-in | How far off the pricing model's lines were over the last `?days=` (the season when omitted), on lines stored `?ahead=` 0, 7 or 28 days before each night: points, minutes and every stat, whether they ran high or low and how much of that luck could be, how often players given each chance to play did, the same by group, night by night, and what has been wrong for long enough to call out (`services/model_scores.py`) |
+| `GET` | `/v1/dashboard/model/nights/{game_date}` | Sign-in | One night, player by player: every price his game had that day (`nba.night_prices`; the morning's stored line alone for a night whose prices were not kept) and what he did, the widest miss of the last price first. 404 for a night with no score |
+| `GET` | `/v1/dashboard/model/lines` | Sign-in | Projected against actual (`services/model_lines.py`): every scored night of the season, summed over the players who played, for fantasy points, minutes and every stat; the same after each step the engine builds a line in, with the ideas behind the step; and what went live in the model between two nights |
+| `GET` | `/v1/dashboard/model/lines/nights/{game_date}` | Sign-in | The same for one night, player by player (`nba.night_lines`). 404 for a night with none |
+| `GET` | `/v1/dashboard/model/lines/players/{player_id}` | Sign-in | And for one player's nights this season. 404 for a player with none |
+| `GET` | `/v1/dashboard/model/ideas` | Sign-in | What has been tried on the pricing model: every idea with its runs on past seasons, each held to the model that was live, on one scoreboard, and what was measured before there was one. The engine's build carries the list and the log (`POST /v1/experiments`, the features repo's `engine/experiments/`), so nothing is stored here (`services/model_ideas.py`). 503 when the engine can't be asked |
+| `GET` | `/v1/dashboard/model/versions` | Sign-in | Every refit of the pricing model's numbers (`nba.model_versions`, `services/model_versions.py`): how it did against the version in force when it was fitted, what it moved, whether it passes, and which one the engine prices from now, and how the one on trial is doing on new games. A refit counts only for the file of numbers the engine's build carries, which the engine is asked for: 503 when it can't be |
+| `POST` | `/v1/dashboard/model/versions/{id}/adopt` | Sign-in | Have the engine price from that version, and tell it to price again. 404 for one there is none of; 409 for one that does not pass, one that did harm on new games, one of an older model, and the one in force |
+| `POST` | `/v1/dashboard/model/versions/{id}/drop` | Sign-in | Go back from the version in force to the one adopted before it, or to the numbers the engine was built with. 409 when it is not the one in force |
+| `GET` | `/v1/dashboard/latency` | Sign-in | Every route of a `?service=`, or of all of them (`all`, when omitted), over the `?window=` (`1h`, `24h`, `7d`, `30d`), costliest first; of all of them, each service's own numbers too; whatever else they time in ms; and the services that time their requests (`services/latency_service.py`). Reads moxie's tables; a route's `people` is how many different people used it in the window |
+| `GET` | `/v1/dashboard/latency/route` | Sign-in | One route (`?method=`, `?route=`) of a `?service=` (`backend` when omitted): its times by slice of the window and its slowest requests |
+| `GET` | `/v1/dashboard/latency/questions` | Sign-in | What the backend asked the features service over the `?window=`, by question, with the newest failures (`services/question_service.py`) |
+| `GET` | `/v1/dashboard/metrics` | Sign-in | Every metric a service has said it measures, how its points ended on each day of the `?window=` (`7d`, `30d`, `90d`; default 30), typical and slow values, and the alerts open or closed in it (`services/metrics_service.py`). Days are UTC. Reads moxie's tables (`ops.metric*`, `ops.alerts`) and writes nothing; `available` is false until the backend's migration has made them |
+| `GET` | `/v1/dashboard/metrics/now` | Sign-in | The last 24 hours of every service: each metric's points by hour, how they ended and how long they took, whether each service is up as `watcher` said it last (unknown once that is 25 minutes old; `postgres` is what data-platform says of it), and the open alerts |
+| `GET` | `/v1/dashboard/metrics/one` | Sign-in | One metric of `?service=` and `?name=` over the `?window=`: the same by day and by subject, why points went wrong, and its newest 100 points, all or only those of one `?outcome=` |
+| `GET` | `/v1/dashboard/website` | Sign-in | Visits to the website over the `?window=` (`7d`, `30d`, `90d`; default 30), from what the backend measures (`services/website_service.py`). Read from moxie's daily totals, which are kept for good; countries and speeds come from the points and so reach back 30 days at most |
+| `GET` | `/v1/dashboard/pipelines/{name}/runs` | Sign-in | One pipeline's registry config and its newest runs (`?limit=`, 1–200, default 50) with a summary over that window; only `last_success_at` is all-time. A row left `running` past the two-hour cutoff of `PipelineRun.is_running` has the status `stuck`. 404 for a name not in the registry |
+| `GET` | `/v1/dashboard/scheduler` | Sign-in | gofer job runs over the last `?hours=` (1–168, default 24), newest first, without response bodies. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Data page's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer reports about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours with bodies |
+| `GET` | `/v1/dashboard/quality` | Sign-in | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
+| `GET` | `/v1/dashboard/quality/runs/{run_id}` | Sign-in | One run's outcomes, errors and failures first, each with its definition (`null` once the check is gone from the code), and the ids of the runs before and after. 404 for an unknown or malformed id |
 
 ### Live plays
 
@@ -635,7 +648,7 @@ A metric or a check is declared at the top of the module it is about, with its r
 | `job.run` | A run that gofer reported, by job | Critical. Two failures in a row, or the job's own number in `IN_A_ROW`: nine of `live-stats` (45 s), three of a durable flow's look |
 | `pipeline.run` | A run of a pipeline. One that found its source not there yet (`DataNotReady`) is a normal no, which no rule counts | Critical, one failure. Warning after ten in a row for the four that run all day (`live_game_stats`, `news_feed`, `availability`, `news_claims`), whose job has its own rule |
 | `pipeline.whole` | Whether a run that went through got nearly all it went for: not when nothing succeeded, or more than 20 % was lost | Warning, one. Three in a row for `news_feed` and `availability`, 24 for `live_game_stats` |
-| `post_game.night` | A night whose post-game window closed: whether every pipeline ran. Once a night, latched on a `window_closed` row in `nba.pipeline_batches` | Critical, one |
+| `post_game.night` | A night whose post-game window closed: whether every pipeline ran. Once a night, latched on a `window_closed` row in `nba.pipeline_batches` | Critical, one. So a post-game pipeline's own failure is only a warning: the night tries it again after 15 minutes, and this says if none went through |
 | `health` | What `GET /health` found of the database and, on the public port, of the private server. When it changes, and otherwise once a minute | Critical, two in a row of one of them |
 | `quality.check` | A data check: how many rows were wrong, with the first five of them. See `services/data_quality_service.py` | One: critical for a `critical` check, else a warning |
 | `lineup_alerts.backend` | A look at the lineups: whether the backend answered for all but two teams | Warning, one |
@@ -734,7 +747,9 @@ Key tables written by this service:
 Deployed on Railway. The container runs `entrypoint.sh`, which starts:
 
 - **Private server** (`::8001`, IPv6) — reachable only on Railway's internal network by gofer and backend
-- **Public server** (`0.0.0.0:$PORT`) — routed from `data.courtvision.dev`; serves the dashboard UI only
+- **Public server** (`0.0.0.0:$PORT`) — routed from `data.courtvision.dev`; serves the dashboard only
+
+When either stops by itself, the script stops the other, and Railway starts the container again.
 
 A deploy may go in at any hour, games included. Railway's settings for the service make that so: the health check `/ping` (a build whose two servers don't both start never replaces the one that serves; it doesn't fail with the database, since Railway goes on asking and would restart the container) and 120 seconds to drain (the old container finishes the pipelines and requests it is on; a night's pipelines take at most about 35 each, a read of the news about 95). A run that is cut off all the same, a long model refit say, is closed and run again (`services/cut_runs.py`).
 

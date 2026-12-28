@@ -3,12 +3,10 @@
 (the rule itself is tested in tests/unit/test_db_middleware.py).
 
 The price of a prefix rule is that a DB-reading route added outside /v1 would
-silently get no connection. This makes that a failure instead. The two /v1
+silently get no connection. This makes that a failure instead. The /v1
 routes the middleware exempts by name (`NO_DB_V1_PATHS`) are accounted for
 here like the rest.
 """
-
-import os
 
 import pytest
 from fastapi.routing import iter_route_contexts
@@ -19,12 +17,14 @@ import main
 import main_public
 from api.v1 import dashboard
 from core import db_middleware
+from core.dashboard_auth import dashboard_key
 from core.db_middleware import NO_DB_V1_PATHS, needs_db
 from schemas.dashboard import ServiceInfo
+from tests.dashboard_sign_in import signed_in
 
 # Routes that get no connection, none of which reads the database. `/health`
 # probes it on its own thread (core.health); the rest are liveness, docs and the
-# dashboard, down to its two /v1 routes that only read settings and the backend.
+# dashboard, down to its /v1 routes that only read settings and the backend.
 NO_DB_ROUTES = {
     "/",
     "/ping",
@@ -37,6 +37,8 @@ NO_DB_ROUTES = {
     "/{path:path}",
     "/v1/dashboard",
     "/v1/dashboard/services",
+    "/v1/dashboard/sign-in",
+    "/v1/dashboard/sign-out",
     "/v1/webhooks/railway",  # reads nothing here: the notification service finds the owners
 }
 
@@ -57,7 +59,7 @@ def test_no_route_outside_v1_is_unaccounted_for(app_module):
 
 @pytest.mark.api
 def test_every_exempted_v1_path_is_a_route():
-    # on either app: Railway's webhook is served on the public one only
+    # on either app: only the public one serves the dashboard and Railway's webhook
     paths = {route.path for app_module in (main, main_public)
              for route in iter_route_contexts(app_module.app.routes)}
     assert NO_DB_V1_PATHS <= paths, (
@@ -79,16 +81,17 @@ class DeadDB:
 # The service cards are how the dashboard says *what* is down. The backend shares
 # this database, so its "degraded: database" has to get through in the outage.
 @pytest.mark.api
-@pytest.mark.parametrize("app_module", [main, main_public], ids=["private", "public"])
-def test_the_service_cards_and_the_redirect_answer_while_the_database_is_down(app_module, monkeypatch):
+def test_the_service_cards_the_redirect_and_the_sign_in_answer_while_the_database_is_down(monkeypatch):
     monkeypatch.setattr(db_middleware, "db", DeadDB())
     monkeypatch.setattr(
         dashboard, "_probe_backend",
         lambda: ServiceInfo(key="backend", name="Backend", version="abc1234",
                             error="degraded: database"),
     )
-    client = TestClient(app_module.app, raise_server_exceptions=False)
-    auth = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+    client = TestClient(main_public.app, raise_server_exceptions=False)
+    auth = signed_in()
+    assert client.post("/v1/dashboard/sign-in", json={"key": dashboard_key()}).status_code == 200
+    client.cookies.clear()
 
     # the outage is real for a route that reads: the 503 envelope, as before
     down = client.get("/v1/dashboard/status", headers=auth)
@@ -101,7 +104,7 @@ def test_the_service_cards_and_the_redirect_answer_while_the_database_is_down(ap
     assert services["data_platform"]["ok"] is True and services["data_platform"]["version"]
     assert services["backend"]["error"] == "degraded: database"
 
-    # still token-authed: the exemption is from the connection, not from auth
+    # still behind the sign-in: the exemption is from the connection, not from that
     assert client.get("/v1/dashboard/services").status_code in (401, 403)
 
     bookmark = client.get("/v1/dashboard", follow_redirects=False)

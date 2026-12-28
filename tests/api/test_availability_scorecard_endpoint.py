@@ -1,10 +1,9 @@
 """
-/v1/dashboard/availability: token-gated, `days` passed through and bounded, and
+/v1/dashboard/availability: behind the sign-in, `days` passed through and bounded, and
 a message that says what the scorecard covers. The service is stubbed; its
 reads run in tests/integration/test_availability_scorecard_reads.py.
 """
 
-import os
 from datetime import date, datetime, timezone
 
 import pytest
@@ -13,10 +12,11 @@ from fastapi.testclient import TestClient
 
 from api.v1 import availability
 from schemas.availability import AvailabilityDay, AvailabilityScorecard, AvailabilitySummary
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 PATH = "/v1/dashboard/availability"
 
 

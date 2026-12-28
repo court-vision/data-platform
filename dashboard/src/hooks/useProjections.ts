@@ -3,12 +3,12 @@ import { toast } from "sonner"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { AdjustmentChange, AdjustmentSave, NoteChange, NoteSave } from "@/lib/projections"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 export const PROJECTIONS_KEY = ["dashboard", "projections"] as const
 const BASE = "/v1/dashboard/projections"
 /** The pipeline a save re-runs, and the page's Republish button runs by hand. */
-const REPUBLISH = "/v1/internal/pipelines/cv-projection?force=true"
+const REPUBLISH = "/v1/dashboard/pipelines/cv_projection/run?force=true"
 
 export function projectionsQuery() {
   return queryOptions({
@@ -28,8 +28,8 @@ export function projectionsQuery() {
  * Off while the page shows the analyst's morning, which needs none of it.
  */
 export function useProjections(enabled = true) {
-  const token = useToken()
-  return useQuery({ ...projectionsQuery(), enabled: enabled && token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...projectionsQuery(), enabled: enabled && signedIn })
 }
 
 export function adjustmentHistoryQuery(playerId: number) {
@@ -45,8 +45,8 @@ export function adjustmentHistoryQuery(playerId: number) {
 
 /** Every version of one player's adjustment. Asked for when his row is opened. */
 export function useAdjustmentHistory(playerId: number, enabled: boolean) {
-  const token = useToken()
-  return useQuery({ ...adjustmentHistoryQuery(playerId), enabled: enabled && token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...adjustmentHistoryQuery(playerId), enabled: enabled && signedIn })
 }
 
 /** One player's line and ranks under an edit. Writes nothing. */
@@ -113,8 +113,8 @@ export function playerNewsQuery(playerId: number) {
 
 /** A player's recent stored news: what a season note can cite. Asked for when the note form is open. */
 export function usePlayerNews(playerId: number, enabled: boolean) {
-  const token = useToken()
-  return useQuery({ ...playerNewsQuery(playerId), enabled: enabled && token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...playerNewsQuery(playerId), enabled: enabled && signedIn })
 }
 
 /** One player's live projection under a season note. Writes nothing. */
@@ -186,8 +186,8 @@ export function analystDigestQuery(day: string | null) {
 
 /** A morning of the analyst: its reads, the notes they left, what those moved and the month's spend. */
 export function useAnalystDigest(day: string | null, enabled: boolean) {
-  const token = useToken()
-  return useQuery({ ...analystDigestQuery(day), enabled: enabled && token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...analystDigestQuery(day), enabled: enabled && signedIn })
 }
 
 /** Run cv-projection by hand: for a snapshot a failed republish left behind. */

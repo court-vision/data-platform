@@ -1,9 +1,8 @@
 """
-/v1/dashboard/latency: token-gated, the window, the route and the service passed
+/v1/dashboard/latency: behind the sign-in, the window, the route and the service passed
 through, and an honest message when the backend has not created the tables yet. The service is stubbed; its SQL runs in tests/integration.
 """
 
-import os
 from datetime import datetime, timezone
 
 import pytest
@@ -20,10 +19,11 @@ from schemas.latency import (
     RouteLatency,
     RouteLatencyDetail,
 )
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 SINCE = datetime(2026, 10, 19, 18, 0, tzinfo=timezone.utc)
 UNTIL = datetime(2026, 10, 20, 18, 0, tzinfo=timezone.utc)
 ROUTE = RouteLatency(
