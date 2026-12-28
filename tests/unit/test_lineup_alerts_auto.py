@@ -316,7 +316,7 @@ def test_other_auth_sounding_reasons_add_the_credentials_hint(pipeline, reason):
 
     body = pipeline.notifier.sent[0]["body"]
     assert f"Auto-lineup could not apply these moves: {reason}\n" in body
-    assert "ESPN may no longer accept this league's credentials — check espn_s2, SWID and the season in Manage Teams.\n" in body
+    assert "ESPN may no longer accept this league's credentials — check espn_s2, SWID and the season in Account.\n" in body
 
 
 @pytest.mark.unit
@@ -599,7 +599,7 @@ def test_a_team_that_raises_is_counted_and_the_run_continues(pipeline, in_window
     assert [r.status for r in logs(good)] == ["skipped"]
 
 
-# ---- teams named by the pre-game route (their pre_game.due came) -------------------------
+# ---- teams named by the pre-game job (their own time came) -------------------------------
 
 
 def execute_named(pipeline, monkeypatch, utc, team_ids):

@@ -59,8 +59,6 @@ def by_hand(monkeypatch):
     monkeypatch.setattr(pipelines_api, "run_all_pipelines", run_all)
     monkeypatch.setattr(pipelines_api, "poke_engine", poke)
     monkeypatch.setattr(flows_client, "poke_engine", poke)
-    monkeypatch.setattr(pipelines_api, "_last_regular_night", lambda: None)
-    monkeypatch.setattr(pipelines_api.bus, "emit_due", lambda *a: True)
     app = FastAPI()
     app.include_router(pipelines_api.router, prefix="/v1/internal")
     with TestClient(app) as client:
@@ -104,7 +102,6 @@ def test_a_projection_that_failed_before_the_boards_is_told_of(by_hand, monkeypa
         return None
 
     monkeypatch.setattr(pipelines_api, "_daily_rankings_idle", called)
-    monkeypatch.setattr(pipelines_api, "_daily_rankings_again", called)
     monkeypatch.setattr(pipelines_api, "daily_rankings_now", lambda: datetime(2026, 12, 23, 4))
     by_hand.ends = ApiStatus.ERROR
     by_hand.post("/daily-rankings")

@@ -205,9 +205,9 @@ def test_of_a_note_on_espns_list_the_resolver_reads_the_short_note_alone():
 WEMBY, CASTLE, FOX, HARPER, VASSELL = 1641705, 1642264, 1628368, 1642263, 1630170
 
 
-def test_the_reader_s_event_is_for_the_items_it_reads():
-    """news.to_read (pipelines/news_feed.store_items) follows UNREAD_SQL's rule at the time of the
-    store: a kind that says whether a player plays, one to MAX_PLAYERS players, one of them on a team."""
+def test_the_reader_is_started_for_the_items_it_reads():
+    """`reads`, which the news source's look asks of each new item, follows UNREAD_SQL's rule at that
+    time: a kind that says whether a player plays, one to MAX_PLAYERS players, one of them on a team."""
     from pipelines.news_claims import MAX_PLAYERS, reads
 
     teams = {WEMBY: "SAS", CASTLE: "SAS", FOX: "SAS", HARPER: "SAS"}

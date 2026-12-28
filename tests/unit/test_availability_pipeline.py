@@ -20,7 +20,6 @@ from pipelines.availability import (
     Slate,
     SlateGame,
     StandingClaims,
-    VerdictChange,
     answered_claims,
     boxscore_observations,
     due_sources,
@@ -28,8 +27,6 @@ from pipelines.availability import (
     fantasy_observations,
     newest_report,
     poll_everything,
-    reaction_event,
-    reaction_events,
     report_due,
     report_observations,
     report_opens,
@@ -696,23 +693,7 @@ def test_a_hurt_player_on_the_active_list_is_out():
     assert (players[1630579].status, players[1630579].played) == ("active", True)   # on the floor wins
 
 
-# ---- reactions -------------------------------------------------------------------------------------
-
-
-def test_reactions_are_out_doubtful_or_available_changes_for_games_not_tipped():
-    def change(pid, verdict, changed=True, game_id="0022600102"):
-        return VerdictChange(pid, verdict, None, "espn_injuries", game_id, changed)
-
-    before_tips = et(GAME_DAY, 19, 45)   # the 7:30 game has tipped, the 10:00 has not
-    verdicts = [
-        change(1, "out"), change(2, "doubtful"), change(3, "available"),
-        change(4, "questionable"),                      # not a reaction verdict
-        change(5, "out", changed=False),                # re-observed, not changed
-        change(6, "out", game_id="0022600101"),         # tipped
-        change(7, "out", game_id=None),                 # no game today
-        change(8, "out", game_id="0022699999"),         # a game we cannot place
-    ]
-    assert [v.player_id for v in reaction_events(verdicts, NIGHT, before_tips)] == [1, 2, 3]
+# ---- the night's games ------------------------------------------------------------------------------
 
 
 def test_slate_context_names_the_opponent():
@@ -732,38 +713,3 @@ def test_an_off_days_context_carries_the_teams_next_game():
         date(2026, 12, 4), "0022600350", ("San Antonio", "Spurs"))
     assert off.context("BOS").next_game is None and off.context(None).next_game is None
     assert NIGHT.context("BOS").next_game is None              # a game today is the game
-
-
-# ---- posting reactions and emailing what they did ----------------------------------------------
-
-
-WEMBY = 1641705
-OUT = VerdictChange(WEMBY, "out", "questionable", "espn_injuries", "0022600102", True, reason="Left Ankle; Sprain",
-                    changed_at=datetime(2026, 10, 27, 21, 30, tzinfo=timezone.utc))
-BACK = VerdictChange(1630567, "available", "doubtful", "nba_report", "0022600103", True,
-                     changed_at=datetime(2026, 10, 27, 20, 0, tzinfo=timezone.utc))
-UNTIMED = VerdictChange(WEMBY, "doubtful", None, "nba_boxscore", "0022600102", True)
-
-
-def test_the_reaction_event_holds_each_change_in_the_order_they_changed():
-    keys = reaction_event(GAME_DAY, [OUT, UNTIMED, BACK])
-
-    assert keys["players"] == [1630567, WEMBY] and keys["dates"] == ["2026-10-27"]
-    assert keys["changes"] == [
-        {"player_id": 1630567, "game_date": "2026-10-27", "verdict": "available", "previous_verdict": "doubtful",
-         "reason": None, "source": "nba_report", "changed_at": "2026-10-27T20:00:00+00:00"},
-        {"player_id": WEMBY, "game_date": "2026-10-27", "verdict": "out", "previous_verdict": "questionable",
-         "reason": "Left Ankle; Sprain", "source": "espn_injuries", "changed_at": "2026-10-27T21:30:00+00:00"},
-        {"player_id": WEMBY, "game_date": "2026-10-27", "verdict": "doubtful", "previous_verdict": None,
-         "reason": None, "source": "nba_boxscore", "changed_at": None},
-    ]
-
-
-def test_no_late_scratch_records_no_event(monkeypatch):
-    from pipelines import availability as module
-
-    def never(*a, **kw):
-        raise AssertionError("nothing to record")
-
-    monkeypatch.setattr(module.db, "execute_sql", never)
-    assert module.record_reactions(GAME_DAY, []) is None
