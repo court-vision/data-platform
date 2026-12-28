@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from freezegun import freeze_time
 
+from core.locks import pipeline_lock
 from db.base import db
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.daily_rankings import Stored
@@ -163,7 +164,8 @@ def test_an_analyst_that_is_running_is_looked_at_again(morning):
     with freeze_time(et(4)):
         PipelineRun.start_run("model_score")
         PipelineRun.start_run("analyst")
-    answer = morning["run"](et(4, 5))
+    with pipeline_lock("analyst"):
+        answer = morning["run"](et(4, 5))
     assert answer.due_at == et(4, 15) and morning["ran"] == []
 
 

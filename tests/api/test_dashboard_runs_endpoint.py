@@ -58,7 +58,7 @@ class TestSummarizeRuns:
         assert s.oldest_started_at == datetime(2026, 3, 3, 7, 0)
 
     def test_a_run_swept_at_restart_does_not_set_the_durations(self):
-        # reset_stale_runs closes an orphaned row at the next boot: 71 hours
+        # close_cut_runs closes an orphaned row at the next boot: 71 hours
         # of "duration" for a run that did 12 seconds of work, or none.
         swept = _run("failed", (2026, 3, 2, 7, 0), seconds=255600.0, records=0,
                      error="Interrupted by service restart", id="swept")
