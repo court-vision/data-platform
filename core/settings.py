@@ -96,17 +96,8 @@ class Settings(BaseSettings):
     backend_github_repo: Optional[str] = None        # e.g. "username/backend"
     data_platform_github_repo: Optional[str] = None  # e.g. "username/data-platform"
 
-    # Resend (email notifications)
-    resend_api_key: Optional[SecretStr] = None
-    notification_from_email: str = "alerts@courtvision.dev"
-    lineup_alert_window_minutes: int = 150  # broad outer gate; must be >= max user-configurable value (150)
-
-    # Web push (push alerts, phone screens step 2b): the VAPID private key, the 32-byte P-256
-    # scalar in base64url (cv_core.web_push.generate_vapid_keys). Unset, alerts only email.
-    # The browser's public key is derived from it, so it is the one value to set, the same on
-    # the backend and the data platform. The subject tells push services who sends.
-    vapid_private_key: Optional[SecretStr] = None
-    vapid_subject: str = "https://www.courtvision.dev"
+    # Lineup alerts: the broad outer gate, in minutes before the first tip. Must be >= the longest a user can pick (150)
+    lineup_alert_window_minutes: int = 150
 
     # Backend internal API. The lineup-alerts pipeline asks the backend for each
     # opted-in team's fill plan (POST /v1/internal/jobs/lineup/evaluate; the
@@ -265,7 +256,8 @@ class Settings(BaseSettings):
     # measured is the metrics proxy's own setting (ALERT_USER_IDS there).
     ops_alert_user_ids: str = ""
     # The notification service (`notifier`, in the repo gofer), over private networking on Railway, and the
-    # token it takes. Without them nobody is told, and nothing else changes.
+    # token it takes. It sends the users' alerts and what the owners are told. Without them nothing is sent,
+    # and an alert is logged as not sent.
     notifier_url: Optional[str] = None
     notifier_token: Optional[SecretStr] = None
     # RAILWAY_WEBHOOK_TOKEN: the bearer token Railway's project webhook sends to

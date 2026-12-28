@@ -91,6 +91,9 @@ INTEGRATION_MODELS = [
     Team,
     LeagueCopy,
     LeagueCopyDay,
+    # What is switched on for each account and team: the data checks ask it too (services/data_quality_service.py)
+    NotificationPreference,
+    NotificationTeamPreference,
 ]
 
 
@@ -265,7 +268,7 @@ DIME_TEAMS_SQL = """
 @pytest.fixture
 def teams(integration_db):
     """No team yet, and the tables that hold them."""
-    db.create_tables([NotificationPreference, NotificationTeamPreference, NotificationLog], safe=True)
+    db.create_tables([NotificationLog], safe=True)
     (real,), = db.execute_sql("SELECT to_regprocedure('usr.dime_teams_of_news(bigint[])') IS NOT NULL").fetchall()
     if not real:
         db.execute_sql(DIME_TEAMS_SQL)

@@ -1,12 +1,12 @@
 """
 `pipelines.daily_actions` (the Daily actions row's Act level): which teams are at Act,
 one `run_daily_actions` call per team before the first tip, then a branch per outcome,
-plus the backend client's parse and the email.
+plus the backend client's parse. What the alert says is cv-core's to test.
 
 The Peewee models are bound to an in-memory SQLite database (schema stripped), so the
 team selection, the dedup query and the `_upsert_log` retry path run against the real
 unique index on (user, team_id, notification_type, notification_date). The backend
-client and the notification service are fakes.
+client is a fake, and so is the notification service behind its client.
 """
 
 import json
@@ -29,9 +29,8 @@ from pipelines.context import PipelineContext
 from pipelines.daily_actions import DailyActionsPipeline
 from services.backend_client import BackendClient, DailyActionsRun
 from services.service_client import CONNECT_TIMEOUT_SECONDS
-from cv_core.notifications import NotificationResult
-from services.notification_service import NotificationService
 from tests.backend_fakes import envelope
+from tests.notifier_fakes import FakeNotifier
 
 MODELS = [User, ProviderConnection, League, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
 
@@ -63,20 +62,6 @@ class FakeBackendClient:
         return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
 
 
-class FakeNotificationService:
-    def __init__(self, succeed=True, muted=False):
-        self.succeed = succeed
-        self.muted = muted          # the owner picked Off for daily actions
-        self.sent = []
-
-    def send_daily_actions_result(self, user, team, result, prefs=None):
-        self.sent.append(dict(user=user, team=team, result=result, prefs=prefs))
-        if self.muted:
-            return NotificationResult(success=True, muted=True)
-        return (NotificationResult(success=True, message_id="msg-1") if self.succeed
-                else NotificationResult(success=False, error="resend down"))
-
-
 @pytest.fixture
 def sqlite_models():
     saved = {model: model._meta.schema for model in MODELS}
@@ -98,14 +83,12 @@ def pipeline(sqlite_models, monkeypatch):
     monkeypatch.setattr(module.time_mod, "sleep", lambda _s: None)
     p = DailyActionsPipeline()
     p.backend_client = FakeBackendClient(run("noop", ir_moves=[], adds=[]))
-    p.notification_service = FakeNotificationService()
+    p.notifier = FakeNotifier()
     return p
 
 
-def make_user(email="fan@example.com", prefs_email=None, **prefs):
+def make_user(email="fan@example.com", **prefs):
     user = User.create(email=email)
-    if prefs_email is not None:
-        prefs["email"] = prefs_email
     pref = NotificationPreference.create(user=user.user_id, **prefs) if prefs else None
     return user, pref
 
@@ -120,7 +103,7 @@ def logs(team):
 
 
 def at_act(pipeline):
-    return [(u.user_id, t.team_id, r.email) for u, t, r in pipeline._teams_at_act()]
+    return [(u.user_id, t.team_id) for u, t in pipeline._teams_at_act()]
 
 
 # ---- which teams -------------------------------------------------------------------
@@ -128,19 +111,17 @@ def at_act(pipeline):
 
 @pytest.mark.unit
 def test_a_team_is_at_act_by_its_own_level_else_its_accounts(pipeline):
-    user, _ = make_user(daily_actions_level="act", prefs_email="account@example.com")
+    user, _ = make_user(daily_actions_level="act")
     first, second, third = make_team(user, name="A"), make_team(user, name="B"), make_team(user, name="C")
     NotificationTeamPreference.create(user=user.user_id, team_id=second.team_id, daily_actions_level="off")
-    NotificationTeamPreference.create(user=user.user_id, team_id=third.team_id, email="team@example.com")
+    NotificationTeamPreference.create(user=user.user_id, team_id=third.team_id)
 
     other, _ = make_user(email="other@example.com", lineup_alerts_enabled=False)    # account off, lineup email off
     own = make_team(other, name="D")
     make_team(other, name="E")
     NotificationTeamPreference.create(user=other.user_id, team_id=own.team_id, daily_actions_level="act")
 
-    assert at_act(pipeline) == [(user.user_id, first.team_id, "account@example.com"),
-                                (user.user_id, third.team_id, "team@example.com"),
-                                (other.user_id, own.team_id, None)]
+    assert at_act(pipeline) == [(user.user_id, first.team_id), (user.user_id, third.team_id), (other.user_id, own.team_id)]
 
 
 @pytest.mark.unit
@@ -194,9 +175,9 @@ def test_a_backfill_for_another_day_is_not_asked_but_one_for_today_is(pipeline, 
 # ---- outcome branches --------------------------------------------------------------
 
 
-def process(pipeline, user, team, recipient=None):
+def process(pipeline, user, team):
     ctx = PipelineContext("daily_actions")
-    pipeline._process_team(ctx, user, team, recipient, TODAY)
+    pipeline._process_team(ctx, user, team, TODAY)
     return ctx
 
 
@@ -208,10 +189,12 @@ def test_applied_emails_what_was_made_and_settles_the_day(pipeline):
 
     ctx = process(pipeline, user, team)
 
-    (sent,) = pipeline.notification_service.sent
-    assert sent["result"]["ir_moves"] == [IR_MOVE] and sent["result"]["adds"] == [ADD]
+    (sent,) = pipeline.notifier.sent
+    assert (sent["user_id"], sent["team_id"], sent["kind"], sent["by"]) == (user.user_id, team.team_id, "daily_actions", "pick")
+    assert sent["key"] == f"data-platform/daily-actions/{team.team_id}/{TODAY}"
+    assert sent["title"] == "Court Vision moved Hurt Guard to IR and picked up Free Agent for Test Team"
     (row,) = logs(team)
-    assert (row.notification_type, row.status, row.resend_message_id) == ("daily_actions", "sent", "msg-1")
+    assert (row.notification_type, row.status) == ("daily_actions", "sent")
     data = json.loads(row.alert_data)
     assert (data["outcome"], data["held"], len(data["adds"])) == ("applied", "An open spot stays open: adds used", 1)
     assert ctx.records_processed == 1
@@ -225,7 +208,7 @@ def test_a_bounced_email_still_settles_the_day(pipeline):
     user, _ = make_user(daily_actions_level="act")
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(run("applied"))
-    pipeline.notification_service = FakeNotificationService(succeed=False)
+    pipeline.notifier = FakeNotifier(succeed=False)
     process(pipeline, user, team)
     (row,) = logs(team)
     assert (row.status, row.error_message, row.sent_at) == ("skipped", "resend down", None)
@@ -236,7 +219,7 @@ def test_daily_actions_picked_off_still_settle_the_day_unsent(pipeline):
     user, _ = make_user(daily_actions_level="act")
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(run("applied"))
-    pipeline.notification_service = FakeNotificationService(muted=True)
+    pipeline.notifier = FakeNotifier(muted=True)
     process(pipeline, user, team)
     process(pipeline, user, team)                    # settled: the moves aren't asked for again
     (row,) = logs(team)
@@ -251,7 +234,7 @@ def test_nothing_made_settles_the_day_without_an_email(pipeline, outcome, reason
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(run(outcome, reason=reason, ir_moves=[], adds=[]))
     ctx = process(pipeline, user, team)
-    assert pipeline.notification_service.sent == []
+    assert pipeline.notifier.sent == []
     (row,) = logs(team)
     assert row.status == "skipped" and ctx.records_skipped == 1
 
@@ -322,42 +305,6 @@ def test_the_client_never_raises_on_a_timeout():
     responses.post(RUN_URL, body=requests.Timeout("read timed out"))
     out = BackendClient("http://api", "tok", 45.0).run_daily_actions(team_id=22, user_id=7, nba_date=TODAY)
     assert (out.outcome, out.reason) == ("unavailable", "timeout")
-
-
-# ---- the email ---------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_the_email_says_what_was_made_and_that_nobody_was_dropped():
-    subject, body = NotificationService._build_daily_actions_email("Test Team", run("applied").as_dict())
-    assert subject == "Court Vision moved Hurt Guard to IR and picked up Free Agent for Test Team"
-    assert "First game today: 7:30 PM ET" in body
-    assert "  - Moved Hurt Guard to IR (OUT)" in body
-    assert "  - Picked up Free Agent (LAL) for an open roster spot" in body
-    assert "plays tonight vs BOS" in body
-    assert "Nobody was dropped" in body and "Lineup automation decides whether he starts" in body
-    assert "Not made" not in body
-
-
-@pytest.mark.unit
-def test_the_email_says_what_was_left_and_an_unconfirmed_pickup():
-    unconfirmed = {**ADD, "verified": False}
-    out = run("applied", ir_moves=[], adds=[unconfirmed], held="An open spot stays open: Every add this matchup "
-              "allows is used (2 of 2)").as_dict()
-    subject, body = NotificationService._build_daily_actions_email("Test Team", out)
-    assert subject == "Court Vision picked up Free Agent for Test Team"
-    assert "not yet confirmed by ESPN" in body
-    assert "Not made: An open spot stays open: Every add this matchup allows is used (2 of 2)." in body
-
-
-@pytest.mark.unit
-def test_the_email_for_a_first_move_espn_refused():
-    out = run("rejected", reason="PROVIDER_AUTH_EXPIRED: ESPN no longer accepts espn_s2", ir_moves=[],
-              adds=[]).as_dict()
-    subject, body = NotificationService._build_daily_actions_email("Test Team", out)
-    assert subject == "Court Vision couldn't make today's daily actions for Test Team"
-    assert "nothing was changed: ESPN no longer accepts espn_s2" in body
-    assert "PROVIDER_AUTH_EXPIRED" not in body
 
 
 # ---- teams named by the pre-game job (their own time came) -------------------------------

@@ -28,6 +28,8 @@
     "services/model_scores.py",
     "services/model_versions.py",
     "services/night_prices.py",
+    "services/notifier.py",
+    "services/owners.py",
     "services/price_checks.py",
     "services/projection_editor.py",
     "services/projection_inputs.py",

@@ -29,7 +29,7 @@ gofer  ──POST──►  data-platform (port 8001)  ──writes──►  Po
 | Data processing | pandas, numpy |
 | Resilience | tenacity (retry), circuitbreaker |
 | Logging | structlog (JSON + console modes) |
-| Email alerts | Resend |
+| Emails and pushes | gofer's `notifier` |
 | Auth | Bearer token (`PIPELINE_API_TOKEN`) |
 | Container | Docker (python:3.12-slim-bookworm) |
 
@@ -91,7 +91,6 @@ data-platform/
 ├── db/
 │   ├── base.py              # The connection pool, plugged into cv-core's tables; init_db(), close_db()
 │   └── models/              # Only the tables the backend never touches; the rest are cv_core.db.models
-│       ├── data_quality_run.py / data_quality_check.py
 │       └── nba/             # PipelineBatch (every batch *decision*), CronJobRun, PlayoffSeries,
 │                            # ModelScore, NightLine, NightPrice, MorningInputs, InjuryReport
 │
@@ -108,8 +107,8 @@ data-platform/
 │   ├── night_prices.py          # Tonight's prices, kept as the engine changes them
 │   ├── ops_checks.py            # What we measure of our own jobs, pipelines and nights, and when it alerts
 │   ├── price_checks.py          # The same, of the boards and tonight's prices
-│   ├── owners.py                # Telling the owners something at once, through the notification service
-│   └── notification_service.py  # cv-core's alert sender with this service's settings
+│   ├── notifier.py              # The notification service's client: a user's alert, sent the way they picked
+│   └── owners.py                # Telling the owners something at once, through the same service
 ├── utils/
 │   ├── patches.py           # Monkey-patches nba_api (applied before any imports)
 │   └── nba_cdn.py
@@ -222,9 +221,6 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `LIVE_PLAYS_TIMEOUT_SECONDS` | No | `8` | How long one of those files gets; a game that takes longer is asked for again on the next beat |
 | `LIVE_PLAYS_VIA_PROXY` | No | `false` | Read the play-by-play files through `NBA_API_PROXY_URL` (paid by the GB: a full night is a few hundred MB) should cdn.nba.com turn Railway away |
 | `NBA_CDN_KEEP_CONNECTIONS` | No | `true` | Read cdn.nba.com (the live scoreboard and box scores) over kept connections; `false` opens one per file |
-| `RESEND_API_KEY` | No | — | Resend API key for lineup alert emails |
-| `VAPID_PRIVATE_KEY` | No | — | Web push key (base64url P-256 scalar, the same on backend and data-platform); unset, alerts only email. The browser's public key is derived from it (`GET /v1/internal/notifications/push`) |
-| `NOTIFICATION_FROM_EMAIL` | No | `alerts@courtvision.dev` | Sender address for alerts |
 | `BACKEND_INTERNAL_URL` | No | — | Backend base URL for the lineup-alerts pipeline's `POST /v1/internal/jobs/lineup/evaluate` and the analyst's reads (`POST /v1/internal/jobs/analyst/read`) (both authenticated with `PIPELINE_API_TOKEN`). Unset → the pipeline logs `backend_not_configured` and evaluates nothing. Must be `http://*.railway.internal` on Railway: prod `http://backend.railway.internal:8080` (the Railway service is named `api`; its private domain is `backend`), staging `http://api-staging.railway.internal:8080` |
 | `FEATURES_SERVER_ENDPOINT` | No | — | The features service, the only one that values the morning's standard boards (`POST /v1/boards/daily`, on the facts `services/board_facts.py` reads), the projections editor's ranks (`POST /v1/boards/standard`) and the move ledger's moves (`POST /v1/ledger/score`). Its pricing engine also builds each morning's live projection and the analyst's pair (`POST /v1/morning`), prices a note tried in the projections editor (`POST /v1/morning/try`) and works out the preseason projection from the inputs this platform sends it (`POST /v1/preseason`: the `cv-projection` pipeline, the projections editor's lines and its preview of an adjustment), all through `services/engine_client.py`. When it can't answer, the boards, ledger, live projection, analyst and cv-projection runs fail and the next one asks again; the editor's page and its previews answer 503 (with the engine up and only the valuation away, the page shows its lines without ranks). Must be `http://*.railway.internal` on Railway: prod `http://features.railway.internal:8080` (a reference to the api's) |
 | `FEATURES_TOKEN` | No | — | The token the features service checks (`Authorization: Bearer`), the one the backend and gofer send it (a reference to the api's). Unset → no boards, no ranks and no ledger (those runs fail) |
@@ -235,7 +231,7 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `ANALYST_LIVE` | No | `true` | Whether the analyst's notes reach the projection and boards everybody sees (the Live rankings plan, step 5). `false` puts it back in shadow from the next run: its notes then move only a second projection and second boards, and the morning's projection is built without them |
 | `BACKEND_TIMEOUT_SECONDS` | No | `45` | Read timeout per evaluate call (connect timeout is fixed at 5 s; no retry) |
 | `OPS_ALERT_USER_IDS` | No | — | usr.users ids (comma-separated) of the app's owners, for what `services/owners.py` tells them. Set on **production only**. See [Alerting](#alerting) |
-| `NOTIFIER_URL`, `NOTIFIER_TOKEN` | No | — | The notification service (gofer's `notifier`), over private networking on Railway, and the token it takes. Without them the owners aren't told. See [Alerting](#alerting) |
+| `NOTIFIER_URL`, `NOTIFIER_TOKEN` | No | — | The notification service (gofer's `notifier`), over private networking on Railway, and the token it takes. It sends the users' alerts (`services/notifier.py`) and what the owners are told. Without them nothing is sent. See [Alerting](#alerting) |
 | `RAILWAY_WEBHOOK_TOKEN` | No | — | Bearer token Railway's project webhook sends to `POST /v1/webhooks/railway`, and the only token that route takes (never the pipeline token). Unset → the route answers 503. Set on **production only**. See [Alerting](#alerting) |
 | `SENTRY_DSN` | No | — | Sentry DSN; unset → the SDK is not initialised |
 | `SENTRY_ENVIRONMENT` | No | Railway environment name, else `development` | Sentry environment tag |
