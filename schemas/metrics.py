@@ -182,7 +182,13 @@ class MetricDetail(ApiModel):
     closed_alerts: int = Field(default=0, description="How many closed in the window. `alerts` has the latest 100 of them")
     subjects: list[MetricSubject] = Field(default_factory=list, description="Those with the most failures first")
     reasons: list[MetricReason] = Field(default_factory=list, description="The most common first")
+    reasons_since: Optional[date] = Field(
+        default=None, description="The first day they are of: later than `since` when there were too many points to read"
+    )
     points: list[MetricPoint] = Field(default_factory=list, description="The newest first")
+    points_since: Optional[date] = Field(
+        default=None, description="The first day they were looked for on: later than `since` when there may be more before it"
+    )
 
 
 class MetricResponse(ApiModel):

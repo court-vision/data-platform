@@ -35,7 +35,7 @@ const RANKINGS: RouteLatency = {
 
 function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
   return {
-    service: "backend", services: ["backend"], window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
+    service: "backend", services: ["backend"], window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true, by_day: false,
     totals: { requests: 1240, errors: 2, p50_ms: 9, p95_ms: 400, p99_ms: 1100, mean_ms: 18, max_ms: 1500 },
     by_service: [], timed: [], routes: [MATCHUP, RANKINGS],
     ...overrides,
@@ -183,6 +183,14 @@ describe("Latency's services", () => {
     expect(html).toContain("Could not load the timings: timed out")
     expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*24h</)
     expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*All</)
+  })
+
+  test("a month says that it is added up by day, and what 24h knows more", () => {
+    const page = (by_day: boolean) =>
+      render(<Latency />, "/latency?service=backend&window=30d", (client) =>
+        client.setQueryData(latencyQuery("30d").queryKey, overview({ window: "30d", by_day, routes: [{ ...RANKINGS, parts: {} }] })))
+    expect(page(true)).toContain("p50, p95 and p99 are within 5%. Pick 24h to see who asked")
+    expect(page(false)).not.toContain("within 5%")
   })
 
   test("how many people used a route has its column once a service knows who asks", () => {
@@ -333,7 +341,7 @@ function bin(at: string, overrides: Partial<LatencyBin> = {}): LatencyBin {
 
 function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = {}): RouteLatencyDetail {
   return {
-    service: "backend", window, since: "2026-10-20T15:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
+    service: "backend", window, since: "2026-10-20T15:00:00Z", until: "2026-10-20T18:00:00Z", available: true, by_day: false, trips_left_out: false,
     bin_seconds: 3600, route: MATCHUP,
     series: [
       bin("2026-10-20T15:00:00Z", { requests: 10, p50_ms: 150, p95_ms: 600, parts: { espn: 150, app: 30 } }),
@@ -376,6 +384,26 @@ describe("LatencyRoute", () => {
     // Two lines on the percentile chart, and a stack per slice that had requests.
     expect(html.match(/class="line p(50|95)"/g)).toHaveLength(2)
     expect(html.match(/class="stack"/g)).toHaveLength(5)
+  })
+
+  test("one with too many requests to read says so, in place of its slowest", () => {
+    const html = render(<LatencyRoute />, `${PATH}&window=30d`, (client) =>
+      client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "30d").queryKey,
+        detail("30d", { by_day: true, bin_seconds: 86400, route: { ...MATCHUP, parts: {}, network: {} }, slowest: [] })),
+    )
+    expect(html).toContain("This route had too many requests in the last 30d to read each of them")
+    expect(html).toContain("Pick 24h to see its slowest requests and where the time went.")
+    expect(html).not.toContain("No requests.")
+    expect(html.match(/class="line p(50|95)"/g)).toHaveLength(2)
+  })
+
+  test("a window with too many of the browser's timings says that it goes without them", () => {
+    const html = (trips_left_out: boolean) =>
+      render(<LatencyRoute />, `${PATH}&window=30d`, (client) =>
+        client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "30d").queryKey,
+          detail("30d", { trips_left_out, route: { ...MATCHUP, wire: { postgres: 2.5 }, wire_requests: 40 } })))
+    expect(html(true)).toContain("per request, over the last 30d · without the trip to the browser, which 24h has")
+    expect(html(false)).not.toContain("without the trip to the browser")
   })
 
   test("splits the route's outside calls into their phases on the wire", () => {
