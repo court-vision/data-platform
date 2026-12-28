@@ -40,9 +40,9 @@ def test_stats_round_to_a_tenth_and_keep_none_for_no_requests():
 
 @pytest.mark.unit
 def test_routes_are_ordered_by_the_time_they_cost():
-    busy = RouteLatency(method="GET", route="/v1/rankings", requests=1000, mean_ms=20.0)
-    slow = RouteLatency(method="GET", route="/v1/matchups/{team_id}", requests=50, mean_ms=900.0)
-    idle = RouteLatency(method="GET", route="/v1/rare", requests=0)
+    busy = RouteLatency(service="backend", method="GET", route="/v1/rankings", requests=1000, mean_ms=20.0)
+    slow = RouteLatency(service="backend", method="GET", route="/v1/matchups/{team_id}", requests=50, mean_ms=900.0)
+    idle = RouteLatency(service="backend", method="GET", route="/v1/rare", requests=0)
     assert sorted([idle, busy, slow], key=lambda r: -total_time(r)) == [slow, busy, idle]
 
 

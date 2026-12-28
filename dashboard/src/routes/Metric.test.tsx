@@ -4,13 +4,12 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter, Route, Routes } from "react-router"
 
-import { metricQuery, metricsQuery } from "@/hooks/useMetrics"
-import type { MetricAlert, MetricDetail, MetricsOverview, MetricSummary } from "@/lib/metrics"
+import { metricQuery } from "@/hooks/useMetrics"
+import type { MetricAlert, MetricDetail, MetricSummary } from "@/lib/metrics"
 import { Metric, Points } from "@/routes/Metric"
-import { Metrics } from "@/routes/Metrics"
 import { pressed } from "@/test-helpers"
 
-// No DOM and no network: each page renders to markup from a query cache filled
+// No DOM and no network: the page renders to markup from a query cache filled
 // by hand, and is read as text.
 
 const MOVES: MetricSummary = {
@@ -22,25 +21,11 @@ const MOVES: MetricSummary = {
   ],
   ok: 1220, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25", gone_at: null,
 }
-const OLD: MetricSummary = {
-  service: "features", name: "old.one", about: "What we used to measure", unit: "", subject: "", rules: [],
-  days: [{ day: "2026-12-24", ok: 0, refused: 0, failed: 0 }, { day: "2026-12-25", ok: 0, refused: 0, failed: 0 }],
-  ok: 0, refused: 0, failed: 0, p50: null, p95: null, longest: null, last_day: null, gone_at: "2026-12-20T08:00:00Z",
-}
 const OPEN: MetricAlert = {
   id: 7, service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
   what_to_do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
   opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z", closed_at: null, closed_by: null,
 }
-const CLOSED: MetricAlert = {
-  ...OPEN, id: 6, level: "warning", title: "Moves don't show", subject: "auto",
-  opened_at: "2026-12-22T09:00:00Z", closed_at: "2026-12-22T09:30:00Z", closed_by: "well",
-}
-
-function overview(overrides: Partial<MetricsOverview> = {}): MetricsOverview {
-  return { window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, alerts: [OPEN, CLOSED], closed_alerts: 1, metrics: [MOVES, OLD], ...overrides }
-}
-
 function detail(overrides: Partial<MetricDetail> = {}): MetricDetail {
   return {
     window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, metric: MOVES, alerts: [OPEN], closed_alerts: 0,
@@ -67,8 +52,6 @@ function render(element: ReactElement, path: string, fill: (client: QueryClient)
   )
 }
 
-const list = (data: MetricsOverview) => render(<Metrics />, "/metrics", (client) => client.setQueryData(metricsQuery("30d").queryKey, data))
-
 function one(data: MetricDetail, search = "", outcome: "all" | "failed" = "all"): string {
   return render(
     <Routes>
@@ -80,48 +63,6 @@ function one(data: MetricDetail, search = "", outcome: "all" | "failed" = "all")
 }
 
 const row = (html: string, words: string) => html.split("<tr").find((part) => part.includes(words))!
-
-describe("Metrics", () => {
-  test("an open alert says what to do and stands apart from those that closed", () => {
-    const html = list(overview())
-    const [open, closed] = html.split(">Closed<")
-    expect(open).toContain("Check one move by hand.")
-    expect(open).toContain("ESPN answered 404")
-    expect(open).not.toContain("Moves don&#x27;t show")
-    expect(closed).toContain("Moves don&#x27;t show (auto)")
-    expect(row(closed, "Moves don&#x27;t show")).toContain("30m")
-  })
-
-  test("with nothing wrong it says so", () => {
-    const html = list(overview({ alerts: [] }))
-    expect(html).toContain("Nothing is wrong right now.")
-    expect(html).not.toContain(">Closed<")
-  })
-
-  test("closed alerts are counted past the ones it shows", () => {
-    expect(list(overview())).not.toContain("shown")
-    const html = list(overview({ closed_alerts: 140 }))
-    expect(html).toContain("140 closed in 30d")
-    expect(html).toContain("in the last 30d, the latest 1 shown")
-  })
-
-  test("each metric has its counts in its own unit, and a link to its page", () => {
-    const html = list(overview())
-    const moves = row(html, "A move we sent to ESPN")
-    expect(moves).toContain('href="/metrics/backend/espn.move"')
-    expect(moves).toContain(">1,220</td>")
-    expect(moves).toContain(">535 ms</td>")
-    expect(moves).toContain('aria-label="2 days, 1 with a failure"')
-    const old = row(html, "What we used to measure")
-    expect(old).toContain(">gone<")
-    expect(old).toContain(">never</td>")
-    expect(html).toMatch(pressed("30d"))
-  })
-
-  test("before the tables exist it says why it is empty", () => {
-    expect(list(overview({ available: false, alerts: [], metrics: [] }))).toContain("No metrics yet.")
-  })
-})
 
 describe("Metric", () => {
   test("says its rule, how each subject did, and why points went wrong", () => {

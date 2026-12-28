@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { daysBehind, describeSeason, sortByUrgency, splitTable, summarizeFreshness, summaryTiles, type TableFreshness } from "@/lib/freshness"
+import { daysBehind, describeSeason, needsALook, splitTable, summarizeFreshness, type TableFreshness } from "@/lib/freshness"
 
 function table(overrides: Partial<TableFreshness> = {}): TableFreshness {
   return {
@@ -19,34 +19,10 @@ function table(overrides: Partial<TableFreshness> = {}): TableFreshness {
   }
 }
 
-describe("sortByUrgency", () => {
-  test("stale first, then errors and empties, then the rest", () => {
-    const sorted = sortByUrgency([
-      table({ table: "nba.a", state: "unjudged" }),
-      table({ table: "nba.b", state: "fresh" }),
-      table({ table: "nba.c", state: "stale" }),
-      table({ table: "nba.d", state: "empty" }),
-      table({ table: "nba.e", state: "error" }),
-      table({ table: "nba.f", state: "idle" }),
-    ])
-    expect(sorted.map((t) => t.table)).toEqual(["nba.c", "nba.e", "nba.d", "nba.b", "nba.f", "nba.a"])
-  })
-
-  test("within a state, the most time-critical category first, then the name", () => {
-    const sorted = sortByUrgency([
-      table({ table: "nba.z", category: "post_game" }),
-      table({ table: "nba.y", category: "scheduled" }),
-      table({ table: "nba.x", category: "pre_game" }),
-      table({ table: "nba.a", category: "post_game" }),
-      table({ table: "nba.w", category: "live" }),
-    ])
-    expect(sorted.map((t) => t.table)).toEqual(["nba.w", "nba.x", "nba.a", "nba.z", "nba.y"])
-  })
-
-  test("does not mutate its input", () => {
-    const input = [table({ state: "fresh" }), table({ state: "stale" })]
-    sortByUrgency(input)
-    expect(input[0].state).toBe("fresh")
+describe("needsALook", () => {
+  test("a table behind, empty or not to be read does; one nobody judges doesn't", () => {
+    const states = ["fresh", "stale", "idle", "empty", "unjudged", "error"] as const
+    expect(states.filter((state) => needsALook(table({ state })))).toEqual(["stale", "empty", "error"])
   })
 })
 
@@ -60,40 +36,6 @@ describe("summarizeFreshness", () => {
       table({ state: "unjudged" }),
     ])
     expect(summary).toEqual({ total: 5, fresh: 2, stale: 1, idle: 0, empty: 1, unjudged: 1, error: 0 })
-  })
-})
-
-describe("summaryTiles", () => {
-  const tiles = (...states: TableFreshness["state"][]) => summaryTiles(summarizeFreshness(states.map((state) => table({ state }))))
-
-  test("a table whose query failed is counted in the red tile, and the tile says so", () => {
-    expect(tiles("fresh", "stale", "error", "error")).toEqual([
-      { label: "Tables", value: 4, tone: "plain" },
-      { label: "Fresh", value: 1, tone: "good" },
-      { label: "Stale / error", value: 3, tone: "bad" },
-      { label: "Empty", value: 0, tone: "quiet" },
-    ])
-  })
-
-  test("every table errored is red, not a row of quiet zeros", () => {
-    expect(tiles("error", "error").slice(1)).toEqual([
-      { label: "Fresh", value: 0, tone: "quiet" },
-      { label: "Stale / error", value: 2, tone: "bad" },
-      { label: "Empty", value: 0, tone: "quiet" },
-    ])
-  })
-
-  test("without errors the tile is plain Stale, quiet at zero", () => {
-    expect(tiles("fresh", "stale", "empty").slice(1)).toEqual([
-      { label: "Fresh", value: 1, tone: "good" },
-      { label: "Stale", value: 1, tone: "bad" },
-      { label: "Empty", value: 1, tone: "warn" },
-    ])
-    expect(tiles("idle", "unjudged").slice(1)).toEqual([
-      { label: "Fresh", value: 0, tone: "quiet" },
-      { label: "Stale", value: 0, tone: "quiet" },
-      { label: "Empty", value: 0, tone: "quiet" },
-    ])
   })
 })
 

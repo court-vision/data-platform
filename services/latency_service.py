@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -87,14 +88,12 @@ _STATS = """
 _BY_ROUTE = "route"
 _BY_SLICE = "floor(extract(epoch FROM at) / %(bin)s)::bigint"
 
-_TOTALS_SQL = f"SELECT {_STATS} FROM request"
-_BY_SERVICE_SQL = f"SELECT service, {_STATS} FROM request GROUP BY service ORDER BY 2 DESC, 1"
-
+# Every route, every service (its `route` is null) and all of them (its `service` too), in one read of the requests.
 # `count(network)` and `count(wire)`: the requests that recorded their phases, and their time on our own network.
 _ROUTES_SQL = f"""
-SELECT route, {_STATS}, count(network), count(wire), count(DISTINCT person)
+SELECT service, route, {_STATS}, count(network), count(wire), count(DISTINCT person)
 FROM request
-GROUP BY route
+GROUP BY GROUPING SETS ((service, route), (service), ())
 """
 
 _SERIES_SQL = f"""
@@ -108,9 +107,10 @@ GROUP BY 1
 """
 
 # Every map of the requests at once, each key added up. `wired_parts` are the parts of the requests that recorded `wire`.
+# Only the backend's have any, and the others are most of a month's.
 _SUMS_SQL = """
 SELECT {by}, map.name, entry.key, sum(entry.value::double precision)
-FROM request
+FROM (SELECT * FROM request WHERE coalesce(parts, calls, network, new_connections, wire) IS NOT NULL) AS split
 CROSS JOIN LATERAL (VALUES
     ('parts', parts), ('calls', calls), ('network', network), ('new_connections', new_connections), ('wire', wire),
     ('wired_parts', CASE WHEN wire IS NOT NULL THEN parts END)
@@ -275,15 +275,30 @@ def _added(slices: Iterable[_Sums]) -> _Sums:
     return total
 
 
-def _routes(asked: _Asked, sums: dict[Any, _Sums], trips: dict[Any, _Trip]) -> list[RouteLatency]:
-    routes = []
-    for key, *columns, timed, wired, people in asked.rows(_ROUTES_SQL):
+@dataclass
+class _Counted:
+    """The numbers of every request, of each service's, and of each route's."""
+
+    totals: LatencyStats
+    by_service: list[ServiceLatency]    # the busiest first
+    routes: list[RouteLatency]          # the costliest first
+
+
+def _counted(asked: _Asked, sums: dict[Any, _Sums], trips: dict[Any, _Trip]) -> _Counted:
+    totals, by_service, routes = LatencyStats(), [], []
+    for service, key, *columns, timed, wired, people in asked.rows(_ROUTES_SQL):
         base = stats(columns)
+        if service is None:
+            totals = base
+            continue
+        if key is None:
+            by_service.append(ServiceLatency(service=service, **base.model_dump()))
+            continue
         of = sums.get(key, {})
         parts = per_request(of.get("parts", {}), base.requests)
         network, opened = of.get("network", {}), of.get("new_connections", {})
         trip = trips.get(key, _NO_TRIP)
-        service, method, route = [*key.split(" ", 2), ""][:3]
+        method, _, route = key.removeprefix(f"{service} ").partition(" ")
         routes.append(RouteLatency(
             **base.model_dump(), service=service, method=method, route=route, people=int(people),
             parts=parts,
@@ -299,7 +314,8 @@ def _routes(asked: _Asked, sums: dict[Any, _Sums], trips: dict[Any, _Trip]) -> l
             browser_requests=trip[0],
         ))
     routes.sort(key=lambda r: (-total_time(r), r.route, r.method, r.service))
-    return routes
+    by_service.sort(key=lambda s: (-s.requests, s.service))
+    return _Counted(totals, by_service, routes)
 
 
 def services() -> list[str]:
@@ -324,13 +340,11 @@ def build_overview(window: LatencyWindow, service: str = ALL, now: Optional[date
     with snapshot():
         known = services()
         asked = _Asked(known if service == ALL else [service], since, until)
-        totals = stats(asked.rows(_TOTALS_SQL).fetchone())
-        routes = _routes(asked, asked.sums(_BY_ROUTE), asked.trips(_BY_ROUTE))
-        by_service = [ServiceLatency(service=of, **stats(columns).model_dump()) for of, *columns in asked.rows(_BY_SERVICE_SQL)
-                      ] if service == ALL else []
+        counted = _counted(asked, asked.sums(_BY_ROUTE), asked.trips(_BY_ROUTE))
         timed = _timed((since, until), service)
     return LatencyOverview(service=service, services=known, window=window, since=since, until=until, available=True,
-                           totals=totals, by_service=by_service, timed=timed, routes=routes)
+                           totals=counted.totals, by_service=counted.by_service if service == ALL else [], timed=timed,
+                           routes=counted.routes)
 
 
 def fill_series(
@@ -377,7 +391,7 @@ def build_route(
     with snapshot():
         sums, trips = asked.sums(_BY_SLICE), asked.trips(_BY_SLICE)
         timed, setup, transit, queued = (sum(column) for column in zip(_NO_TRIP, *trips.values()))
-        found = _routes(asked, {key: _added(sums.values())}, {key: (int(timed), setup, transit, queued)})
+        found = _counted(asked, {key: _added(sums.values())}, {key: (int(timed), setup, transit, queued)}).routes
         rows = {int(slice_): tuple(rest) for slice_, *rest in asked.rows(_SERIES_SQL)}
         slowest = [
             SlowRequest(started_at=at, duration_ms=round(ms, 1), status_code=int(status), parts=parts or {}, calls=calls or {},
