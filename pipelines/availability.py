@@ -388,9 +388,8 @@ class PlayerIndex:
         share maps to neither; `namesakes` keeps those, for a source that
         also says which team he is on.
 
-        The keys are folded with `normalize_name`, as every lookup's name is:
-        nba.players keeps a name's accents in `name_normalized` ("nikola jokić"),
-        and the NBA's report, ESPN and the news feeds mostly write none."""
+        The keys are folded with `normalize_name`, as every lookup's name is: the
+        sources don't agree on a name's accents."""
         by_espn_id = {
             p.espn_id: p.id
             for p in Player.select(Player.id, Player.espn_id).where(Player.espn_id.is_null(False))
@@ -1173,8 +1172,8 @@ def _resolve_verdicts(
 
 
 def _moved(was: Optional[PlayerAvailability], row: Mapping, named: bool) -> bool:
-    """Whether what prices are read from a verdict has moved, as the projection reads the feed
-    (services/live_projection_inputs.read_feed): each verdict for its own game.
+    """Whether what prices are read from a verdict has moved, as the engine reads the feed
+    (features, engine/src/load.rs `read_feed`): each verdict for its own game.
 
     A date's first row is the first word on that game, so it moves them whatever his last game's said, but
     for an "available" that follows nothing else and ESPN fantasy's OUT after an "out", which is the last

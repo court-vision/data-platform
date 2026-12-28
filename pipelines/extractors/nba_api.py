@@ -19,6 +19,21 @@ from cv_core.resilience import (
 )
 from pipelines.extractors.base import BaseExtractor
 
+_retry = with_retry(
+    max_attempts=settings.retry_max_attempts,
+    base_delay=settings.retry_base_delay,
+    max_delay=settings.retry_max_delay,
+)
+
+
+def _raise_if_network(e: Exception, api: str = "NBA API") -> None:
+    """Raise a timeout or a lost connection as the NetworkError that `_retry` tries again."""
+    error_str = str(e).lower()
+    if "timeout" in error_str:
+        raise NetworkError(f"{api} timeout: {e}")
+    if "connection" in error_str:
+        raise NetworkError(f"{api} connection error: {e}")
+
 
 class NBAApiExtractor(BaseExtractor):
     """
@@ -39,11 +54,7 @@ class NBAApiExtractor(BaseExtractor):
         """Not used directly - use specific methods below."""
         raise NotImplementedError("Use specific methods like get_game_logs, get_advanced_stats, etc.")
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_game_logs(self, date_str: str, season: str) -> "pd.DataFrame":
         """
@@ -72,11 +83,7 @@ class NBAApiExtractor(BaseExtractor):
             return stats
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
     def get_game_logs_between(self, season: str, start: date, end: date, timeout: int = 30) -> "pd.DataFrame":
@@ -120,11 +127,7 @@ class NBAApiExtractor(BaseExtractor):
         )
         return stats
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_season_game_logs(self, season: str, season_type: str) -> list[dict]:
         """
@@ -156,18 +159,10 @@ class NBAApiExtractor(BaseExtractor):
             return records
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_league_leaders(self, season: str | None = None) -> list[dict]:
         """
@@ -196,18 +191,10 @@ class NBAApiExtractor(BaseExtractor):
             return api_data
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_season_totals(self, season: str) -> list[dict]:
         """
@@ -229,18 +216,10 @@ class NBAApiExtractor(BaseExtractor):
             self.log.info("season_totals_complete", season=season, player_count=len(api_data))
             return api_data
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_career_starts(self) -> dict[int, int]:
         """
@@ -255,11 +234,7 @@ class NBAApiExtractor(BaseExtractor):
                 "CommonAllPlayers"
             ]
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
         starts: dict[int, int] = {}
         for row in rows:
@@ -270,11 +245,7 @@ class NBAApiExtractor(BaseExtractor):
         self.log.info("career_starts_complete", player_count=len(starts))
         return starts
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_advanced_stats(self, season: str | None = None) -> list[dict]:
         """
@@ -306,63 +277,10 @@ class NBAApiExtractor(BaseExtractor):
             return api_data
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
-    @nba_api_circuit
-    def get_player_info(self, player_id: int) -> dict | None:
-        """
-        Fetch detailed player info from NBA API.
-
-        Uses CommonPlayerInfo to get biographical data, draft info, etc.
-
-        Args:
-            player_id: NBA player ID
-
-        Returns:
-            Dict with player info or None if not found
-        """
-        from nba_api.stats.endpoints import commonplayerinfo
-
-        self.log.debug("player_info_start", player_id=player_id)
-
-        try:
-            info = commonplayerinfo.CommonPlayerInfo(player_id=player_id)
-            data = info.get_normalized_dict()
-
-            if data.get("CommonPlayerInfo"):
-                player_data = data["CommonPlayerInfo"][0]
-                self.log.debug("player_info_complete", player_id=player_id)
-                return player_data
-
-            return None
-
-        except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
-            # Player not found is not an error - return None
-            if "not found" in error_str or "404" in error_str:
-                self.log.warning("player_not_found", player_id=player_id)
-                return None
-            raise
-
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_league_game_log(self, season: str | None = None) -> list[dict]:
         """
@@ -392,18 +310,10 @@ class NBAApiExtractor(BaseExtractor):
             return api_data
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_player_index(self, season: str | None = None) -> list[dict]:
         """
@@ -434,18 +344,10 @@ class NBAApiExtractor(BaseExtractor):
             return api_data
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def check_all_games_final(self, game_date: date) -> bool:
         """
@@ -498,18 +400,10 @@ class NBAApiExtractor(BaseExtractor):
             return all_final
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA live API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA live API connection error: {e}")
+            _raise_if_network(e, "NBA live API")
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_scoreboard_games(self, game_date: date) -> list[dict]:
         """
@@ -563,18 +457,10 @@ class NBAApiExtractor(BaseExtractor):
             return result
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA live API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA live API connection error: {e}")
+            _raise_if_network(e, "NBA live API")
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_live_box_score(self, game_id: str) -> dict | None:
         """
@@ -651,11 +537,7 @@ class NBAApiExtractor(BaseExtractor):
         self.log.debug("final_box_score_complete", game_id=game_id)
         return game
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_team_stats(self, season: str | None = None) -> list[dict]:
         """
@@ -712,18 +594,10 @@ class NBAApiExtractor(BaseExtractor):
             return merged
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
+    @_retry
     @nba_api_circuit
     def get_playoff_bracket(self, season: str) -> "pd.DataFrame":
         """
@@ -839,24 +713,5 @@ class NBAApiExtractor(BaseExtractor):
             return result
 
         except Exception as e:
-            error_str = str(e).lower()
-            if "timeout" in error_str:
-                raise NetworkError(f"NBA API timeout: {e}")
-            if "connection" in error_str:
-                raise NetworkError(f"NBA API connection error: {e}")
+            _raise_if_network(e)
             raise
-
-    def get_all_player_ids(self, season: str | None = None) -> list[int]:
-        """
-        Get all active player IDs for a season.
-
-        Useful for iterating through players to fetch individual data.
-
-        Args:
-            season: Season string (defaults to settings.nba_season)
-
-        Returns:
-            List of player IDs
-        """
-        leaders = self.get_league_leaders(season)
-        return [player["PLAYER_ID"] for player in leaders]

@@ -1,8 +1,8 @@
 import { Loader2, Plus, X } from "lucide-react"
-import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import { useId, useMemo, useState, type FormEvent } from "react"
 
 import { Chip, Pop, Rail, Tag, type Tone } from "@/components/blocks"
-import { Evidence, NoteEditor, type SeasonContext } from "@/components/ProjectionNote"
+import { Evidence, Field, NoteEditor, type SeasonContext } from "@/components/ProjectionNote"
 import {
   useAdjustmentHistory,
   usePreviewAdjustment,
@@ -391,18 +391,6 @@ function AdjustmentEditor({ row, kinds }: { row: ProjectionRow; kinds: string[] 
         {blocker && <p className={`${p.hint} ${p.blocker}`}>{blocker}.</p>}
       </div>
     </form>
-  )
-}
-
-function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: ReactNode }) {
-  return (
-    <div className={p.fieldBox}>
-      <label htmlFor={id} className={p.fieldLabel}>
-        {label}
-      </label>
-      {children}
-      {error && <p className={`${p.hint} ${s.bad}`}>{error}</p>}
-    </div>
   )
 }
 

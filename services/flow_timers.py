@@ -3,7 +3,8 @@ Every time this service's flows hold, as the database has it: what the flows ser
 once a day after that, to set the ones it doesn't hold (Restate's storage lost, a job that is new, a word that
 never arrived). Nothing is listed that has nothing to come back for. Blocking DB, but for `timers`.
 
-The sources aren't here: gofer's clock is what has them read.
+The sources aren't here: gofer's clock is what has them read. Whether the leagues are kept yet is the flows
+service's to say: it leaves their times alone while they aren't.
 """
 
 from __future__ import annotations
@@ -19,14 +20,14 @@ from db.models.nba.pipeline_batch import PipelineBatch
 from pipelines import news_claims
 from pipelines.game_history import GameHistoryPipeline
 from schemas.flows import Timer, Timers
-from services import calendar_looks, morning_flow, post_game, pre_game_flow
+from services import calendar_looks, league_flow, morning_flow, post_game, pre_game_flow
 
 # The one news reader there is
 NEWS_READER = "nba"
 
 
 async def timers() -> Timers:
-    """The calendar's jobs, last night and tonight, today's rankings, and the news still to read."""
+    """The calendar's jobs, last night and tonight, today's rankings, the news still to read, and the leagues."""
     return Timers(timers=await run_in_db_thread(_all, datetime.now(timezone.utc)))
 
 
@@ -41,6 +42,7 @@ def _all(now: datetime) -> list[Timer]:
         *news_to_read(now),
         *_night(day - timedelta(days=1), now),
         *day_timers(day, now),
+        *league_flow.timers(now),
     ]
 
 

@@ -7,20 +7,23 @@ live-written games are looked for.
 from __future__ import annotations
 
 from datetime import date
+from typing import Optional
+
+import pytest
 
 import pipelines.daily_rankings as daily_rankings
 from services.live_projection_inputs import (
     COACH,
     EARLY_DAYS,
     FLOOR,
-    Feed,
     FeedVerdict,
     early_since,
-    read_feed,
+    ruled_out,
     teams_now,
 )
-from services.live_projection_shapes import BoxLine, Word
-from services.status_table import StatusTable
+from services.live_projection_shapes import BoxLine
+
+pytestmark = pytest.mark.unit
 
 
 def line(pid: int, team: str, day: str, game_id: str = "") -> BoxLine:
@@ -67,69 +70,47 @@ def settled(pid: int, day: date, verdict: str, reason: str = "") -> FeedVerdict:
     return said(pid, day, verdict, "nba_boxscore", final=True, reason=reason)
 
 
-def feed(*verdicts: FeedVerdict, filed=(), lines=SPURS) -> Feed:
+def out(*verdicts: FeedVerdict, lines=SPURS) -> dict[int, Optional[date]]:
     teams = {pid: "SAS" for pid in range(2, 9)}
-    return read_feed(TODAY, verdicts, filed, lines, teams, {"SAS": [TODAY, TOMORROW, LATER]}, StatusTable())
+    return ruled_out(TODAY, verdicts, lines, teams, {"SAS": [TODAY, TOMORROW, LATER]})
 
 
 def test_an_out_counts_for_the_game_it_is_about_alone():
-    read = feed(
+    assert out(
         # out of the last game, by the box score or still by the report: nothing of the next
         settled(3, LAST, "out", "INACTIVE_INJURY"),
         said(4, LAST, "out", expected_return=LATER),
         # out of tonight's, with a return still to come and with one that has passed
         said(5, TODAY, "out", expected_return=LATER),
         said(6, TODAY, "out", expected_return=date(2026, 12, 11)),
-        # out of tomorrow's: that game's chance and no other's
+        # out of tomorrow's alone
         said(7, TOMORROW, "out"),
-    )
-    assert read.out == {5: LATER, 6: None}
-    assert read.statuses == {7: ((TOMORROW, 0.0),)}
-    assert (read.words[3].was_out, read.words[4].was_out, read.words[5].was_out) == (True, True, False)
+        # and a doubt is not an out
+        said(8, TODAY, "doubtful"),
+    ) == {5: LATER, 6: None}
 
 
 def test_a_verdict_between_games_is_the_next_games_and_an_old_one_is_no_ones():
-    assert feed(said(3, date(2026, 12, 11), "out")).out == {3: None}
+    assert out(said(3, date(2026, 12, 11), "out")) == {3: None}
     waiting = [FeedVerdict(3, date(2026, 12, 9), "out")]
     # a team that has not played yet this season
-    assert read_feed(TODAY, waiting, (), (), {3: "SAS"}, {"SAS": [TODAY]}, StatusTable()).out == {}
+    assert ruled_out(TODAY, waiting, (), {3: "SAS"}, {"SAS": [TODAY]}) == {}
 
 
 def test_espn_fantasys_out_is_not_heard_from_a_player_already_out_of_the_last_game():
-    read = feed(
+    assert out(
         settled(3, LAST, "out", "INACTIVE_INJURY"), said(3, TODAY, "out", FLOOR),
         # he played the last game, so ESPN has news of him
         settled(1, LAST, "available"), said(1, TODAY, "out", FLOOR),
         # his coach left him out of it, and no report
         settled(4, LAST, "out", COACH), said(4, TODAY, "out", FLOOR),
-    )
-    assert read.out == {1: None, 4: None}
-    assert read.words[3] == Word(was_out=True) and not read.words[4].was_out
-
-
-def test_a_team_the_feed_followed_or_that_has_filed_has_a_word_for_everyone():
-    assert feed().words == {}
-    rows = (
-        settled(3, LAST, "questionable"),
-        settled(3, date(2026, 12, 11), "available"),        # a game the season does not count, settled since
-        said(4, TODAY, "available"),
-        settled(5, LAST, "out", "INACTIVE_GLEAGUE_TWOWAY"),
-    )
-    words = feed(*rows).words
-    assert set(words) == set(range(1, 9)) and words[1] == Word()
-    assert (words[3].was_out, words[4].available, words[5].was_out) == (False, True, True)
-    # a report that names one of its players for tonight is its report; one for tomorrow is not
-    assert feed(*rows, filed=[(TODAY, 4)]).words[1].filed and not feed(*rows, filed=[(TOMORROW, 4)]).words[1].filed
-    assert set(feed(filed=[(TODAY, 4)]).words) == set(range(1, 9))
+    ) == {1: None, 4: None}
 
 
 def test_once_the_game_of_the_day_is_over_its_verdicts_are_spent():
     rows = (said(3, TODAY, "out"), said(4, TODAY, "out"), said(4, TOMORROW, "out"))
-    before = feed(*rows)
-    assert before.out == {3: None, 4: None} and before.statuses == {4: ((TOMORROW, 0.0),)}
-    after = feed(*rows, lines=[*SPURS, line(1, "SAS", "2026-12-12")])
-    assert after.out == {4: None} and after.statuses == {}
-    assert after.words[3].was_out and after.words[4].was_out
+    assert out(*rows) == {3: None, 4: None}
+    assert out(*rows, lines=[*SPURS, line(1, "SAS", "2026-12-12")]) == {4: None}
 
 
 def test_the_live_written_games_reach_back_to_the_last_game_day_after_a_break(monkeypatch):

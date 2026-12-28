@@ -1,16 +1,12 @@
 """
 Engine client: the questions this platform asks the pricing engine, which
-lives in the features service (steps 6a to 6c of "Facts in Python, processing
-in Rust"). What each takes and answers is in the contract
+lives in the features service. What each takes and answers is in the contract
 (`typestry.features`: `MORNING`, `MORNING_TRY`, `MORNING_SCORE`, `LINES`,
-`PRESEASON`), and they are asked through `services.features_client`.
+`PRESEASON`, `EXPERIMENTS`, `REFIT`), and they are asked through `services.features_client`.
 
-Until step 6a this platform built each morning's live projection with its own
-Python model and the engine built the same morning beside it. Now the engine's
-build is the one stored, and the Python copy of the model is no part of the
-service (it lives in `fits/`, for the offline coefficient fits). This platform
-still decides when a morning may be built (pipelines/live_projection.py: the
-wait for last night, the day's refit) and writes the rows; the engine reads
+Every projection is the engine's, and this repository has no model of its own.
+This platform decides when a morning may be built (pipelines/live_projection.py:
+the wait for last night, the day's refit) and writes the rows; the engine reads
 the tables itself, as it does for its own state, and works every number out.
 
 - `morning` asks for every player's row for one day, as nba.player_projections
@@ -20,8 +16,7 @@ the tables itself, as it does for its own state, and works every number out.
   answer also carries the season as the engine's model reads it (`Reading`:
   what each player usually plays, how many of his team's games he has missed
   in a row, each team's regulars, the games it has left): what the analyst's
-  screen and its reads' packets are made from. Until the plan's step 6c the
-  analyst worked that out with this platform's own copy of the model.
+  screen and its reads' packets are made from.
 - `tried` asks for one player as he stands and as a note would leave him: the
   projections editor's preview.
 - `scored` asks how a morning's stored rows did on a night since (the
@@ -32,7 +27,11 @@ the tables itself, as it does for its own state, and works every number out.
 - `experiments` asks what has been tried on the model: the ideas and every
   run of one on past seasons, which the engine's build carries (the
   dashboard's Ideas page).
-- `preseason` asks for the projection of the season ahead (step 6b). Unlike a
+- `refit` asks for the model's numbers fitted again on past seasons, which the
+  engine reads from the tables itself (the model-refit pipeline stores them).
+- `trial` asks how one of those did beside the numbers in force on the nights
+  since it was made (the model-trial pipeline).
+- `preseason` asks for the projection of the season ahead. Unlike a
   morning the engine reads nothing for it: this platform sends what it read
   (services.projection_inputs: three seasons of history, ESPN's line, the
   live adjustments resolved to numbers, who is in the league now) with the
@@ -82,6 +81,9 @@ from services.projection_shapes import (
 # Whose notes a build reads
 HAND: features.NotesRead = "hand"
 ANALYST: features.NotesRead = "analyst"
+# What a whole line holds as a list, in order: fantasy points, minutes, the stats. The engine says it with
+# every answer, and nba.night_lines holds its lists as they come
+FIGURES = ("points", "min", *LINE_KEYS)
 # The source every row of a built morning carries; who stores it decides what it is stored under
 SOURCE = "cv_live"
 # The games a reading carries a player's recent minutes over (the engine's `morning::RECENT_GAMES`)
@@ -96,12 +98,19 @@ MORNING_READ_TIMEOUT_SECONDS = 60.0
 TRY_READ_TIMEOUT_SECONDS = 20.0
 # A night takes the engine a few milliseconds; the background run that asks can wait
 SCORE_READ_TIMEOUT_SECONDS = 20.0
+# With the steps of its lines the morning is built seven times over, from a whole season's tables when its
+# inputs were not saved
+STEPS_READ_TIMEOUT_SECONDS = 60.0
 # The engine works a league out in a few milliseconds; a person is waiting on the editor's page
 PRESEASON_READ_TIMEOUT_SECONDS = 20.0
 # One night of a few hundred players, from a state already built
 LINES_READ_TIMEOUT_SECONDS = 10.0
 # A list the engine's build carries, and a person is waiting on the page
 EXPERIMENTS_READ_TIMEOUT_SECONDS = 10.0
+# Eight seasons take the engine two minutes on four CPUs
+REFIT_READ_TIMEOUT_SECONDS = 900.0
+# A week of saved mornings, each priced twice: a few seconds, most of them reads
+TRIAL_READ_TIMEOUT_SECONDS = 120.0
 
 
 def stored_rows(build: features.MorningBuild, source: str, run_id) -> list[dict[str, Any]]:
@@ -246,6 +255,22 @@ class TriedNote(Outcome):
                    standing=answer["standing"])
 
 
+def preseason_coefficients(coeffs: Coefficients) -> features.CoefficientsDoc:
+    """What the engine's preseason projection reads of the fitted file."""
+    return {
+        "version": coeffs.version,
+        "curve": {bucket: dict(step) for bucket, step in coeffs.curve.items()},
+        "gp_beta": list(coeffs.gp_beta),
+        "weights": list(coeffs.weights),
+        "reg_minutes": coeffs.reg_minutes,
+        "reg_games": coeffs.reg_games,
+        "gp_mean": coeffs.gp_mean,
+        "gp_shrink": coeffs.gp_shrink,
+        "espn_weight": coeffs.espn_weight,
+        "rookie_gp_mean": coeffs.rookie_gp_mean,
+    }
+
+
 def preseason_request(
     target: int,
     coeffs: Coefficients,
@@ -259,18 +284,7 @@ def preseason_request(
     cell's seasons are added up in it, and the same order gives the same sum."""
     return {
         "target": target,
-        "coefficients": {
-            "version": coeffs.version,
-            "curve": {bucket: dict(step) for bucket, step in coeffs.curve.items()},
-            "gp_beta": list(coeffs.gp_beta),
-            "weights": list(coeffs.weights),
-            "reg_minutes": coeffs.reg_minutes,
-            "reg_games": coeffs.reg_games,
-            "gp_mean": coeffs.gp_mean,
-            "gp_shrink": coeffs.gp_shrink,
-            "espn_weight": coeffs.espn_weight,
-            "rookie_gp_mean": coeffs.rookie_gp_mean,
-        },
+        "coefficients": preseason_coefficients(coeffs),
         "history": [
             {
                 "player_id": player_id, "season": row.season, "gp": row.gp, "minutes": row.minutes,
@@ -360,6 +374,8 @@ class ScoredNight(Outcome):
     played: int = 0
     score: Optional[features.NightScore] = None     # sums (services.model_scores.Score)
     nights: tuple[features.ScoredNight, ...] = ()   # every player sent, in the order sent
+    steps: Optional[features.NightSteps] = None     # the lines after each step of the model, summed
+    no_steps: Optional[str] = None                  # why there are none, when they were asked for
 
     @classmethod
     def from_answer(cls, answer: features.ScoreAnswer, request: features.ScoreRequest) -> "ScoredNight":
@@ -377,8 +393,16 @@ class ScoredNight(Outcome):
                 or (answer["players"], answer["played"]) != (len(nights), played)
                 or (score["chance"]["n"], score["points"]["n"]) != (len(nights), played)):
             raise NoAnswer("features_partial_answer")
+        steps = answer["steps"]
+        after = len(steps["steps"]) if steps else 0
+        if (tuple(answer["figures"]) != FIGURES
+                or any(len(line) != len(FIGURES) for player in nights
+                       for line in (player["line"], player["had"] or player["line"], *(player["steps"] or ())))
+                or any(len(player["steps"]) != after for player in nights if player["steps"] is not None)
+                or steps and not len(steps["said"]) == len(steps["squared"]) == after):
+            raise malformed("lines of other figures or steps")
         return cls(available=True, versions=tuple(answer["versions"]), players=len(nights), played=played, score=score,
-                   nights=tuple(nights))
+                   nights=tuple(nights), steps=steps, no_steps=answer["no_steps"])
 
 
 @dataclass(frozen=True)
@@ -430,13 +454,40 @@ class TriedIdeas(Outcome):
     """What has been tried on the model, as the engine's build has it: read whole, nothing to
     check beyond the contract."""
 
-    model: str = ""                                         # the coefficients the engine prices on
+    model: str = ""                                         # the coefficients its build carries
     ideas: tuple[features.ListedIdea, ...] = ()
     earlier: tuple[features.EarlierIdea, ...] = ()          # measured before there was a scoreboard
 
     @classmethod
     def from_answer(cls, answer: features.ExperimentsAnswer) -> "TriedIdeas":
         return cls(available=True, model=answer["model"], ideas=tuple(answer["ideas"]), earlier=tuple(answer["earlier"]))
+
+
+@dataclass(frozen=True)
+class RefitModel(Outcome):
+    """The model's numbers fitted again, as the engine answered it."""
+
+    refit: Optional[features.Refit] = None
+
+    @classmethod
+    def from_answer(cls, answer: features.Refit) -> "RefitModel":
+        if not isinstance(answer["weights"], dict) or not answer["weights"]:
+            raise malformed("a refit without its coefficients")
+        return cls(available=True, refit=answer)
+
+
+@dataclass(frozen=True)
+class RefitTrial(Outcome):
+    """A refit beside the numbers in force on the nights since it was made, as the engine answered it."""
+
+    trial: Optional[features.Trial] = None
+
+    @classmethod
+    def from_answer(cls, answer: features.Trial, nights: Sequence[date]) -> "RefitTrial":
+        """Refuses one on nights that were not asked about."""
+        if not set(answer["nights"]) <= {night.isoformat() for night in nights}:
+            raise NoAnswer("features_wrong_night")
+        return cls(available=True, trial=answer)
 
 
 class EngineClient(FeaturesClient):
@@ -507,20 +558,24 @@ class EngineClient(FeaturesClient):
         return tried
 
     def scored(self, as_of: date, game_date: date, weights: Mapping[str, float],
-               players: Sequence[features.ScoredPlayer], correlation_id: Optional[str] = None) -> ScoredNight:
+               players: Sequence[features.ScoredPlayer], steps_of: Optional[str] = None,
+               correlation_id: Optional[str] = None) -> ScoredNight:
         """How the rows stored on the morning of `as_of` did on the night of `game_date`. `players`
         is every player whose team played: his stored `line` and `raw`, his `age`, his `average`
-        so far, and what he `had` (None: he sat)."""
+        so far, and what he `had` (None: he sat). `steps_of`, the season, asks for the steps
+        behind every line too; a night the engine can't tell them of is scored without."""
         if not self.enabled:
             return ScoredNight.unavailable(NOT_CONFIGURED)
         body: features.ScoreRequest = {"as_of": as_of.isoformat(), "game_date": game_date.isoformat(),
                                        "weights": dict(weights), "players": list(players)}
+        if steps_of is not None:
+            body["steps"] = {"season": steps_of}
         scored, call = self._put(
             ScoredNight, features.MORNING_SCORE, lambda: body, lambda answer: ScoredNight.from_answer(answer, body),
-            SCORE_READ_TIMEOUT_SECONDS, correlation_id,
+            SCORE_READ_TIMEOUT_SECONDS if steps_of is None else STEPS_READ_TIMEOUT_SECONDS, correlation_id,
         )
         self._tell("engine_night_scored", scored, call, as_of=as_of.isoformat(), game_date=game_date.isoformat(),
-                   players=len(players), played=scored.played)
+                   players=len(players), played=scored.played, no_steps=scored.no_steps)
         return scored
 
     def night(self, day: date, players: Sequence[int], correlation_id: Optional[str] = None) -> PricedNight:
@@ -536,6 +591,37 @@ class EngineClient(FeaturesClient):
         self._tell("engine_night_priced", priced, call, day=day.isoformat(), asked=len(players),
                    priced=len(priced.prices), teamless=list(priced.teamless) or None, state=priced.state or None)
         return priced
+
+    def refit(self, seasons: Sequence[str], weights: Mapping[str, float], preseason: Coefficients,
+              correlation_id: Optional[str] = None) -> RefitModel:
+        """The model's numbers fitted again on `seasons`, and how they did on seasons they had not
+        seen: minutes of the engine's work, which answers 409 while it is at another. `weights`: what
+        each stat is worth in points."""
+        if not self.enabled:
+            return RefitModel.unavailable(NOT_CONFIGURED)
+        body: features.RefitRequest = {"seasons": list(seasons), "weights": dict(weights),
+                                       "preseason": preseason_coefficients(preseason)}
+        found, call = self._put(RefitModel, features.REFIT, lambda: body, RefitModel.from_answer,
+                                REFIT_READ_TIMEOUT_SECONDS, correlation_id)
+        refit = found.refit
+        self._tell("engine_refit", found, call, seasons=len(body["seasons"]),
+                   held_to=refit["held_to"] if refit else None, passes=refit["passes"] if refit else None)
+        return found
+
+    def trial(self, version: int, season: str, nights: Sequence[date], weights: Mapping[str, float],
+              correlation_id: Optional[str] = None) -> RefitTrial:
+        """Refit `version` (its number in nba.model_versions) held to the numbers in force on `nights`, which
+        are over. A night whose morning was not saved is passed over."""
+        if not self.enabled:
+            return RefitTrial.unavailable(NOT_CONFIGURED)
+        body: features.TrialRequest = {"version": version, "season": season,
+                                       "nights": [night.isoformat() for night in nights], "weights": dict(weights)}
+        found, call = self._put(RefitTrial, features.REFIT_TRIAL, lambda: body,
+                                lambda answer: RefitTrial.from_answer(answer, nights),
+                                TRIAL_READ_TIMEOUT_SECONDS, correlation_id)
+        self._tell("engine_trial", found, call, version=version, nights=len(nights),
+                   outcome=found.trial["outcome"] if found.trial else None)
+        return found
 
     def experiments(self, correlation_id: Optional[str] = None) -> TriedIdeas:
         """The ideas for the model and every run of each on past seasons."""
@@ -559,8 +645,7 @@ class EngineClient(FeaturesClient):
         correlation_id: Optional[str] = None,
     ) -> BuiltPreseason:
         """Every rostered player's projection for the season starting `target`, at each stage,
-        from the facts given: what the Python model's `project_breakdown` worked out here
-        until step 6b. With nobody rostered there is nothing to ask."""
+        from the facts given. With nobody rostered there is nothing to ask."""
         roster = sorted(set(roster))
         if not roster:
             return BuiltPreseason(available=True, version=coeffs.version)

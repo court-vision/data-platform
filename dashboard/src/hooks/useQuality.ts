@@ -1,15 +1,12 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryUnlessMissing, type Schemas } from "@/lib/api"
 import { useToken } from "@/lib/token"
 
 export const QUALITY_REFETCH_MS = 60_000
 
 /** Every quality query: what a finished run of the checks invalidates. */
 export const QUALITY_KEY = ["dashboard", "quality"] as const
-
-const notWorthRetrying = (error: unknown) =>
-  error instanceof Error && "status" in error && (error.status === 404 || (error as { unauthorized?: boolean }).unauthorized)
 
 export function qualityOverviewQuery(limit: number) {
   return queryOptions({
@@ -19,7 +16,7 @@ export function qualityOverviewQuery(limit: number) {
     refetchInterval: QUALITY_REFETCH_MS,
     // A new limit is a new key; the window on screen stays while it loads.
     placeholderData: (previous) => previous,
-    retry: (failures, error) => !notWorthRetrying(error) && failures < 2,
+    retry: retryUnlessMissing,
   })
 }
 
@@ -31,7 +28,7 @@ export function qualityRunQuery(runId: string) {
     // A finished run never changes; one still running is worth watching, and
     // either may gain a newer neighbour.
     refetchInterval: (query) => (query.state.data?.run.status === "running" ? 15_000 : QUALITY_REFETCH_MS),
-    retry: (failures, error) => !notWorthRetrying(error) && failures < 2,
+    retry: retryUnlessMissing,
   })
 }
 

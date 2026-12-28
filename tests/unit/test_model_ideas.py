@@ -37,6 +37,7 @@ def _run(idea: str, verdict: str, model: str = LIVE, **mark) -> dict:
 
 def _idea(name: str, kind: str = "new", runs: tuple = (), **over) -> dict:
     return {"id": name, "name": name.title(), "why": "Because.", "kind": kind, "since": None, "aim": "points",
+            "short": None, "step": None, "part": None,
             "needs": None, "variants": 9, "runs": list(runs), **over}
 
 

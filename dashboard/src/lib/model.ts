@@ -154,12 +154,6 @@ export function binLabel(bin: Pick<ModelChanceBin, "from_chance" | "to_chance">)
 
 // ---------------------------------------------------------------- the chart's scale
 
-/** A clean top for an axis that runs as far below zero as above: 1, 2, 3, 4, 5, 6, 8, 10, then tens. */
-export function symmetricTop(values: readonly (number | null | undefined)[]): number {
-  const widest = Math.max(0, ...values.map((value) => Math.abs(value ?? 0)))
-  return [1, 2, 3, 4, 5, 6, 8, 10].find((top) => widest <= top) ?? Math.ceil(widest / 10) * 10
-}
-
 // ---------------------------------------------------------------- one night
 
 /** Players shown before "Show all". */

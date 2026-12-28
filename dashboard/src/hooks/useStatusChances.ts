@@ -1,6 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import { STATUS_CHANCE_DAYS } from "@/lib/statusChances"
 import { useToken } from "@/lib/token"
 
@@ -8,9 +8,6 @@ import { useToken } from "@/lib/token"
 export const STATUS_CHANCES_REFETCH_MS = 1_800_000
 
 const KEY = ["dashboard", "status-chances"] as const
-
-const giveUpOn = (error: unknown, failures: number) =>
-  !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2
 
 export function statusChancesQuery() {
   return queryOptions({
@@ -22,7 +19,7 @@ export function statusChancesQuery() {
         )
       ).data,
     refetchInterval: STATUS_CHANCES_REFETCH_MS,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 

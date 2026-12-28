@@ -28,9 +28,11 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.nba.team_stats import TeamStats
 from cv_core.db.models.nba.teams import NBATeam
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
+from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
 from cv_core.db.models.leagues import League
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.pipeline_run import PipelineRun
+from cv_core.db.models.guests import Guest
 from cv_core.db.models.provider_connections import ProviderConnection
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
@@ -77,6 +79,15 @@ INTEGRATION_MODELS = [
     # The NBA's own reports, an evening at a time (tests/integration/test_injury_report_history_pipeline.py).
     InjuryReport,
     InjuryReportLine,
+    # The leagues of the accounts' teams, and our copy of each: read whenever the flows' timers are
+    # (tests/integration/test_league_copy.py, test_calendar_flow.py). A guest is a user with a row in Guest.
+    User,
+    Guest,
+    ProviderConnection,
+    League,
+    Team,
+    LeagueCopy,
+    LeagueCopyDay,
 ]
 
 
@@ -133,7 +144,7 @@ def adjustments_table(integration_db):
 
 @pytest.fixture
 def engine(monkeypatch):
-    """The pricing engine, stood in for by the Python live model on this database
+    """The pricing engine, stood in for by plain figures off this database
     (tests/engine_standin.py): the morning pipeline, the analyst and the editor's preview
     ask it for their numbers. Returns the stand-in, which records what was asked and can
     be taken down (`engine.down = "features_http_503"`)."""
@@ -229,8 +240,7 @@ DIME_TEAMS_SQL = """
 @pytest.fixture
 def teams(integration_db):
     """No team yet, and the tables that hold them."""
-    db.create_tables([User, ProviderConnection, League, Team, NotificationPreference, NotificationTeamPreference,
-                      NotificationLog], safe=True)
+    db.create_tables([NotificationPreference, NotificationTeamPreference, NotificationLog], safe=True)
     (real,), = db.execute_sql("SELECT to_regprocedure('usr.dime_teams_of_news(bigint[])') IS NOT NULL").fetchall()
     if not real:
         db.execute_sql(DIME_TEAMS_SQL)

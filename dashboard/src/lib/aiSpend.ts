@@ -5,10 +5,8 @@ export type AiSpendReport = Schemas["AiSpendReport"]
 export type SpendLine = Schemas["AiSpendLine"]
 export type SpendRow = Schemas["AiSpendRow"]
 export type UsageRow = Schemas["AiUsageRow"]
-export type SpendUser = Schemas["AiSpendUser"]
 export type UserLine = Schemas["AiUserLine"]
 export type LineKey = SpendLine["line"]
-export type SpendApp = Schemas["AiSpendApp"]
 /** What a cap can be set on: a line, or "app", the whole app's spend on every line together. */
 export type CapLineKey = Schemas["AiCapRequest"]["line"]
 export type FeatureKey = SpendRow["feature"]
@@ -31,30 +29,6 @@ export const LINES: Record<LineKey, { label: string; note: string }> = {
 }
 
 export const APP_LINE = { label: "Whole app", note: "Every line together: none can spend past it" }
-
-export interface MonthTotal {
-  /** Settled and open together, as the caps count it. */
-  spent: number
-  open: number
-  cap: number | null
-  /** The cap is the whole app's; false: the lines' caps summed (a backend with no whole-app cap). */
-  whole: boolean
-}
-
-/** The month across every line, against the whole app's cap when the backend has one. */
-export function monthTotal(report: Pick<AiSpendReport, "lines" | "app">): MonthTotal {
-  const app = report.app
-  if (app) {
-    return { spent: app.spent_micros + app.open_micros, open: app.open_micros, cap: app.cap_micros ?? null, whole: true }
-  }
-  const open = report.lines.reduce((sum, line) => sum + line.open_micros, 0)
-  return {
-    spent: report.lines.reduce((sum, line) => sum + line.spent_micros, 0) + open,
-    open,
-    cap: report.lines.reduce((sum, line) => sum + (line.cap_micros ?? 0), 0),
-    whole: false,
-  }
-}
 
 export interface Feature {
   key: FeatureKey
@@ -127,11 +101,6 @@ export function capShare(spent: number, cap: number | null | undefined): { share
   if (cap <= 0) return { share: spent > 0 ? 1 : 0, tone: "down" }
   const share = spent / cap
   return { share, tone: share >= 1 ? "down" : share >= 0.8 ? "warn" : undefined }
-}
-
-export function formatShare(share: number | null): string {
-  if (share == null) return "—"
-  return `${Math.round(share * 100)}%`
 }
 
 // ---------------------------------------------------------------- by day
@@ -326,7 +295,6 @@ export function niceTop(micros: number): number {
 export type AiBill = Schemas["AiBill"]
 export type BillMonth = Schemas["AiBillMonth"]
 export type BillDay = Schemas["AiBillDay"]
-export type BillKey = Schemas["AiBillKey"]
 
 /** Why the bill check couldn't read Anthropic, in a sentence; null when it did. */
 export function billProblem(bill: Pick<AiBill, "state" | "message">): string | null {
@@ -342,8 +310,6 @@ export function billProblem(bill: Pick<AiBill, "state" | "message">): string | n
       return `This organization has no Usage and Cost API${said}.`
     case "unreachable":
       return `Anthropic couldn't be read just now${said}. The backend asks again after a minute.`
-    default:
-      return `The bill check answered ${bill.state}${said}.`
   }
 }
 

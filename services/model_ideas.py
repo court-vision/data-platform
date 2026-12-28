@@ -47,13 +47,21 @@ def _held(mark: features.BoardMark | features.GroupMark, live_part: bool) -> dic
             "seasons": mark["seasons"], "reads": reads}
 
 
+def mark(found: features.BoardMark, live_part: bool = False) -> ModelIdeaMark:
+    return ModelIdeaMark(when=found["when"], figure=found["figure"], **_held(found, live_part))
+
+
+def group(found: features.GroupMark, live_part: bool = False) -> ModelIdeaGroup:
+    return ModelIdeaGroup(by=found["by"], key=found["key"], **_held(found, live_part))
+
+
 def _run(run: features.IdeaRun, live: str, live_part: bool) -> ModelIdeaRun:
     return ModelIdeaRun(
         on=run["on"], current=run["model"] == live, seasons=run["seasons"], nights=run["nights"], lines=run["lines"],
         variants=run["variants"], values=run["values"], agreed=run["agreed"],
         verdict=_TURNED[run["verdict"]] if live_part else run["verdict"],
-        board=[ModelIdeaMark(when=m["when"], figure=m["figure"], **_held(m, live_part)) for m in run["board"]],
-        groups=[ModelIdeaGroup(by=g["by"], key=g["key"], **_held(g, live_part)) for g in run["groups"]],
+        board=[mark(m, live_part) for m in run["board"]],
+        groups=[group(g, live_part) for g in run["groups"]],
     )
 
 

@@ -13,7 +13,6 @@ Depends on: player_game_stats (must run first to have fresh game data)
 
 from datetime import timedelta
 
-import pytz
 from peewee import fn
 
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats

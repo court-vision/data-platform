@@ -54,9 +54,10 @@ def _first_espn_league():
     """
     import json
     from cv_core.db.models.teams import Team
+    from cv_core.db.saved_teams import of_an_account
     from cv_core.db import credentials
 
-    for team in Team.select():
+    for team in Team.select().where(of_an_account()):
         try:
             stored = json.loads(team.league_info)
             if not _is_current_espn_season(stored):
@@ -89,7 +90,7 @@ def _fetch_espn_league(league_info, views):
 
 
 def _espn_team_ids() -> list[int]:
-    """Team ids of every saved ESPN team in this season's leagues.
+    """Team ids of every account's saved ESPN team in this season's leagues.
 
     The gate compares ESPN's day index against what we stored **for each of
     them**: one team's newest row is not evidence about another's, and reading
@@ -101,9 +102,10 @@ def _espn_team_ids() -> list[int]:
     """
     import json
     from cv_core.db.models.teams import Team
+    from cv_core.db.saved_teams import of_an_account
 
     ids = []
-    for team in Team.select():
+    for team in Team.select().where(of_an_account()):
         try:
             if _is_current_espn_season(json.loads(team.league_info)):
                 ids.append(team.team_id)
@@ -163,12 +165,12 @@ def probe_espn_watermark() -> Optional[EspnObservation]:
     read path drops a day.
 
     The measurement is Δ = t(totalPoints changes) − t(latestScoringPeriod changes),
-    taken across a night of these log lines. **Δ ≤ 0 means the assumption holds**
-    and `live_window_from_watermark` is safe to enable. See
+    taken across a night of these log lines. **Δ ≤ 0 means the assumption holds**,
+    and with it the backend's `live_window_from_watermark` (on by default). See
     docs/PENDING_PROD_CHECKS.md #4.
 
-    `latestScoringPeriod` is undefined or 0 before opening night, so this produces
-    nothing useful until 2026-10-20 — which is why it has to be deployed first.
+    `latestScoringPeriod` is undefined or 0 before opening night, so a preseason
+    reading says nothing.
 
     Instrumentation only: never raises, never affects whether a pipeline runs.
     Returns the observation so the gate can reuse this request instead of

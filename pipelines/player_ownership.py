@@ -42,12 +42,19 @@ class PlayerOwnershipPipeline(BasePipeline):
         espn_data = self.espn_extractor.get_player_data()
         ctx.log.info("espn_data_fetched", player_count=len(espn_data))
 
+        by_espn_id = {
+            player.espn_id: player
+            for player in Player.select().where(Player.espn_id.in_([info["espn_id"] for info in espn_data.values()]))
+        }
+
         for normalized_name, info in espn_data.items():
             rost_pct = info.get("rost_pct")
             if rost_pct is None:
                 continue
 
-            player = Player.find_by_name(normalized_name)
+            # Else by his ESPN id: ESPN and the NBA don't write every name alike ("Bobby Portis", "Bobby Portis Jr.").
+            # Not the id first, because another row can hold it by mistake (`espn_id_taken` in player_game_stats)
+            player = Player.find_by_name(normalized_name) or by_espn_id.get(info["espn_id"])
             if player is None:
                 continue
 

@@ -6,8 +6,7 @@ nba.games: regular season, play-in and playoffs, one PlayerGameLogs call per
 season and season type. Two uses:
 
 - the history load (manual, POST /pipelines/game-history): `options.seasons`
-  and optionally `options.season_types`, e.g. every season from 2012-13
-  (docs/ASK_PLAN.md);
+  and optionally `options.season_types`, e.g. every season from 2012-13;
 - the postseason, nightly (the `playoffs` cron job): no options = this season's
   play-in and playoffs, reloaded whole on every run once the regular season is
   over, so a game the log had not caught up with is stored the next night.

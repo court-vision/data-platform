@@ -105,7 +105,7 @@ def trigger_accepts_date(config: PipelineConfig) -> bool:
 
 @router.get("", include_in_schema=False)
 async def get_dashboard() -> RedirectResponse:
-    """Where the Jinja dashboard was until 2026-09. Bookmarks land on the app."""
+    """An old bookmark of the dashboard lands on the app."""
     return RedirectResponse(url="/", status_code=307)
 
 

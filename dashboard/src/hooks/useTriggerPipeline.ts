@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
+import { MODEL_KEY } from "@/hooks/useModel"
 import { RUNS_KEY } from "@/hooks/usePipelineRuns"
 import { apiFetch, type Schemas } from "@/lib/api"
 import { triggerUrl, type Runnable } from "@/lib/pipelines"
@@ -12,14 +13,16 @@ interface TriggerArgs {
 }
 
 /**
- * Refetch what a run changes: the Overview's rows and the pipeline's own
- * page, which holds a Run button too and would otherwise show the state from
- * before the run until its next poll.
+ * Refetch what a run changes: the Overview's rows, the pipeline's own page,
+ * which holds a Run button too and would otherwise show the state from before
+ * the run until its next poll, and the model's pages, whose scores and refits
+ * are what two of the pipelines make.
  */
 export function refreshAfterRun(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: ["dashboard", "status"] }),
     queryClient.invalidateQueries({ queryKey: RUNS_KEY }),
+    queryClient.invalidateQueries({ queryKey: MODEL_KEY }),
   ])
 }
 

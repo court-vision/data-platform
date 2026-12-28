@@ -5,7 +5,9 @@ The engine stores them as runs of alike games (`raw.timeline`: first day, last d
 minutes, usage), and a price reads the run its day falls in. The second night of a back-to-back has
 a chance of its own, so each one is a run of one game: a regular's season is some twenty runs. That
 is right for a price and too much to read. Here a second night counts in the stretch it falls in, at
-that stretch's average, and the runs it kept apart are one stretch again.
+that stretch's average, and the runs it kept apart are one stretch again. One the day after the
+first game ahead stays its own: a report may have spoken for it already, and it is the one a reader
+has to know of.
 """
 
 from __future__ import annotations
@@ -40,7 +42,8 @@ def stretches(runs: Iterable[Sequence]) -> list[list]:
     # each stretch's runs: the ones after the first are held to it
     parts: list[list[Sequence]] = []
     for run in runs:
-        if parts and (_alike(run, parts[-1][0]) or _second_night(run, parts[-1][-1], parts[-1][0])):
+        near = bool(parts) and date.fromisoformat(run[0]) - date.fromisoformat(parts[0][0][0]) == timedelta(days=1)
+        if parts and (_alike(run, parts[-1][0]) or (not near and _second_night(run, parts[-1][-1], parts[-1][0]))):
             parts[-1].append(run)
         else:
             parts.append([run])

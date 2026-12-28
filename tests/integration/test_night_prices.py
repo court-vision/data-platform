@@ -15,6 +15,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from metrics_client import recording
 
 from api.v1 import night_prices as route
 from core.settings import settings
@@ -135,6 +136,18 @@ def test_nothing_is_priced_before_the_mornings_projection_is_stored(signal, engi
     _project(NIGHT - timedelta(days=1))
     assert signal(MORNING) == {"game_date": NIGHT.isoformat(), "players": 0, "kept": 0, "rest_until": None}
     assert engine.asked == []
+
+
+def test_whether_everyone_was_priced_is_recorded_and_stops_nothing(signal, engine):
+    """The season here has one player a team, so its nights are short of prices."""
+    with recording() as points:
+        signal(MORNING)
+        assert points == []                                        # nothing was asked, so nothing is missing
+        _project()
+        assert signal(MORNING)["kept"] == 3
+    (point,) = points
+    assert (point["metric"], point["outcome"], point["value"]) == ("night.prices", "failed", 3)
+    assert point["detail"] == {"teams": ["DEN", "LAL", "MIA", "SAS"], "players": []}
 
 
 def test_a_price_is_kept_first_and_then_only_when_it_has_moved(signal, engine):

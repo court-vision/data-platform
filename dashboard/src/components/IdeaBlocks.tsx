@@ -34,7 +34,7 @@ type Figure = ModelIdeaMark["figure"]
 type Held = Parameters<typeof heldDetail>[1]
 
 /** A change in its colour, or in none when it could be luck. A maybe says so with a question mark. */
-function Change({ figure, held, label }: { figure: Figure; held: Held | undefined; label: string }) {
+export function Change({ figure, held, label }: { figure: Figure; held: Held | undefined; label: string }) {
   if (!held) return <span className={i.none}>—</span>
   const maybe = held.reads === "maybe_better" || held.reads === "maybe_worse"
   return (
@@ -48,6 +48,56 @@ function Change({ figure, held, label }: { figure: Figure; held: Held | undefine
       {maybe && <span title={readsWord(held.reads)}>?</span>}
       <span className={i.hidden}> {readsWord(held.reads)}</span>
     </span>
+  )
+}
+
+/** The whole scoreboard of one set of numbers held to another, and who it helps. */
+export function Scoreboard({ board, groups }: Pick<ModelIdeaRun, "board" | "groups">) {
+  return (
+    <>
+      <div className={i.scroll}>
+        <table className={`${s.table} ${i.board}`}>
+          <thead>
+            <tr>
+              <th scope="col">The whole scoreboard</th>
+              {WHENS.map((when) => (
+                <th key={when.key} scope="col" className={s.num}>
+                  {when.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {FIGURES.map((figure) => (
+              <tr key={figure.key}>
+                <th scope="row" className={s.nowrap}>
+                  {figure.label}
+                </th>
+                {WHENS.map((when) => (
+                  <td key={when.key} className={s.num}>
+                    <Change figure={figure.key} held={markOf({ board }, when.key, figure.key)} label={`${figure.label}, ${when.label.toLowerCase()}`} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className={i.boardHead}>That morning's points, by who the player is</p>
+      <div className={i.groups}>
+        {ideaGroups(groups).map((section) => (
+          <dl key={section.by} className={i.group}>
+            <dt className={i.groupHead}>{section.label}</dt>
+            {section.rows.map(({ label, group }) => (
+              <dd key={label} className={i.groupRow}>
+                <span>{label}</span>
+                <Change figure="points" held={group} label={label} />
+              </dd>
+            ))}
+          </dl>
+        ))}
+      </div>
+    </>
   )
 }
 
@@ -78,48 +128,7 @@ function RunDetail({ idea, run }: { idea: ModelIdea; run: ModelIdeaRun }) {
           </>
         )}
       </p>
-      <div className={i.scroll}>
-        <table className={`${s.table} ${i.board}`}>
-          <thead>
-            <tr>
-              <th scope="col">The whole scoreboard</th>
-              {WHENS.map((when) => (
-                <th key={when.key} scope="col" className={s.num}>
-                  {when.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {FIGURES.map((figure) => (
-              <tr key={figure.key}>
-                <th scope="row" className={s.nowrap}>
-                  {figure.label}
-                </th>
-                {WHENS.map((when) => (
-                  <td key={when.key} className={s.num}>
-                    <Change figure={figure.key} held={markOf(run, when.key, figure.key)} label={`${figure.label}, ${when.label.toLowerCase()}`} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className={i.boardHead}>That morning's points, by who the player is</p>
-      <div className={i.groups}>
-        {ideaGroups(run.groups).map((section) => (
-          <dl key={section.by} className={i.group}>
-            <dt className={i.groupHead}>{section.label}</dt>
-            {section.rows.map(({ label, group }) => (
-              <dd key={label} className={i.groupRow}>
-                <span>{label}</span>
-                <Change figure="points" held={group} label={label} />
-              </dd>
-            ))}
-          </dl>
-        ))}
-      </div>
+      <Scoreboard {...run} />
       {idea.runs.length > 1 && (
         <p className={i.facts}>
           Before this:{" "}

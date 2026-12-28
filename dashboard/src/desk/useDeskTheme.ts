@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 
-import { DEFAULT_DARK, isDeskTheme, themePair, themeScheme, type DeskScheme, type DeskThemeId } from "@/from-frontend/components/desk/themes"
+import { DEFAULT_DARK, isDeskTheme, themePair, type DeskThemeId } from "@/from-frontend/components/desk/themes"
 
 // The frontend's key. This is another origin, so the two never share a choice:
 // a theme is remembered per browser, per site.
@@ -56,8 +56,4 @@ function subscribe(listener: () => void) {
 /** One theme for every page, remembered per browser. The default (Neutral dark) until storage says otherwise. */
 export function useDeskTheme(): DeskThemeId {
   return useSyncExternalStore(subscribe, read, () => DEFAULT_DARK)
-}
-
-export function useDeskScheme(): DeskScheme {
-  return themeScheme(useDeskTheme())
 }

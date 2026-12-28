@@ -26,6 +26,13 @@ failed makes up for it. It also scores the last `RESCORE_DAYS` days again: the
 NBA corrects its box scores for a few days. A forced run (`?force=true`)
 scores the season again, for a change to the scoring itself.
 
+A night's own morning is asked for more: the steps each line was built in (his
+usual line, his last few games, teammates out, the opponent, and so on). Every
+player's projected line, what he did and those steps are kept whole in
+nba.night_lines, and the steps summed beside the score, for the page's view of
+projected against actual. A night scored without its steps (before there were
+any, or the engine could not say) is scored again once the new ones are done.
+
 A night counts once the box-score batch has written every game of it. One
 still short after `LATE_DAYS` days is scored on the games it has. A player
 counts when the team his row names played that night, whether or not he did:
@@ -38,7 +45,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Iterable, Iterator, Mapping, Optional, cast
+from typing import Iterable, Iterator, Literal, Mapping, Optional, cast
 
 from cv_core.scoring_vocab import DEFAULT_POINT_WEIGHTS
 from typestry import features
@@ -47,7 +54,7 @@ from cv_core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import Game
-from db.models.nba import ModelScore
+from db.models.nba import ModelScore, NightLine
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
@@ -85,6 +92,11 @@ TEAMS_SQL = """
     SELECT as_of_date, player_id, raw->>'team' FROM nba.player_projections
     WHERE season = %s AND source = %s AND as_of_date = ANY(%s)
 """
+
+# What `ModelScore.nights` holds of a player: his whole lines are in nba.night_lines
+_SUMMARY: tuple[Literal["player_id", "chance", "minutes", "points", "had_minutes", "had_points"], ...] = (
+    "player_id", "chance", "minutes", "points", "had_minutes", "had_points")
+
 
 class ModelScoreFailed(RuntimeError):
     """The engine could not score a night. What was scored before it is stored, and the next run
@@ -205,20 +217,30 @@ class ModelScorePipeline(BasePipeline):
         if short:
             ctx.log.info("model_score_nights_short", nights={str(day): games for day, games in sorted(short.items())})
         mornings = [day for (day,) in db.execute_sql(MORNINGS_SQL, (season, SOURCE)).fetchall()]
-        scored = set(ModelScore.select(ModelScore.game_date, ModelScore.days_ahead)
-                     .where(ModelScore.season == season).tuples())
+        stored = list(ModelScore.select(ModelScore.game_date, ModelScore.days_ahead, ModelScore.steps.is_null())
+                      .where(ModelScore.season == season).tuples())
+        scored = {(night, ahead) for night, ahead, _none in stored}
         plan = mornings_to_score(mornings, nights, scored, today, force)
-        if not plan:
+        # those of before there were any, or that the engine could not say
+        no_steps = {night: [0] for night, ahead, none in sorted(stored)
+                    if none and not ahead and night in nights and 0 not in plan.get(night, ())}
+        if not plan and not no_steps:
             ctx.log.info("model_score_nothing_to_score", nights=len(nights), mornings=len(mornings))
             return
 
         first_time = set()
-        for night, ahead in self._score(ctx, season, plan, nights, lines):
+        for night, ahead, _steps in self._score(ctx, season, plan, nights, lines):
             if ahead == 0 and (night, 0) not in scored:
                 first_time.add(night)
         ctx.log.info("model_scored", mornings=len(plan), nights=len(nights), new_nights=len(first_time))
         if any(ahead == 0 for _night, ahead in scored):     # the season's first run catches up, and sends nothing
             self._tell(ctx, season, first_time)
+
+        filled = 0
+        for _night, _ahead, steps in self._score(ctx, season, no_steps, nights, lines):
+            filled += steps     # one the engine still can't tell holds up none of the others
+        if no_steps:
+            ctx.log.info("model_steps_filled", nights=filled, left=len(no_steps) - filled)
 
     @staticmethod
     def _scheduled(season: str, before: date) -> dict[date, set[str]]:
@@ -234,8 +256,11 @@ class ModelScorePipeline(BasePipeline):
     def _score(
         self, ctx: PipelineContext, season: str, plan: Mapping[date, list[int]], nights: Mapping[date, Night],
         lines: list[BoxLine],
-    ) -> Iterator[tuple[date, int]]:
-        """Score and store each morning of the plan; each (night, days ahead) as it is stored."""
+    ) -> Iterator[tuple[date, int, bool]]:
+        """Score and store each morning of the plan; each (night, days ahead, whether its lines have
+        their steps) as it is stored."""
+        if not plan:
+            return
         ages = player_ages(season, max(plan))
         averages = Averages(lines)
         later = sorted({morning + timedelta(days=days) for morning, ahead in plan.items() for days in ahead if days})
@@ -266,13 +291,16 @@ class ModelScorePipeline(BasePipeline):
                 if not players:
                     continue
                 answer = self.engine.scored(morning, day, DEFAULT_POINT_WEIGHTS, players,
+                                            steps_of=season if days == 0 else None,
                                             correlation_id=get_correlation_id())
                 if not answer.available or answer.score is None:
                     ctx.increment_failed(1, f"engine:{answer.reason}")
                     raise ModelScoreFailed(f"the engine could not score {day} on {morning}'s rows ({answer.reason})")
                 self._store(ctx, season, day, days, answer, answer.score, teams)
                 ctx.increment_records()
-                yield day, days
+                if days == 0 and answer.steps is None:
+                    ctx.log.warning("model_score_no_steps", night=str(day), reason=answer.no_steps)
+                yield day, days, answer.steps is not None
 
     @staticmethod
     def _store(
@@ -280,11 +308,21 @@ class ModelScorePipeline(BasePipeline):
         teams: Mapping[int, str],
     ) -> None:
         """Replace the night's score. Who did what is kept for the night's own morning alone."""
-        nights = [{**player, "team": teams[player["player_id"]]} for player in answer.nights] if days == 0 else None
-        ModelScore.replace_night(
-            day, days, season=season, version=", ".join(answer.versions), players=answer.players,
-            played=answer.played, score=dict(score), nights=nights, pipeline_run_id=ctx.run_id,
-        )
+        own = answer.nights if days == 0 else ()
+        with db.atomic():
+            ModelScore.replace_night(
+                day, days, season=season, version=", ".join(answer.versions), players=answer.players,
+                played=answer.played, score=dict(score),
+                nights=[{**{key: player[key] for key in _SUMMARY}, "team": teams[player["player_id"]]}
+                        for player in own] if own else None,
+                steps=dict(answer.steps) if answer.steps else None, pipeline_run_id=ctx.run_id,
+            )
+            if own:
+                NightLine.replace_night(day, season, [
+                    {"player_id": player["player_id"], "team": teams[player["player_id"]], "chance": player["chance"],
+                     "projected": player["line"], "actual": player["had"], "steps": player["steps"]}
+                    for player in own
+                ])
 
     @staticmethod
     def _tell(ctx: PipelineContext, season: str, first_time: set[date]) -> None:

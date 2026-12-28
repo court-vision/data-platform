@@ -56,7 +56,7 @@ def test_a_look_answers_what_the_flows_service_goes_by(doc):
     steps = {path for path in doc["paths"] if path.startswith("/v1/internal/flows/")}
     assert steps == {f"/v1/internal/flows/{step}" for step in
                      ("nights/{night}/look", "mornings/{day}/look", "calendar/{job}/look", "sources/{source}/look",
-                      "news-reader/look", "timers")}
+                      "leagues/{league}/look", "news-reader/look", "timers")}
 
 
 @pytest.mark.api

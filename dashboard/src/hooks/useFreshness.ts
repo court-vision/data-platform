@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import { useToken } from "@/lib/token"
 
 export const FRESHNESS_REFETCH_MS = 60_000
@@ -13,7 +13,6 @@ export function useFreshness() {
     queryFn: async () => (await apiFetch<Schemas["FreshnessResponse"]>("/v1/dashboard/freshness")).data,
     enabled: token !== null,
     refetchInterval: FRESHNESS_REFETCH_MS,
-    retry: (failures, error) =>
-      !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2,
+    retry: retryRead,
   })
 }

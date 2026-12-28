@@ -188,3 +188,25 @@
 .waitingNeeds {
   color: var(--text-3);
 }
+
+/* ---------------------------------------------------------------- what a refit moved (/model/versions) */
+
+.moved {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 0 32px;
+  max-width: 64rem;
+  margin: 0;
+}
+
+.movedTo {
+  margin: 0;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.more {
+  align-self: flex-start;
+}

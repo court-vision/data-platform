@@ -7,7 +7,9 @@ of its own morning (nba.player_projections, source `cv_live`), 7 and 28 on the
 ones stored a week and four weeks before it. `score` is what the pricing
 engine answered (features, `engine/src/scorecard.rs`): sums, never averages, so
 any stretch of nights is read by adding rows up. `nights` is what was said and
-what happened player by player, on the `days_ahead` 0 row alone.
+what happened player by player, on the `days_ahead` 0 row alone, and so is
+`steps` (migration 0088): the lines after each step of the model, summed (the
+players' own are in nba.night_lines).
 
 data-platform's model_score pipeline writes it (`replace_night`) and its dashboard's
 Model page reads it. No price depends on it, and every row can be made again
@@ -46,6 +48,7 @@ class ModelScore(BaseModel):
     played = IntegerField()                     # of those, how many did
     score = BinaryJSONField(index=False)
     nights = BinaryJSONField(null=True, index=False)
+    steps = BinaryJSONField(null=True, index=False)         # {steps, said, squared}: the engine's `NightSteps`
     updated_at = DateTimeField(default=_now)
     pipeline_run_id = UUIDField(null=True)
 
@@ -57,12 +60,12 @@ class ModelScore(BaseModel):
     @classmethod
     def replace_night(
         cls, game_date: date, days_ahead: int, *, season: str, version: str, players: int, played: int, score: dict,
-        nights: Optional[list[dict]], pipeline_run_id: Optional[UUID] = None,
+        nights: Optional[list[dict]], steps: Optional[dict] = None, pipeline_run_id: Optional[UUID] = None,
     ) -> None:
         """Store a night's score in place of the one it had."""
         values = {
             cls.season: season, cls.version: version, cls.players: players, cls.played: played, cls.score: score,
-            cls.nights: nights, cls.updated_at: _now(), cls.pipeline_run_id: pipeline_run_id,
+            cls.nights: nights, cls.steps: steps, cls.updated_at: _now(), cls.pipeline_run_id: pipeline_run_id,
         }
         (
             cls.insert({cls.game_date: game_date, cls.days_ahead: days_ahead, **values})

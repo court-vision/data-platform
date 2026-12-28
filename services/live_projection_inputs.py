@@ -1,11 +1,16 @@
 """
-What the live projection is built from, loaded once.
+What this platform reads of a morning the live projection is priced on, loaded once.
+
+The projection itself is the pricing engine's, which makes its own reads (features,
+`engine/src/load.rs`: a rule changed here is changed there). These are the ones this platform
+decides something on: when a morning may be built (last night's box scores, the season's edges),
+what the analyst's reads are shown (the box scores, what is known of an absence), and how a note
+stands.
 
 - **box scores**: this season's regular-season lines through the day
   (nba.player_game_stats). A game of the day itself has lines only once it is
   over (the live-stats run writes them at the final, the night's batch then
-  the NBA's game log), so those are the day's games already played
-  (`finished`), and the model counts them so;
+  the NBA's game log), so those are the day's games already played;
 - **the schedule**: every team's regular-season games from the morning on
   (nba.games);
 - **the preseason projection**: the latest source='cv' snapshot, ESPN's where
@@ -13,42 +18,16 @@ What the live projection is built from, loaded once.
   written to the same table under its own source and never reads itself;
 - **where a player is now**: the latest player-profiles run, for a projected
   player who has not played yet and for one traded since his last game;
-- **ages**: last season's nba.player_history row plus a year, the birthdate
-  where there is none;
-- **positions**: nba.players.position, which weighs a missing teammate's minutes
-  by how close he plays;
-- **what is known about an absence**: the availability pipeline's verdicts
-  (nba.player_availability), each read for the game it is about (`read_feed`).
-  One for his team's next game rules him out of it (with ESPN's expected return
-  date when it gives one), or carries a status with its chance from the newest
-  adopted table in nba.status_chances, for his role, the hand-set one where it
-  has none (services.status_refit refits it every morning). One for a game that
-  is over says only whether the reports had him out of it, which with whether
-  his team has filed its report for the next (nba.availability_reports) is what
-  the model reads where no status stands (`Word`);
+- **who is ruled out**: the availability pipeline's verdicts
+  (nba.player_availability), each read for the game it is about (`ruled_out`);
 - **the curated absences**: return dates and seasons written off in
   nba.projection_adjustments;
 - **the season's notes**: each player's live `scope='season'` row of
   nba.projection_adjustments, and how it stands this morning
   (services.live_notes). The games part of a note in force is believed over
-  the feed's return date; its role part goes to the model as it is.
+  the feed's return date.
 
 `load_inputs` reads the notes written by hand alone.
-
-Since step 6a of "Facts in Python, processing in Rust" the stored projection
-is built by the pricing engine, which makes these same reads itself
-(features, `engine/src/load.rs`: a change to a read here is a change there).
-What still loads them in this service: the morning pipeline, for what it waits
-on before it asks the engine (last night's box scores, the season's edges);
-the analyst, for the facts beside the engine's reading of the season (the box
-scores a read is shown, what the projection was told about an absence, how a
-note stands); and the projections editor, for how a note stands.
-
-Since step 6c no model runs in this service. The Python copy of the live model
-lives in `fits/`, outside the image, for the offline fits and the checks of the
-engine against it; what it needs beyond these reads (the fitted coefficients,
-the analyst's notes laid under the ones written by hand, the season as the
-model reads it) is loaded there (`fits/live_projection_rows.py`).
 """
 
 from __future__ import annotations
@@ -62,9 +41,7 @@ import pytz
 
 from db.base import db
 from cv_core.db.models.nba import (
-    AvailabilityReport,
     Game,
-    Player,
     PlayerAvailability,
     PlayerGameStats,
     PlayerHistory,
@@ -73,11 +50,10 @@ from cv_core.db.models.nba import (
     ProjectionAdjustment,
 )
 from cv_core.db.models.nba.projection_adjustments import SCOPE_SEASON
-from services.live_notes import Note, RoleNote, Standing, role_note, standing
-from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior, Word
+from services.live_notes import Note, Standing, standing
+from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
 from services.projection_inputs import PROFILE_RUN_SLACK
 from services.projection_shapes import season_label, season_start
-from services.status_table import StatusTable, adopted_table, is_regular
 
 PRIOR_SOURCES = ("cv", "espn")              # the preseason projection, in order of preference
 # A verdict older than this says nothing about today
@@ -97,7 +73,7 @@ DEFAULT_TIP = time(19, 0)
 
 @dataclass
 class LiveInputs:
-    """The facts of one morning: everything the live projection is built from."""
+    """The facts of one morning."""
 
     season: str
     as_of: date
@@ -107,28 +83,16 @@ class LiveInputs:
     prior_source: Optional[str]
     prior_as_of: Optional[date]
     teams: dict[int, str]
-    ages: dict[int, float]
     known: dict[int, Availability] = field(default_factory=dict)
-    positions: dict[int, str] = field(default_factory=dict)
-    # Every live season note, how each stands this morning, and the role part of those in force
+    # Every live season note, and how each stands this morning
     notes: dict[int, Note] = field(default_factory=dict)
     standings: dict[int, Standing] = field(default_factory=dict)
-    role_notes: dict[int, RoleNote] = field(default_factory=dict)
-    # `known` before the notes were laid over it, and each player's last tip: what other notes
-    # are laid over (the analyst's under these, a note tried on: `fits/live_projection_rows.py`),
-    # and what says how a note stands
+    # `known` before the notes were laid over it, and each player's last tip, which says how a note stands
     known_before_notes: dict[int, Availability] = field(default_factory=dict)
     last_played: dict[int, datetime] = field(default_factory=dict)
-    # The games of `as_of` already over (lines in), and the recent games whose lines only the
-    # live-stats run has written so far (the night's box-score batch has not reached them)
-    finished: frozenset[str] = frozenset()
+    # The recent games whose lines only the live-stats run has written so far (the night's
+    # box-score batch has not reached them)
     early: frozenset[str] = frozenset()
-    # Each player's standing verdicts with the chance behind each (`read_feed`), and the
-    # adopted table they were read with (its nba.status_chances id; None: the hand-set chances alone)
-    statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
-    status_table: Optional[int] = None
-    # What the injury reports have and have not said of each player's next game (`read_feed`)
-    words: dict[int, Word] = field(default_factory=dict)
 
     @property
     def newest_line(self) -> Optional[date]:
@@ -256,12 +220,6 @@ def player_ages(season: str, as_of: date) -> dict[int, float]:
     return ages
 
 
-def player_positions() -> dict[int, str]:
-    """Player -> his position letters (nba.players.position), for those that have one."""
-    return {pid: pos for pid, pos in Player.select(Player.id, Player.position)
-            .where(Player.position.is_null(False)).tuples() if pos.strip()}
-
-
 @dataclass(frozen=True)
 class FeedVerdict:
     """One row of nba.player_availability: what the feed settled on for a player and a game date."""
@@ -273,15 +231,6 @@ class FeedVerdict:
     decided_by: Optional[str] = None
     reason: Optional[str] = None
     expected_return: Optional[date] = None
-
-
-@dataclass
-class Feed:
-    """The availability feed as a morning reads it (`read_feed`)."""
-
-    out: dict[int, Optional[date]] = field(default_factory=dict)        # ruled out of his next game -> his return
-    statuses: dict[int, tuple[tuple[date, Optional[float]], ...]] = field(default_factory=dict)
-    words: dict[int, Word] = field(default_factory=dict)
 
 
 def feed_verdicts(as_of: date) -> list[FeedVerdict]:
@@ -296,92 +245,53 @@ def feed_verdicts(as_of: date) -> list[FeedVerdict]:
     return [FeedVerdict(*row) for row in rows]
 
 
-def filed_for(as_of: date) -> set[tuple[date, int]]:
-    """Every (game date, player) the NBA's injury reports name from the day on."""
-    R = AvailabilityReport
-    return set(
-        R.select(R.game_date, R.player).distinct()
-        .where((R.game_date >= as_of) & (R.source == "nba_report"))
-        .tuples()
-    )
-
-
-def read_feed(
+def ruled_out(
     as_of: date,
     verdicts: Iterable[FeedVerdict],
-    filed: Iterable[tuple[date, int]],
     lines: Sequence[BoxLine],
     teams: Mapping[int, str],
     ahead: Mapping[str, Sequence[date]],
-    table: StatusTable,
-) -> Feed:
-    """What the feed says of each player's games ahead, every verdict read for the game it is about.
+) -> dict[int, Optional[date]]:
+    """Who the feed rules out of his team's next game, and when he is expected back.
 
     A verdict on his team's last game, or on any the box score has settled, is spent: it says whether
     he was listed for that game (`LISTED`; not one his coach left out) and nothing of the next. The
     newest one after it, up to his team's next game and no older than `VERDICT_FRESH`, speaks for the
-    next: "out" rules him out of it, with its expected return when that is still to come; any other
-    status sets its chance for his role (`StatusTable.chance`). ESPN fantasy's OUT for a player who
-    was already out of the last game is that game's, still standing, and is not heard. A verdict on a
-    later game sets that game's chance alone: 0 for "out".
-
-    Every player on a team the feed followed through its last game, or that has filed for its next
-    (`filed`), also gets a `Word`.
+    next: "out" rules him out of it, with its expected return when that is still to come. ESPN fantasy's
+    OUT for a player who was already out of the last game is that game's, still standing, and is not heard.
     """
-    on = teams_now(lines, teams)
     last: dict[str, date] = {}
-    minutes: dict[int, list[tuple[date, float]]] = defaultdict(list)
     for line in lines:
         last[line.team] = max(line.game_date, last.get(line.team, line.game_date))
-        minutes[line.player_id].append((line.game_date, line.minutes))
     following: dict[str, date] = {}
     for team, days in ahead.items():
         days = [d for d in days if d >= as_of and (team not in last or d > last[team])]
         if days:
             following[team] = min(days)
     said: dict[int, list[FeedVerdict]] = defaultdict(list)
-    followed: set[str] = set()
     for v in verdicts:
         said[v.player_id].append(v)
-        team = on.get(v.player_id)
-        if team in last and v.day == last[team]:
-            followed.add(team)
-    reported = {on[pid] for day, pid in filed if pid in on and following.get(on[pid]) == day}
 
-    feed = Feed()
-    for pid, team in on.items():
+    out: dict[int, Optional[date]] = {}
+    for pid, team in teams_now(lines, teams).items():
         following_day, last_day = following.get(team), last.get(team)
         if following_day is None:
             continue
-        was_out, now, later = False, None, []
+        was_out, now = False, None
         for v in sorted(said.get(pid, ()), key=lambda v: v.day):
             if last_day is not None and v.day < last_day:
                 continue
             if v.day == last_day or (v.final and v.day < following_day):
                 was_out = v.verdict in LISTED and v.reason != COACH
-            elif v.day < as_of - VERDICT_FRESH:
-                continue
-            elif v.day <= following_day:
+            elif as_of - VERDICT_FRESH <= v.day <= following_day:
                 now = v
-            else:
-                later.append(v)
-        if now is not None and now.verdict == "out" and now.decided_by == FLOOR and was_out:
-            now = None
-        # the day his verdicts and his role are read on: tomorrow, once his team's game of the day is over
+        if now is None or now.verdict != "out" or (now.decided_by == FLOOR and was_out):
+            continue
+        # the day his verdicts are read on: tomorrow, once his team's game of the day is over
         day = as_of + timedelta(days=1) if last_day == as_of else as_of
-        regular = is_regular(minutes.get(pid, ()), day)
-        status = [(v.day, 0.0 if v.verdict == "out" else table.chance(v.verdict, regular)) for v in later]
-        if now is not None and now.verdict == "out":
-            back = now.expected_return
-            feed.out[pid] = back if (back is not None and back >= day) else None
-        elif now is not None:
-            status.insert(0, (now.day, table.chance(now.verdict, regular)))
-        if any(chance is not None for _day, chance in status):
-            feed.statuses[pid] = tuple(status)
-        if team in followed or team in reported:
-            feed.words[pid] = Word(was_out=was_out, filed=team in reported,
-                                       available=now is not None and now.verdict == "available")
-    return feed
+        back = now.expected_return
+        out[pid] = back if (back is not None and back >= day) else None
+    return out
 
 
 def known_absences(
@@ -389,7 +299,7 @@ def known_absences(
 ) -> dict[int, Availability]:
     """What the availability feed and the curated notes say of a player's absence beyond the box scores.
 
-    `out` is who the feed rules out of his team's next game, and his expected return (`Feed.out`). A
+    `out` is who the feed rules out of his team's next game, and his expected return (`ruled_out`). A
     preseason adjustment's return date stands in where the feed gives none, and its season of no games
     is believed until he plays. The season's own notes are laid over this afterwards (`with_notes`).
     """
@@ -415,7 +325,7 @@ def eastern(utc_naive: datetime) -> datetime:
 
 
 def note_of(record: ProjectionAdjustment) -> Note:
-    """A stored season note as the model reads it."""
+    """A stored season note as it is read on a morning."""
     return Note(
         id=record.id, player_id=record.player_id, kind=record.kind,
         written=eastern(record.created_at), review_date=record.review_date,
@@ -513,30 +423,25 @@ def noted_inputs(
         "known": with_notes(known, notes, standings),
         "notes": dict(notes),
         "standings": standings,
-        "role_notes": {pid: role_note(note) for pid, note in notes.items() if standings[pid].role},
     }
 
 
 def load_inputs(season: str, as_of: date) -> LiveInputs:
-    """One trip to the database for everything the live projection reads, with the
-    notes written by hand. The analyst's are not among them: the engine lays those under
-    them itself when a build is asked for with them."""
+    """One trip to the database for the facts of a morning, with the notes written by hand.
+    The analyst's are not among them: the engine lays those under them itself when a build is
+    asked for with them."""
     through = as_of + timedelta(days=1)
     lines = box_lines(season, through)
     source, prior_as_of, priors = preseason_priors(season)
     tips = last_tips(lines, season, through)
     teams = current_teams()
     ahead = games_ahead(season, as_of)
-    table = adopted_table()
-    feed = read_feed(as_of, feed_verdicts(as_of), filed_for(as_of), lines, teams, ahead, table)
-    known = known_absences(season, as_of, {l.player_id for l in lines}, feed.out)
+    out = ruled_out(as_of, feed_verdicts(as_of), lines, teams, ahead)
+    known = known_absences(season, as_of, {l.player_id for l in lines}, out)
     return LiveInputs(
         season=season, as_of=as_of, lines=lines, ahead=ahead,
-        priors=priors, prior_source=source, prior_as_of=prior_as_of,
-        teams=teams, ages=player_ages(season, as_of), positions=player_positions(),
+        priors=priors, prior_source=source, prior_as_of=prior_as_of, teams=teams,
         known_before_notes=known, last_played=tips,
-        finished=frozenset(l.game_id for l in lines if l.game_date == as_of),
         early=live_written_games(season, early_since(season, as_of)),
-        statuses=feed.statuses, status_table=table.id, words=feed.words,
         **noted_inputs(known, season_notes(season), as_of, tips),
     )

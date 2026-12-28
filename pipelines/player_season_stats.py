@@ -33,7 +33,6 @@ from peewee import fn
 
 from cv_core.nba_calendar import EASTERN
 from cv_core.season import season_for_date
-from core.settings import settings
 from cv_core.db.models.nba import Player, PlayerSeasonStats
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats

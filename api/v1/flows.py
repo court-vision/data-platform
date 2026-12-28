@@ -1,11 +1,12 @@
 """
 The steps of the durable flows on Restate that run game nights and read the outside sources (Backboard row
-`restate-flows`), called by the flows service with the shared pipeline bearer token.
+`restate-flows`), fantasy leagues among them (row `next-infra-project`), called by the flows service with the shared pipeline bearer token.
 
     POST /v1/internal/flows/nights/{night}/look      a game night: run the next post-game pipeline that is due
     POST /v1/internal/flows/mornings/{day}/look      a day's rankings: the projection and boards, the scores, the analyst
     POST /v1/internal/flows/calendar/{job}/look      a job of the calendar, whose day has come
     POST /v1/internal/flows/sources/{source}/look    an outside source: read it, and pass on what has changed
+    POST /v1/internal/flows/leagues/{league}/look    a fantasy league: ask ESPN whether it has changed, and store what has
     POST /v1/internal/flows/news-reader/look         what the unread news says about a player's next game
     POST /v1/internal/flows/timers                   every time that is set, as the database has it
 
@@ -26,8 +27,8 @@ from fastapi import APIRouter, Security
 
 from cv_core.pipeline_auth import verify_pipeline_token
 from schemas.common import ApiStatus
-from schemas.flows import CalendarJob, Look, LookAnswer, LookStepResp, SourceName, TimersStepResp
-from services import calendar_flow, flow_timers, morning_flow, news_reader_flow, night_flow, source_flow
+from schemas.flows import CalendarJob, LeagueId, Look, LookAnswer, LookStepResp, SourceName, TimersStepResp
+from services import calendar_flow, flow_timers, league_flow, morning_flow, news_reader_flow, night_flow, source_flow
 
 router = APIRouter(prefix="/flows", tags=["flows"], dependencies=[Security(verify_pipeline_token)])
 
@@ -61,6 +62,12 @@ async def look_at_source(source: SourceName, req: Look):
     """Read an outside source if one of its feeds is due, store it, and pass on everything stored since the
     mark: what the engine reads, the late scratches, and what Dime hears."""
     return _resp(await source_flow.look(source, req))
+
+
+@router.post("/leagues/{league}/look", response_model=LookStepResp)
+async def look_at_league(league: LeagueId, req: Look):
+    """Ask ESPN whether a fantasy league has changed, and store what has in our copy of it."""
+    return _resp(await league_flow.look(league, req))
 
 
 @router.post("/news-reader/look", response_model=LookStepResp)

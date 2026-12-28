@@ -1,6 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { Days } from "@/lib/availability"
 import { useToken } from "@/lib/token"
 
@@ -8,9 +8,6 @@ import { useToken } from "@/lib/token"
 export const NEWS_CLAIMS_REFETCH_MS = 300_000
 
 const KEY = ["dashboard", "news-claims"] as const
-
-const giveUpOn = (error: unknown, failures: number) =>
-  !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2
 
 export function newsClaimsQuery(days: Days) {
   return queryOptions({
@@ -20,7 +17,7 @@ export function newsClaimsQuery(days: Days) {
     refetchInterval: NEWS_CLAIMS_REFETCH_MS,
     // Another window's scorecard stays on screen while this one loads; the block says whose it is (its `days`).
     placeholderData: (previous) => previous,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 

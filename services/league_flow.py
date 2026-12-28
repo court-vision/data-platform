@@ -1,0 +1,65 @@
+"""
+A fantasy league as a durable flow on Restate (Backboard row `next-infra-project`): the League object, keyed by
+the league, which holds when ESPN is next asked whether it has changed.
+
+    backend  ->  League/{league}/open       somebody has it open: asked about every few seconds until then
+    flows    ->  here, a look               services/league_copy.py asks, and stores what has changed
+
+Nothing reads the copy yet but the check that holds it against a live read (services/league_copy_check.py).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import requests
+
+from cv_core.logging import get_logger
+from cv_core.resilience import CircuitBreakerError, ClientError, RetryableError
+from pipelines.extractors.espn import ESPNExtractor
+from schemas.flows import Look, LookAnswer, Timer
+from services import league_copy, league_copy_check
+
+log = get_logger("league_flow")
+
+# How soon a league is asked about again: while somebody has it open, and otherwise
+OPEN_EVERY = timedelta(seconds=10)
+EVERY = timedelta(minutes=15)
+# After ESPN didn't answer, while somebody has it open
+UNANSWERED = timedelta(minutes=1)
+
+_espn = ESPNExtractor()
+
+
+async def look(league_id: int, req: Look) -> LookAnswer:
+    """Ask ESPN whether the league has changed, and store what has."""
+    now = datetime.now(timezone.utc)
+    is_open = req.open_until is not None and req.open_until > now
+    try:
+        copied = await league_copy.refresh(league_id, _espn)
+    except league_copy.LeagueUnreadable as refused:
+        # Its members have to sign in at ESPN again: asking faster changes nothing
+        log.warning("league_unreadable", league_id=league_id, error=str(refused))
+        return _answer(str(refused), now + EVERY)
+    except (RetryableError, ClientError, CircuitBreakerError, requests.RequestException) as unanswered:
+        log.warning("league_unanswered", league_id=league_id, error=str(unanswered), error_type=type(unanswered).__name__)
+        return _answer(f"ESPN didn't answer: {unanswered}", now + (UNANSWERED if is_open else EVERY))
+    if copied is None:
+        return _answer("no league of ours this season", None)
+    checked = await league_copy_check.when_due(league_id, copied, _espn, req.mark)
+    did = f"version {copied.version}, changed: {', '.join(copied.changed)}" if copied.changed else "nothing has changed"
+    over = copied.last_period is not None and copied.period > copied.last_period
+    if over and not is_open:
+        return _answer(f"{did}; the season is over", None, checked)
+    return _answer(did, now + (OPEN_EVERY if is_open else EVERY), checked)
+
+
+def _answer(did: str, due_at: Optional[datetime], mark: Optional[str] = None) -> LookAnswer:
+    return LookAnswer(did=did, due_at=due_at, timed=[], mark=mark)
+
+
+def timers(now: datetime) -> list[Timer]:
+    """When each league of ours is next asked about, going by when it last was. Blocking DB."""
+    return [Timer(object="League", key=str(league), due_at=max(now, checked_at + EVERY) if checked_at else now)
+            for league, checked_at in league_copy.leagues()]

@@ -1,9 +1,10 @@
 """
 /v1/dashboard/model: token-gated, the window and the days ahead passed through
-and bounded, a night nobody scored a 404, and the ideas a 503 when the engine
-can't be asked. The services are stubbed; their arithmetic is held in
-tests/unit/test_model_scores.py and test_model_ideas.py, and the reads in
-tests/integration/test_model_score_pipeline.py.
+and bounded, a night nobody scored a 404, the lines by season, night and player,
+and the ideas a 503 when the engine can't be asked, a version adopted or dropped
+with the engine told. The services are stubbed; their arithmetic is held in
+tests/unit/test_model_scores.py, test_model_lines.py and test_model_ideas.py, and the reads in
+tests/integration/test_model_score_pipeline.py and test_model_versions.py.
 """
 
 import os
@@ -15,8 +16,10 @@ from fastapi.testclient import TestClient
 
 from api.v1 import model_scores as model_scores_api
 from schemas.model_ideas import ModelIdea, ModelIdeas
+from schemas.model_lines import LineNightDetail, LinePlayer, LinePlayerDetail, LinePlayerNight, LineSeason
 from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
-from services import model_ideas, model_scores
+from schemas.model_versions import ModelVersions
+from services import model_ideas, model_lines, model_scores, model_versions
 from tests.unit.test_model_scores import _night
 
 pytestmark = pytest.mark.api
@@ -100,6 +103,40 @@ def test_one_night_player_by_player(client):
     assert client.get(f"{PATH}/nights/tonight", headers=_AUTH).status_code == 422
 
 
+@pytest.fixture
+def lines(client, monkeypatch):
+    him = {"team": "SAS", "chance": 0.9, "projected": [66.5, 32.0], "actual": [42.0, 33.0]}
+    empty = LineSeason(season="2026-27", figures=["points", "min"], steps=[], nights=[], players=[], findings=[],
+                       finding_days=28)
+    client.season = empty
+    monkeypatch.setattr(model_lines, "live_ideas", lambda: ["an idea"])
+    monkeypatch.setattr(model_lines, "season", lambda ideas: client.season if ideas == ["an idea"] else None)
+    monkeypatch.setattr(model_lines, "night", lambda day: LineNightDetail(game_date=day, steps=["usual"], players=[
+        LinePlayer(player_id=1641705, name="Victor Wembanyama", steps=[[65.2, 31.2]], **him)]) if day == NIGHT else None)
+    monkeypatch.setattr(model_lines, "player", lambda pid: LinePlayerDetail(
+        player_id=pid, name="Victor Wembanyama", team="SAS",
+        nights=[LinePlayerNight(game_date=NIGHT, **him)]) if pid == 1641705 else None)
+    return client
+
+
+@pytest.mark.parametrize("path, message, nobody", [
+    ("", "0 nights", None),
+    (f"/nights/{NIGHT}", "1 players", "/nights/2026-12-24"),
+    ("/players/1641705", "1 nights", "/players/7"),
+])
+def test_projected_against_actual(lines, path, message, nobody):
+    assert lines.get(f"{PATH}/lines{path}").status_code in (401, 403)
+    res = lines.get(f"{PATH}/lines{path}", headers=_AUTH)
+    assert res.status_code == 200 and res.json()["message"] == message
+    if nobody:
+        assert lines.get(f"{PATH}/lines{nobody}", headers=_AUTH).status_code == 404
+
+
+def test_no_lines_before_any_night_is_scored(lines):
+    lines.season = None
+    assert lines.get(f"{PATH}/lines", headers=_AUTH).status_code == 404
+
+
 def test_the_ideas_are_the_engines(client, monkeypatch):
     found = ModelIdeas(model="live-1", earlier=[], ideas=[
         ModelIdea(id="recent-minutes", name="Lean on his last few games", why="They say more about tonight.", kind="new",
@@ -116,3 +153,68 @@ def test_no_ideas_when_the_engine_cannot_be_asked(client, monkeypatch):
     monkeypatch.setattr(model_ideas, "ask", lambda: (None, "features_unreachable"))
     res = client.get(f"{PATH}/ideas", headers=_AUTH)
     assert res.status_code == 503 and "features_unreachable" in res.json()["detail"]
+
+
+@pytest.fixture
+def versions(client, monkeypatch):
+    """The versions as the service would change them, and what the engine was told."""
+    client.told, client.standing, client.taken = [], [2, 1], True
+
+    async def poke(why):
+        client.told.append(why)
+        return client.taken
+
+    def listing(file):
+        return ModelVersions(file=file, in_force=client.standing[0], before=None, versions=[])
+
+    def adopt(version_id, file):
+        if version_id > 3:
+            raise model_versions.NoSuchVersion(f"There is no version {version_id}")
+        if version_id in client.standing:
+            raise model_versions.NotNow(f"Version {version_id} is in force already")
+        client.standing.insert(0, version_id)
+
+    def drop(version_id, file):
+        client.standing.remove(version_id)
+        return client.standing[0] if client.standing[0] else None
+
+    monkeypatch.setattr(model_versions, "engine_file", lambda: "live-1")
+    for name, stub in (("listing", listing), ("adopt", adopt), ("drop", drop)):
+        monkeypatch.setattr(model_versions, name, stub)
+    monkeypatch.setattr(model_scores_api, "poke_engine", poke)
+    return client
+
+
+def test_a_version_is_adopted_and_the_engine_told(versions):
+    res = versions.post(f"{PATH}/versions/3/adopt", headers=_AUTH)
+    assert res.status_code == 200 and versions.told == ["model version 3"]
+    assert res.json()["message"].startswith("The engine prices from version 3. New prices")
+    assert res.json()["data"]["in_force"] == 3
+    # an engine that could not be told starts at its next build, and the answer says so
+    versions.taken = False
+    res = versions.post(f"{PATH}/versions/3/drop", headers=_AUTH)
+    assert res.json()["message"].startswith("Back to version 2. The engine could not be told")
+    versions.standing = [2, None]
+    res = versions.post(f"{PATH}/versions/2/drop", headers=_AUTH)
+    assert res.json()["message"].startswith("Back to the numbers the engine carries")
+
+
+def test_a_version_that_can_t_be_adopted_tells_the_engine_nothing(versions):
+    assert versions.post(f"{PATH}/versions/9/adopt", headers=_AUTH).status_code == 404
+    res = versions.post(f"{PATH}/versions/2/adopt", headers=_AUTH)
+    assert res.status_code == 409 and "in force already" in res.json()["detail"]
+    assert versions.post(f"{PATH}/versions/3/adopt").status_code in (401, 403)
+    assert versions.told == [] and versions.standing == [2, 1]
+
+
+def test_the_versions_without_the_engine_are_a_503(versions, monkeypatch):
+    assert versions.get(f"{PATH}/versions", headers=_AUTH).json()["data"]["file"] == "live-1"
+
+    def silent():
+        raise model_versions.EngineSilent("features_timeout")
+
+    monkeypatch.setattr(model_versions, "engine_file", silent)
+    for method, path in (("GET", "versions"), ("POST", "versions/3/adopt"), ("POST", "versions/2/drop")):
+        res = versions.request(method, f"{PATH}/{path}", headers=_AUTH)
+        assert res.status_code == 503 and "features_timeout" in res.json()["detail"]
+    assert versions.standing == [2, 1]

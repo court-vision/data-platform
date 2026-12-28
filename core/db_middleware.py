@@ -11,10 +11,9 @@ Blocking DB work that runs in a worker thread (`asyncio.to_thread`) does not
 see this connection; wrap it in `db.connection_context()` — see
 `db.base.run_in_db_thread`.
 
-`PHYSICALLY_CLOSE` selects `manual_close()` (a fresh connection every request)
-over `close()` (return to the pool). The data-platform returns connections to
-the pool; a connection that died with a DB restart surfaces once as a 503
-whose handler evicts it (`core.middleware.render_error`).
+`close()` returns the connection to the pool; a connection that died with a DB
+restart surfaces once as a 503 whose handler evicts it
+(`core.middleware.render_error`).
 """
 
 from __future__ import annotations
@@ -48,17 +47,12 @@ NO_DB_V1_PATHS = frozenset({"/v1/dashboard", "/v1/dashboard/services", "/v1/webh
 def needs_db(path: str) -> bool:
     return path.startswith(DB_PATH_PREFIX) and path not in NO_DB_V1_PATHS
 
-PHYSICALLY_CLOSE = False
-
 
 def release_connection() -> None:
     if db.is_closed():
         return
     try:
-        if PHYSICALLY_CLOSE:
-            db.manual_close()
-        else:
-            db.close()
+        db.close()
     except Exception as exc:
         get_logger("db").warning("db_release_failed", error=type(exc).__name__)
 

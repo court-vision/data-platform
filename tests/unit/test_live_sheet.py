@@ -10,8 +10,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import pytest
+
 from schemas.live_stats import LiveSheet, LiveSheetGame, LiveSheetLine
 from services.live_sheet import GAME_FIELDS, LINE_FIELDS, sheet_from_rows
+
+pytestmark = pytest.mark.unit
 
 GAME_DATE = date(2026, 3, 4)
 

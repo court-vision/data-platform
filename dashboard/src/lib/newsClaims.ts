@@ -71,11 +71,6 @@ export function decided(tally: NewsClaimTally): string {
   return tally.right + " of " + (tally.right + tally.wrong)
 }
 
-/** "0.97": a probability as the model gave it, two places. */
-export function formatChance(value: number | null | undefined): string {
-  return value == null ? "—" : value.toFixed(2)
-}
-
 /** "$0.0013": request costs are fractions of a cent, so four places; "$2.00" from a dollar up. */
 export function formatUsd(value: number | null | undefined): string {
   if (value == null) return "—"

@@ -1,11 +1,11 @@
 import { useId, useRef, useState, type FormEvent } from "react"
-import { useSearchParams } from "react-router"
 
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tag, Tiles, type TileSpec } from "@/components/blocks"
 import { SpendChart } from "@/components/SpendChart"
 import { usePageContext } from "@/components/shell/pageContext"
 import { AI_SPEND_REFETCH_MS, useAiBill, useAiSpend, useSetCap, type CapChange } from "@/hooks/useAiSpend"
 import { useNow } from "@/hooks/useNow"
+import { useViewParams } from "@/hooks/useViewParams"
 import {
   APP_LINE,
   billDayShort,
@@ -21,12 +21,10 @@ import {
   checkinKindLabel,
   FEATURES,
   formatGap,
-  formatShare,
   formatTokens,
   formatUsd,
   LINES,
   monthLabel,
-  monthTotal,
   parseCap,
   parseWindow,
   recentBillDays,
@@ -40,6 +38,7 @@ import {
   type UserLine,
 } from "@/lib/aiSpend"
 import { DEFAULT_AUTHOR, readAuthor, rememberAuthor } from "@/lib/author"
+import { formatRate } from "@/lib/runs"
 import { formatCentral } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
@@ -52,23 +51,11 @@ import a from "@/components/aiSpend.module.css"
  */
 export function AiSpend() {
   usePageContext("AI spend")
-  const [params, setParams] = useSearchParams()
+  const [params, update] = useViewParams()
   const window = parseWindow(params.get("days"))
   const query = useAiSpend(window)
   const now = useNow()
   const data = query.data
-
-  function setWindow(value: SpendWindow) {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (value === "30") next.delete("days")
-        else next.set("days", value)
-        return next
-      },
-      { replace: true },
-    )
-  }
 
   return (
     <Page>
@@ -101,7 +88,7 @@ export function AiSpend() {
           <MonthTiles data={data} />
           <CapsBlock data={data} />
           <BillBlock />
-          <DaysBlock data={data} window={window} onWindow={setWindow} />
+          <DaysBlock data={data} window={window} onWindow={(value) => update("days", value, "30")} />
           <FeaturesBlock data={data} />
           <ModelsBlock data={data} />
           <TeamsBlock data={data} />
@@ -194,7 +181,7 @@ function BillTable({ label, first, rows }: { label: string; first: string; rows:
                 </td>
                 <td className={s.num}>
                   {formatGap(gap)}
-                  {share != null && Math.abs(gap) >= 5_000 && <span className={a.sub}>{formatShare(Math.abs(share))}</span>}
+                  {share != null && Math.abs(gap) >= 5_000 && <span className={a.sub}>{formatRate(Math.abs(share))}</span>}
                 </td>
               </tr>
             )
@@ -236,17 +223,16 @@ function BillKeys({ bill }: { bill: AiBill }) {
 // ---------------------------------------------------------------- this month
 
 function MonthTiles({ data }: { data: AiSpendReport }) {
-  const total = monthTotal(data)
-  const whole = capShare(total.spent, total.cap)
+  // Settled and open together, as the caps count it
+  const spent = data.app.spent_micros + data.app.open_micros
+  const whole = capShare(spent, data.app.cap_micros)
   const tiles: TileSpec[] = [
-    total.whole
-      ? {
-          label: "This month",
-          value: formatUsd(total.spent),
-          tone: whole.tone,
-          note: `${formatShare(whole.share)} of ${formatUsd(total.cap)} in all`,
-        }
-      : { label: "This month", value: formatUsd(total.spent), note: `of ${formatUsd(total.cap)} across every cap` },
+    {
+      label: "This month",
+      value: formatUsd(spent),
+      tone: whole.tone,
+      note: `${formatRate(whole.share)} of ${formatUsd(data.app.cap_micros)} in all`,
+    },
     ...data.lines.map((line) => {
       const used = line.spent_micros + line.open_micros
       const { share, tone } = capShare(used, line.cap_micros)
@@ -255,7 +241,7 @@ function MonthTiles({ data }: { data: AiSpendReport }) {
         label: LINES[line.line].label,
         value: formatUsd(used),
         tone,
-        note: `${formatShare(share)} of ${formatUsd(line.cap_micros)}${open}`,
+        note: `${formatRate(share)} of ${formatUsd(line.cap_micros)}${open}`,
       }
     }),
   ]
@@ -265,7 +251,7 @@ function MonthTiles({ data }: { data: AiSpendReport }) {
 function Meter({ spent, cap }: { spent: number; cap: number | null | undefined }) {
   const { share, tone } = capShare(spent, cap)
   if (share == null) return <span className={a.sub}>no cap of their own</span>
-  const label = `${formatUsd(spent)} of ${formatUsd(cap)} (${formatShare(share)})`
+  const label = `${formatUsd(spent)} of ${formatUsd(cap)} (${formatRate(share)})`
   return (
     <div className={a.meter} role="img" aria-label={label} title={label}>
       <span className={a.meterFill} data-tone={tone} style={{ width: `${Math.min(share, 1) * 100}%` }} />
@@ -315,9 +301,7 @@ function CapsBlock({ data }: { data: AiSpendReport }) {
             </tr>
           </thead>
           <tbody>
-            {data.app && (
-              <CapRow label={APP_LINE.label} note={APP_LINE.note} cap={data.app} onSave={(usd) => change("app", null, usd)} />
-            )}
+            <CapRow label={APP_LINE.label} note={APP_LINE.note} cap={data.app} onSave={(usd) => change("app", null, usd)} />
             {data.lines.map((line) => (
               <CapRow
                 key={line.line}
@@ -447,7 +431,7 @@ function UserSpend({ line }: { line: UserLine }) {
       {formatUsd(line.spent_micros)}
       {share != null && (
         <span className={a.sub}>
-          {tone ? <Tag tone={tone}>{formatShare(share)}</Tag> : formatShare(share)} of {formatUsd(line.cap_micros)}
+          {tone ? <Tag tone={tone}>{formatRate(share)}</Tag> : formatRate(share)} of {formatUsd(line.cap_micros)}
         </span>
       )}
     </>
@@ -629,12 +613,12 @@ function FeaturesBlock({ data }: { data: AiSpendReport }) {
                     {formatUsd(row.cost)}
                     {row.open > 0 && <span className={a.sub}>{formatUsd(row.open)} open</span>}
                   </td>
-                  <td className={s.num}>{total > 0 ? formatShare(row.cost / total) : "—"}</td>
+                  <td className={s.num}>{total > 0 ? formatRate(row.cost / total) : "—"}</td>
                   <td className={s.num}>{row.records > 0 ? row.records.toLocaleString() : "—"}</td>
                   <td className={s.num}>{row.records > 0 ? formatUsd(row.recordCost / row.records) : "—"}</td>
                   <td className={s.num}>{row.records > 0 ? formatTokens(row.input + row.cacheRead + row.cacheWrite) : "—"}</td>
                   <td className={s.num}>{row.records > 0 ? formatTokens(row.output) : "—"}</td>
-                  <td className={s.num}>{formatShare(cacheHitRate(row))}</td>
+                  <td className={s.num}>{formatRate(cacheHitRate(row))}</td>
                 </tr>
               ))}
             </tbody>
@@ -674,7 +658,7 @@ function ModelsBlock({ data }: { data: AiSpendReport }) {
                   <td className={s.num}>{row.modelCalls.toLocaleString()}</td>
                   <td className={s.num}>{formatTokens(row.input + row.cacheRead + row.cacheWrite)}</td>
                   <td className={s.num}>{formatTokens(row.output)}</td>
-                  <td className={s.num}>{formatShare(cacheHitRate(row))}</td>
+                  <td className={s.num}>{formatRate(cacheHitRate(row))}</td>
                 </tr>
               ))}
             </tbody>

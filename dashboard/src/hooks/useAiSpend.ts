@@ -1,7 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { CapLineKey, SpendWindow } from "@/lib/aiSpend"
 import { useToken } from "@/lib/token"
 
@@ -11,9 +11,6 @@ export const AI_SPEND_REFETCH_MS = 60_000
 export const AI_SPEND_KEY = ["dashboard", "ai-spend"] as const
 const BASE = "/v1/dashboard/ai-spend"
 
-const giveUpOn = (error: unknown, failures: number) =>
-  !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2
-
 export function aiSpendQuery(window: SpendWindow) {
   return queryOptions({
     queryKey: [...AI_SPEND_KEY, window] as const,
@@ -21,7 +18,7 @@ export function aiSpendQuery(window: SpendWindow) {
     refetchInterval: AI_SPEND_REFETCH_MS,
     // The last window stays on screen while another loads
     placeholderData: (previous) => previous,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 
@@ -40,7 +37,7 @@ export function aiBillQuery() {
     queryKey: ["dashboard", "ai-bill"] as const,
     queryFn: async () => (await apiFetch<Schemas["AiBillResponse"]>(`${BASE}/bill`)).data,
     refetchInterval: AI_BILL_REFETCH_MS,
-    retry: (failures, error) => giveUpOn(error, failures),
+    retry: retryRead,
   })
 }
 

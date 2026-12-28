@@ -280,7 +280,7 @@ class TestTheSeasonAsTheEngineReadsIt:
 
     def facts(self, **over) -> LiveInputs:
         base = dict(season="2026-27", as_of=TODAY, lines=[], ahead={}, priors={}, prior_source="cv",
-                    prior_as_of=None, teams={}, ages={})
+                    prior_as_of=None, teams={})
         return LiveInputs(**{**base, **over})
 
     def test_every_projected_player_is_a_subject_in_the_readings_order_with_its_figures(self):

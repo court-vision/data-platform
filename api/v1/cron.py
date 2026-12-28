@@ -18,7 +18,7 @@ one critical alert exactly when the streak reaches the job's threshold
 from datetime import timedelta
 from typing import Iterable, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Security
+from fastapi import APIRouter, Query, Security
 
 from cv_core.logging import get_logger
 from cv_core.pipeline_auth import verify_pipeline_token

@@ -4,9 +4,8 @@ valuation, the page's rows, the preview, and the "is the board reading this?"
 count. Inputs are built by hand — two veterans and a rookie — so every number
 can be checked on paper; the database read and the routes have their own tests.
 
-The lines themselves are the pricing engine's since step 6b of "Facts in
-Python, processing in Rust". Here the stand-in answers for it
-(tests/engine_standin.py): the Python model, from what the editor sends alone.
+The lines themselves are the pricing engine's. Here the stand-in answers for it
+with plain figures (tests/engine_standin.py), from what the editor sends alone.
 """
 
 from datetime import date, datetime
@@ -67,7 +66,7 @@ def _inputs(records=None) -> ProjectionInputs:
 
 def _lines(inputs, override=None, engine=None):
     """The league's lines as the editor asks the engine for them."""
-    return editor.breakdowns(inputs, override, engine=engine or engine_standin.PythonEngine())
+    return editor.breakdowns(inputs, override, engine=engine or engine_standin.PlainEngine())
 
 
 # ---- trying an edit on -------------------------------------------------------------------

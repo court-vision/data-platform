@@ -37,11 +37,6 @@ class StubDB:
         self.events.append(("close", threading.get_ident()))
         return True
 
-    def manual_close(self) -> bool:
-        self._closed = True
-        self.events.append(("manual_close", threading.get_ident()))
-        return True
-
 
 def _make_app(stub: StubDB, monkeypatch) -> tuple[FastAPI, dict]:
     monkeypatch.setattr(db_middleware, "db", stub)
@@ -165,14 +160,3 @@ def test_the_dashboard_routes_that_read_nothing_do_not_either(path):
 ])
 def test_the_exemption_is_exact_not_a_prefix(path):
     assert needs_db(path)
-
-
-@pytest.mark.unit
-def test_physically_close_variant_uses_manual_close(monkeypatch):
-    stub = StubDB()
-    app, _ = _make_app(stub, monkeypatch)
-    monkeypatch.setattr(db_middleware, "PHYSICALLY_CLOSE", True)
-
-    TestClient(app).get("/v1/work")
-
-    assert [kind for kind, _ in stub.events] == ["connect", "manual_close"]

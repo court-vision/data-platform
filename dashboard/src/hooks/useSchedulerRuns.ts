@@ -1,6 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import { DEFAULT_RANGE, type Counted, type CronRun, type TimelineRange } from "@/lib/timeline"
 import { useToken } from "@/lib/token"
 
@@ -20,9 +20,7 @@ export function schedulerRunsQuery(hours: number) {
     // A new range is a new key. The last range's answer stays in hand while
     // the next one loads; `schedulerWindow` says whether it may be drawn.
     placeholderData: (previous) => previous,
-    // Retrying a rejected token would only repeat the 401.
-    retry: (failures, error) =>
-      !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2,
+    retry: retryRead,
   })
 }
 

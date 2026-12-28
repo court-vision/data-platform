@@ -33,13 +33,15 @@ from schemas.common import BaseResponse
 type NbaPlayerId = Annotated[int, Field(description="a player in the NBA's numbering (nba.players.id)")]
 type TeamId = Annotated[int, Field(gt=0, description="a team someone saved in Court Vision (usr.teams.team_id), "
                                                      "not an NBA team")]
+type LeagueId = Annotated[int, Field(gt=0, description="a fantasy league as Court Vision keeps it (usr.leagues.id), not "
+                                                       "ESPN's number for it")]
 type NewsItemId = Annotated[int, Field(gt=0, description="a stored news item (nba.news_items.id)")]
 
 
 # ------------------------------- objects and their times ------------------------------- #
 
 type TimedObject = Annotated[
-    Literal["Night", "Morning", "Calendar", "Source", "NewsReader", "Team"],
+    Literal["Night", "Morning", "Calendar", "Source", "NewsReader", "Team", "League"],
     Field(description="An object of the flows service that this service gives a time."),
     Words({
         "Night": "one game night, by its date: the post-game pipelines",
@@ -48,6 +50,7 @@ type TimedObject = Annotated[
         "Source": "an outside source, by its name: read on the clock's beat",
         "NewsReader": "what the stored news says about a player's next game, read by a model. The key is `nba`",
         "Team": "a team Dime runs, by its id: its check-ins (the backend's steps)",
+        "League": "a fantasy league somebody here has a team in, by its id: whether ESPN's answer about it has changed",
     }),
 ]
 
@@ -190,6 +193,8 @@ class Look(Message):
     """a Night's memory"""
     mark: Optional[str] = None
     """the object's mark, as its last answer gave it; none: it has none yet"""
+    open_until: Optional[AwareDatetime] = None
+    """a League's: somebody has it open until then; none: nobody has"""
 
 
 class LookAnswer(Message):

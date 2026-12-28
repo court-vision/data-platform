@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react"
 
-// Same key the Jinja dashboard used, on the same origin: a token saved there
-// carries over, so the rewrite does not ask for it again.
+// Browsers hold a saved token under this key: renaming it would ask everyone for it again.
 const TOKEN_KEY = "cv_pipeline_token"
 
 // Dev only: `VITE_DEV_TOKEN=... bun run dev` starts signed in, so a fresh

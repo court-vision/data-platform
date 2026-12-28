@@ -19,6 +19,14 @@ export class ApiError extends Error {
   }
 }
 
+/** A query's `retry`: two more tries, but not for a rejected token, which would only repeat the 401. */
+export const retryRead = (failures: number, error: Error) =>
+  !(error instanceof ApiError && error.unauthorized) && failures < 2
+
+/** The same, and a 404 is an answer too. */
+export const retryUnlessMissing = (failures: number, error: Error) =>
+  !(error instanceof ApiError && error.status === 404) && retryRead(failures, error)
+
 /** Pull `message` / `error_code` out of the API's error envelope, if it is one. */
 async function readError(res: Response): Promise<ApiError> {
   let message = `${res.status} ${res.statusText}`.trim()

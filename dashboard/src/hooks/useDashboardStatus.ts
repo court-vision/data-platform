@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { apiFetch, type Schemas } from "@/lib/api"
+import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import { useToken } from "@/lib/token"
 
 export const STATUS_REFETCH_MS = 30_000
@@ -16,9 +16,7 @@ export function useDashboardStatus() {
       (await apiFetch<Schemas["DashboardStatusResponse"]>("/v1/dashboard/status")).data,
     enabled: token !== null,
     refetchInterval: STATUS_REFETCH_MS,
-    // A failed poll keeps the last good payload on screen (the page shows a
-    // banner); retrying a rejected token would only repeat the 401.
-    retry: (failures, error) =>
-      !(error instanceof Error && "unauthorized" in error && error.unauthorized) && failures < 2,
+    // A failed poll keeps the last good payload on screen (the page shows a banner)
+    retry: retryRead,
   })
 }

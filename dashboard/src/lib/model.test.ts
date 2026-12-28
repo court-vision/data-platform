@@ -21,7 +21,6 @@ import {
   parseWindow,
   priceLabel,
   statLabel,
-  symmetricTop,
   type ModelGroup,
   type ModelMeasure,
   type ModelNightPlayer,
@@ -58,13 +57,6 @@ describe("numbers", () => {
     expect([leanWord({ lean: 1, clear: true }), leanWord({ lean: -1, clear: true }), leanWord({ lean: 1, clear: false })]).toEqual([
       "runs high", "runs low", "no clear lean",
     ])
-  })
-
-  test("the chart's scale is the same above zero and below", () => {
-    expect(symmetricTop([0.4, -1.2, null])).toBe(2)
-    expect(symmetricTop([4.9, -5])).toBe(5)
-    expect(symmetricTop([-23])).toBe(30)
-    expect(symmetricTop([])).toBe(1)
   })
 })
 

@@ -4,7 +4,7 @@ Court Vision Data Platform — Public Interface
 Serves the pipeline monitoring dashboard on a public-facing port
 (0.0.0.0:$PORT): the React app at / (core/spa.py) and, beside it, the routes
 the dashboard calls, all token-authed: its status API, the projections editor,
-the backend latency page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
+the backend latency page, the metrics page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
 and the engine's reprice. Live routes, cron reporting and the API docs stay on
 the private port (::8001) only.
 
@@ -21,6 +21,7 @@ import time
 from contextlib import asynccontextmanager
 
 import httpx
+import metrics_client
 from fastapi import FastAPI
 
 from cv_core.correlation_middleware import RequestContextMiddleware
@@ -32,7 +33,7 @@ from core.settings import settings
 from core.spa import DIST, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
-from api.v1 import ai_spend, availability, dashboard, engine, latency, model_scores, pipelines, projections, quality, webhooks
+from api.v1 import ai_spend, availability, dashboard, engine, latency, metrics, model_scores, pipelines, projections, quality, webhooks
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -61,8 +62,11 @@ async def lifespan(app: FastAPI):
     else:
         log.warning("dashboard_dist_missing", path=str(DIST))
 
+    metrics_client.start("data-platform", url=settings.metrics_url,
+                         token=settings.metrics_token.get_secret_value() if settings.metrics_token else None)
     yield
 
+    await asyncio.to_thread(metrics_client.stop, 5)  # what is still queued goes out now
     close_db()
     log.info("public_interface_stopped")
 
@@ -89,6 +93,7 @@ setup_middleware(app)                         # exception handlers + CORS
 app.include_router(dashboard.router, prefix="/v1")
 app.include_router(projections.router, prefix="/v1")
 app.include_router(latency.router, prefix="/v1")
+app.include_router(metrics.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")
