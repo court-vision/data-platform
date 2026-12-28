@@ -5,7 +5,7 @@ Fetches current matchup scores for all saved teams and records daily snapshots.
 """
 
 import json
-from datetime import time
+from datetime import date, datetime, time, timezone
 from typing import Optional
 
 from core.settings import settings
@@ -14,16 +14,20 @@ from cv_core.db.saved_teams import of_an_account, plays
 from cv_core.sports import NBA
 from cv_core.db import credentials
 from cv_core.db.models.stats.daily_matchup_score import DailyMatchupScore
-from pipelines.base import BasePipeline
+from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from pipelines.extractors import ESPNExtractor, YahooExtractor
 from cv_core.schedule_service import get_current_matchup
+from services import espn_watermark
 
 
 WRITE = "write"          # store the snapshot, watermark included
 WITHHOLD = "withhold"    # store the totals but no watermark; next poll confirms
 SKIP = "skip"            # store nothing this poll; the gate retries
+
+# Why a run left a team out: ESPN is on a new day, and the team's totals are still the old one's
+AWAITING_TOTALS = "totals_not_materialized"
 
 
 def _totals_differ(a, b) -> bool:
@@ -187,6 +191,10 @@ class DailyMatchupScoresPipeline(BasePipeline):
     2. Fetches all saved user teams
     3. For each team, fetches matchup data from ESPN or Yahoo based on provider
     4. Records daily score snapshots for visualization
+
+    ESPN's nightly batch is what it stores, and only ESPN says when that is in (services/espn_watermark.py). A
+    night's own run waits for it, and says when to come back while a team, or the night, isn't in it yet. A
+    run by hand stores what there is.
     """
 
     config = PipelineConfig(
@@ -199,6 +207,7 @@ class DailyMatchupScoresPipeline(BasePipeline):
         # espn_gated=True tells the post-game endpoint to hold this pipeline until
         # latestScoringPeriod has advanced, with a 2:30 AM ET time fallback.
         category=PipelineCategory.POST_GAME,
+        only_now=True,
         trigger_slug="daily-matchup-scores",
         espn_gated=True,
         # ESPN publishes updated matchup scores (totalPoints, lineup slots) at
@@ -215,6 +224,16 @@ class DailyMatchupScoresPipeline(BasePipeline):
     def execute(self, ctx: PipelineContext) -> None:
         """Execute the daily matchup scores pipeline."""
         today = ctx.started_at.date()
+
+        night = ctx.nba_date if ctx.unasked else None
+        if night is not None:
+            now = datetime.now(timezone.utc)
+            espn, stored = espn_watermark.espn_day(), self._stored_on(today)
+            if stored and espn.past(night):
+                ctx.log.info("matchup_scores_in_already", nba_date=str(night), espn_period=espn.period)
+                return
+            if (until := espn.waits(night, now, stored)) is not None:
+                raise DataNotReady(f"ESPN has nothing new (its period is {espn.period})", until=until)
 
         # Get current matchup info
         matchup_info = self._get_current_matchup_info(today)
@@ -298,7 +317,7 @@ class DailyMatchupScoresPipeline(BasePipeline):
                             stored_period=stored.scoring_period_id if stored else None,
                             espn_period=matchup_data.get("scoring_period_id"),
                         )
-                        ctx.increment_skipped(1, "totals_not_materialized")
+                        ctx.increment_skipped(1, AWAITING_TOTALS)
                         continue
                     if decision == WITHHOLD:
                         # Store the totals, claim nothing: the read path treats
@@ -368,9 +387,17 @@ class DailyMatchupScoresPipeline(BasePipeline):
                 continue
 
         if teams and ctx.records_processed == 0:
+            if set(ctx.skip_reasons) == {AWAITING_TOTALS} and not ctx.records_failed:
+                raise DataNotReady("ESPN's day has turned, and its totals haven't moved yet")
             raise RuntimeError(
                 f"0 of {len(teams)} teams processed — ESPN/Yahoo API may be unavailable or returning no matchup data"
             )
+        if night is not None and not espn_watermark.espn_day().past(night):
+            ctx.more_at(datetime.now(timezone.utc) + espn_watermark.ESPN_AGAIN)
+
+    @staticmethod
+    def _stored_on(day: date) -> bool:
+        return DailyMatchupScore.select().where(DailyMatchupScore.date == day).exists()
 
     def _fetch_espn_matchup(
         self,

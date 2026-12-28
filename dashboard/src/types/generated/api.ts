@@ -1123,6 +1123,9 @@ export interface PipelineResult {
   records_skipped?: number;
   started_at: string;
   status: ApiStatus;
+  /** (RFC 3339) */
+  until?: string | null;
+  waiting?: boolean;
 }
 
 /** Response for GET /v1/dashboard/pipelines/{name}/runs. */

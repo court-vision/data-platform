@@ -96,6 +96,7 @@ class PlayerSeasonStatsPipeline(BasePipeline):
         category=PipelineCategory.POST_GAME,
         trigger_slug="cumulative-player-stats",
         depends_on=("player_game_stats",),
+        reprices=True,      # and by then the night's game log is in, which it reads as well
     )
 
     def __init__(self):

@@ -35,6 +35,10 @@ CATEGORY_CRON_JOBS: dict[PipelineCategory, str] = {
 }
 
 
+# The plan each category is run by (schemas/flows.PlanName). A SCHEDULED pipeline names its own, if it has one.
+CATEGORY_PLANS: dict[PipelineCategory, str] = {PipelineCategory.POST_GAME: "night"}
+
+
 @dataclass(frozen=True)
 class PipelineConfig:
     """
@@ -55,6 +59,13 @@ class PipelineConfig:
         timeout_seconds: Maximum time for pipeline execution
         allow_concurrent: Whether multiple instances can run simultaneously
         depends_on: Pipeline names that must complete first
+        plan: The plan it is run by, when it is not the category's
+        without_them_at_et: When it goes ahead without what it depends on (ET, on the plan's date)
+        tries: How often it may fail in one plan
+        retry_minutes: How long after a failure it is run again
+        reprices: The pricing engine reads what it stores
+        moves_games: It may write to the schedule (nba.games)
+        only_now: Its source only says how things stand now
         trigger_slug: Last segment of this pipeline's own trigger route
         cron_job: the job this pipeline's runs are reported under, when it is
             not the category's
@@ -83,6 +94,16 @@ class PipelineConfig:
 
     # Dependencies (other pipeline names that must complete first)
     depends_on: tuple[str, ...] = field(default_factory=tuple)
+
+    # The plan it is run by (services/plans.py). Read it through `plan_name`. When it is run, tried again and given
+    # up on is the flow's to say (gofer's internal/flows/plan.go): what stands here is what only this side knows.
+    plan: Optional[str] = None
+    without_them_at_et: Optional[time] = None   # None: never without what it depends on
+    tries: Optional[int] = None                 # None: until the plan closes. For a run that costs money, or is slow
+    retry_minutes: Optional[int] = None         # None: as soon as the flow tries any again
+    reprices: bool = False                      # the engine is poked once it has stored something
+    moves_games: bool = False                   # what is timed by a tip-off is looked at again when it moved one
+    only_now: bool = False                      # a night's is run up to the day after it, and never for an older one
 
     # ESPN batch gate (only meaningful for POST_GAME pipelines).
     # When True, the night's looks delay this pipeline until ESPN's
@@ -120,6 +141,11 @@ class PipelineConfig:
             raise ValueError("Pipeline name is required")
         if not self.target_table:
             raise ValueError("Pipeline target_table is required")
+
+    @property
+    def plan_name(self) -> Optional[str]:
+        """The plan that runs this pipeline, or None."""
+        return self.plan or CATEGORY_PLANS.get(self.category)
 
     @property
     def cron_job_name(self) -> Optional[str]:

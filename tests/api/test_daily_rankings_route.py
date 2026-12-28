@@ -17,7 +17,7 @@ from api.v1 import pipelines as pipelines_api
 from pipelines.daily_rankings import Stored
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
-from services.model_tuning import UNASKED
+from pipelines.context import UNASKED
 
 PATH = "/v1/internal/pipelines/daily-rankings"
 TODAY = date(2026, 11, 16)

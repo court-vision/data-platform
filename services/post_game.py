@@ -33,10 +33,9 @@ from pipelines.gates import (
     post_game_window,
     tonight_since,
 )
-from cv_core import schedule_service
 from services import espn_watermark
 from services import ops_checks
-from services.espn_watermark import EspnObservation
+from services.espn_watermark import EspnObservation, night_period
 
 log = get_logger("post_game")
 
@@ -138,15 +137,6 @@ def _as_utc(at: datetime) -> datetime:
     """A stored time as aware UTC. nba.pipeline_runs.started_at is timestamptz,
     so Postgres hands back an aware time; a naive one is read as UTC."""
     return pytz.utc.localize(at) if at.tzinfo is None else at.astimezone(pytz.utc)
-
-
-def night_period(night: date) -> Optional[int]:
-    """ESPN's scoring period for the night (its batch moves ESPN one past it), or None outside the season."""
-    try:
-        return schedule_service.season_day(night)
-    except Exception as e:
-        log.warning("post_game_night_period_unknown", nba_date=str(night), error=str(e)[:200])
-        return None
 
 
 # ------------------------------- the night's box scores ------------------------------- #
