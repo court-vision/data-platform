@@ -84,7 +84,7 @@ export function Website() {
               first="Country"
               lines={data.countries.map(({ name, count }) => ({ name: countryName(name), count }))}
               empty="Nobody yet."
-              since={data.points_since > data.since ? data.points_since : undefined}
+              note={pointsSince(data)}
             />
           </div>
           <Pages data={data} />
@@ -113,7 +113,7 @@ function Totals({ data }: { data: WebsiteOverview }) {
   return (
     <Tiles
       tiles={[
-        { label: "Visitors", value: visitors.toLocaleString("en-US"), note: perDay == null ? "none yet" : `${perDay.toLocaleString("en-US", DAY)} a day` },
+        { label: "Visitors", value: visitors.toLocaleString("en-US"), note: perDay != null ? `${perDay.toLocaleString("en-US", DAY)} a day, without today` : visitors > 0 ? "all of them today" : "none yet" },
         { label: "Pages opened", value: views.toLocaleString("en-US"), note: visitors > 0 ? `${(views / visitors).toLocaleString("en-US", DAY)} for each visitor` : "" },
         { label: "Main part shows", value: formatVital("lcp", shown), tone: rate("lcp", shown)?.tone, note: "or sooner, for three in four" },
         { label: "New accounts", value: step("made an account").toLocaleString("en-US"), note: `${step("opened a league as a guest").toLocaleString("en-US")} looked as a guest` },
@@ -147,19 +147,23 @@ function Visitors({ data }: { data: WebsiteOverview }) {
   )
 }
 
+/** For what can't reach back as far as the page does: from when it is. */
+function pointsSince({ since, points_since }: WebsiteOverview): string | undefined {
+  return points_since > since ? `since ${formatDay(points_since)}, as far back as it is kept` : undefined
+}
+
 /** Names and how many, each with its share of the largest as a bar. */
-function Counts({ title, first, lines, text, empty, since }: {
+function Counts({ title, first, lines, text, empty, note }: {
   title: string
   first: string
   lines: WebsiteCount[]
   text?: string
   empty: string
-  /** When it can't reach back as far as the page does */
-  since?: string
+  note?: string
 }) {
   const most = Math.max(...lines.map((line) => line.count), 0)
   return (
-    <Block title={title} note={since && `since ${formatDay(since)}, as far back as it is kept`} text={text}>
+    <Block title={title} note={note} text={text}>
       {most === 0 ? (
         <p className={s.empty}>{empty}</p>
       ) : (
@@ -215,7 +219,7 @@ function Pages({ data }: { data: WebsiteOverview }) {
                 <th scope="col" className={s.num}>Opened</th>
                 <th scope="col"><span className={s.srOnly}>As a bar</span></th>
                 <th scope="col" className={s.num} title={`${VITALS.lcp.about}, since ${formatDay(data.points_since)}`}>{VITALS.lcp.label}</th>
-                <th scope="col" className={s.num} title={VITALS.cls.about}>{VITALS.cls.label}</th>
+                <th scope="col" className={s.num} title={`${VITALS.cls.about}, since ${formatDay(data.points_since)}`}>{VITALS.cls.label}</th>
               </tr>
             </thead>
             <tbody>
@@ -250,6 +254,7 @@ function Speed({ data }: { data: WebsiteOverview }) {
   return (
     <Block
       title="How fast it is for them"
+      note={pointsSince(data)}
       text="Each is what three in four visits were at or under, which is how Google judges a site."
     >
       <div className={s.bleed}>

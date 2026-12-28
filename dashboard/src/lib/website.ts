@@ -22,11 +22,13 @@ export interface Rating {
   word: string
 }
 
+/** A shift is judged by its two digits, which are all that is shown of it: 0.10 is good, whether it was 0.096 or 0.104. */
 export function rate(vital: Vital, value: number | null | undefined): Rating | null {
   if (value == null) return null
   const { good, poor } = VITALS[vital]
-  if (value <= good) return { tone: "up", word: "good" }
-  return value <= poor ? { tone: "warn", word: "could be better" } : { tone: "down", word: "poor" }
+  const judged = vital === "cls" ? Math.round(value * 100) / 100 : value
+  if (judged <= good) return { tone: "up", word: "good" }
+  return judged <= poor ? { tone: "warn", word: "could be better" } : { tone: "down", word: "poor" }
 }
 
 export function formatVital(vital: Vital, value: number | null | undefined): string {
@@ -57,8 +59,12 @@ export function describePeople({ day, users, guests }: WebsiteDay): string {
   return `${formatDay(day)} · ${said.length > 0 ? said.join(" · ") : "nobody"}`
 }
 
-/** A number a day, over the days there has been anything to count: the first ones before it all began say nothing. */
+/**
+ * A number a day, over the whole days since there has been anything to count: the ones before it all began say nothing, and
+ * the last one is today, which isn't over. Null without a whole day.
+ */
 export function aDay(days: readonly WebsiteDay[], of: (day: WebsiteDay) => number): number | null {
-  const first = days.findIndex((day) => of(day) > 0)
-  return first === -1 ? null : days.slice(first).reduce((sum, day) => sum + of(day), 0) / (days.length - first)
+  const over = days.slice(0, -1)
+  const first = over.findIndex((day) => of(day) > 0)
+  return first === -1 ? null : over.slice(first).reduce((sum, day) => sum + of(day), 0) / (over.length - first)
 }

@@ -71,12 +71,13 @@ function useShellKeys(refresh: () => void) {
     const onKey = (event: KeyboardEvent) => {
       const el = element(event.target)
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing(el)) return
-      const page = PAGES.find((p) => p.key === event.key)
+      const key = event.key.toLowerCase()         // the same key with Caps Lock on
+      const page = PAGES.find((p) => p.key === key)
       if (page) {
         // The page already open keeps its query (a search, a range, an open row).
         if (!working(el) && pathname !== page.to) navigate(page.to)
-      } else if (event.key === "r" || event.key === "R") refresh()
-      else if (event.key === "t" || event.key === "T") toggleDeskTheme()
+      } else if (key === "r") refresh()
+      else if (key === "t") toggleDeskTheme()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)

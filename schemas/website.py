@@ -38,11 +38,11 @@ class WebsitePage(ApiModel):
     page: str = Field(description="Its address, with ?demo on sample data; a draft room's has no number")
     views: int = 0
     lcp: Optional[float] = Field(default=None, description="p75 in ms, over the days since `points_since`")
-    cls: Optional[float] = Field(default=None, description="p75")
+    cls: Optional[float] = Field(default=None, description="p75, over the same days")
 
 
 class WebsiteVital(ApiModel):
-    """One of the web vitals: what three in four visits were at or under, which is how they are judged."""
+    """One of the web vitals: what three in four visits since `points_since` were at or under, which is how they are judged."""
 
     vital: Vital
     measured: int = 0
@@ -63,7 +63,7 @@ class WebsiteOverview(ApiModel):
     since: date
     until: date
     available: bool = Field(description="False until the backend has made the metrics' tables")
-    points_since: date = Field(description="Countries and a page's lcp reach back to here: only the daily totals are kept for good")
+    points_since: date = Field(description="Countries and speeds reach back to here: only the daily totals are kept for good")
     days: list[WebsiteDay] = Field(default_factory=list, description="Oldest first")
     pages: list[WebsitePage] = Field(default_factory=list, description="The most opened first")
     sources: list[WebsiteCount] = Field(default_factory=list, description="Visitors by what led them here, the most first")

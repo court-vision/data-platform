@@ -13,9 +13,10 @@ import { pressed } from "@/test-helpers"
 const DATA: WebsiteOverview = {
   window: "30d", since: "2026-11-29", until: "2026-12-28", points_since: "2026-11-29", available: true,
   days: [
-    { day: "2026-12-26", visitors: 0, views: 0, users: 0, guests: 0 },
+    { day: "2026-12-25", visitors: 0, views: 0, users: 0, guests: 0 },
+    { day: "2026-12-26", visitors: 6, views: 24, users: 2, guests: 0 },
     { day: "2026-12-27", visitors: 1, views: 4, users: 0, guests: 1 },
-    { day: "2026-12-28", visitors: 8, views: 32, users: 2, guests: 0 },
+    { day: "2026-12-28", visitors: 2, views: 8, users: 0, guests: 0 },
   ],
   pages: [{ page: "/", views: 24, lcp: 1900, cls: 0.31 }, { page: "/week?demo", views: 12, lcp: null, cls: null }],
   sources: [{ name: "google", count: 6 }, { name: "direct", count: 3 }],
@@ -24,7 +25,7 @@ const DATA: WebsiteOverview = {
   vitals: [
     { vital: "ttfb", measured: 0, p75: null, phone: null, tablet: null, computer: null },
     { vital: "lcp", measured: 24, p75: 1900, phone: 4400, tablet: null, computer: 900 },
-    { vital: "cls", measured: 24, p75: 0.31, phone: null, tablet: null, computer: null },
+    { vital: "cls", measured: 24, p75: 0.31, phone: 0.104, tablet: null, computer: 0.106 },
   ],
   steps: [{ name: "opened a league as a guest", count: 5 }, { name: "made an account", count: 2 }, { name: "sent a move", count: 0 }],
   desks: [{ desk: "week", users: 2, guests: 1 }, { desk: "cv", users: 1, guests: 0 }],
@@ -45,13 +46,14 @@ function render(data: Partial<WebsiteOverview> = {}): string {
 const row = (html: string, words: string) => html.split("<tr").find((part) => part.includes(words))!
 
 describe("Website", () => {
-  test("people are a day's, and the days before anybody came don't bring the average down", () => {
+  test("people are a day's, and neither the days before anybody came nor today bring the average down", () => {
     const html = render()
-    expect(html).toContain("4.5 a day")
+    expect(html).toContain("3.5 a day, without today")
+    expect(render({ days: DATA.days.slice(-1) })).toContain("all of them today")
     expect(html).toContain("4 for each visitor")
     expect(html).toContain("phone 67% · computer 33%")
     expect(html).toMatch(/Dec 27[^"]*1 visitor opened 4 pages"/)
-    expect(html).toMatch(/Dec 26[^"]*nobody"/)
+    expect(html).toMatch(/Dec 25[^"]*nobody"/)
     expect(html).toMatch(pressed("30d"))
   })
 
@@ -71,14 +73,18 @@ describe("Website", () => {
     const lcp = row(html, "The largest text or picture (LCP)</span>")
     expect(lcp).toContain(">good<")
     expect(lcp).toMatch(/title="poor"><span[^>]*data-tone="down">4\.40 s/)
-    expect(row(html, "(CLS)</span>")).toContain(">poor<")
+    const cls = row(html, "(CLS)</span>")
+    expect(cls).toContain(">poor<")
+    // Judged as it is written: 0.104 is a good 0.10, 0.106 is not
+    expect(cls).toMatch(/title="good"><span[^>]*>0\.10</)
+    expect(cls).toMatch(/title="could be better"><span[^>]*>0\.11</)
     expect(row(html, "(TTFB)</span>")).not.toContain("good<")
     expect(row(html, ">/week?demo<")).toContain("—")
   })
 
-  test("countries say from when they are, once the page reaches further back", () => {
+  test("countries and speeds say from when they are, once the page reaches further back", () => {
     expect(render()).not.toContain("as far back as it is kept")
-    expect(render({ since: "2026-09-30" })).toContain("since Nov 29, as far back as it is kept")
+    expect(render({ since: "2026-09-30" }).split("since Nov 29, as far back as it is kept")).toHaveLength(3)
   })
 
   test("before anybody came, and before the tables exist, it says so", () => {

@@ -2292,10 +2292,7 @@ export interface WebsiteOverview {
   devices: WebsiteCount[];
   /** The most opened first */
   pages: WebsitePage[];
-  /**
-   * Countries and a page's lcp reach back to here: only the daily totals are kept for good
-   * (YYYY-MM-DD)
-   */
+  /** Countries and speeds reach back to here: only the daily totals are kept for good (YYYY-MM-DD) */
   points_since: string;
   /** (YYYY-MM-DD) */
   since: string;
@@ -2335,7 +2332,7 @@ export interface WebsiteDesk {
 }
 
 export interface WebsitePage {
-  /** p75 */
+  /** p75, over the same days */
   cls: number | null;
   /** p75 in ms, over the days since `points_since` */
   lcp: number | null;
@@ -2344,7 +2341,10 @@ export interface WebsitePage {
   views: number;
 }
 
-/** One of the web vitals: what three in four visits were at or under, which is how they are judged. */
+/**
+ * One of the web vitals: what three in four visits since `points_since` were at or under, which is how
+ * they are judged.
+ */
 export interface WebsiteVital {
   computer: number | null;
   measured: number;
