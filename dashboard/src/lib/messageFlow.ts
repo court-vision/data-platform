@@ -76,7 +76,9 @@ export interface Box {
 
 export interface Line extends FlowEdge {
   d: string
-  /** Its middle, where its label sits. */
+  /** How many messages, after the contract's name where its service has several. */
+  label: string
+  /** Where the label sits: the line's middle, or the nearest place to it that nothing covers. */
   x: number
   y: number
 }
@@ -126,6 +128,20 @@ export function columns(flow: Flow): string[][] {
 const WIDE = { w: 148, h: 46, gap: 16 }
 const DOWN = { h: 44, gap: 6, between: 58 }
 const MOST = 1040
+/** A label's height, and its width: so much a letter, and its padding. */
+const LABEL = { h: 18, letter: 6.4, pad: 12 }
+/** How far along its line a label may sit, the middle first. */
+const PLACES = [0.5, ...[0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35].flatMap((off) => [0.5 - off, 0.5 + off])]
+
+/** A contract of a service that has several goes by its name too. */
+function labelOf(flow: Flow, edge: FlowEdge): string {
+  const several = new Set(flow.edges.filter((e) => e.from === edge.from).map((e) => e.document)).size > 1
+  return `${several ? `${edge.document} · ` : ""}${edge.messages ?? "?"}`
+}
+
+type Rect = Omit<Box, "id">
+
+const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 export function layout(flow: Flow, width: number): Layout {
   const all = columns(flow)
@@ -158,17 +174,31 @@ export function layout(flow: Flow, width: number): Layout {
     return (here.indexOf(edge) + 1) / (here.length + 1) * (down ? b.w : b.h)
   }
 
+  const taken: Rect[] = [...boxes]
   const lines = flow.edges.filter((edge) => edge.from !== edge.to).map((edge) => {
     const [a, b] = [box.get(edge.from)!, box.get(edge.to)!]
     const [x1, y1] = down ? [a.x + port(edge, "from"), a.y + a.h] : [a.x + a.w, a.y + port(edge, "from")]
     const [x2, y2] = down ? [b.x + port(edge, "to"), b.y] : [b.x, b.y + port(edge, "to")]
     const [cx, cy] = down ? [0, (y2 - y1) / 2] : [(x2 - x1) / 2, 0]
     const at = (n: number) => Math.round(n * 10) / 10
+
+    const label = labelOf(flow, edge)
+    const size = { w: label.length * LABEL.letter + LABEL.pad, h: LABEL.h }
+    const places = PLACES.map((t) => {
+      const [near, far] = [(1 - t) ** 3 + 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2 + t ** 3]
+      const bend = 3 * (1 - t) * t * (1 - 2 * t)
+      const [x, y] = [near * x1 + far * x2 + bend * cx, near * y1 + far * y2 + bend * cy]
+      return { x: x - size.w / 2, y: y - size.h / 2, ...size }
+    })
+    const place = places.find((one) => !taken.some((other) => meet(one, other))) ?? places[0]
+    taken.push(place)
+
     return {
       ...edge,
+      label,
       d: `M${at(x1)} ${at(y1)}C${at(x1 + cx)} ${at(y1 + cy)} ${at(x2 - cx)} ${at(y2 - cy)} ${at(x2)} ${at(y2)}`,
-      x: (x1 + x2) / 2,
-      y: (y1 + y2) / 2,
+      x: place.x + place.w / 2,
+      y: place.y + place.h / 2,
     }
   })
   return { boxes, lines, width: total, height, down }

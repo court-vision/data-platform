@@ -85,4 +85,20 @@ describe("the layout", () => {
       expect(x2).toBe(box(to).x)
     }
   })
+
+  test("a label sits in the middle of its line, or beside what would cover it there", () => {
+    const { lines } = layout(drawing(["a", "b"]), 1040)
+    expect(lines.map(({ label, x, y }) => ({ label, x, y }))).toEqual([{ label: "1", x: 520, y: 23 }])
+
+    // features' line to the page runs behind the backend's box, and the platform's crosses it
+    const crowded = drawing(["features", "backend"], ["features", "platform"], ["features", "page"], ["backend", "page"], ["platform", "page"], ["platform", "clock"])
+    const { boxes, lines: many } = layout(crowded, 1040)
+    const middle = many.find((one) => one.from === "features" && one.to === "page")!
+    expect(middle.x).not.toBe(520)
+    const covers = (one: { x: number; y: number }, x: number, y: number, w: number, h: number) => one.x > x && one.x < x + w && one.y > y && one.y < y + h
+    for (const one of many) {
+      expect(boxes.some((b) => covers(one, b.x, b.y, b.w, b.h))).toBe(false)
+      expect(many.some((other) => other !== one && covers(one, other.x - 9, other.y - 9, 18, 18))).toBe(false)
+    }
+  })
 })
