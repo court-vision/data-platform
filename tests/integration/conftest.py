@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date, datetime, timezone
 
 import metrics_client
@@ -24,6 +25,8 @@ def integration_db():
     try:
         db.connect(reuse_if_open=True)
     except OperationalError as exc:
+        if os.environ.get("CI"):
+            raise               # skipped, the whole run would be green without a test
         pytest.skip(f"Integration DB unavailable: {exc}")
 
     migrate()
