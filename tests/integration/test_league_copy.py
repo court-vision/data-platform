@@ -333,6 +333,7 @@ def test_the_last_check_says_when_and_whose_sign_in(league, espn):
     assert copies.last_check(league) is None
     look(league)
     assert copies.last_check(league) == copies.Check(NOW, 1)
+    assert copies.read(league).user_id == 1             # and the copy says so itself
 
 
 # ---- when it is looked at -------------------------------------------------------------------
