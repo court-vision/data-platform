@@ -15,18 +15,14 @@ sends its first few offending rows along, and the points of one run share the la
 critical check that fails, or that could not run, reaches the owners at once; a warning one is
 in the morning's email. The dashboard's quality pages read the points, which are kept for 30
 days. Running the checks only reads, so running them twice does no harm.
-
-Until the pages have read the points for a week and the two agree, each run is also kept in the
-tables that the points replace (`_keep_as_before`): nba.data_quality_runs and _checks.
 """
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -36,8 +32,6 @@ from metrics_client import in_a_row, metric
 from cv_core.db.models.nba.players import Player
 from cv_core.logging import get_logger
 from db.base import db
-from db.models.data_quality_check import DataQualityCheck
-from db.models.data_quality_run import DataQualityRun
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.quality_check import SQLQualityCheck
 
@@ -494,7 +488,6 @@ class DataQualityService:
             self._record(run, result)
         if not metrics_client.flush(5):
             log.warning("quality_run_not_sent_yet", run_id=run_id)
-        self._keep_as_before(run, results)
         return run, results
 
     def _run_check(self, check: SQLQualityCheck) -> CheckResult:
@@ -540,29 +533,6 @@ class DataQualityService:
             QUALITY.failed(result.message or "", value=result.failures, detail=detail, at=result.at, **labels)
         else:
             QUALITY.failed(result.message or "", detail=detail, at=result.at, broke="yes", **labels)
-
-    @staticmethod
-    def _keep_as_before(run: QualityRun, results: list[CheckResult]) -> None:
-        """The same run in the two tables that the points replace, to hold one to the other for a week. Then this goes, with
-        both models, and a migration of the backend's drops the tables."""
-        def then(at: datetime) -> datetime:
-            return at.astimezone(timezone.utc).replace(tzinfo=None)
-
-        try:
-            with db.atomic():
-                DataQualityRun.create(
-                    id=run.id, status=run.status, triggered_by=run.triggered_by, started_at=then(run.started_at),
-                    completed_at=then(run.completed_at), total_checks=run.total_checks, passed_checks=run.passed_checks,
-                    failed_checks=run.failed_checks)
-                for result in results:
-                    details = result.as_dict()["details"]
-                    DataQualityCheck.create(
-                        run_id=run.id, check_name=result.check_name, status=result.status, severity=result.severity,
-                        failures=result.failures, message=result.message, duration_ms=result.duration_ms,
-                        details_json=json.dumps(details) if details else None,
-                        created_at=then(result.at + timedelta(milliseconds=result.duration_ms)))
-        except Exception as exc:
-            log.warning("quality_run_not_kept_as_before", run_id=run.id, error=str(exc))
 
     def list_runs(self, limit: int | None = 20) -> list[dict[str, Any]]:
         """The newest runs first, or every one there is."""

@@ -92,7 +92,6 @@ data-platform/
 ├── db/
 │   ├── base.py              # The connection pool, plugged into cv-core's tables; init_db(), close_db()
 │   └── models/              # Only the tables the backend never touches; the rest are cv_core.db.models
-│       ├── data_quality_run.py / data_quality_check.py
 │       └── nba/             # PipelineBatch (every batch *decision*), CronJobRun, PlayoffSeries,
 │                            # ModelScore, NightLine, NightPrice, MorningInputs, InjuryReport
 │

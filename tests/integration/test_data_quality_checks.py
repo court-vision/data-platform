@@ -15,8 +15,6 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from db.base import db
-from db.models.data_quality_check import DataQualityCheck
-from db.models.data_quality_run import DataQualityRun
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
@@ -28,17 +26,9 @@ from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.data_quality_service import TIMING_CHECKS, DataQualityService, SQLQualityCheck
 
 
-# ---------------------------------------------------------------------------
-# Additional models for quality check tables
-# ---------------------------------------------------------------------------
-
-QUALITY_MODELS = [DataQualityRun, DataQualityCheck]
-
-
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="session", autouse=True)
 def quality_tables(integration_db):
-    """Ensure data quality tables exist alongside integration tables."""
-    db.create_tables(QUALITY_MODELS, safe=True)
+    """What the checks read beside this service's own tables."""
     # The backend's (migrations 0028, 0030 and 0055), as far as `scheduled_work_an_hour_overdue` reads them.
     db.execute_sql("""
         CREATE TABLE IF NOT EXISTS usr.scheduled_pickups (
@@ -49,14 +39,6 @@ def quality_tables(integration_db):
         CREATE TABLE IF NOT EXISTS usr.ai_asks (
             id bigserial PRIMARY KEY, state text NOT NULL, due_at timestamptz NOT NULL);
     """)
-    yield
-
-
-@pytest.fixture(autouse=True)
-def clean_quality_tables(quality_tables):
-    """Clean quality run/check tables between tests."""
-    DataQualityCheck.delete().execute()
-    DataQualityRun.delete().execute()
     yield
 
 
@@ -680,12 +662,3 @@ class TestARunReadBack:
         assert [(run["run_id"], run["triggered_by"]) for run in service.list_runs(limit=10)] == [
             (second.id, "test-2"), (first.id, "test-1")]
         assert [run["run_id"] for run in service.list_runs(limit=1)] == [second.id]
-
-    def test_the_tables_of_before_have_the_same_run(self, quality_tables):
-        """For the week in which the points are held to them."""
-        _seed_clean_data()
-        run, results = DataQualityService().run_checks(triggered_by="test")
-        row = DataQualityRun.get()
-        assert (str(row.id), row.triggered_by, row.status, row.total_checks) == (run.id, "test", run.status, len(results))
-        assert {check.check_name: check.status for check in DataQualityCheck.select()} == {
-            result.check_name: result.status for result in results}
