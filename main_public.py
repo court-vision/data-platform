@@ -9,7 +9,7 @@ and the engine's reprice. Live routes, cron reporting and the API docs stay on
 the private port (::8001) only.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes
-the private process, so Railway / Better Stack (which only see this port)
+the private process, so Railway / the watcher (which only ask this port)
 notice when the pipeline server is down.
 """
 
