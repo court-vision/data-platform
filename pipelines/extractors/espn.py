@@ -6,8 +6,10 @@ Fetches data from ESPN Fantasy Basketball API.
 
 import json
 from dataclasses import dataclass
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any, Mapping, Optional, Sequence
 
+import httpx
 import requests
 
 from core.settings import settings
@@ -29,6 +31,24 @@ from pipelines.transformers.category_scores import espn_category_scores, espn_sc
 ESPN_FANTASY_ENDPOINT = (
     "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{}/segments/0/leagues/{}"
 )
+
+
+# How long a connection stays open for the next question: a league that somebody has open is asked about every ten
+# seconds. The backend keeps its own as long (its services/providers/http.py)
+KEPT_FOR = 60.0
+
+
+def leagues_client(transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
+    """The client every question about a league goes through, from any thread. A connection of its own for each took
+    longer than ESPN's answer that nothing has changed. It keeps no cookie that ESPN sets: the next question may be
+    asked with somebody else's sign-in."""
+    return httpx.Client(
+        transport=transport, timeout=settings.http_timeout, follow_redirects=True,
+        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+        limits=httpx.Limits(max_connections=None, max_keepalive_connections=None, keepalive_expiry=KEPT_FOR))
+
+
+_leagues = leagues_client()
 
 
 class ProviderAuthError(ClientError):
@@ -492,20 +512,17 @@ class ESPNExtractor(BaseExtractor):
         params: dict[str, Any] = {"view": list(views)}
         if scoring_period_id is not None:
             params["scoringPeriodId"] = int(scoring_period_id)
-        cookies = {"espn_s2": espn_s2 or "", "SWID": swid or ""}
-        endpoint = ESPN_FANTASY_ENDPOINT.format(year, league_id)
+        sign_in = {"Cookie": f"espn_s2={espn_s2 or ''}; SWID={swid or ''}"}
 
         try:
-            response = requests.get(
-                endpoint,
+            response = _leagues.get(
+                ESPN_FANTASY_ENDPOINT.format(year, league_id),
                 params=params,
-                cookies=cookies,
-                headers={**(headers or {}), **({"If-None-Match": etag} if etag else {})},
-                timeout=settings.http_timeout,
+                headers={**(headers or {}), **sign_in, **({"If-None-Match": etag} if etag else {})},
             )
-        except requests.exceptions.Timeout:
+        except httpx.TimeoutException:
             raise NetworkError("ESPN request timed out")
-        except requests.exceptions.ConnectionError:
+        except httpx.TransportError:
             raise NetworkError("ESPN connection failed")
 
         if etag and response.status_code == 304:
