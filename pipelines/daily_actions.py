@@ -13,14 +13,14 @@ automation. A team whose row is at AI (Dime does it) is answered `skipped` by th
 backend, which knows the autopilot rows.
 
 Its window opens with the pre-game window, 150 min before the night's first tip,
-and closes at that tip (`services.pre_game_schedule.windows`). The pre-game route
-runs it on the teams whose window has opened (`team_ids`, from each team's
-pre_game.due event); run without them (by hand) it takes every team at Act. It
+and closes at that tip (`services.pre_game_schedule.windows`). The calendar's
+pre-game job runs it on the teams whose window has opened (`team_ids`;
+services/pre_game_flow.py); run without them (by hand) it takes every team at Act. It
 runs before lineup_alerts, so when both are due on a team the pickup is already
 on the roster when auto-lineup fills the slots. One `usr.notification_log` row
 per (user, team, 'daily_actions', day): applied, rejected, noop and skipped settle
-the day; failed (the backend or ESPN couldn't be reached) is retried (the route
-sets the team due again 15 minutes on) and updated in place.
+the day; failed (the backend or ESPN couldn't be reached) is retried (the
+pre-game job comes back to the team 15 minutes on) and updated in place.
 """
 
 import json
@@ -43,7 +43,7 @@ from services.notification_service import NotificationService
 
 NOTIFICATION_TYPE = "daily_actions"
 ACT = "act"
-# Log statuses that mean "done for today"; anything else is retried next tick.
+# Log statuses that mean "done for today"; anything else is tried again at the team's next look.
 SETTLED_STATUSES = ("sent", "skipped")
 # Outcomes that email the user: something was made, or ESPN refused the first move.
 EMAILED = ("applied", "rejected")
@@ -62,7 +62,6 @@ class DailyActionsPipeline(BasePipeline):
         target_table="usr.notification_log",
         category=PipelineCategory.PRE_GAME,
         trigger_slug="daily-actions",
-        skip_batch_dedup=True,
     )
 
     def __init__(self):
@@ -93,7 +92,7 @@ class DailyActionsPipeline(BasePipeline):
 
         named = ctx.options.get("team_ids")
         if named is not None:
-            # The pre-game route's due teams: the rest are not due now
+            # The pre-game job's due teams: the rest are not due now
             named = {int(t) for t in named}
         teams = self._teams_at_act(named)
         ctx.log.info("teams_at_act", count=len(teams), named=None if named is None else sorted(named))
@@ -141,7 +140,7 @@ class DailyActionsPipeline(BasePipeline):
             ctx.log.debug("daily_actions_nothing_made", held=run.held, **fields)
             return
 
-        # failed (the board or the writer couldn't be reached) or unavailable: the next tick retries
+        # failed (the board or the writer couldn't be reached) or unavailable: the next look retries
         self._upsert_log(user, team, today, status="failed", alert_data=self._alert_data(run),
                          error_message=run.reason or run.error or run.outcome)
         ctx.increment_failed(1, "backend_unavailable" if run.outcome == OUTCOME_UNAVAILABLE else "daily_actions_failed")

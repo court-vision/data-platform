@@ -235,8 +235,8 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 # ---------------------------------------------------------------------------
 
 # Scheduled, but with no run to expect on a given day.
-#   game_start_times   weekly (gofer's schedule-sync job, Mondays)
-#   news_claims        only when the news feed stores an item it reads (news.to_read),
+#   game_start_times   weekly (the schedule source, Mondays)
+#   news_claims        only when the news feed stores an item it reads,
 #                      and never without an OpenRouter key
 #   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (the
 #   cv_projection      calendar's preseason-market job)

@@ -11,7 +11,7 @@ Four of the five ESPN-gate defects in `docs/PRODUCTION_READINESS.md` item 4
 survived a passing test suite that way.
 
 What remains here is the gating that still lives inline: the live-stats
-pre-tip-off check, and the two `PipelineRun` predicates the batch endpoints use.
+pre-tip-off check, and the two `PipelineRun` predicates the looks and the by-hand batches use.
 """
 
 import pytest
@@ -53,7 +53,7 @@ class TestPipelineDedupGating:
 class TestConcurrencyGating:
     """The staleness threshold for `PipelineRun.is_running`.
 
-    This is the *cheap* gate — it stops the endpoint dispatching work that is
+    This is the *cheap* gate — it stops a look starting work that is
     already in flight. It is not the guarantee: it reads and then acts, so two
     triggers can both pass it. The guarantee is the advisory lock in
     `core/locks.py` (`tests/integration/test_pipeline_locks.py`).
