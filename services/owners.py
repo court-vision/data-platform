@@ -15,11 +15,8 @@ from typestry import notifier
 
 from core.settings import settings
 from core.telemetry import scrub_string
-from cv_core.logging import get_correlation_id
-from services.service_client import NoAnswer, ServiceClient
-
-SERVICE = "data-platform/"      # starts every key: all who use the notification service share them
-TIMEOUT_SECONDS = 40.0          # it takes 35 at its slowest
+from services.notifier import SERVICE, Notifier
+from services.service_client import NoAnswer
 
 
 def owner_ids(raw: Any) -> list[int]:
@@ -29,7 +26,7 @@ def owner_ids(raw: Any) -> list[int]:
     return list(dict.fromkeys(int(part) for part in map(str.strip, parts) if part.isdecimal()))
 
 
-class Owners(ServiceClient):
+class Owners(Notifier):
     """The notification service, for the owners alone."""
 
     log_name = "owners"
@@ -47,7 +44,7 @@ class Owners(ServiceClient):
                 "user_id": user_id, "key": SERVICE + key, "tag": SERVICE + (tag or key), "by": by, "title": title,
                 "body": scrub_string(body), "url": url}
             try:
-                sent = self.ask(notifier.SEND, message, TIMEOUT_SECONDS, get_correlation_id())
+                sent = self.send(message)
             except NoAnswer as none:
                 self._log.error("owner_not_told", key=key, user_id=user_id, reason=none.reason, error=none.error)
                 continue

@@ -30,6 +30,7 @@ from typing import Optional
 
 import pytz
 
+from cv_core import notifications
 from cv_core.logging import get_correlation_id
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
@@ -39,7 +40,7 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from services.backend_client import OUTCOME_UNAVAILABLE, DailyActionsRun, backend_client_from_settings
-from services.notification_service import NotificationService
+from services.notifier import notifier_from_settings
 
 NOTIFICATION_TYPE = "daily_actions"
 ACT = "act"
@@ -68,7 +69,7 @@ class DailyActionsPipeline(BasePipeline):
     def __init__(self):
         super().__init__()
         self.backend_client = backend_client_from_settings()
-        self.notification_service = NotificationService()
+        self.notifier = notifier_from_settings()
 
     def execute(self, ctx: PipelineContext) -> None:
         now_et = datetime.now(pytz.timezone("US/Eastern"))
@@ -97,15 +98,15 @@ class DailyActionsPipeline(BasePipeline):
             named = {int(t) for t in named}
         teams = self._teams_at_act(named)
         ctx.log.info("teams_at_act", count=len(teams), named=None if named is None else sorted(named))
-        for user, team, recipient in teams:
+        for user, team in teams:
             try:
-                self._process_team(ctx, user, team, recipient, today)
+                self._process_team(ctx, user, team, today)
                 time_mod.sleep(1)    # pace the backend: each call reads ESPN and may write
             except Exception as e:
                 ctx.log.warning("daily_actions_team_error", user_id=user.user_id, team_id=team.team_id, error=str(e))
                 ctx.increment_failed(1, type(e).__name__)
 
-    def _process_team(self, ctx: PipelineContext, user: User, team: Team, recipient, today) -> None:
+    def _process_team(self, ctx: PipelineContext, user: User, team: Team, today) -> None:
         if json.loads(team.league_info).get("provider", "espn") != "espn":
             return
         if self._already_settled_today(user, team, today):
@@ -119,14 +120,13 @@ class DailyActionsPipeline(BasePipeline):
         fields = dict(user_id=user.user_id, team_id=team.team_id, outcome=run.outcome, reason=run.reason)
 
         if run.outcome in EMAILED:
-            result = self.notification_service.send_daily_actions_result(user=user, team=team, result=run.as_dict(),
-                                                                         prefs=recipient)
+            result = self.notifier.alert(user.user_id, f"daily-actions/{team.team_id}/{today}",
+                                         notifications.daily_actions(team, run.as_dict()))
             # The moves stand whether or not the email went out, so today settles either way: a
             # `skipped` row keeps the email's error and leaves sent_at null (or, picked Off for daily
             # actions, says nothing went)
             self._upsert_log(user, team, today, status="sent" if result.success and not result.muted else "skipped",
-                             alert_data=self._alert_data(run), resend_message_id=result.message_id,
-                             error_message=result.error)
+                             alert_data=self._alert_data(run), error_message=result.error)
             ctx.increment_records()
             if not result.success:
                 ctx.log.warning("daily_actions_email_failed", error=result.error, **fields)
@@ -159,20 +159,15 @@ class DailyActionsPipeline(BasePipeline):
     # ---- which teams ----------------------------------------------------------------
 
     @staticmethod
-    def _teams_at_act(team_ids: Optional[set[int]] = None) -> list[tuple]:
-        """(user, team, recipient prefs) for every team whose effective Daily actions level is act:
-        the team's override, else its account's. `recipient` carries the address the email goes to
-        (the team's own, else the account's, else none: the user's). `team_ids`: only these teams."""
+    def _teams_at_act(team_ids: Optional[set[int]] = None) -> list[tuple[User, Team]]:
+        """(user, team) for every team whose effective Daily actions level is act: the team's
+        override, else its account's. `team_ids`: only these teams."""
         account = {int(p.user_id): p for p in NotificationPreference.select()}
         overrides = {(int(o.user_id), int(o.team_id)): o for o in NotificationTeamPreference.select()}
         users = {u for u, p in account.items() if p.daily_actions_level == ACT}
         users |= {u for (u, _), o in overrides.items() if o.daily_actions_level == ACT}
         if not users:
             return []
-
-        class _Recipient:
-            def __init__(self, email):
-                self.email = email
 
         out = []
         people = {int(u.user_id): u for u in User.select().where(User.user_id.in_(sorted(users)))}
@@ -192,9 +187,7 @@ class DailyActionsPipeline(BasePipeline):
             level = own if own is not None else (prefs.daily_actions_level if prefs is not None else None)
             if level != ACT:
                 continue
-            email = (override.email if override is not None and override.email else None) or \
-                (prefs.email if prefs is not None and prefs.email else None)
-            out.append((user, team, _Recipient(email)))
+            out.append((user, team))
         return out
 
     # ---- notification_log -----------------------------------------------------------
@@ -214,8 +207,7 @@ class DailyActionsPipeline(BasePipeline):
         )
 
     @staticmethod
-    def _upsert_log(user: User, team: Team, today, *, status: str, alert_data=None, resend_message_id=None,
-                    error_message=None) -> NotificationLog:
+    def _upsert_log(user: User, team: Team, today, *, status: str, alert_data=None, error_message=None) -> NotificationLog:
         """Today's row for the team: updated in place when one exists (the unique index on user, team,
         type and day means a retry after `failed` must update, never insert)."""
         sent_at = datetime.utcnow() if status == "sent" else None
@@ -228,12 +220,10 @@ class DailyActionsPipeline(BasePipeline):
         if existing is not None:
             existing.status = status
             existing.alert_data = alert_data
-            existing.resend_message_id = resend_message_id
             existing.error_message = error_message
             existing.sent_at = sent_at
             existing.save()
             return existing
         return NotificationLog.create(user=user.user_id, team_id=team.team_id, notification_type=NOTIFICATION_TYPE,
                                       notification_date=today, alert_data=alert_data, status=status,
-                                      resend_message_id=resend_message_id, error_message=error_message,
-                                      sent_at=sent_at)
+                                      error_message=error_message, sent_at=sent_at)
