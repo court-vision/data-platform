@@ -264,7 +264,7 @@ function ContractRow({ contract, open, link }: { contract: Contract; open: boole
   )
 }
 
-const LANGUAGES: Record<string, string> = { go: "Go", python: "Python", typescript: "TypeScript" }
+const LANGUAGES: Record<string, string> = { go: "Go", python: "Python", rust: "Rust", typescript: "TypeScript" }
 
 /* ---------------------------------------------------------------- the list */
 

@@ -61,22 +61,29 @@ export interface Token {
   text: string
   /** The type it names. */
   type?: string
+  /** The document that has it, where that is another one than the text's. */
+  of?: string
 }
 
-/** `{text: Player[]} | null` in pieces, each name of a type apart. A word in quotes names none. */
+/**
+ * `{text: Player[]} | null` in pieces, each name of a type apart. A word in quotes names none, and
+ * `billing/Invoice` is another document's type, handed on in this one.
+ */
 export function tokens(text: string, known: { has(name: string): boolean }): Token[] {
   const found: Token[] = []
-  for (const [piece] of text.matchAll(/"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|[^A-Za-z_"]+/g)) {
-    if (known.has(piece)) found.push({ text: piece, type: piece })
+  for (const [piece] of text.matchAll(/"(?:\\.|[^"\\])*"|[a-z][a-z0-9-]*\/[A-Z]\w*|[A-Za-z_]\w*|[^A-Za-z_"]+/g)) {
+    const [, of, type] = piece.match(/^([a-z][a-z0-9-]*)\/([A-Z]\w*)$/) ?? []
+    if (of) found.push({ text: piece, type, of })
+    else if (known.has(piece)) found.push({ text: piece, type: piece })
     else if (found.length > 0 && !found[found.length - 1].type) found[found.length - 1].text += piece
     else found.push({ text: piece })
   }
   return found
 }
 
-/** The types a text names. */
+/** The types of its own document that a text names. */
 export function named(text: string | undefined, known: { has(name: string): boolean }): string[] {
-  return text ? [...new Set(tokens(text, known).flatMap((token) => token.type ?? []))] : []
+  return text ? [...new Set(tokens(text, known).flatMap((token) => (token.of ? [] : token.type ?? [])))] : []
 }
 
 /** What a type is made of, one level down. */

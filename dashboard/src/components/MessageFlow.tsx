@@ -39,8 +39,6 @@ export function MessageFlow({ page, doc, who, link }: { page: Page; doc: string 
     const lines = drawn.lines.filter(lit)
     return id === box || lines.some((line) => line.from === id || line.to === id)
   }
-  // Two contracts of one service are told apart by name; a service with one needs none.
-  const several = (service: string) => new Set(flow.edges.filter((edge) => edge.from === service).map((edge) => edge.document)).size > 1
 
   return (
     <div ref={frame} className={m.flow}>
@@ -61,8 +59,7 @@ export function MessageFlow({ page, doc, who, link }: { page: Page; doc: string 
               title={`What ${line.to} reads of ${line.document}`}
               preventScrollReset
             >
-              {several(line.from) ? `${line.document} · ` : ""}
-              {line.messages === null ? "?" : line.messages}
+              {line.label}
             </Link>
           ))}
         {drawn.boxes.map((place) => {
