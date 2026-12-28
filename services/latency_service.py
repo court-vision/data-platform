@@ -132,14 +132,14 @@ LEFT JOIN ({_TRIPS}) AS trip USING (key)
 ORDER BY ms DESC, at DESC
 """
 
-# What else is timed: a call to another service, a job, a model's answer.
+# What else is timed: a call to another service, a job, a model's answer. One that never came back says no time, and counts.
 _TIMED_SQL = """
 SELECT p.service, p.metric, m.about, sum(p.stands_for), sum(p.stands_for) FILTER (WHERE p.outcome = 'failed'),
        percentile_cont(ARRAY[0.5, 0.95]) WITHIN GROUP (ORDER BY p.value), max(p.value)
 FROM ops.metric_points p JOIN ops.metrics m ON m.service = p.service AND m.name = p.metric
 WHERE m.unit = 'ms' AND m.name <> 'api.request' AND m.gone_at IS NULL
     AND (%(service)s::text IS NULL OR p.service = %(service)s::text)
-    AND p.day >= (%(since)s AT TIME ZONE 'UTC')::date AND p.at >= %(since)s AND p.at < %(until)s AND p.value IS NOT NULL
+    AND p.day >= (%(since)s AT TIME ZONE 'UTC')::date AND p.at >= %(since)s AND p.at < %(until)s
 GROUP BY p.service, p.metric, m.about
 """
 
@@ -326,9 +326,11 @@ def services() -> list[str]:
 def _timed(bounds: tuple[datetime, datetime], service: str) -> list[TimedMetric]:
     since, until = bounds
     rows = db.execute_sql(_TIMED_SQL, {"service": None if service == ALL else service, "since": since, "until": until})
-    found = [TimedMetric(service=of, name=name, about=about, points=int(points), failed=int(failed or 0), p50_ms=_ms(p50),
-                         p95_ms=_ms(p95), max_ms=_ms(longest))
-             for of, name, about, points, failed, (p50, p95), longest in rows]
+    found = []
+    for of, name, about, points, failed, middle, longest in rows:
+        p50, p95 = middle or (None, None)
+        found.append(TimedMetric(service=of, name=name, about=about, points=int(points), failed=int(failed or 0),
+                                 p50_ms=_ms(p50), p95_ms=_ms(p95), max_ms=_ms(longest)))
     return sorted(found, key=lambda one: (-(one.p95_ms or 0), one.service, one.name))
 
 

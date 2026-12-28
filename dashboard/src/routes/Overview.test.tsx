@@ -87,15 +87,18 @@ function routesOf(service: string, routes: RouteLatency[]): LatencyOverview {
 
 interface Shown {
   lately?: MetricsNow | Error
+  /** Its last refresh failed: what it said before is still in hand. */
+  stale?: Error
   month?: MetricsOverview
   search?: string
   routes?: LatencyOverview
 }
 
-function render({ lately = now(), month = days(), search = "", routes }: Shown = {}): string {
+function render({ lately = now(), stale, month = days(), search = "", routes }: Shown = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
   if (lately instanceof Error) client.getQueryCache().build(client, { queryKey: metricsNowQuery.queryKey }).setState({ status: "error", error: lately })
   else client.setQueryData(metricsNowQuery.queryKey, lately)
+  if (stale) client.getQueryCache().find({ queryKey: metricsNowQuery.queryKey })!.setState({ status: "error", error: stale })
   client.setQueryData(metricsQuery("30d").queryKey, month)
   client.setQueryData(["dashboard", "services"], { services: [{ key: "data_platform", name: "Data Platform", ok: true, version: "3f1c2ab", uptime_s: 18_540 }], fetched_at: UNTIL })
   if (routes) client.setQueryData(latencyQuery("24h", "backend").queryKey, routes)
@@ -156,6 +159,22 @@ describe("Overview's services", () => {
     expect(html).toContain("Could not refresh: the database is down")
     expect(html).toContain('aria-label="Services"')
     expect(html).not.toContain("Showing the last good data")
+    // The window's answer came: what is wrong and what is measured are in it
+    expect(render({ lately: new Error("it timed out"), month: days({ alerts: [OPEN] }) })).toContain("Check one move by hand.")
+    expect(html).toContain("A move we sent to ESPN")
+  })
+
+  test("with older numbers on screen, what each service says now stands beside them", () => {
+    const html = render({ stale: new Error("the database is down") })
+    expect(html).toContain("Showing the last good data.")
+    expect(html).toContain(">Data Platform<")
+    expect(card(html, "backend")).toContain('data-state="up"')
+    expect(render()).not.toContain(">Data Platform<")
+  })
+
+  test("a screen reader hears it when one goes down", () => {
+    expect(render()).toContain('<p role="status" class="srOnly">Down: flows</p>')
+    expect(render({ lately: now({ up: [] }) })).toContain(">No service is down</p>")
   })
 })
 
@@ -219,6 +238,22 @@ describe("Overview's alerts", () => {
     const html = render({ month: days({ alerts: [CLOSED], closed_alerts: 140 }) })
     expect(html).toContain(">140</span>")
     expect(html).toContain("in the last 30d, the latest 1 shown")
+  })
+
+  test("one that ended after the services were asked is closed, and counted nowhere as open", () => {
+    const html = render({ lately: now({ alerts: [OPEN] }), month: days({ alerts: [{ ...OPEN, closed_at: "2026-12-25T18:00:10Z", closed_by: "well" }], closed_alerts: 1 }) })
+    expect(html).toContain("Nothing is wrong right now.")
+    expect(html.match(/ESPN isn&#x27;t taking our moves/g)).toHaveLength(1)
+    expect(tile(html, "Open alerts")).toContain(">0<")
+    expect(card(html, "backend")).not.toContain("open alert")
+  })
+
+  test("one the window still has as open is left out once the services' own answer no longer names it", () => {
+    expect(render({ month: days({ alerts: [OPEN] }) })).toContain("Nothing is wrong right now.")
+  })
+
+  test("while another window loads, the ones on screen keep the name of theirs", () => {
+    expect(render({ month: days({ window: "7d", alerts: [CLOSED], closed_alerts: 1 }) })).toContain("in the last 7d")
   })
 })
 

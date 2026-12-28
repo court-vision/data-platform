@@ -220,6 +220,14 @@ details[open] > summary .chevron {
 
 /* ---------------------------------------------------------------- one run's outcomes */
 
+.defName {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text);
+  word-break: break-all;
+}
+
 .outcomes {
   min-width: 44rem;
 }

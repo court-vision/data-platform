@@ -95,13 +95,18 @@ function PageTabs({ current }: { current: Page | null }) {
 /** The last tab: a menu of the other pages. While one of them is open the tab carries its name. */
 function MoreTab({ current }: { current: Page | null }) {
   const container = useDeskPortal()
+  // Any way to another page closes it: a link, a key, Back
   const { key: visit } = useLocation()
-  // Open for the address it was opened at, so any way to another page closes it: a link, a key, Back
-  const [openAt, setOpenAt] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const [at, setAt] = useState(visit)
+  if (at !== visit) {
+    setAt(visit)
+    setOpen(false)
+  }
   const inside = MORE.find((page) => page.to === current?.to)
   const Icon = inside?.icon ?? Ellipsis
   return (
-    <Popover.Root open={openAt === visit} onOpenChange={(open) => setOpenAt(open ? visit : null)}>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button type="button" className={`${dk.tab} ${s.tab} ${s.more}`} aria-current={inside ? "page" : undefined} title="The other pages (4 to 9)">
           <Icon size={14} className={s.tabIcon} aria-hidden />

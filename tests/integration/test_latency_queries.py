@@ -210,17 +210,19 @@ def test_all_services_at_once(timings):
 
 def test_what_else_the_services_time(timings):
     _measures(("backend", "api.request", "ms"), ("backend", "ai.answer", "ms"), ("backend", "espn.move", ""),
-              ("clock", "job.run", "ms"), ("clock", "job.waited", "ms"))
+              ("clock", "job.run", "ms"), ("clock", "job.waited", "ms"), ("flows", "nba.call", "ms"))
     timings(RANKINGS, 10, 100.0, {"app": 100.0})
     for minutes_ago, ms, outcome in ((10, 1000.0, "ok"), (20, 3000.0, "failed"), (60 * 25, 9000.0, "ok")):
         _point("ai.answer", minutes_ago, outcome, value=ms)
-    _point("ai.answer", 5, "failed")            # it never came back, so it says no time
+    _point("ai.answer", 5, "failed")            # it never came back: it says no time, and it failed
     _point("espn.move", 10, "ok", value=5.0)    # its unit is something else
     _point("job.run", 10, "ok", service="clock", subject="late", value=50.0)
+    _point("nba.call", 10, "failed", service="flows")
 
     timed = build_overview("24h", now=NOW).timed
     assert [(one.service, one.name, one.points, one.failed, one.p50_ms, one.p95_ms, one.max_ms) for one in timed] == [
-        ("backend", "ai.answer", 2, 1, 2000.0, 2900.0, 3000.0), ("clock", "job.run", 1, 0, 50.0, 50.0, 50.0)]
+        ("backend", "ai.answer", 3, 2, 2000.0, 2900.0, 3000.0), ("clock", "job.run", 1, 0, 50.0, 50.0, 50.0),
+        ("flows", "nba.call", 1, 1, None, None, None)]
     assert [one.name for one in build_overview("24h", "clock", now=NOW).timed] == ["job.run"]
 
 

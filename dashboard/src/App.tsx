@@ -1,6 +1,7 @@
-import { createBrowserRouter, Navigate, RouterProvider } from "react-router"
+import { createBrowserRouter, RouterProvider } from "react-router"
 
 import { AppShell } from "@/components/shell/AppShell"
+import { Moved } from "@/components/shell/Moved"
 import { TokenGate } from "@/components/shell/TokenGate"
 import { DeskFrame } from "@/desk/DeskFrame"
 import { useToken } from "@/lib/token"
@@ -39,7 +40,7 @@ const router = createBrowserRouter([
       { index: true, element: <Overview /> },
       { path: "data", element: <Data /> },
       { path: "pipelines/:name", element: <PipelineDetail /> },
-      { path: "quality", element: <Navigate to={`/data#${CHECKS}`} replace /> },
+      { path: "quality", element: <Moved to="/data" part={CHECKS} renamed={{ limit: "runs" }} /> },
       { path: "quality/runs/:runId", element: <QualityRun /> },
       { path: "projections", element: <Projections /> },
       { path: "model", element: <Model /> },
@@ -48,7 +49,7 @@ const router = createBrowserRouter([
       { path: "model/versions", element: <ModelVersions /> },
       { path: "latency", element: <Latency /> },
       { path: "latency/route", element: <LatencyRoute /> },
-      { path: "metrics", element: <Navigate to={`/#${ALERTS}`} replace /> },
+      { path: "metrics", element: <Moved to="/" part={ALERTS} /> },
       { path: "metrics/:service/:name", element: <Metric /> },
       { path: "website", element: <Website /> },
       { path: "availability", element: <Availability /> },

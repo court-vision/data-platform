@@ -129,6 +129,45 @@ function Row({ row: { pipeline, state, tables }, now }: { row: PipelineRow; now:
   )
 }
 
+/** The tables by themselves, for while their pipelines can't be read: what needs a look first. */
+export function TablesTable({ tables, now }: { tables: readonly TableFreshness[]; now: number }) {
+  const inOrder = [...tables].sort((a, b) => Number(needsALook(b)) - Number(needsALook(a)))
+  return (
+    <Block title="Tables" count={tables.length}>
+      <div className={s.bleed}>
+        <table className={s.table} style={{ minWidth: "40rem" }}>
+          <thead>
+            <tr>
+              <th scope="col">Table</th>
+              <th scope="col">Runs through</th>
+              <th scope="col">Written by</th>
+            </tr>
+          </thead>
+          <tbody>
+            {inOrder.map((table) => (
+              <tr key={table.table}>
+                <th scope="row">
+                  <Written table={table} now={now} />
+                </th>
+                <td>
+                  <Through table={table} />
+                </td>
+                <td>
+                  {table.pipelines.map((pipeline) => (
+                    <Link key={pipeline.name} to={`/pipelines/${pipeline.name}`} className={`${s.textLink} ${d.line}`}>
+                      {pipeline.display_name}
+                    </Link>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Block>
+  )
+}
+
 /** One table: its name, and in the tooltip how large it is and when it was last written. */
 function Written({ table, now }: { table: TableFreshness; now: number }) {
   const { schema, name } = splitTable(table.table)

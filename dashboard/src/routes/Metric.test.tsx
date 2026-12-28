@@ -87,6 +87,7 @@ describe("Metric", () => {
 
   test("one nobody measures leads back to the list", () => {
     expect(one(detail({ metric: null }))).toContain("No metric espn.move from backend")
+    expect(one(detail({ metric: null }))).toContain('href="/"')
   })
 
   test("before the tables exist it says that, not that the metric is missing", () => {

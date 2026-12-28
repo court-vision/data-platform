@@ -26,6 +26,7 @@ import { formatMs } from "@/lib/latency"
 import { formatClockCentral } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import m from "./serviceMap.module.css"
+import s from "./sheet.module.css"
 
 interface Props {
   now: MetricsNow
@@ -47,6 +48,7 @@ export function ServiceMap({ now, selected, onSelect }: Props) {
   const mapped = width >= MAP_MIN
   const room = layout(width)
   const lit = over ?? selected
+  const down = [...all.values()].filter(({ state }) => state === "down").map(({ service }) => service.label)
   const others = [...all.keys()].filter((key) => !SERVICES.some((service) => service.key === key))
 
   const card = (key: string, place?: React.CSSProperties, bars = true) => (
@@ -64,6 +66,9 @@ export function ServiceMap({ now, selected, onSelect }: Props) {
 
   return (
     <div ref={ref}>
+      <p role="status" className={s.srOnly}>
+        {down.length > 0 ? `Down: ${down.join(", ")}` : "No service is down"}
+      </p>
       {mapped ? (
         <div className={m.map} style={{ height: room.height }}>
           <svg className={m.lines} width={room.width} height={room.height} aria-hidden>

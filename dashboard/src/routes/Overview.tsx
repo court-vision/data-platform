@@ -12,7 +12,7 @@ import { useNow } from "@/hooks/useNow"
 import { useOpenAt } from "@/hooks/useOpenAt"
 import { useViewParams } from "@/hooks/useViewParams"
 import { formatMs } from "@/lib/latency"
-import { parseWindow, pointsOf } from "@/lib/metrics"
+import { eachOnce, openAlerts, parseWindow, pointsOf } from "@/lib/metrics"
 import { readings, short, type MetricsNow } from "@/lib/services"
 
 /** Where a link to what is wrong leads (/metrics, which moxie's alerts and its morning email link to). */
@@ -27,8 +27,12 @@ export function Overview() {
   const lately = useMetricsNow()
   const metrics = useMetrics(window)
   const now = useNow()
-  const data = lately.data
-  useOpenAt(ALERTS, data !== undefined && metrics.data !== undefined)
+  // What is open is `lately`'s to say, which is asked more often; while it can't be read, the window's alerts say it too
+  const inWindow = metrics.data?.alerts ?? []
+  const known = eachOnce([...(lately.data?.alerts ?? []), ...(lately.error ? inWindow : inWindow.filter((alert) => alert.closed_at != null))])
+  const open = openAlerts(known)
+  const data = lately.data && { ...lately.data, alerts: open }
+  useOpenAt(ALERTS, !lately.isPending && !metrics.isPending)
 
   const picked = data && service !== null ? readings(data).get(service) : undefined
   const under = useRef<HTMLDivElement>(null)
@@ -43,18 +47,18 @@ export function Overview() {
     clicked.current = false
   }, [service])
 
-  const alerts = data && (
+  const alerts = (data ?? metrics.data)?.available && (
     <div id={ALERTS}>
       <Alerts
-        alerts={[...data.alerts, ...(metrics.data?.alerts.filter((alert) => alert.closed_at != null) ?? [])]}
+        alerts={known}
         closedInAll={metrics.data?.closed_alerts ?? 0}
         now={now}
-        window={window}
+        window={metrics.data?.window ?? window}
       />
     </div>
   )
   // A critical one is what this page is opened for
-  const critical = data?.alerts.some((alert) => alert.level === "critical")
+  const critical = open.some((alert) => alert.level === "critical")
   const measured = metrics.data?.available && (
     <MetricsTable
       data={metrics.data}
@@ -79,9 +83,17 @@ export function Overview() {
         </Notice>
       )}
 
+      {/* What each service runs is read from the service itself: with the database down it is what can still answer */}
+      {(lately.error || data?.available === false) && <ServiceCards />}
       {!data ? (
-        // What each service runs is read from the service itself: with the database down it is what can still answer
-        lately.error ? <ServiceCards /> : <SheetSkeleton label="Loading the services" />
+        lately.error ? (
+          <>
+            {alerts}
+            {measured}
+          </>
+        ) : (
+          <SheetSkeleton label="Loading the services" />
+        )
       ) : !data.available ? (
         <NoneYet />
       ) : (

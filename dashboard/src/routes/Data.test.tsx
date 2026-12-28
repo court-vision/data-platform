@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router"
 
 import type { DashboardStatus, PipelineHealth } from "@/hooks/useDashboardStatus"
 import { qualityOverviewQuery } from "@/hooks/useQuality"
+import { schedulerRunsQuery } from "@/hooks/useSchedulerRuns"
 import type { FreshnessData, TableFreshness } from "@/lib/freshness"
 import { pipelineGroups } from "@/lib/pipelineRows"
 import type { QualityOverview } from "@/lib/quality"
@@ -85,11 +86,13 @@ const QUALITY: QualityOverview = {
   limit: 20, fetched_at: "2026-12-25T12:00:30Z",
 }
 
-function render({ status = STATUS, freshness = FRESHNESS, quality = QUALITY, search = "" }: { status?: DashboardStatus | null; freshness?: FreshnessData | null; quality?: QualityOverview | null; search?: string } = {}): string {
-  const client = new QueryClient()
-  if (status) client.setQueryData(["dashboard", "status"], status)
+function render({ status = STATUS, freshness = FRESHNESS, quality = QUALITY, search = "" }: { status?: DashboardStatus | Error | null; freshness?: FreshnessData | null; quality?: QualityOverview | null; search?: string } = {}): string {
+  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
+  if (status instanceof Error) client.getQueryCache().build(client, { queryKey: ["dashboard", "status"] }).setState({ status: "error", error: status })
+  else if (status) client.setQueryData(["dashboard", "status"], status)
   if (freshness) client.setQueryData(["dashboard", "freshness"], freshness)
   if (quality) client.setQueryData(qualityOverviewQuery(20).queryKey, quality)
+  for (const hours of [6, 24]) client.setQueryData(schedulerRunsQuery(hours).queryKey, { hours, runs: [], buckets: null, bucket_seconds: null, truncated: hours === 24, fetched_at: "2026-12-25T12:00:00Z" })
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[`/data${search}`]}>
@@ -142,5 +145,26 @@ describe("Data", () => {
     expect(tile(html, "Tables")).toContain(">—<")
     expect(html).toContain('aria-label="Loading the checks"')
     expect(render({ status: null })).toContain("Checks on the data")
+  })
+
+  test("while the pipelines can't be read, their tables, the scheduler and the checks still are", () => {
+    const html = render({ status: new Error("the status timed out") })
+    expect(html).toContain("Could not refresh the pipelines: the status timed out")
+    expect(tile(html, "Pipelines")).toContain(">—<")
+    expect(tile(html, "Tables")).toContain('data-tone="down">2 behind<')
+    const tables = html.split('aria-label="Tables"')[1].split("</section>")[0]
+    expect([...tables.matchAll(/nba\.<\/span>(\w+)</g)].map(([, name]) => name)).toEqual(["daily_rankings", "odds", "player_game_stats"])
+    expect(tables).toContain('href="/pipelines/rankings"')
+    expect(html).toContain("no runs in window")
+    expect(html).toContain("Checks on the data")
+    expect(html).not.toContain("Loading")
+  })
+
+  test("the failures of an older run don't stand under a newer one", () => {
+    const [run] = QUALITY.runs
+    const failure = { check_name: "ranges_valid", status: "failed", severity: "critical", failures: 3, message: "3 rows out of range", duration_ms: 4 }
+    const status = (run_id: string) => ({ ...STATUS, quality_latest: { ...run, run_id }, quality_failed_checks: [failure] })
+    expect(render({ status: status("new") })).toContain("3 rows out of range")
+    expect(render({ status: status("old") })).not.toContain("3 rows out of range")
   })
 })

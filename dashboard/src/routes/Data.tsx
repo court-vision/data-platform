@@ -1,7 +1,7 @@
 import { Block, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles } from "@/components/blocks"
 import { Checks } from "@/components/Checks"
 import { JobsTable } from "@/components/JobsTable"
-import { PipelinesTable } from "@/components/PipelinesTable"
+import { PipelinesTable, TablesTable } from "@/components/PipelinesTable"
 import { RunChecksButton } from "@/components/RunChecksButton"
 import { SchedulerTimeline } from "@/components/SchedulerTimeline"
 import { usePageContext } from "@/components/shell/pageContext"
@@ -36,10 +36,14 @@ export function Data() {
   const status = useDashboardStatus()
   const freshness = useFreshness()
   const quality = useQualityOverview(limit)
+  const lost = !status.data && status.isError
   // Six hours ride on the status; a longer look is its own, slower query
-  const longer = useSchedulerRuns(range.hours)
+  const ownRuns = range.key !== DEFAULT_RANGE.key || lost
+  const runs = useSchedulerRuns(range.hours, ownRuns)
   const now = useNow()
-  useOpenAt(CHECKS, status.data !== undefined && quality.data !== undefined)
+  useOpenAt(CHECKS, !status.isPending && !freshness.isPending && quality.data !== undefined)
+  // The two are asked at different times: after a new run, the older one's failures are not shown as its own
+  const sameRun = status.data?.quality_latest?.run_id === quality.data?.runs[0]?.run_id
 
   const parts = [
     ["the pipelines", status],
@@ -69,22 +73,26 @@ export function Data() {
         </Notice>
       ))}
 
-      {!status.data ? (
-        !status.error && <SheetSkeleton label="Loading the pipelines" />
+      {status.isPending ? (
+        <SheetSkeleton label="Loading the pipelines" />
       ) : (
         <>
           <Totals status={status.data} freshness={freshness.data} quality={quality.data} now={now} />
-          <PipelinesTable
-            groups={pipelineGroups(status.data.pipelines, freshness.data?.tables ?? [])}
-            open={open}
-            onOpen={(labels) => update("open", labels.join(","), "")}
-            now={now}
-          />
+          {status.data ? (
+            <PipelinesTable
+              groups={pipelineGroups(status.data.pipelines, freshness.data?.tables ?? [])}
+              open={open}
+              onOpen={(labels) => update("open", labels.join(","), "")}
+              now={now}
+            />
+          ) : (
+            freshness.data && <TablesTable tables={freshness.data.tables} now={now} />
+          )}
           <SchedulerTimeline
             now={now}
             range={range}
             onRangeChange={(next) => update("scheduler", next.key, DEFAULT_RANGE.key)}
-            {...(range.key === DEFAULT_RANGE.key ? { runs: status.data.cron_job_runs } : schedulerWindow(range, longer))}
+            {...(ownRuns ? schedulerWindow(range, runs) : { runs: status.data?.cron_job_runs ?? [] })}
           />
         </>
       )}
@@ -92,7 +100,7 @@ export function Data() {
         {quality.data ? (
           <Checks
             data={quality.data}
-            failed={status.data?.quality_failed_checks ?? []}
+            failed={(sameRun && status.data?.quality_failed_checks) || []}
             limit={limit}
             onLimit={(size) => update("runs", String(size), "20")}
             now={now}
@@ -121,8 +129,8 @@ function SeasonLine({ data }: { data: FreshnessData }) {
   )
 }
 
-function Totals({ status, freshness, quality, now }: { status: DashboardStatus; freshness?: FreshnessData; quality?: QualityOverview; now: number }) {
-  const pipelines = summarize(status.pipelines)
+function Totals({ status, freshness, quality, now }: { status?: DashboardStatus; freshness?: FreshnessData; quality?: QualityOverview; now: number }) {
+  const pipelines = status && summarize(status.pipelines)
   const tables = freshness && summarizeFreshness(freshness.tables)
   // A table that can't be read needs a look as much as one that is behind
   const behind = tables ? tables.stale + tables.error + tables.empty : 0
@@ -133,9 +141,9 @@ function Totals({ status, freshness, quality, now }: { status: DashboardStatus; 
       tiles={[
         {
           label: "Pipelines",
-          value: `${pipelines.total - pipelines.failing} of ${pipelines.total}`,
-          tone: pipelines.failing > 0 ? "down" : "up",
-          note: pipelines.failing > 0 ? `${pipelines.failing} failing` : "none failing",
+          value: pipelines ? `${pipelines.total - pipelines.failing} of ${pipelines.total}` : "—",
+          tone: !pipelines ? "quiet" : pipelines.failing > 0 ? "down" : "up",
+          note: pipelines && (pipelines.failing > 0 ? `${pipelines.failing} failing` : "none failing"),
         },
         {
           label: "Tables",
@@ -149,7 +157,7 @@ function Totals({ status, freshness, quality, now }: { status: DashboardStatus; 
           tone: !checks || !latest ? "quiet" : checks.criticalFailing > 0 ? "down" : checks.passed < checks.total ? "warn" : "up",
           note: latest ? `ran ${relativeTime(latest.started_at, now)}` : quality && "never ran",
         },
-        { label: "Running now", value: pipelines.running, tone: pipelines.running > 0 ? "live" : "quiet", note: pipelines.running === 1 ? "pipeline" : "pipelines" },
+        { label: "Running now", value: pipelines?.running ?? "—", tone: pipelines && pipelines.running > 0 ? "live" : "quiet", note: pipelines?.running === 1 ? "pipeline" : "pipelines" },
       ]}
     />
   )
