@@ -7,8 +7,8 @@ SQLite has no `usr.` namespace) so the dedup query and the `_upsert_log`
 retry path run against the real unique index on
 (user, team_id, notification_type, notification_date): a retry that inserted a
 second row instead of updating the `failed` one would raise IntegrityError here
-exactly as it would in Postgres. The backend client and the notification
-service are fakes.
+exactly as it would in Postgres. The backend client is a fake, and so is the
+notification service behind its client. What an alert says is cv-core's to test.
 """
 
 import json
@@ -27,7 +27,7 @@ from pipelines import lineup_alerts as module
 from pipelines.context import PipelineContext
 from pipelines.lineup_alerts import LineupAlertsPipeline
 from services.backend_client import LineupEvaluation
-from cv_core.notifications import NotificationResult
+from tests.notifier_fakes import FakeNotifier
 
 MODELS = [User, ProviderConnection, League, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]
 
@@ -72,32 +72,6 @@ class FakeBackendClient:
         return self.responses[0]
 
 
-class FakeNotificationService:
-    def __init__(self, succeed=True, muted=False):
-        self.succeed = succeed
-        self.muted = muted          # the owner picked Off for the alert's kind
-        self.alerts = []
-        self.summaries = []
-
-    def _result(self):
-        if self.muted:
-            return NotificationResult(success=True, muted=True)
-        if self.succeed:
-            return NotificationResult(success=True, message_id="msg-1")
-        return NotificationResult(success=False, error="resend down")
-
-    def send_lineup_alert(self, user, team, moves, unfilled, first_game_time, prefs=None, extra_lines=None,
-                          kind="lineup_alert"):
-        self.alerts.append(dict(user=user, team=team, moves=moves, unfilled=unfilled,
-                                first_game_time=first_game_time, prefs=prefs, extra_lines=extra_lines, kind=kind))
-        return self._result()
-
-    def send_auto_lineup_summary(self, user, team, moves, unfilled, first_game_time, prefs=None, verified=None):
-        self.summaries.append(dict(user=user, team=team, moves=moves, unfilled=unfilled,
-                                   first_game_time=first_game_time, prefs=prefs, verified=verified))
-        return self._result()
-
-
 # ---- fixtures ------------------------------------------------------------------------
 
 
@@ -123,7 +97,7 @@ def pipeline(sqlite_models, monkeypatch):
     monkeypatch.setattr(module.time_mod, "sleep", lambda _s: None)
     p = LineupAlertsPipeline()
     p.backend_client = FakeBackendClient(evaluation("noop", moves=[], unfilled=[]))
-    p.notification_service = FakeNotificationService()
+    p.notifier = FakeNotifier()
     return p
 
 
@@ -167,14 +141,15 @@ def test_planned_emails_the_plan_and_logs_lineup_alert_sent(pipeline):
     call = pipeline.backend_client.calls[0]
     assert call == dict(team_id=team.team_id, user_id=user.user_id, nba_date=TODAY, apply=False, correlation_id=None)
 
-    alert = pipeline.notification_service.alerts[0]
-    assert alert["moves"] == MOVES and alert["unfilled"] == UNFILLED
-    assert alert["first_game_time"] == FIRST_GAME and alert["extra_lines"] is None
-    assert pipeline.notification_service.summaries == []
+    (alert,) = pipeline.notifier.sent
+    assert (alert["user_id"], alert["team_id"], alert["kind"], alert["by"]) == (user.user_id, team.team_id, "lineup_alert", "pick")
+    assert alert["key"] == f"data-platform/lineup/{team.team_id}/{TODAY}/planned"
+    assert "2 suggested lineup move(s)" in alert["title"]
+    assert all(said in alert["body"] for said in ("Bench Guy", "Idle Starter", "Third Man", "07:30 PM ET"))
 
     (row,) = logs(team)
     assert (row.notification_type, row.status) == ("lineup_alert", "sent")
-    assert row.resend_message_id == "msg-1" and row.sent_at is not None
+    assert row.sent_at is not None
     assert json.loads(row.alert_data) == {"moves": MOVES, "unfilled": UNFILLED}
     assert (ctx.records_processed, ctx.records_failed) == (1, 0)
 
@@ -190,7 +165,7 @@ def test_planned_while_asked_to_apply_goes_as_auto_lineups_alert(pipeline):
     process(pipeline, user, team, pref)
 
     assert pipeline.backend_client.calls[0]["apply"] is True
-    assert pipeline.notification_service.alerts[0]["kind"] == "auto_lineup"
+    assert pipeline.notifier.sent[0]["kind"] == "auto_lineup"
 
 
 @pytest.mark.unit
@@ -198,7 +173,7 @@ def test_planned_with_bounced_email_logs_failed_and_counts_it(pipeline):
     user, pref = make_user()
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(evaluation("planned"))
-    pipeline.notification_service = FakeNotificationService(succeed=False)
+    pipeline.notifier = FakeNotifier(succeed=False)
 
     ctx = process(pipeline, user, team, pref)
 
@@ -217,9 +192,9 @@ def test_applied_sends_summary_logs_auto_lineup_and_counts_a_record(pipeline):
     ctx = process(pipeline, user, team, pref)
 
     assert pipeline.backend_client.calls[0]["apply"] is True
-    assert pipeline.notification_service.alerts == []
-    summary = pipeline.notification_service.summaries[0]
-    assert summary["moves"] == MOVES and summary["verified"] is True
+    (summary,) = pipeline.notifier.sent
+    assert (summary["kind"], summary["key"]) == ("auto_lineup", f"data-platform/lineup/{team.team_id}/{TODAY}/applied")
+    assert "set your lineup" in summary["title"] and "not yet confirmed" not in summary["body"]
 
     (row,) = logs(team)
     assert (row.notification_type, row.status) == ("auto_lineup", "sent")
@@ -232,7 +207,7 @@ def test_applied_settles_the_day_even_when_the_summary_email_fails(pipeline):
     user, pref = make_user(auto_lineup_enabled=True)
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(evaluation("applied", verified=False))
-    pipeline.notification_service = FakeNotificationService(succeed=False)
+    pipeline.notifier = FakeNotifier(succeed=False)
 
     ctx = process(pipeline, user, team, pref)
 
@@ -243,7 +218,7 @@ def test_applied_settles_the_day_even_when_the_summary_email_fails(pipeline):
     assert row.sent_at is None
     assert pipeline._already_settled_today(user, team, TODAY) is True
     assert ctx.records_processed == 1  # the lineup was set regardless of the email
-    assert pipeline.notification_service.summaries[0]["verified"] is False
+    assert "not yet confirmed by ESPN" in pipeline.notifier.sent[0]["body"]
 
 
 @pytest.mark.unit
@@ -252,7 +227,7 @@ def test_a_bounced_summary_does_not_re_apply_on_the_next_poll(pipeline):
     user, pref = make_user(auto_lineup_enabled=True)
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(evaluation("applied", verified=False))
-    pipeline.notification_service = FakeNotificationService(succeed=False)
+    pipeline.notifier = FakeNotifier(succeed=False)
 
     process(pipeline, user, team, pref)
     calls_after_first = len(pipeline.backend_client.calls)
@@ -282,7 +257,7 @@ def test_noop_logs_skipped_and_sends_nothing(pipeline):
 
     ctx = process(pipeline, user, team, pref)
 
-    assert pipeline.notification_service.alerts == [] and pipeline.notification_service.summaries == []
+    assert pipeline.notifier.sent == []
     (row,) = logs(team)
     assert (row.notification_type, row.status) == ("lineup_alert", "skipped")
     assert json.loads(row.alert_data) == {"reason": "nothing_actionable"}
@@ -297,9 +272,9 @@ def test_rejected_emails_the_plan_with_the_reason_line(pipeline):
 
     ctx = process(pipeline, user, team, pref)
 
-    alert = pipeline.notification_service.alerts[0]
-    assert alert["moves"] == MOVES
-    assert alert["extra_lines"] == ["Auto-lineup could not apply these moves: Player is locked"]
+    (alert,) = pipeline.notifier.sent
+    assert "Bench Guy" in alert["body"]
+    assert "Auto-lineup could not apply these moves: Player is locked\n" in alert["body"]
     # Auto-lineup tried: the alert goes the way the owner picked for auto-lineup's
     assert alert["kind"] == "auto_lineup"
     (row,) = logs(team)
@@ -323,9 +298,9 @@ def test_a_provider_auth_rejection_shows_the_backends_message_and_no_hint(pipeli
 
     process(pipeline, user, team, pref)
 
-    assert pipeline.notification_service.alerts[0]["extra_lines"] == [
-        f"Auto-lineup could not apply these moves: {message}"
-    ]
+    body = pipeline.notifier.sent[0]["body"]
+    assert f"Auto-lineup could not apply these moves: {message}\n" in body
+    assert "PROVIDER_AUTH_EXPIRED" not in body and "may no longer accept" not in body
     (row,) = logs(team)
     assert json.loads(row.alert_data)["reason"] == reason  # the log row keeps the code
 
@@ -339,10 +314,9 @@ def test_other_auth_sounding_reasons_add_the_credentials_hint(pipeline, reason):
 
     process(pipeline, user, team, pref)
 
-    assert pipeline.notification_service.alerts[0]["extra_lines"] == [
-        f"Auto-lineup could not apply these moves: {reason}",
-        "ESPN may no longer accept this league's credentials — check espn_s2, SWID and the season in Manage Teams.",
-    ]
+    body = pipeline.notifier.sent[0]["body"]
+    assert f"Auto-lineup could not apply these moves: {reason}\n" in body
+    assert "ESPN may no longer accept this league's credentials — check espn_s2, SWID and the season in Manage Teams.\n" in body
 
 
 @pytest.mark.unit
@@ -355,7 +329,7 @@ def test_unavailable_logs_failed_without_email_and_counts_toward_the_check(pipel
 
     ctx = process(pipeline, user, team, pref)
 
-    assert pipeline.notification_service.alerts == [] and pipeline.notification_service.summaries == []
+    assert pipeline.notifier.sent == []
     (row,) = logs(team)
     assert (row.notification_type, row.status, row.error_message) == ("lineup_alert", "failed", "timeout")
     assert pipeline._unavailable_count == 1
@@ -374,7 +348,7 @@ def test_skipped_settles_the_day_as_skipped_and_is_not_a_failure(pipeline):
 
     (row,) = logs(team)
     assert (row.status, row.error_message) == ("skipped", "can_write:no_credentials")
-    assert pipeline.notification_service.alerts == []
+    assert pipeline.notifier.sent == []
     assert pipeline._unavailable_count == 0
     assert ctx.records_failed == 0
     assert ctx.skip_reasons == {"backend_skipped:can_write:no_credentials": 1}
@@ -437,7 +411,7 @@ def test_a_settled_row_of_either_type_dedups_the_team(pipeline, notification_typ
     process(pipeline, user, team, pref)
 
     assert pipeline.backend_client.calls == []
-    assert pipeline.notification_service.alerts == []
+    assert pipeline.notifier.sent == []
     assert len(logs(team)) == 1
 
 
@@ -452,9 +426,9 @@ def test_a_failed_row_is_retried_and_updated_in_place(pipeline):
     process(pipeline, user, team, pref)
 
     assert len(pipeline.backend_client.calls) == 1
-    assert len(pipeline.notification_service.alerts) == 1
+    assert len(pipeline.notifier.sent) == 1
     (row,) = logs(team)  # one row, not two — the unique index would have raised otherwise
-    assert (row.status, row.error_message, row.resend_message_id) == ("sent", None, "msg-1")
+    assert (row.status, row.error_message) == ("sent", None)
     assert row.sent_at is not None
     assert json.loads(row.alert_data) == {"moves": MOVES, "unfilled": UNFILLED}
 
@@ -676,7 +650,7 @@ def test_suggestions_picked_off_are_not_evaluated_and_settle_the_day(pipeline):
 
     ctx = process(pipeline, user, team, pref)
 
-    assert pipeline.backend_client.calls == [] and pipeline.notification_service.alerts == []
+    assert pipeline.backend_client.calls == [] and pipeline.notifier.sent == []
     (row,) = logs(team)
     assert (row.notification_type, row.status, row.sent_at) == ("lineup_alert", "skipped", None)
     assert json.loads(row.alert_data) == {"reason": "muted"}
@@ -693,7 +667,7 @@ def test_suggestions_off_still_lets_auto_lineup_set_the_lineup(pipeline):
     process(pipeline, user, team, pref)
 
     assert pipeline.backend_client.calls[0]["apply"] is True
-    assert len(pipeline.notification_service.summaries) == 1
+    assert [alert["kind"] for alert in pipeline.notifier.sent] == ["auto_lineup"]
 
 
 @pytest.mark.unit
@@ -701,7 +675,7 @@ def test_a_muted_suggestion_is_logged_skipped(pipeline):
     user, pref = make_user()
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(evaluation("planned"))
-    pipeline.notification_service = FakeNotificationService(muted=True)
+    pipeline.notifier = FakeNotifier(muted=True)
 
     ctx = process(pipeline, user, team, pref)
 
@@ -715,7 +689,7 @@ def test_a_muted_summary_still_settles_the_day_as_skipped(pipeline):
     user, pref = make_user(auto_lineup_enabled=True)
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(evaluation("applied", verified=True))
-    pipeline.notification_service = FakeNotificationService(muted=True)
+    pipeline.notifier = FakeNotifier(muted=True)
 
     process(pipeline, user, team, pref)
     process(pipeline, user, team, pref)       # settled: not asked (or applied) again
@@ -731,4 +705,4 @@ def test_rejected_without_auto_lineup_goes_as_suggestions(pipeline):
     team = make_team(user)
     pipeline.backend_client = FakeBackendClient(evaluation("rejected", reason="Player is locked"))
     process(pipeline, user, team, pref)
-    assert pipeline.notification_service.alerts[0]["kind"] == "lineup_alert"
+    assert pipeline.notifier.sent[0]["kind"] == "lineup_alert"
