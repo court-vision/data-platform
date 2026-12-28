@@ -12,9 +12,11 @@ Blocking: call these through `run_in_db_thread`.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
-from itertools import groupby
+from itertools import accumulate, groupby
+from math import ceil, floor
 from typing import Any, Iterable, Mapping, Optional
 
 from db.base import db
@@ -59,16 +61,17 @@ def window_days(window: MetricsWindow, now: Optional[datetime] = None) -> list[d
 
 
 def percentile(buckets: Mapping[str, int], share: float) -> Optional[float]:
-    """The value that `share` of them are at or under, from a histogram: the middle of the bucket it falls in. Bucket
+    """The value that `share` of them are at or under, from a histogram, which takes a value for the middle of its bucket.
+    Between two values it goes that far from the one to the other, as Postgres' percentile_cont does with the points. Bucket
     `b<n>` holds 2^(n/8) up to 2^((n+1)/8), and "0" what is not above zero."""
     sized = sorted((float("-inf") if key == "0" else int(key[1:]), n) for key, n in buckets.items())
-    wanted = share * sum(n for _, n in sized)
-    seen = 0
-    for step, n in sized:
-        seen += n
-        if n and seen >= wanted:
-            return 2 ** ((step + 0.5) / STEPS)          # 0.0 for the bucket of what is not above zero
-    return None
+    ends = list(accumulate(n for _, n in sized))
+    if not ends or not ends[-1]:
+        return None
+    place = share * (ends[-1] - 1)
+    under, over = (2 ** ((sized[bisect_right(ends, nth)][0] + 0.5) / STEPS)     # 0.0 for the bucket of what is not above zero
+                   for nth in (floor(place), ceil(place)))
+    return under + (over - under) * (place - floor(place))
 
 
 def _sizes(buckets: Mapping[str, int], longest: Optional[float]) -> dict[str, Optional[float]]:
@@ -318,12 +321,19 @@ def _where_they_are(since: date, one: tuple[str, str], ended: str, enough: Optio
 
 def _latest(since: date, one: tuple[str, str], outcome: Optional[Outcome]) -> tuple[list[MetricPoint], date]:
     """The newest of them, and the first day that they were looked for on: `since`, unless there may be more before it."""
-    there, reach = _where_they_are(since, one, outcome or "points", LATEST_POINTS)
-    found = [MetricPoint(id=str(id_), at=at, subject=subject, outcome=ended, value=value, stands_for=stands_for,
-                         labels=labels or {}, why=why, detail=detail)
-             for id_, at, subject, ended, value, stands_for, labels, why, detail
-             in db.execute_sql(_POINTS_SQL, {**there, "outcome": outcome})]
-    return found, reach if len(found) < LATEST_POINTS else since
+    found: list[MetricPoint] = []
+    # The totals count what the points stand for. Where only a share is sent, days that seem to hold enough may not.
+    for enough in (LATEST_POINTS, None):
+        there, reach = _where_they_are(since, one, outcome or "points", enough)
+        found = [MetricPoint(id=str(id_), at=at, subject=subject, outcome=ended, value=value, stands_for=stands_for,
+                             labels=labels or {}, why=why, detail=detail)
+                 for id_, at, subject, ended, value, stands_for, labels, why, detail
+                 in db.execute_sql(_POINTS_SQL, {**there, "outcome": outcome})]
+        if len(found) == LATEST_POINTS:
+            return found, since
+        if reach == since:
+            break
+    return found, reach
 
 
 def _reasons(since: date, one: tuple[str, str]) -> tuple[list[MetricReason], date]:

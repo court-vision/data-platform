@@ -53,7 +53,7 @@ def alert(key, *, opened, closed=None, metric="espn.move"):
 def test_a_metric_s_window_adds_up_its_subjects_and_shows_every_day(metric_tables):
     declare(rules=[RULE])
     day(0, "manual", ok=3, failed=1, buckets={"b72": 3}, longest=530)
-    day(0, "auto", ok=10, buckets={"b80": 9, "b96": 1}, longest=4100)
+    day(0, "auto", ok=10, buckets={"b80": 8, "b96": 2}, longest=4100)
     day(2, "auto", refused=2)
     day(40, "auto", ok=500)                                      # before the window
 
@@ -147,6 +147,17 @@ def test_only_the_newest_days_are_read_when_there_are_too_many_points(metric_tab
     monkeypatch.setattr("services.metrics_service.READ_AT_MOST", 10**6)
     found = build_metric("backend", "espn.move", "30d", "failed", NOW)
     assert len(found.reasons) == len(found.points) == 5 and found.reasons_since == found.points_since == found.since
+
+
+def test_points_that_stand_for_many_dont_end_the_search_for_the_newest(metric_tables):
+    """A day's totals count what its points stand for: the ten of today seem to be the hundred that the page shows."""
+    declare()
+    for days_ago in (0, 1):
+        day(days_ago, "manual", ok=100)
+        for minute in range(10):
+            point(24 * days_ago + minute / 60, stands_for=10)
+    found = build_metric("backend", "espn.move", "30d", None, NOW)
+    assert len(found.points) == 20 and found.points_since == found.since
 
 
 def test_before_the_backend_has_made_the_tables(integration_db):
