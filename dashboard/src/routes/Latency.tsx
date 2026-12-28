@@ -119,10 +119,11 @@ export function Latency() {
         />
       )}
 
-      {/* A long window can be too much to answer: a shorter one stays a click away. */}
-      {!data && query.error && (
+      {/* A long window can take long, or be too much to answer: a shorter one stays a click away. The questions have the
+          same choice above, for as long as nothing has failed. */}
+      {!data && (query.error || !asks) && (
         <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
-          <p className={s.empty}>Nothing loaded. A shorter window may be answered.</p>
+          <p className={s.empty}>{query.error ? "Nothing loaded. A shorter window may be answered." : "Loading. A shorter window is answered sooner."}</p>
         </Block>
       )}
 
@@ -150,11 +151,11 @@ function WindowChoice({ window, onChange }: { window: LatencyWindow; onChange: (
 }
 
 /**
- * Which service's routes are on screen. Nothing to pick while that one alone times its requests. With no answer to say
- * which services do, the way back to the backend stays.
+ * Which service's routes are on screen. Nothing to pick while the backend alone times its requests; the way back to it
+ * stays whichever services do.
  */
 function ServiceChoice({ services, service, onChange }: { services: string[]; service: string; onChange: (value: string) => void }) {
-  const names = [...new Set([...(services.length > 0 ? services : [DEFAULT_SERVICE]), service])]
+  const names = [...new Set([...services, DEFAULT_SERVICE, service])]
   if (names.length < 2) return null
   return <Choice label="Service" options={names.map((name) => ({ key: name, label: name }))} value={service} onChange={onChange} />
 }

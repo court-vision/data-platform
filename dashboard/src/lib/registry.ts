@@ -21,7 +21,7 @@ export interface DocumentRow {
 
 export interface Field {
   name: string
-  /** In no language's words: `text`, `int`, `Player[]`, `{text: Player} | null`. A capitalised name is a type of the document's. */
+  /** In no language's words: `text`, `int`, `Player[]`, `{text: Player} | null`. A capitalised name is a type of the document's, and `billing/Invoice` is another's. */
   type: string
   says?: string
   /** It may be left out. */

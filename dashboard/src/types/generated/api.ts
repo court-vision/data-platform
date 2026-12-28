@@ -2273,6 +2273,88 @@ export interface PipelineJobInfo {
   status: JobStatus;
 }
 
+export interface WebsiteResponse {
+  data: WebsiteOverview;
+  message: string;
+  status: string;
+}
+
+export interface WebsiteOverview {
+  /** False until the backend has made the metrics' tables */
+  available: boolean;
+  /** Visitors by two-letter country; empty where it isn't known */
+  countries: WebsiteCount[];
+  /** Oldest first */
+  days: WebsiteDay[];
+  /** The most used first */
+  desks: WebsiteDesk[];
+  /** Visitors by device */
+  devices: WebsiteCount[];
+  /** The most opened first */
+  pages: WebsitePage[];
+  /** Countries and speeds reach back to here: only the daily totals are kept for good (YYYY-MM-DD) */
+  points_since: string;
+  /** (YYYY-MM-DD) */
+  since: string;
+  /** Visitors by what led them here, the most first */
+  sources: WebsiteCount[];
+  /** How many took each step for the first time, in the order they come */
+  steps: WebsiteCount[];
+  /** (YYYY-MM-DD) */
+  until: string;
+  vitals: WebsiteVital[];
+  window: "7d" | "30d" | "90d";
+}
+
+export interface WebsiteCount {
+  count: number;
+  name: string;
+}
+
+/** One UTC day. A day that nobody came on is there too, with zeros. */
+export interface WebsiteDay {
+  /** (YYYY-MM-DD) */
+  day: string;
+  /** Who looked at their league without an account */
+  guests: number;
+  /** Who used the app signed in, the terminal included */
+  users: number;
+  views: number;
+  /** Everybody who opened a page, signed in or not */
+  visitors: number;
+}
+
+export interface WebsiteDesk {
+  /** cv is the command line */
+  desk: string;
+  guests: number;
+  users: number;
+}
+
+export interface WebsitePage {
+  /** p75, over the same days */
+  cls: number | null;
+  /** p75 in ms, over the days since `points_since` */
+  lcp: number | null;
+  /** Its address, with ?demo on sample data; a draft room's has no number */
+  page: string;
+  views: number;
+}
+
+/**
+ * One of the web vitals: what three in four visits since `points_since` were at or under, which is how
+ * they are judged.
+ */
+export interface WebsiteVital {
+  computer: number | null;
+  measured: number;
+  /** In ms, but for cls */
+  p75: number | null;
+  phone: number | null;
+  tablet: number | null;
+  vital: "ttfb" | "fcp" | "lcp" | "inp" | "cls";
+}
+
 /**
  * Base response model that all API responses should extend. Provides consistent structure across all
  * endpoints.
@@ -2688,6 +2770,13 @@ export interface components {
     "QualityCheckEntry": QualityCheckEntry;
     "PipelineJobInfo": PipelineJobInfo;
     "JobStatus": JobStatus;
+    "WebsiteResponse": WebsiteResponse;
+    "WebsiteOverview": WebsiteOverview;
+    "WebsiteCount": WebsiteCount;
+    "WebsiteDay": WebsiteDay;
+    "WebsiteDesk": WebsiteDesk;
+    "WebsitePage": WebsitePage;
+    "WebsiteVital": WebsiteVital;
     "BaseResponse": BaseResponse;
     "JobCreatedResponse": JobCreatedResponse;
     "AllPipelinesResponse": AllPipelinesResponse;
@@ -3138,6 +3227,19 @@ export interface routes {
     query: undefined;
     takes: undefined;
     answers: DashboardStatusResponse;
+  };
+  /**
+   * How many people opened the website on each day, where they came from, what they opened, how fast
+   * it was for them (p75 of each web vital), who used the app and which desks, and how many took each
+   * step to a first move.
+   */
+  "GET /v1/dashboard/website": {
+    query: {
+      /** How far back: 7d, 30d or 90d, in UTC days with today's. Left out, it reads as "30d". */
+      window?: "7d" | "30d" | "90d";
+    };
+    takes: undefined;
+    answers: WebsiteResponse;
   };
   /**
    * Have the pricing engine read its tables again. The answer says it was asked, not that it is done:

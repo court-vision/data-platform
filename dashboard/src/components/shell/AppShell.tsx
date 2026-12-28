@@ -12,7 +12,7 @@ import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
 const KEYS: Array<[string, string]> = [
-  ["1–9, 0", "page"], // as they are on the keyboard
+  ["1–9, 0, W", "page"], // as they are on the keyboard
   ["R", "refresh"],
   ["T", "theme"],
 ]
@@ -55,7 +55,7 @@ export function AppShell() {
 }
 
 /**
- * The number keys open the pages, R refreshes what is on screen, T swaps the theme for its
+ * Each page has a key that opens it (nav.ts), R refreshes what is on screen, T swaps the theme for its
  * pair; none while typing. The page keys also wait outside a form, a dialog or
  * a menu: a button keeps focus after a click, and "1.5" typed after "Add a
  * multiplier" must not leave the unsaved adjustment for the Overview.
@@ -71,12 +71,13 @@ function useShellKeys(refresh: () => void) {
     const onKey = (event: KeyboardEvent) => {
       const el = element(event.target)
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing(el)) return
-      const page = PAGES.find((p) => p.key === event.key)
+      const key = event.key.toLowerCase()         // the same key with Caps Lock on
+      const page = PAGES.find((p) => p.key === key)
       if (page) {
         // The page already open keeps its query (a search, a range, an open row).
         if (!working(el) && pathname !== page.to) navigate(page.to)
-      } else if (event.key === "r" || event.key === "R") refresh()
-      else if (event.key === "t" || event.key === "T") toggleDeskTheme()
+      } else if (key === "r") refresh()
+      else if (key === "t") toggleDeskTheme()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
