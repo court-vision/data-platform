@@ -108,6 +108,7 @@ data-platform/
 │   ├── night_prices.py          # Tonight's prices, kept as the engine changes them
 │   ├── ops_checks.py            # What we measure of our own jobs, pipelines and nights, and when it alerts
 │   ├── price_checks.py          # The same, of the boards and tonight's prices
+│   ├── database_hardware.py     # How much memory and processor Postgres takes, which it can't say itself
 │   ├── notifier.py              # The notification service's client: a user's alert, sent the way they picked
 │   └── owners.py                # Telling the owners something at once, through the same service
 ├── utils/
@@ -643,8 +644,9 @@ A metric or a check is declared at the top of the module it is about, with its r
 | `espn_id.clash` | Whether every ESPN id went to the player it was matched to. One that another row of `nba.players` holds is left there, and his line is stored without it | Warning, one |
 | `board.prices` | A board stored in the morning has enough players (`services/price_checks.py`) | Warning, one |
 | `night.prices` | Every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none | Warning, two in a row |
+| `database.memory`, `database.cpu` | What Postgres's container takes, which the database reads from its own files for us: memory in MB, processor in percent of one core. Once in five minutes, after a `GET /health` has answered (`services/database_hardware.py`) | None |
 
-All but the last two and `quality.check` are in `services/ops_checks.py`.
+All but the last three rows and `quality.check` are in `services/ops_checks.py`.
 
 **The morning check** is gofer's `data-quality` job (7:00 AM ET). Its warnings go out with the morning's email, a few minutes later.
 

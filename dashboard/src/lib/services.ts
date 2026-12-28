@@ -76,6 +76,8 @@ export function homeOf({ service, name }: { service: string; name: string }): st
   if (service === "backend" && FROM_A_PAGE.test(name)) return "website"
   // Data-platform keeps gofer's runs, the clock's and the flows' in one metric. Most are the clock's.
   if (service === "data-platform" && name === "job.run") return "clock"
+  // Postgres can't say what it takes: data-platform asks it
+  if (service === "data-platform" && name.startsWith("database.")) return "postgres"
   return service
 }
 
@@ -85,10 +87,10 @@ export function labelOf(key: string): string {
 }
 
 /** What a service's container takes. Every service says it every five minutes, whether it has work or not, so neither counts as something it did. */
-const MEMORY = "service.memory"
-const CPU = "service.cpu"
+const MEMORY = ["service.memory", "database.memory"]
+const CPU = ["service.cpu", "database.cpu"]
 
-export const isWork = ({ name }: { name: string }): boolean => name !== MEMORY && name !== CPU
+export const isWork = ({ name }: { name: string }): boolean => !MEMORY.includes(name) && !CPU.includes(name)
 
 export interface Reading {
   service: Service
@@ -135,8 +137,8 @@ export function readings(now: MetricsNow): Map<string, Reading> {
   for (const { service } of now.up) if (!heard.has(service)) ofService(service)
   for (const metric of now.metrics) {
     const of = ofService(homeOf(metric))
-    if (metric.name === MEMORY) of.memory = metric
-    if (metric.name === CPU) of.cpu = metric
+    if (MEMORY.includes(metric.name)) of.memory = metric
+    if (CPU.includes(metric.name)) of.cpu = metric
     if (!isWork(metric)) continue
     of.metrics.push(metric)
     of.failed += metric.failed

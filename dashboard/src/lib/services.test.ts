@@ -106,6 +106,14 @@ describe("what a container takes", () => {
     expect(describeTakes(backend)).toBe("436 MB · 1.6% of a core")
   })
 
+  test("the database's comes from the service that asked it, and is on the database's card", () => {
+    const own = metric("data-platform", "service.memory", { unit: "MB", p50: 360 })
+    const its = metric("data-platform", "database.memory", { unit: "MB", p50: 688 })
+    const all = readings(now({ metrics: [own, its] }))
+    expect([all.get("data-platform")!.memory, all.get("postgres")!.memory]).toEqual([own, its])
+    expect(all.get("postgres")!.metrics).toEqual([])
+  })
+
   test("half of it, or nothing, is said as it is", () => {
     expect(describeTakes({ memory, cpu: null })).toBe("436 MB")
     expect(describeTakes({ memory: null, cpu: null })).toBeNull()

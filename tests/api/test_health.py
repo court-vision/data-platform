@@ -72,6 +72,16 @@ def test_private_health_degraded_when_database_down(db_down):
 
 
 @pytest.mark.api
+@pytest.mark.parametrize("found, looks", [(DB_OK, 1), (DB_DOWN, 0)])
+def test_health_looks_at_the_databases_container_once_it_has_answered(monkeypatch, found, looks):
+    looked = []
+    monkeypatch.setattr(health_module, "database_check", _fake_database_check(found))
+    monkeypatch.setattr(health_module.database_hardware, "look", lambda: looked.append(1))
+    TestClient(main.app, raise_server_exceptions=False).get("/health")
+    assert len(looked) == looks
+
+
+@pytest.mark.api
 def test_public_health_includes_the_private_server(db_ok, monkeypatch):
     monkeypatch.setattr(main_public, "private_server_check",
                         _fake_private_check({"ok": True, "latency_ms": 3.0, "status_code": 200}))
