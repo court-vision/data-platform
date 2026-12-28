@@ -58,7 +58,9 @@ async def _compare(league_id: int, copied: league_copy.Copied, period: int, espn
             espn.ask_league, known.espn_id, member.espn_s2, member.swid, known.season, league_copy.FREE_AGENT_VIEWS,
             league_copy.FREE_AGENT_PERIOD, headers=league_copy.FREE_AGENTS_ALONE)
         if again:
-            await league_copy.refresh(league_id, espn)
+            looked = await league_copy.refresh(league_id, espn)
+            if looked is None or looked.ahead_owed:     # a move, just now: there is nothing to hold it against yet
+                return
         copy = await run_in_db_thread(copies.read, league_id, period)
         if copy is None:
             log.info("league_copy_not_kept", league_id=league_id, period=period)

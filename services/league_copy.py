@@ -12,9 +12,10 @@ ETag); sent back, a league that hasn't changed answers empty, in a tenth of a se
 own reads use, would not do: it carries live stats, so during games it changes every few seconds. `mMatchup`
 has the same rosters without them.
 
-**A period ahead is a read of its own** (`AHEAD_VIEWS`, its rosters alone), asked for whenever the league's
-answer has changed, since a lineup set for a later day shows up there as a move, and once an hour whatever
-happened, for what no move tells of. Each has a fingerprint too, so one that stands costs next to nothing.
+**A period ahead is a read of its own** (`AHEAD_VIEWS`, its rosters alone). The next one is asked about whenever the
+league's answer has changed. All of them are after a move, since a lineup set for a later day shows up there as one,
+and once an hour whatever happened, for what no move tells of. A score or a lock is no move, and during games the
+league's answer changes with nearly every look. Each has a fingerprint too, so one that stands costs next to nothing.
 
 **The free agents are a read of their own** (`FREE_AGENT_VIEWS`): the most owned players no team has. It goes out
 beside the league's own.
@@ -24,9 +25,8 @@ in two reads at once, and the next period with them: a move made after a day's f
 rest of the periods ahead aren't asked about then.
 
 **After a move the periods ahead are owed a read**, and the copy says so (`days_checked_at` is empty): whoever draws
-one of them reads ESPN itself until they have had it. The look that saw the move asks, unless somebody waited for it,
-and the next one asks again: ESPN's answers can trail a move by a moment (TRAILS), and one that did would otherwise
-stand for an hour.
+one of them reads ESPN itself until they have had it. The look that saw the move doesn't ask, the next one does, a
+moment later (TRAILS): ESPN's answers can trail a move by that, and one that did would stand for an hour.
 
 **A period that ends is read once more**, as it ended, and then never again.
 
@@ -147,7 +147,7 @@ class Reading:
     free_agents: LeagueAnswer
     period: int
     periods: dict[int, LeagueAnswer]
-    ahead_asked: bool
+    ahead_asked: bool                   # every period ahead, not the next one alone
 
 
 @dataclass(frozen=True)
@@ -161,8 +161,7 @@ class Copied:
     changed: tuple[str, ...]            # "league", "free agents", and the periods by number
     read_as: SignIn
     moved: tuple[str, ...] = ()         # the names of the fields that did, of the league as it is now
-    ahead_asked: bool = False           # every period ahead has been asked about
-    ahead_owed: bool = False            # but they are to be asked about (again): somebody has made a move
+    ahead_owed: bool = False            # the periods ahead are to be asked about: somebody has made a move
 
 
 # ------------------------------- which leagues ------------------------------- #
@@ -256,14 +255,19 @@ def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor, a
         else:
             assert known.period is not None     # ESPN only says "as it was" of a league we have
             period, last = known.period, known.last_period
-        ahead_due = (league.payload is not None or known.ahead_checked_at is None
-                     or now - known.ahead_checked_at >= AHEAD_EVERY)
-        furthest = period + (1 if awaited else AHEAD)
-        wanted = range(period + 1, min(furthest, last or furthest) + 1) if ahead_due else range(0)
+        ahead_due = not awaited and _ahead_due(known, now)
+        furthest = period + (AHEAD if ahead_due else 1 if league.payload is not None else 0)
+        wanted = range(period + 1, min(furthest, last or furthest) + 1)
         ended = range(max(known.period, period - BEHIND), period) if known.period is not None else range(0)
         asked |= ask_days(p for p in (*ended, *wanted) if p not in asked)
     return Reading(sign_in, league, free_agents.result(), period, {p: answer.result() for p, answer in asked.items()},
-                   ahead_due and not awaited)
+                   ahead_due)
+
+
+def _ahead_due(known: Known, now: datetime) -> bool:
+    if known.ahead_checked_at is not None:
+        return now - known.ahead_checked_at >= AHEAD_EVERY
+    return known.changed_at is None or now - known.changed_at >= TRAILS
 
 
 def _period(payload: dict) -> int:
@@ -357,14 +361,15 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
         version = known.version + (1 if changed or league_changed or free_changed else 0)
         moves_made = copy is not None and league is not None and (
             period != known.period or _moves(answer, found[period]) != _moves(copy.answer, before.get(period) or []))
-        ahead_stands = reading.ahead_asked and (known.changed_at is None or now - known.changed_at >= TRAILS)
-        ahead_owed = moves_made or (known.ahead_checked_at is None and not ahead_stands)
+        ahead_owed = moves_made or (known.ahead_checked_at is None and not reading.ahead_asked)
+        # When it was seen, not when it was asked for: ESPN can take a while, and TRAILS counts from here
+        changed_at = datetime.now(timezone.utc)
 
         row = {"scoring_period_id": period, "etag": reading.league.etag, "free_agents_etag": reading.free_agents.etag,
                "read_as": reading.sign_in.team_id, "checked_at": now,
                **({"days_checked_at": None} if ahead_owed else {"days_checked_at": now} if reading.ahead_asked else {}),
                **({"answer": answer} if league_changed else {}), **({"free_agents": free} if free_changed else {}),
-               **({"version": version, "changed_at": now} if version > known.version else {})}
+               **({"version": version, "changed_at": changed_at} if version > known.version else {})}
         if copy is not None:
             LeagueCopy.update(**row).where(LeagueCopy.league == known.league_id).execute()
         elif LeagueCopy.insert(league=known.league_id, **row).on_conflict_ignore().execute() is None:
@@ -376,7 +381,7 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
             if p in changed:
                 LeagueCopyDay.insert(
                     league=known.league_id, scoring_period_id=p, starts_on=date_for_espn_scoring_period(p, season),
-                    version=version, teams=teams, etag=etag, changed_at=now,
+                    version=version, teams=teams, etag=etag, changed_at=changed_at,
                 ).on_conflict(
                     conflict_target=[LeagueCopyDay.league, LeagueCopyDay.scoring_period_id],
                     preserve=[LeagueCopyDay.version, LeagueCopyDay.teams, LeagueCopyDay.etag, LeagueCopyDay.changed_at],
@@ -392,14 +397,14 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
     return Copied(
         known, version, period, _last_period(league) if league is not None else known.last_period,
         (*(["league"] if league_changed else []), *(["free agents"] if free_changed else []), *map(str, changed)),
-        reading.sign_in, tuple(sorted(names)[:MOVED]), reading.ahead_asked, ahead_owed)
+        reading.sign_in, tuple(sorted(names)[:MOVED]), ahead_owed)
 
 
 def _moves(answer: Optional[dict], teams: list[dict]) -> tuple[object, set[tuple]]:
     """What shows that somebody has made a move: the moves themselves, and who is where. A lock, an injury word or a
     score is none, and leaves the periods ahead as they are."""
-    return (answer or {}).get("transactions"), {(team["id"], entry["playerId"], entry["lineupSlotId"])
-                                                for team in teams for entry in team["roster"]["entries"]}
+    return (answer or {}).get("transactions") or [], {
+        (team["id"], entry["playerId"], entry["lineupSlotId"]) for team in teams for entry in team["roster"]["entries"]}
 
 
 async def refresh(league_id: int, espn: ESPNExtractor, *, since: Optional[datetime] = None) -> Optional[Copied]:

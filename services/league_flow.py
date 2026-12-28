@@ -6,10 +6,9 @@ the league, which holds when ESPN is next asked whether it has changed.
     backend  ->  League/{league}/refresh    a page is about to draw it, and waits: asked about now
     flows    ->  here, a look               services/league_copy.py asks, and stores what has changed
 
-After a move the periods ahead are owed a read: at once, when it was found by a look that somebody waited for
-(`asked_at`), and once more a little later. Home and the Week desk read the copy (the backend's
-services/league_reader.py). While the other desks still read ESPN themselves, the two are held against each other
-(services/league_copy_check.py).
+After a move the periods ahead are owed a read, a moment later (`league_copy.TRAILS`). Home and the Week desk read
+the copy (the backend's services/league_reader.py). While the other desks still read ESPN themselves, the two are
+held against each other (services/league_copy_check.py).
 """
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ async def look(league_id: int, req: Look) -> LookAnswer:
         return _answer("no league of ours this season", None)
     did = f"version {copied.version}, changed: {', '.join(copied.changed)}" if copied.changed else "nothing has changed"
     if copied.ahead_owed:
-        return _answer(f"{did}; the periods ahead are next", now + (OPEN_EVERY if copied.ahead_asked else timedelta()))
+        return _answer(f"{did}; the periods ahead are next", datetime.now(timezone.utc) + league_copy.TRAILS)
     checked = None if req.asked_at else await league_copy_check.when_due(league_id, copied, _espn, req.mark)
     over = copied.last_period is not None and copied.period > copied.last_period
     if over and not is_open:
