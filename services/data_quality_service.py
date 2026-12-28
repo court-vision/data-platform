@@ -252,6 +252,13 @@ DAILY = "daily"
 # games do, and the night before's last retry is over by 9 AM.
 _NIGHT_RUNS_FROM = {"pre_game": "06:00", "live": "06:00", "post_game": "12:00"}
 
+# The two pre-game automations run on the teams that have them switched on (services/pre_game_schedule.py), so a night has
+# a run to expect only while some team does. What a team's own row (o) leaves empty is the account's (a) to say.
+_SWITCHED_ON = {
+    "daily_actions": "coalesce(o.daily_actions_level, a.daily_actions_level) = 'act'",
+    "lineup_alerts": "coalesce(o.lineup_alerts_enabled, a.lineup_alerts_enabled)",
+}
+
 
 def timing_expectation(config) -> str | None:
     """What a pipeline's timing check expects of it: GAME_NIGHT, DAILY or None (no check)."""
@@ -287,12 +294,20 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
             # it. No games that night: nothing was due, and the check passes.
             # `started_at` is UTC without a zone, so the night's start is taken
             # there from Eastern.
+            nobody = f"""
+                    WHEN NOT EXISTS (
+                        SELECT 1 FROM usr.teams t
+                        LEFT JOIN usr.leagues l ON l.id = t.league_id
+                        LEFT JOIN usr.notification_preferences a ON a.user_id = t.user_id
+                        LEFT JOIN usr.notification_team_preferences o ON o.user_id = t.user_id AND o.team_id = t.team_id
+                        WHERE coalesce(l.provider, 'espn') = 'espn' AND {_SWITCHED_ON[name]}
+                    ) THEN 0""" if name in _SWITCHED_ON else ""
             sql = f"""
                 SELECT CASE
                     WHEN NOT EXISTS (
                         SELECT 1 FROM nba.games
                         WHERE game_date = {LAST_DUE_NIGHT_SQL}
-                    ) THEN 0
+                    ) THEN 0{nobody}
                     WHEN EXISTS (
                         SELECT 1 FROM nba.pipeline_runs
                         WHERE pipeline_name = '{name}'

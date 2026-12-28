@@ -15,12 +15,16 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from db.base import db
+from cv_core.db.models.leagues import League
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
 from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
+from cv_core.db.models.notifications import NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.pipeline_run import PipelineRun
+from cv_core.db.models.teams import Team
+from cv_core.db.models.users import User
 from pipelines import PIPELINE_REGISTRY
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.data_quality_service import TIMING_CHECKS, DataQualityService, SQLQualityCheck
@@ -505,6 +509,27 @@ class TestSeasonTotalsCheck:
         assert check["status"] == "passed"
 
 
+@pytest.fixture
+def a_team(integration_db):
+    """Save a team with its owner's settings and its own (None: there is no row)."""
+    users = []
+
+    def save(*, account: dict | None, team: dict | None = None, provider: str = "espn") -> None:
+        user = User.create(email="quality-check@example.com")
+        users.append(user)
+        league = League.create(provider=provider, sport="nba", provider_league_id="quality-check", season=2027, scoring_type="points")
+        saved = Team.create(user_id=user, team_identifier="quality-check", league_info="{}", league=league)
+        if account is not None:
+            NotificationPreference.create(user=user, **account)
+        if team is not None:
+            NotificationTeamPreference.create(user=user, team_id=saved.team_id, **team)
+
+    yield save
+    for user in users:
+        user.delete_instance()      # his team and settings go with him
+    League.delete().where(League.provider_league_id == "quality-check").execute()
+
+
 def _last_due_night() -> date:
     """The night the timing and consistency checks call due, as the database reckons it."""
     return db.execute_sql(f"SELECT {LAST_DUE_NIGHT_SQL}").fetchone()[0]
@@ -576,8 +601,9 @@ class TestGameNightTimingChecks:
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
 
-    def test_a_pre_game_run_counts_from_the_morning_of_the_night(self, integration_db, quality_tables):
+    def test_a_pre_game_run_counts_from_the_morning_of_the_night(self, integration_db, quality_tables, a_team):
         """A noon tip opens the pre-game window at 9:30 AM; the day before's run is not this night's."""
+        a_team(account={"daily_actions_level": "act"})
         night = _last_due_night()
         _games_on(night)
         service = DataQualityService()
@@ -587,6 +613,33 @@ class TestGameNightTimingChecks:
 
         _ran("daily_actions", _eastern(night, 10))       # 10 AM on the night's date
         assert _run_single_check(service, self.PRE_GAME)["status"] == "passed"
+
+    @pytest.mark.parametrize("account, team, provider, expected", [
+        ({"daily_actions_level": "off"}, None, "espn", "passed"),
+        ({"daily_actions_level": "act"}, {"daily_actions_level": None}, "espn", "failed"),
+        ({"daily_actions_level": "off"}, {"daily_actions_level": "act"}, "espn", "failed"),
+        ({"daily_actions_level": "act"}, {"daily_actions_level": "notify"}, "espn", "passed"),
+        ({"daily_actions_level": "act"}, None, "yahoo", "passed"),
+    ])
+    def test_daily_actions_are_expected_only_while_a_team_has_them_on(
+        self, integration_db, quality_tables, a_team, account, team, provider, expected,
+    ):
+        """2026-12-26 to 28: nobody had them on, and the check warned every morning."""
+        a_team(account=account, team=team, provider=provider)
+        _games_on(_last_due_night())
+
+        assert _run_single_check(DataQualityService(), self.PRE_GAME)["status"] == expected
+
+    @pytest.mark.parametrize("account, team, expected", [
+        ({"lineup_alerts_enabled": True}, None, "failed"),
+        ({"lineup_alerts_enabled": True}, {"lineup_alerts_enabled": False}, "passed"),
+        (None, None, "passed"),
+    ])
+    def test_and_so_are_lineup_alerts(self, integration_db, quality_tables, a_team, account, team, expected):
+        a_team(account=account, team=team)
+        _games_on(_last_due_night())
+
+        assert _run_single_check(DataQualityService(), "lineup_alerts_ran_for_last_game_night")["status"] == expected
 
 
 @pytest.mark.integration
