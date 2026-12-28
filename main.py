@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 
 import metrics_client
 from fastapi import FastAPI
+from metrics_client.asgi import Timed
 
 from core.middleware import setup_middleware
 from core.db_middleware import DatabaseMiddleware
@@ -81,10 +82,11 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# Middlewares (order matters — first added = outermost)
+# Middlewares (order matters: the last one added is the outermost)
 app.add_middleware(RequestContextMiddleware)  # correlation id + one http_request log line
 app.add_middleware(DatabaseMiddleware)        # per-request connection on the loop thread
 setup_middleware(app)                         # exception handlers + CORS
+app.add_middleware(Timed)                     # how long each request took, all of the above included
 
 # Routes
 app.include_router(pipelines.router, prefix="/v1/internal")

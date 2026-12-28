@@ -640,11 +640,13 @@ export interface LatencyResponse {
 }
 
 export interface LatencyOverview {
-  /** False until the backend's migration has created ops.request_timings */
+  /** False until the backend's migration has created the metrics tables */
   available: boolean;
   /** Most total time first (requests × mean) */
   routes: RouteLatency[];
   service: string;
+  /** Every service that measures its requests */
+  services: string[];
   /** (RFC 3339) */
   since: string;
   totals: LatencyStats;
@@ -682,6 +684,8 @@ export interface RouteLatency {
   p99_ms: number | null;
   /** Mean ms per request, by bucket; sums to mean_ms */
   parts: { [key: string]: number };
+  /** How many different people asked, where the service knows who does */
+  people: number;
   requests: number;
   route: string;
   /**
@@ -703,6 +707,64 @@ export interface LatencyStats {
   p95_ms: number | null;
   p99_ms: number | null;
   requests: number;
+}
+
+/** Response for GET /v1/dashboard/latency/questions. */
+export interface QuestionsResponse {
+  data: QuestionsOverview;
+  message: string;
+  status: string;
+}
+
+export interface QuestionsOverview {
+  /** False until the backend's migration has created the metrics tables */
+  available: boolean;
+  /** The newest first */
+  failures: FailedQuestion[];
+  /** The one asked most first */
+  questions: Question[];
+  /** (RFC 3339) */
+  since: string;
+  /** (RFC 3339) */
+  until: string;
+  window: "1h" | "24h" | "7d" | "30d";
+}
+
+export interface FailedQuestion {
+  /** (RFC 3339) */
+  at: string;
+  /** What it was asked for: the caller, a league, a team, sizes */
+  detail: { [key: string]: unknown };
+  /** How long the backend waited */
+  ms: number | null;
+  question: string;
+  /** The status it answered with, or the kind of error */
+  why: string;
+}
+
+/**
+ * One question that the backend asks the features service (stream_plan, day_plan, ...), over the
+ * window.
+ */
+export interface Question {
+  answered: number;
+  /** Asked, and got no answer that could be used */
+  failed: number;
+  /** (RFC 3339) */
+  last_at: string;
+  /** Not asked, because the service had just been too slow */
+  not_asked: number;
+  question: string;
+  /** The service's own time, where it says it */
+  service: QuestionTimes;
+  /** As the backend saw it, the way there and back included */
+  trip: QuestionTimes;
+}
+
+/** Over the answers of the window. None with no answer. */
+export interface QuestionTimes {
+  p50_ms: number | null;
+  p95_ms: number | null;
 }
 
 /** Response for GET /v1/dashboard/latency/route. */
@@ -762,85 +824,6 @@ export interface SlowRequest {
   version: string | null;
   /** ms on our own network, by bucket */
   wire: { [key: string]: number };
-}
-
-/** Response for GET /v1/dashboard/latency/shadow. */
-export interface ShadowResponse {
-  data: ShadowOverview;
-  message: string;
-  status: string;
-}
-
-export interface ShadowOverview {
-  /** False until the backend's migration has created ops.optimizer_shadows */
-  available: boolean;
-  /** stream_plan, stream_line and trades_find, then any other */
-  endpoints: ShadowEndpoint[];
-  /** The newest mismatches and failures, newest first */
-  issues: ShadowIssue[];
-  /** (RFC 3339) */
-  since: string;
-  /** (RFC 3339) */
-  until: string;
-  window: "1h" | "24h" | "7d" | "30d";
-}
-
-/** One question the shadow asks (stream_plan, stream_line, trades_find) over the window. */
-export interface ShadowEndpoint {
-  /** Rows by the side whose answer the user got */
-  answered: { [key: string]: number };
-  /** same + tie + mismatch: the rows with both sides' times */
-  compared: number;
-  endpoint: string;
-  /** The Rust call failed (down, slow or refusing) */
-  failed: number;
-  /** (RFC 3339) */
-  last_at: string | null;
-  mismatch: number;
-  /** Python's time, over the compared rows */
-  python: ShadowTimes;
-  /** Every row: comparisons, failures and skips */
-  runs: number;
-  /** Rust's time as the api saw it (its round trip), over the compared rows */
-  rust: ShadowTimes;
-  same: number;
-  /** The service's own time, where it reported one */
-  service: ShadowTimes;
-  /** Not asked: the shadow's queue was full */
-  skipped: number;
-  /** Median of Python's time over Rust's, per comparison */
-  speedup: number | null;
-  /** Other holders, equal on every level the planner ranks plans by */
-  tie: number;
-}
-
-/** One side's times over the window's comparisons. None with no comparisons. */
-export interface ShadowTimes {
-  mean_ms: number | null;
-  p50_ms: number | null;
-  p95_ms: number | null;
-}
-
-/** A comparison that came out different, or a Rust call that failed. */
-export interface ShadowIssue {
-  answered: string;
-  /** (RFC 3339) */
-  at: string;
-  /** The caller, league, team and window */
-  context: { [key: string]: unknown };
-  /** The rest of the log line: sizes, both answers' numbers, a message */
-  detail: { [key: string]: unknown };
-  endpoint: string;
-  /** A failure's exception type */
-  error: string | null;
-  /** What differed */
-  fields: string[];
-  /** mismatch or failed */
-  outcome: string;
-  python_ms: number | null;
-  rust_ms: number | null;
-  service_ms: number | null;
-  version: string | null;
 }
 
 export interface MetricsResponse {
@@ -2599,15 +2582,15 @@ export interface components {
     "LatencyOverview": LatencyOverview;
     "RouteLatency": RouteLatency;
     "LatencyStats": LatencyStats;
+    "QuestionsResponse": QuestionsResponse;
+    "QuestionsOverview": QuestionsOverview;
+    "FailedQuestion": FailedQuestion;
+    "Question": Question;
+    "QuestionTimes": QuestionTimes;
     "RouteLatencyResponse": RouteLatencyResponse;
     "RouteLatencyDetail": RouteLatencyDetail;
     "LatencyBin": LatencyBin;
     "SlowRequest": SlowRequest;
-    "ShadowResponse": ShadowResponse;
-    "ShadowOverview": ShadowOverview;
-    "ShadowEndpoint": ShadowEndpoint;
-    "ShadowTimes": ShadowTimes;
-    "ShadowIssue": ShadowIssue;
     "MetricsResponse": MetricsResponse;
     "MetricsOverview": MetricsOverview;
     "MetricAlert": MetricAlert;
@@ -2852,11 +2835,24 @@ export interface routes {
     query: {
       /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
       window?: "1h" | "24h" | "7d" | "30d";
-      /** The service that wrote the rows. Left out, it reads as "api". */
+      /** The service whose routes they are. Left out, it reads as "backend". */
       service?: string;
     };
     takes: undefined;
     answers: LatencyResponse;
+  };
+  /**
+   * What the backend asks the features service over the window: for each question how often it was
+   * answered, failed or wasn't asked at all, how long the answers took with and without the way there
+   * and back, and the newest failures.
+   */
+  "GET /v1/dashboard/latency/questions": {
+    query: {
+      /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
+      window?: "1h" | "24h" | "7d" | "30d";
+    };
+    takes: undefined;
+    answers: QuestionsResponse;
   };
   /**
    * One route over the window: its summary, its p50/p95 and mean split per slice of the window (empty
@@ -2871,26 +2867,11 @@ export interface routes {
       method?: string;
       /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
       window?: "1h" | "24h" | "7d" | "30d";
-      /** The service that wrote the rows. Left out, it reads as "api". */
+      /** The service whose routes they are. Left out, it reads as "backend". */
       service?: string;
     };
     takes: undefined;
     answers: RouteLatencyResponse;
-  };
-  /**
-   * The Rust optimizer shadow over the window, from ops.optimizer_shadows: for each question the
-   * backend asks the features service in shadow (stream_plan, stream_line, trades_find), how often the
-   * answers were the same, tied or different, how often the call failed or was skipped, Python's and
-   * Rust's p50/p95 over the compared rows and the median speedup; and the newest mismatches and
-   * failures.
-   */
-  "GET /v1/dashboard/latency/shadow": {
-    query: {
-      /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
-      window?: "1h" | "24h" | "7d" | "30d";
-    };
-    takes: undefined;
-    answers: ShadowResponse;
   };
   /**
    * Every metric that a service has declared: how many of its points were ok, refused and failed, by

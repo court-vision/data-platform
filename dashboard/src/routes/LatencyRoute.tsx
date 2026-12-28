@@ -6,6 +6,7 @@ import { useNow } from "@/hooks/useNow"
 import { LATENCY_REFETCH_MS, useRouteLatency } from "@/hooks/useLatency"
 import { useViewParams } from "@/hooks/useViewParams"
 import {
+  DEFAULT_SERVICE,
   bucketLabel,
   bucketRows,
   drawnParts,
@@ -14,6 +15,8 @@ import {
   formatPerRequest,
   formatShare,
   groupsUsed,
+  hasSplit,
+  latencyHref,
   networkRows,
   oursRows,
   parseWindow,
@@ -29,13 +32,14 @@ import { RouteTagChip, StatsTiles } from "@/routes/Latency"
 import s from "@/components/sheet.module.css"
 import l from "@/components/latency.module.css"
 
-/** One backend route: its times over the window, where they went, and its slowest requests. */
+/** One route of a service: its times over the window, where the backend's went, and its slowest requests. */
 export function LatencyRoute() {
   const [params, update] = useViewParams()
   const route = params.get("route") ?? ""
   const method = (params.get("method") ?? "GET").toUpperCase()
   const window = parseWindow(params.get("window"))
-  const query = useRouteLatency(method, route, window)
+  const service = params.get("service") || DEFAULT_SERVICE
+  const query = useRouteLatency(method, route, window, service)
   const now = useNow()
   const data = query.data
   usePageContext(route || "Not found")
@@ -44,7 +48,8 @@ export function LatencyRoute() {
     return <Lost title="No route given" back={{ to: "/latency", label: "Back to latency" }} />
   }
 
-  const back = { to: window === "24h" ? "/latency" : `/latency?window=${window}`, label: "Latency" }
+  const back = { to: latencyHref(window, service), label: "Latency" }
+  const split = !!data?.route && hasSplit([data.route])
   const windowChoice = (
     <Choice
       label="Over"
@@ -62,7 +67,7 @@ export function LatencyRoute() {
         chips={
           <>
             <Tag>{method}</Tag>
-            {data?.route && <RouteTagChip parts={data.route.parts} />}
+            {data?.route && split && <RouteTagChip parts={data.route.parts} />}
           </>
         }
         meta={
@@ -100,18 +105,22 @@ export function LatencyRoute() {
             <PercentileChart series={data.series} binSeconds={data.bin_seconds} />
           </Block>
 
-          <Block title="Where the time went" note="the average request of each slice">
-            <AnatomyColumns series={drawnSeries(data.series)} binSeconds={data.bin_seconds} />
-            <AnatomyKey groups={groupsUsed(drawnSeries(data.series).map((bin) => bin.parts))} />
-          </Block>
+          {split && (
+            <>
+              <Block title="Where the time went" note="the average request of each slice">
+                <AnatomyColumns series={drawnSeries(data.series)} binSeconds={data.bin_seconds} />
+                <AnatomyKey groups={groupsUsed(drawnSeries(data.series).map((bin) => bin.parts))} />
+              </Block>
 
-          <BucketsTable route={data.route} window={data.window} />
+              <BucketsTable route={data.route} window={data.window} />
 
-          <OursTable route={data.route} window={data.window} />
+              <OursTable route={data.route} window={data.window} />
 
-          <NetworkTable route={data.route} window={data.window} />
+              <NetworkTable route={data.route} window={data.window} />
+            </>
+          )}
 
-          <SlowestTable slowest={data.slowest} now={now} />
+          <SlowestTable slowest={data.slowest} split={split} now={now} />
         </>
       )}
     </Page>
@@ -331,7 +340,7 @@ function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyW
   )
 }
 
-function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number }) {
+function SlowestTable({ slowest, split, now }: { slowest: SlowRequest[]; split: boolean; now: number }) {
   const drawn = slowest.map((request) => drawnParts(request.parts, request.wire, request.browser))
   const scale = Math.max(0, ...drawn.map((parts) => Object.values(parts).reduce((sum, ms) => sum + ms, 0)))
   return (
@@ -339,20 +348,20 @@ function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number })
       title="Slowest requests"
       count={slowest.length}
       note="slowest first · Central time"
-      text="A trace id means Railway traced the request: search for it on the api service's Traces page for the full timeline."
+      text={split ? "A trace id means Railway traced the request: search for it on the api service's Traces page for the full timeline." : undefined}
     >
       {slowest.length === 0 ? (
         <p className={s.empty}>No requests.</p>
       ) : (
         <div className={s.bleed}>
-          <table className={s.table} style={{ minWidth: "48rem" }}>
+          <table className={s.table} style={split ? { minWidth: "48rem" } : undefined}>
             <thead>
               <tr>
                 <th scope="col">Started</th>
                 <th scope="col" className={s.num}>Duration</th>
                 <th scope="col" className={s.num}>Status</th>
-                <th scope="col">Where the time went</th>
-                <th scope="col">Trace</th>
+                {split && <th scope="col">Where the time went</th>}
+                {split && <th scope="col">Trace</th>}
               </tr>
             </thead>
             <tbody>
@@ -364,18 +373,22 @@ function SlowestTable({ slowest, now }: { slowest: SlowRequest[]; now: number })
                   </td>
                   <td className={s.num}>{formatMs(request.duration_ms)}</td>
                   <td className={`${s.num} ${request.status_code >= 500 ? l.bad : ""}`}>{request.status_code}</td>
-                  <td className={l.anatomyCell}>
-                    <AnatomyBar
-                      parts={drawn[index]}
-                      network={request.network}
-                      newConnections={request.new_connections}
-                      scale={scale}
-                    />
-                  </td>
-                  <td className={l.trace}>
-                    {request.trace_id ?? "—"}
-                    {request.version && <span className={s.under}>{request.version.slice(0, 7)}</span>}
-                  </td>
+                  {split && (
+                    <td className={l.anatomyCell}>
+                      <AnatomyBar
+                        parts={drawn[index]}
+                        network={request.network}
+                        newConnections={request.new_connections}
+                        scale={scale}
+                      />
+                    </td>
+                  )}
+                  {split && (
+                    <td className={l.trace}>
+                      {request.trace_id ?? "—"}
+                      {request.version && <span className={s.under}>{request.version.slice(0, 7)}</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

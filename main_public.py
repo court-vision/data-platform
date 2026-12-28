@@ -4,7 +4,7 @@ Court Vision Data Platform — Public Interface
 Serves the pipeline monitoring dashboard on a public-facing port
 (0.0.0.0:$PORT): the React app at / (core/spa.py) and, beside it, the routes
 the dashboard calls, all token-authed: its status API, the projections editor,
-the backend latency page, the metrics page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
+the latency page, the metrics page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
 and the engine's reprice. Live routes, cron reporting and the API docs stay on
 the private port (::8001) only.
 
@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 import metrics_client
+from metrics_client.asgi import QUIET, Timed
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
@@ -32,7 +33,7 @@ from core.health import health_response
 from cv_core.logging import setup_logging, get_logger
 from core.middleware import setup_middleware
 from core.settings import settings
-from core.spa import DIST, mount_dashboard
+from core.spa import DIST, EVERY_PATH, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
 from api.v1 import ai_spend, availability, dashboard, engine, latency, metrics, model_scores, pipelines, projections, quality, webhooks
@@ -86,10 +87,11 @@ app = FastAPI(
     openapi_url=None,
 )
 
-# Middlewares (order matters — first added = outermost)
+# Middlewares (order matters: the last one added is the outermost)
 app.add_middleware(RequestContextMiddleware)  # correlation id + one http_request log line
 app.add_middleware(DatabaseMiddleware)        # per-request connection on the loop thread
 setup_middleware(app)                         # exception handlers + CORS
+app.add_middleware(Timed, quiet={*QUIET, EVERY_PATH})     # how long each request took, all of the above included
 
 # Dashboard + pipeline triggers (triggers are token-authed via verify_pipeline_token)
 app.include_router(dashboard.router, prefix="/v1")
