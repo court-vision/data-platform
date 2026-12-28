@@ -131,8 +131,8 @@ export function Latency() {
         />
       )}
 
-      {/* A long window can take long, or be too much to answer: a shorter one stays a click away. The questions have the
-          same choice above, for as long as nothing has failed. */}
+      {/* A window can be too much to answer: a shorter one stays a click away. The questions have the same choice above, for as
+          long as nothing has failed. */}
       {!data && (query.error || !asks) && (
         <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
           <p className={s.empty}>{query.error ? "Nothing loaded. A shorter window may be answered." : "Loading. A shorter window is answered sooner."}</p>
@@ -221,6 +221,9 @@ const SPLIT_TEXT: readonly string[] = [
   "Network (ours) is time the data spent in transit between our own pieces: the trip between the browser and the api, which the browser times and sends back, and the api's hops to Postgres, Redis and our services, taken out of their colours.",
   "Outside our code is the share of the api's own time spent waiting on ESPN, Yahoo, the NBA, Claude, Postgres, Redis, Clerk or our other services.",
 ]
+
+/** A week or a month is read from the daily totals, which know less than the requests do. */
+const BY_DAY = "A week or a month is added up from the totals of each day (in UTC), so its p50, p95 and p99 are within 5%. Pick 24h to see who asked, and where the backend's time went."
 
 /** What the tags, the bars and the last column mean, for who asks. */
 function HowToRead() {
@@ -371,7 +374,7 @@ function RoutesBlock({
       text={
         <>
           Press a column's head to order by it, and again to turn it round. Total time is every request's time added up: what the route cost over
-          the window.{split && <> {every && "Only the backend says where its time goes. "}<HowToRead /></>}
+          the window.{data.by_day && ` ${BY_DAY}`}{split && <> {every && "Only the backend says where its time goes. "}<HowToRead /></>}
         </>
       }
     >

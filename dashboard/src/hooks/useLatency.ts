@@ -4,7 +4,7 @@ import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { LatencyWindow } from "@/lib/latency"
 import { useToken } from "@/lib/token"
 
-/** A minute is fresh enough for a page read by eye. A week or a month takes seconds to add up, and changes less. */
+/** A minute is fresh enough for a page read by eye. A week or a month changes less. */
 export function latencyRefetchMs(window: LatencyWindow): number {
   return window === "1h" || window === "24h" ? 60_000 : 5 * 60_000
 }

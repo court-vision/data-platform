@@ -115,13 +115,22 @@ export function LatencyRoute() {
 
               <BucketsTable route={data.route} window={data.window} />
 
-              <OursTable route={data.route} window={data.window} />
+              <OursTable route={data.route} window={data.window} tripsLeftOut={data.trips_left_out} />
 
               <NetworkTable route={data.route} window={data.window} />
             </>
           )}
 
-          <SlowestTable slowest={data.slowest} split={split} now={now} />
+          {data.by_day ? (
+            <Block title="Slowest requests">
+              <p className={s.empty}>
+                This route had too many requests in the last {data.window} to read each of them, so the numbers above are added up from the
+                totals of each day (in UTC): p50 and p95 are within 5%. Pick 24h to see its slowest requests{service === BACKEND && " and where the time went"}.
+              </p>
+            </Block>
+          ) : (
+            <SlowestTable slowest={data.slowest} split={split} now={now} />
+          )}
         </>
       )}
     </Page>
@@ -186,7 +195,7 @@ function BucketsTable({ route, window }: { route: RouteLatency; window: LatencyW
  * a timing for), and the api's hops to Postgres, Redis and our services
  * (Postgres and Redis estimated from a measured round trip).
  */
-function OursTable({ route, window }: { route: RouteLatency; window: LatencyWindow }) {
+function OursTable({ route, window, tripsLeftOut }: { route: RouteLatency; window: LatencyWindow; tripsLeftOut: boolean }) {
   const rows = oursRows(route.wire, route.browser)
   const timed = route.browser_requests
   const empty =
@@ -199,7 +208,7 @@ function OursTable({ route, window }: { route: RouteLatency; window: LatencyWind
       note={
         timed > 0 && timed < route.requests
           ? `per request · the browser's rows over the ${timed.toLocaleString()} of ${route.requests.toLocaleString()} requests a page timed`
-          : `per request, over the last ${window}`
+          : `per request, over the last ${window}${tripsLeftOut ? " · without the trip to the browser, which 24h has" : ""}`
       }
       text={
         <>
