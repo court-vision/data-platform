@@ -80,6 +80,11 @@ def test_any_other_key_is_refused(client, key):
     assert answer.status_code == 401 and "set-cookie" not in answer.headers
 
 
+def test_a_key_that_is_no_text_is_refused_like_any_other(client):
+    half = client.post(SIGN_IN, content=b'{"key": "\\ud800"}', headers={"Content-Type": "application/json"})
+    assert half.status_code == 401
+
+
 @pytest.mark.parametrize("key,says", [(None, "is not set"), ("  ", "is not set"), ("short", "is shorter than 32")])
 def test_without_a_key_worth_the_name_nobody_signs_in(client, monkeypatch, key, says):
     before = signed_in()

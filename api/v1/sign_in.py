@@ -26,7 +26,8 @@ class SignInReq(BaseModel):
 @router.post("/sign-in", response_model=BaseResponse)
 async def sign_in(asked: SignInReq, response: Response) -> BaseResponse:
     key = dashboard_key()
-    if not hmac.compare_digest(asked.key.get_secret_value().strip().encode(), key.encode()):
+    typed = asked.key.get_secret_value().strip().encode(errors="surrogatepass")     # JSON can carry half a character
+    if not hmac.compare_digest(typed, key.encode()):
         raise HTTPException(status_code=401, detail="That isn't the dashboard's key")
     response.set_cookie(COOKIE, new_session(key), max_age=int(LASTS.total_seconds()), path="/",
                         secure=True, httponly=True, samesite="strict")
