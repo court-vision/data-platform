@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
-import { DEFAULT_RANGE, type Counted, type JobRun, type TimelineRange } from "@/lib/timeline"
+import { type Counted, type JobRun, type TimelineRange } from "@/lib/timeline"
 import { useToken } from "@/lib/token"
 
 export type SchedulerRuns = Schemas["SchedulerRunsData"]
@@ -25,12 +25,12 @@ export function schedulerRunsQuery(hours: number) {
 }
 
 /**
- * Job runs over a window longer than the status payload's six hours. Idle at
- * the default range: those runs are already on the page.
+ * Job runs over a window of their own. Not `wanted` at the default range: the
+ * status payload brought those six hours, unless it couldn't be read.
  */
-export function useSchedulerRuns(hours: number) {
+export function useSchedulerRuns(hours: number, wanted: boolean) {
   const token = useToken()
-  return useQuery({ ...schedulerRunsQuery(hours), enabled: token !== null && hours !== DEFAULT_RANGE.hours })
+  return useQuery({ ...schedulerRunsQuery(hours), enabled: token !== null && wanted })
 }
 
 /** What the timeline is handed for a range past the default. */

@@ -45,7 +45,7 @@ per-date read: it is played on a night with no other game, three days after
 its teams are known, and the schedule is read weekly, so on 2026-12-11 nothing
 ran for it and its 22 lines arrived here on the next game night with no game to
 hang on. They then read as regular-season games to everything that tells the two
-apart by the game id: the Quality page's games check, and the box score
+apart by the game id: the check of the games' ids, and the box score
 settlement, which closes the book of a player whose lines and season totals
 count different games. So the pass makes the Cup final's game from its own
 lines when the schedule has not brought it (`cup_finals_to_add`), and a stored

@@ -60,7 +60,7 @@ def test_a_secret_in_an_address_does_not_go_along():
 
 @responses.activate
 def test_one_owner_missed_is_not_told_and_the_next_is_still_asked():
-    responses.post(BASE + "/v1/send", json={"title": "Bad Gateway", "status": 502}, status=502)
+    responses.post(BASE + "/v1/send", json={"title": "Unprocessable Entity", "status": 422}, status=422)
     responses.post(BASE + "/v1/send", json=SENT)
     with capture_logs() as logs:
         assert not tell()

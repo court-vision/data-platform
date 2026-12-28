@@ -2,7 +2,7 @@ import type { PipelineHealth } from "@/hooks/useDashboardStatus"
 
 export type PipelineState = "running" | "stuck" | "failed" | "success" | "never"
 
-/** What it takes to run a pipeline from a button: the Overview's rows and the
+/** What it takes to run a pipeline from a button: the Data page's rows and the
  * detail page's PipelineInfo both have these five. */
 export type Runnable = Pick<
   PipelineHealth,
@@ -35,6 +35,11 @@ export function pipelineState(pipeline: PipelineHealth): PipelineState {
   if (pipeline.last_status === "failed") return "failed"
   if (pipeline.last_status === "success") return "success"
   return pipeline.last_run_at ? "success" : "never"
+}
+
+/** A run that went wrong, or one that hangs. */
+export function needsALook(state: PipelineState): boolean {
+  return state === "failed" || state === "stuck"
 }
 
 export type CategoryKey = "live" | "pre_game" | "post_game" | "scheduled"
@@ -89,7 +94,7 @@ export function summarize(pipelines: PipelineHealth[]): HealthSummary {
   for (const pipeline of pipelines) {
     const state = pipelineState(pipeline)
     if (state === "running") summary.running += 1
-    else if (state === "failed" || state === "stuck") summary.failing += 1
+    else if (needsALook(state)) summary.failing += 1
     else if (state === "success") summary.healthy += 1
     else summary.neverRun += 1
   }

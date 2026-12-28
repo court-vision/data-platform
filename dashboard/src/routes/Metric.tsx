@@ -39,9 +39,9 @@ export function Metric() {
   const now = useNow()
   const data = query.data
   const metric = data?.metric
-  const back = { to: window === "30d" ? "/metrics" : `/metrics?window=${window}`, label: "Metrics" }
+  const back = { to: window === "30d" ? "/" : `/?window=${window}`, label: "Overview" }
 
-  if (data?.available && !metric) return <Lost title={`No metric ${name} from ${service}`} back={{ ...back, label: "Back to metrics" }} />
+  if (data?.available && !metric) return <Lost title={`No metric ${name} from ${service}`} back={{ ...back, label: "Back to the overview" }} />
 
   return (
     <Page>

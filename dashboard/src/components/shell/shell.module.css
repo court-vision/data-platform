@@ -10,24 +10,92 @@
   gap: 7px;
 }
 
-/* The page's icon stands in for its word where ten words don't fit: a phone's bottom bar, and a tablet's top one beside its controls. */
+/* A phone's tabs stand along the bottom edge, an icon over each word. */
 .tabIcon {
   display: none;
   flex-shrink: 0;
 }
 
-@media (max-width: 1239.98px) {
+@media (max-width: 767.98px) {
+  .tab {
+    flex-direction: column;
+    gap: 4px;
+    font-size: 10px;
+  }
+
   .tabIcon {
     display: inline-block;
   }
+}
 
-  .tabLabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+.more {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.moreLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.moreArrow {
+  flex-shrink: 0;
+  margin-left: -2px;
+  transition: transform 120ms ease;
+}
+
+.more[data-state="open"] {
+  color: var(--text);
+}
+
+.more[data-state="open"] .moreArrow {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 767.98px) {
+  .moreArrow {
+    display: none;
+  }
+}
+
+.morePage {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.morePage:hover,
+.morePage:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.morePage svg {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.morePage[aria-current="page"] svg {
+  color: var(--accent);
+}
+
+.moreText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.moreKey {
+  margin-left: auto;
+}
+
+/* No keyboard to press it on. */
+@media (max-width: 767.98px) {
+  .moreKey {
+    display: none;
   }
 }
 
@@ -37,13 +105,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
-}
-
-/* Where the tabs are words and need its room: the lit one and the page's title say the same. */
-@media (min-width: 1240px) and (max-width: 1659.98px) {
-  .context {
-    display: none;
-  }
 }
 
 /* ---------------------------------------------------------------- sheet */

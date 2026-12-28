@@ -33,7 +33,7 @@ import {
 
 function route(overrides: Partial<RouteLatency>): RouteLatency {
   return {
-    method: "GET", route: "/v1/x", requests: 1, people: 0, errors: 0,
+    service: "backend", method: "GET", route: "/v1/x", requests: 1, people: 0, errors: 0,
     p50_ms: 10, p95_ms: 20, p99_ms: 30, mean_ms: 12, max_ms: 40, parts: {}, calls: {},
     network: {}, network_requests: 0, new_connections: {}, open_ms: {},
     wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
@@ -161,6 +161,17 @@ describe("latency", () => {
     ])
   })
 
+  test("by service, the costliest route of each first, and by tag the ones that don't say what they call last", () => {
+    const query = route({ service: "sqlmate", route: "/query", requests: 9 })
+    const rare = route({ route: "/v1/rare", parts: { espn: 9, app: 3 } })
+    const busy = route({ route: "/v1/busy", requests: 50, parts: { postgres: 3, app: 9 } })
+    const names = (routes: RouteLatency[]) => routes.map((r) => r.route)
+    expect(names(sortRoutes([query, rare, busy], "service"))).toEqual(["/v1/busy", "/v1/rare", "/query"])
+    expect(names(sortRoutes([query, rare, busy], "service", "desc"))).toEqual(["/query", "/v1/busy", "/v1/rare"])
+    expect(names(sortRoutes([query, rare, busy], "tag"))).toEqual(["/v1/rare", "/v1/busy", "/query"])
+    expect(names(sortRoutes([query, rare, busy], "tag", "desc"))).toEqual(["/v1/busy", "/v1/rare", "/query"])
+  })
+
   test("formats milliseconds, shares and calls for reading", () => {
     expect([formatMs(4.25), formatMs(86.4), formatMs(1240), formatMs(12400), formatMs(null)]).toEqual(["4.3 ms", "86 ms", "1.24 s", "12.4 s", "—"])
     expect([formatShare(0.004), formatShare(0.42), formatShare(null)]).toEqual(["<1%", "42%", "—"])
@@ -178,18 +189,19 @@ describe("latency", () => {
   test("the window and order come from the URL, unknown values fall back", () => {
     expect([parseWindow("7d"), parseWindow("2d"), parseWindow(null)]).toEqual(["7d", "24h", "24h"])
     // "time", "p95" and "requests" were the picker's: their addresses still work.
-    expect([parseSort("p95"), parseSort("requests"), parseSort("outside"), parseSort("vibes"), parseSort(null)]).toEqual([
-      "p95", "requests", "outside", "time", "time",
+    expect([parseSort("p95"), parseSort("requests"), parseSort("service"), parseSort("vibes"), parseSort(null)]).toEqual([
+      "p95", "requests", "service", "time", "time",
     ])
     expect([parseDirection(null, "time"), parseDirection(null, "route"), parseDirection(null, "tag"), parseDirection("asc", "p95"), parseDirection("up", "p95")]).toEqual([
       "desc", "asc", "asc", "asc", "desc",
     ])
-    expect(routeHref({ method: "GET", route: "/v1/players/{player_id}/stats" }, "7d")).toBe(
+    expect(routeHref({ service: "backend", method: "GET", route: "/v1/players/{player_id}/stats" }, "7d")).toBe(
       "/latency/route?method=GET&route=%2Fv1%2Fplayers%2F%7Bplayer_id%7D%2Fstats&window=7d",
     )
-    expect(routeHref({ method: "POST", route: "/v1/x" }, "24h")).toBe("/latency/route?method=POST&route=%2Fv1%2Fx")
-    expect(routeHref({ method: "POST", route: "/query" }, "24h", "sqlmate")).toBe("/latency/route?method=POST&route=%2Fquery&service=sqlmate")
-    expect(latencyHref("24h", "backend")).toBe("/latency")
+    expect(routeHref({ service: "backend", method: "POST", route: "/v1/x" }, "24h")).toBe("/latency/route?method=POST&route=%2Fv1%2Fx")
+    expect(routeHref({ service: "sqlmate", method: "POST", route: "/query" }, "24h")).toBe("/latency/route?method=POST&route=%2Fquery&service=sqlmate")
+    expect(latencyHref("24h", "all")).toBe("/latency")
+    expect(latencyHref("24h", "backend")).toBe("/latency?service=backend")
     expect(latencyHref("1h", "sqlmate")).toBe("/latency?window=1h&service=sqlmate")
   })
 

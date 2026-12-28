@@ -56,6 +56,7 @@ class LatencyStats(ApiModel):
 class RouteLatency(LatencyStats):
     """One route (method + path template) over the window."""
 
+    service: str
     method: str
     route: str
     people: int = Field(default=0, description="How many different people asked, where the service knows who does")
@@ -88,14 +89,35 @@ class RouteLatency(LatencyStats):
     browser_requests: int = Field(default=0, description="Requests a page sent its own timing back for")
 
 
-class LatencyOverview(ApiModel):
+class ServiceLatency(LatencyStats):
+    """All of one service's requests over the window."""
+
     service: str
+
+
+class TimedMetric(ApiModel):
+    """Something else that a service times: a call to another, a job, a model's answer."""
+
+    service: str
+    name: str
+    about: str
+    points: int
+    failed: int
+    p50_ms: Optional[float]
+    p95_ms: Optional[float]
+    max_ms: Optional[float]
+
+
+class LatencyOverview(ApiModel):
+    service: str = Field(description="Whose requests these are: a service's, or `all` of theirs")
     services: list[str] = Field(description="Every service that measures its requests")
     window: LatencyWindow
     since: datetime
     until: datetime
     available: bool = Field(description="False until the backend's migration has created the metrics tables")
     totals: LatencyStats
+    by_service: list[ServiceLatency] = Field(default_factory=list, description="Of all services: each one, the busiest first")
+    timed: list[TimedMetric] = Field(default_factory=list, description="What else they time, in ms, the slowest first")
     routes: list[RouteLatency] = Field(description="Most total time first (requests × mean)")
 
 

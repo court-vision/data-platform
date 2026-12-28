@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import metrics
-from schemas.metrics import MetricAlert, MetricDetail, MetricsOverview, MetricSummary
+from schemas.metrics import MetricAlert, MetricDetail, MetricsNow, MetricsOverview, MetricSummary, ServiceUp
 
 pytestmark = pytest.mark.api
 
@@ -41,7 +41,12 @@ def client(monkeypatch):
         calls.append((service, name, window, outcome))
         return MetricDetail(window=window, available=client.available, metric=MOVES if name == MOVES.name else None, **WINDOW)
 
+    def now():
+        return MetricsNow(since=AT, until=AT, available=client.available, alerts=[alert(2)],
+                          up=[ServiceUp(service="clock", state="up", at=AT), ServiceUp(service="flows", state="down", at=AT)])
+
     monkeypatch.setattr(metrics, "run_in_db_thread", direct)
+    monkeypatch.setattr(metrics, "build_now", now)
     monkeypatch.setattr(metrics, "build_overview", overview)
     monkeypatch.setattr(metrics, "build_metric", one)
     app = FastAPI()
@@ -51,7 +56,7 @@ def client(monkeypatch):
     return client
 
 
-@pytest.mark.parametrize("path", ["/v1/dashboard/metrics", "/v1/dashboard/metrics/one?service=backend&name=espn.move"])
+@pytest.mark.parametrize("path", ["/v1/dashboard/metrics", "/v1/dashboard/metrics/now", "/v1/dashboard/metrics/one?service=backend&name=espn.move"])
 def test_it_needs_the_token(client, path):
     assert client.get(path).status_code in (401, 403)
     assert client.calls == []
@@ -63,6 +68,12 @@ def test_every_metric_over_thirty_days_unless_asked(client):
     client.get("/v1/dashboard/metrics?window=7d", headers=_AUTH)
     assert client.calls == [("overview", "30d"), ("overview", "7d")]
     assert client.get("/v1/dashboard/metrics?window=1h", headers=_AUTH).status_code == 422
+
+
+def test_the_last_24_hours(client):
+    body = client.get("/v1/dashboard/metrics/now", headers=_AUTH).json()
+    assert body["message"] == "1 of 2 services up, 1 open alerts"
+    assert [up["state"] for up in body["data"]["up"]] == ["up", "down"]
 
 
 def test_one_metric_and_only_its_failures(client):
@@ -77,5 +88,5 @@ def test_one_metric_and_only_its_failures(client):
 
 def test_before_the_tables_are_there(client):
     client.available = False
-    for path in ("", "/one?service=backend&name=espn.move"):
+    for path in ("", "/now", "/one?service=backend&name=espn.move"):
         assert "No metrics yet" in client.get(f"/v1/dashboard/metrics{path}", headers=_AUTH).json()["message"]

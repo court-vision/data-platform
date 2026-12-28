@@ -18,7 +18,7 @@ export function useRunQualityChecks() {
       else toast.success("Data checks passed", { description: summary })
     },
     onError: (error) => toast.error("Data checks failed to run", { description: error.message }),
-    // The Overview's panel and the quality pages both show the run that just landed.
+    // The Data page and a run's own page both show the run that just landed.
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["dashboard", "status"] }),

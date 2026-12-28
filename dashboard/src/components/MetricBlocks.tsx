@@ -23,67 +23,77 @@ export function NoneYet() {
 
 const levelTone = (level: string): Tone => (level === "critical" ? "down" : "warn")
 
-interface AlertsProps {
+interface OpenProps {
   alerts: MetricAlert[]
-  /** How many closed in the window, which can be more than `alerts` holds. */
-  closedInAll: number
   now: number
   window: MetricsWindow
   named?: boolean
 }
 
+interface AlertsProps extends OpenProps {
+  /** How many closed in the window, which can be more than `alerts` holds. */
+  closedInAll: number
+}
+
 /** The problems there are now, each with what to do about it, then those that ended in the window. */
 export function Alerts({ alerts, closedInAll, now, window, named = true }: AlertsProps) {
-  const open = openAlerts(alerts)
   const closed = alerts.filter((alert) => alert.closed_at != null)
   return (
     <>
-      <Block title="Open alerts" count={open.length} countTone={open.length > 0 ? "down" : undefined}>
-        {open.length === 0 ? (
-          <p className={s.empty}>Nothing is wrong right now.</p>
-        ) : (
-          <ul className={m.alerts}>
-            {open.map((alert) => (
-              <li key={alert.id} className={m.alert} data-tone={levelTone(alert.level)}>
-                <div className={m.alertHead}>
-                  <span className={m.alertTitle}>{alert.title}</span>
-                  <Tag tone={levelTone(alert.level)}>{alert.level}</Tag>
-                </div>
-                <p className={m.alertDo}>{alert.what_to_do}</p>
-                <div className={m.alertFacts}>
-                  {named && (
-                    <>
-                      <Link to={metricHref({ service: alert.service, name: alert.metric }, window)} className={s.textLink}>
-                        {alert.metric}
-                      </Link>
-                      <Sep />
-                    </>
-                  )}
-                  {alert.subject && (
-                    <>
-                      <span>{alert.subject}</span>
-                      <Sep />
-                    </>
-                  )}
-                  <span>since {formatCentral(alert.opened_at)}</span>
-                  <Sep />
-                  <span>
-                    {alert.failures} {alert.failures === 1 ? "failure" : "failures"}, the last {relativeTime(alert.last_at, now)}
-                  </span>
-                  {alert.why && (
-                    <>
-                      <Sep />
-                      <span>{alert.why}</span>
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Block>
+      <OpenAlerts alerts={alerts} now={now} window={window} named={named} />
       {closed.length > 0 && <Closed alerts={closed} inAll={closedInAll} window={window} named={named} />}
     </>
+  )
+}
+
+/** The problems there are now, each with what to do about it. */
+export function OpenAlerts({ alerts, now, window, named = true }: OpenProps) {
+  const open = openAlerts(alerts)
+  return (
+    <Block title="Open alerts" count={open.length} countTone={open.length > 0 ? "down" : undefined}>
+      {open.length === 0 ? (
+        <p className={s.empty}>Nothing is wrong right now.</p>
+      ) : (
+        <ul className={m.alerts}>
+          {open.map((alert) => (
+            <li key={alert.id} className={m.alert} data-tone={levelTone(alert.level)}>
+              <div className={m.alertHead}>
+                <span className={m.alertTitle}>{alert.title}</span>
+                <Tag tone={levelTone(alert.level)}>{alert.level}</Tag>
+              </div>
+              <p className={m.alertDo}>{alert.what_to_do}</p>
+              <div className={m.alertFacts}>
+                {named && (
+                  <>
+                    <Link to={metricHref({ service: alert.service, name: alert.metric }, window)} className={s.textLink}>
+                      {alert.metric}
+                    </Link>
+                    <Sep />
+                  </>
+                )}
+                {alert.subject && (
+                  <>
+                    <span>{alert.subject}</span>
+                    <Sep />
+                  </>
+                )}
+                <span>since {formatCentral(alert.opened_at)}</span>
+                <Sep />
+                <span>
+                  {alert.failures} {alert.failures === 1 ? "failure" : "failures"}, the last {relativeTime(alert.last_at, now)}
+                </span>
+                {alert.why && (
+                  <>
+                    <Sep />
+                    <span>{alert.why}</span>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Block>
   )
 }
 

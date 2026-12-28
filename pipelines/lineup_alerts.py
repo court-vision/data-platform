@@ -18,7 +18,8 @@ taken as due: only the window's end is checked. Run without `team_ids` (by hand)
 it gates itself in two stages: the broad window before the first tip, then each
 team's own.
 
-Each email or push goes the way the owner picked for its kind of alert
+Each alert is sent by the notification service (services/notifier.py), as an email or a push:
+the way the owner picked for its kind
 (cv_core.alert_channels): the suggestions as `lineup_alert`, what auto-lineup did or
 couldn't do as `auto_lineup`. A team whose suggestions are picked Off isn't evaluated
 at all (nothing would reach anyone); one whose auto-lineup alert is Off still has its
@@ -36,8 +37,9 @@ import time as time_mod
 from datetime import datetime, timedelta, time
 
 import pytz
-from cv_core.alert_channels import AUTO_LINEUP, LINEUP_ALERT, OFF, channel_for
 
+from cv_core import notifications
+from cv_core.alert_channels import AUTO_LINEUP, LINEUP_ALERT, OFF, channel_for
 from cv_core.logging import get_correlation_id
 from core.settings import settings
 from cv_core.db.models.users import User
@@ -49,7 +51,7 @@ from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
 from services import ops_checks
 from services.backend_client import OUTCOME_UNAVAILABLE, LineupEvaluation, backend_client_from_settings
-from services.notification_service import NotificationService
+from services.notifier import notifier_from_settings
 from services.pre_game_schedule import EASTERN, LINEUP_ALERTS, TeamPreGame, windows
 
 # The two notification types that share the one-row-per-team-day dedup.
@@ -94,7 +96,7 @@ class LineupAlertsPipeline(BasePipeline):
     def __init__(self):
         super().__init__()
         self.backend_client = backend_client_from_settings()
-        self.notification_service = NotificationService()
+        self.notifier = notifier_from_settings()
         self._unavailable_count = 0
 
     def execute(self, ctx: PipelineContext) -> None:
@@ -287,30 +289,17 @@ class LineupAlertsPipeline(BasePipeline):
         # Asked to apply, the backend answers `planned` only when it may not write (roster
         # writes off): auto-lineup's alert then, so it goes the way the owner picked for that
         auto = bool(getattr(effective_prefs, "auto_lineup_enabled", False))
+        key = f"lineup/{team.team_id}/{today}/{outcome}"
         if outcome == "planned":
-            result = self.notification_service.send_lineup_alert(
-                user=user,
-                team=team,
-                moves=moves,
-                unfilled=unfilled,
-                first_game_time=earliest_game_time,
-                prefs=effective_prefs,
-                kind=AUTO_LINEUP if auto else LINEUP_ALERT,
-            )
+            result = self.notifier.alert(user.user_id, key, notifications.lineup_alert(
+                team, moves, unfilled, earliest_game_time, kind=AUTO_LINEUP if auto else LINEUP_ALERT))
             self._record_email(ctx, user, team, today, "lineup_alert", result, evaluation)
             ctx.log.info("alert_sent", move_count=len(moves), success=result.success, **log_fields)
             return
 
         if outcome == "applied":
-            result = self.notification_service.send_auto_lineup_summary(
-                user=user,
-                team=team,
-                moves=moves,
-                unfilled=unfilled,
-                first_game_time=earliest_game_time,
-                prefs=effective_prefs,
-                verified=evaluation.verified,
-            )
+            result = self.notifier.alert(user.user_id, key, notifications.auto_lineup(
+                team, moves, unfilled, earliest_game_time, verified=evaluation.verified))
             # The lineup was set whether or not the summary email went out, so today settles
             # either way: a `failed` row would fall outside SETTLED_STATUSES and the next poll
             # would evaluate with apply=True again. `skipped` leaves sent_at null and keeps the
@@ -320,7 +309,6 @@ class LineupAlertsPipeline(BasePipeline):
                 notification_type="auto_lineup",
                 status="sent" if result.success and not result.muted else "skipped",
                 alert_data=self._alert_data(evaluation),
-                resend_message_id=result.message_id,
                 error_message=result.error,
             )
             ctx.increment_records()
@@ -356,16 +344,9 @@ class LineupAlertsPipeline(BasePipeline):
             if not typed_auth and any(marker in reason.lower() for marker in _AUTH_REASON_MARKERS):
                 extra_lines.append(_AUTH_HINT)
             # Auto-lineup tried and couldn't: what it did (here, nothing) is the auto-lineup alert's
-            result = self.notification_service.send_lineup_alert(
-                user=user,
-                team=team,
-                moves=moves,
-                unfilled=unfilled,
-                first_game_time=earliest_game_time,
-                prefs=effective_prefs,
-                extra_lines=extra_lines,
-                kind=AUTO_LINEUP if auto else LINEUP_ALERT,
-            )
+            result = self.notifier.alert(user.user_id, key, notifications.lineup_alert(
+                team, moves, unfilled, earliest_game_time, extra_lines=extra_lines,
+                kind=AUTO_LINEUP if auto else LINEUP_ALERT))
             self._record_email(ctx, user, team, today, "lineup_alert", result, evaluation)
             ctx.log.warning("auto_lineup_not_applied", move_count=len(moves), email_success=result.success, **log_fields)
             return
@@ -410,7 +391,6 @@ class LineupAlertsPipeline(BasePipeline):
             notification_type=notification_type,
             status="skipped" if result.muted else "sent" if result.success else "failed",
             alert_data=self._alert_data(evaluation),
-            resend_message_id=result.message_id,
             error_message=result.error,
         )
         if result.muted:
@@ -440,14 +420,14 @@ class LineupAlertsPipeline(BasePipeline):
             pass
 
         ep = _EffectivePrefs()
-        for field in ["lineup_alerts_enabled", "alert_minutes_before", "auto_lineup_enabled", "email"]:
+        for field in ["lineup_alerts_enabled", "alert_minutes_before", "auto_lineup_enabled"]:
             team_val = getattr(team_pref, field, None)
             setattr(ep, field, team_val if team_val is not None else getattr(global_prefs, field))
         return ep
 
     @staticmethod
     def _channel(kind: str, prefs, team_pref) -> str:
-        """How the owner picked to hear this kind of alert on this team (the sender reads the same
+        """How the owner picked to hear this kind of alert on this team (the notifier reads the same
         rows again when it sends; this is the early look that spares a call nobody would see)."""
         return channel_for(
             kind,
@@ -533,7 +513,6 @@ class LineupAlertsPipeline(BasePipeline):
         notification_type: str = "lineup_alert",
         status: str = "pending",
         alert_data: str | None = None,
-        resend_message_id: str | None = None,
         error_message: str | None = None,
     ) -> NotificationLog:
         """Write today's row for (user, team, type): update the existing one or create it.
@@ -551,7 +530,6 @@ class LineupAlertsPipeline(BasePipeline):
         if existing is not None:
             existing.status = status
             existing.alert_data = alert_data
-            existing.resend_message_id = resend_message_id
             existing.error_message = error_message
             existing.sent_at = sent_at
             existing.save()
@@ -564,7 +542,6 @@ class LineupAlertsPipeline(BasePipeline):
             notification_date=today,
             alert_data=alert_data,
             status=status,
-            resend_message_id=resend_message_id,
             error_message=error_message,
             sent_at=sent_at,
         )

@@ -7,6 +7,8 @@ export type RouteLatencyDetail = Schemas["RouteLatencyDetail"]
 export type LatencyBin = Schemas["LatencyBin"]
 export type SlowRequest = Schemas["SlowRequest"]
 export type LatencyStats = Schemas["LatencyStats"]
+export type ServiceLatency = Schemas["ServiceLatency"]
+export type TimedMetric = Schemas["TimedMetric"]
 
 export type LatencyWindow = "1h" | "24h" | "7d" | "30d"
 
@@ -21,8 +23,11 @@ export function parseWindow(raw: string | null): LatencyWindow {
   return WINDOWS.some((option) => option.key === raw) ? (raw as LatencyWindow) : "24h"
 }
 
-/** The service the page opens on. The only one so far that says where a request's time went. */
-export const DEFAULT_SERVICE = "backend"
+/** Every service at once: what the page opens on. */
+export const ALL = "all"
+
+/** The only service so far that says where a request's time went, and that asks the features service. */
+export const BACKEND = "backend"
 
 /** Whether any of the routes says where its time went. One that says only how long it took has nothing to split. */
 export function hasSplit(routes: Pick<RouteLatency, "parts">[]): boolean {
@@ -30,19 +35,19 @@ export function hasSplit(routes: Pick<RouteLatency, "parts">[]): boolean {
 }
 
 /** A column the route table can be ordered by: its head is the control. */
-export type Sort = "tag" | "route" | "requests" | "people" | "time" | "p50" | "p95" | "p99" | "errors" | "outside"
+export type Sort = "tag" | "service" | "route" | "requests" | "people" | "time" | "p50" | "p95" | "p99" | "errors" | "outside"
 export type Direction = "asc" | "desc"
 
-const SORT_KEYS: readonly Sort[] = ["tag", "route", "requests", "people", "time", "p50", "p95", "p99", "errors", "outside"]
+const SORT_KEYS: readonly Sort[] = ["tag", "service", "route", "requests", "people", "time", "p50", "p95", "p99", "errors", "outside"]
 
 /** The order "time" (the default) and "p95"/"requests" (from before the heads) addresses keep working. */
 export function parseSort(raw: string | null): Sort {
   return SORT_KEYS.includes(raw as Sort) ? (raw as Sort) : "time"
 }
 
-/** A column's first order when its head is clicked: tags in their order, routes A to Z, numbers biggest first. */
+/** A column's first order when its head is clicked: tags in their order, names A to Z, numbers biggest first. */
 export function defaultDirection(sort: Sort): Direction {
-  return sort === "route" || sort === "tag" ? "asc" : "desc"
+  return sort === "route" || sort === "service" || sort === "tag" ? "asc" : "desc"
 }
 
 export function parseDirection(raw: string | null, sort: Sort): Direction {
@@ -54,10 +59,10 @@ export function totalTime(route: RouteLatency): number | null {
   return route.mean_ms == null ? null : route.requests * route.mean_ms
 }
 
-function sortValue(route: RouteLatency, sort: Exclude<Sort, "route">): number | null {
+function sortValue(route: RouteLatency, sort: Exclude<Sort, "route" | "service">): number | null {
   switch (sort) {
     case "tag":
-      return ROUTE_TAGS.indexOf(routeTag(route.parts))
+      return hasSplit([route]) ? ROUTE_TAGS.indexOf(routeTag(route.parts)) : null
     case "requests":
       return route.requests
     case "people":
@@ -77,18 +82,19 @@ function sortValue(route: RouteLatency, sort: Exclude<Sort, "route">): number | 
   }
 }
 
-const byName = (a: RouteLatency, b: RouteLatency) => a.route.localeCompare(b.route) || a.method.localeCompare(b.method)
+const byName = (a: RouteLatency, b: RouteLatency) => a.route.localeCompare(b.route) || a.method.localeCompare(b.method) || a.service.localeCompare(b.service)
 
-/** Within one tag, the costliest route first. */
+/** Within one tag or service, the costliest route first. */
 const byCost = (a: RouteLatency, b: RouteLatency) => (totalTime(b) ?? 0) - (totalTime(a) ?? 0) || byName(a, b)
 
 /**
  * Routes in a column's order. A route with no value there goes last either
- * way; ties go A to Z, except under one tag, where the costliest goes first.
+ * way; ties go A to Z, except under one tag or service, where the costliest goes first.
  */
 export function sortRoutes(routes: RouteLatency[], sort: Sort, direction: Direction = defaultDirection(sort)): RouteLatency[] {
   const sign = direction === "asc" ? 1 : -1
   if (sort === "route") return [...routes].sort((a, b) => sign * byName(a, b))
+  if (sort === "service") return [...routes].sort((a, b) => sign * a.service.localeCompare(b.service) || byCost(a, b))
   const tie = sort === "tag" ? byCost : byName
   return [...routes].sort((a, b) => {
     const x = sortValue(a, sort)
@@ -499,19 +505,19 @@ export function formatCalls(calls: number | null | undefined): string {
   return `${rounded} ${rounded === 1 ? "call" : "calls"}`
 }
 
-/** The route page's address for one route, keeping the window and the service. */
-export function routeHref(route: Pick<RouteLatency, "method" | "route">, window: LatencyWindow, service = DEFAULT_SERVICE): string {
+/** The route page's address for one route, keeping the window. */
+export function routeHref(route: Pick<RouteLatency, "service" | "method" | "route">, window: LatencyWindow): string {
   const params = new URLSearchParams({ method: route.method, route: route.route })
   if (window !== "24h") params.set("window", window)
-  if (service !== DEFAULT_SERVICE) params.set("service", service)
+  if (route.service !== BACKEND) params.set("service", route.service)
   return `/latency/route?${params.toString()}`
 }
 
-/** The way back from a route's page to the table it was opened from. */
+/** The address of one service's timings, or of all of them. */
 export function latencyHref(window: LatencyWindow, service: string): string {
   const params = new URLSearchParams()
   if (window !== "24h") params.set("window", window)
-  if (service !== DEFAULT_SERVICE) params.set("service", service)
+  if (service !== ALL) params.set("service", service)
   return params.size > 0 ? `/latency?${params.toString()}` : "/latency"
 }
 

@@ -380,7 +380,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
         )
         for r in rows
     ]
-    # All time, as the Overview row reads it: not only the rows above.
+    # All time, as the Data page's row reads it: not only the rows above.
     latest_success = PipelineRun.get_latest_successful(db_name)
     last_success_at = (latest_success.completed_at or latest_success.started_at) if latest_success else None
     return PipelineRunsData(
@@ -403,7 +403,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 # capped at 8,000, which a day of noon tips still passes.
 SCHEDULER_DEFAULT_HOURS = 6
 SCHEDULER_MAX_HOURS = 7 * 24
-# A window of up to 6 hours (?hours=1..6; the Overview's own six ride on the
+# A window of up to 6 hours (?hours=1..6; the Data page's own six ride on the
 # status payload) still comes as rows: at most some 5,000 at the 5-second tick.
 SCHEDULER_MAX_RUNS = 8000
 SCHEDULER_ROWS_MAX_HOURS = SCHEDULER_DEFAULT_HOURS
@@ -422,7 +422,7 @@ async def get_scheduler_runs(
 ) -> SchedulerRunsResponse:
     """
     gofer's job runs over a longer window than the status payload's
-    six hours, for the Overview's range selector. Newest first.
+    six hours, for the Data page's range selector. Newest first.
 
     Up to 6 hours: every run, and `truncated` says the window held more than
     the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets`
@@ -627,6 +627,8 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
     When the job's run is more recent than PipelineRun.started_at, it is used
     for last_run_at and last_status. PipelineRun data
     is still used for error_streak, records_processed, and is_running.
+    A job's success never hides a pipeline's own failure: several pipelines
+    share a job, and the run that went well may not have been this one's.
 
     Runs synchronously — caller must wrap in asyncio.to_thread.
     """
@@ -682,7 +684,11 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
         job_run = job_latest.get(config.cron_job_name) if config.cron_job_name else None
         pipeline_run_at: datetime | None = _naive(latest_run.started_at) if latest_run else None
 
-        if job_run is not None and (pipeline_run_at is None or job_run.triggered_at > pipeline_run_at):
+        if (
+            job_run is not None
+            and (pipeline_run_at is None or job_run.triggered_at > pipeline_run_at)
+            and not (job_run.result == "success" and latest_run is not None and latest_run.status == "failed")
+        ):
             last_run_at = job_run.triggered_at
             # A finished run is always "success" or "failed" (never None); is_running is reported separately.
             last_status = "success" if job_run.result == "success" else "failed"

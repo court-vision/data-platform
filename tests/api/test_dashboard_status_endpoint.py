@@ -1,4 +1,6 @@
 import os
+import uuid
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +10,7 @@ from peewee import SqliteDatabase
 
 from api.v1 import dashboard
 from cv_core.db.models.pipeline_run import PipelineRun
+from schemas.dashboard import JobRun
 
 
 class _FakeJobManager:
@@ -132,23 +135,46 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
     assert body["data"]["quality_failed_checks"][0]["check_name"] == "player_game_stats_non_negative_minutes"
 
 
-@pytest.mark.api
-def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks(monkeypatch) -> None:
-    # The Overview's Run button posts what its row says. The availability route
-    # skips a call with no source due, the news-claims route one with no item
-    # unread, and the daily-rankings route one whose day is stored, so without
-    # ?force=true Run did nothing.
-    # The runs' table is bound to in-memory SQLite (schema stripped), empty.
+@pytest.fixture
+def run_tables(monkeypatch):
+    """The pipelines' runs, empty, in SQLite in memory (which has no schemas), and no run of a job."""
     monkeypatch.setattr(PipelineRun._meta, "schema", None)
     monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {})
     db = SqliteDatabase(":memory:")
     with db.bind_ctx([PipelineRun]):
         db.create_tables([PipelineRun])
-        rows = dashboard._build_pipeline_health()
+        yield
+
+
+@pytest.mark.api
+def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks(run_tables) -> None:
+    # The Overview's Run button posts what its row says. The availability route
+    # skips a call with no source due, the news-claims route one with no item
+    # unread, and the daily-rankings route one whose day is stored, so without
+    # ?force=true Run did nothing.
+    rows = dashboard._build_pipeline_health()
 
     assert [row.name for row in rows if row.force_on_run] == [
         "availability", "news_claims", "live_projection", "daily_rankings",
     ]
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("own, job, shown", [
+    ("failed", "success", "failed"),    # the morning's next look went well, and the analyst still failed
+    ("success", "failure", "failed"),   # the job has failed since
+    ("success", "success", "success"),
+])
+def test_a_job_that_went_well_never_hides_a_pipelines_own_failure(run_tables, monkeypatch, own, job, shown) -> None:
+    ran = datetime(2026, 12, 28, 8, 20)
+    PipelineRun.create(id=uuid.uuid4(), pipeline_name="analyst", started_at=ran, completed_at=ran, status=own)
+    next_look = JobRun(id="1", job_name="daily-rankings", triggered_at=ran + timedelta(minutes=5), result=job, duration_seconds=0.01)
+    monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {"daily-rankings": next_look})
+
+    analyst = next(row for row in dashboard._build_pipeline_health() if row.name == "analyst")
+
+    assert analyst.last_status == shown
+    assert (analyst.last_success_at is None) == (own == "failed")
 
 
 # --- GET /v1/dashboard/services -------------------------------------------

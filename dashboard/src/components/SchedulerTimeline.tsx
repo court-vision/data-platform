@@ -16,7 +16,7 @@ import {
   type TimelineRange,
 } from "@/lib/timeline"
 import s from "./sheet.module.css"
-import o from "./overview.module.css"
+import o from "./data.module.css"
 
 /**
  * How many of a group's troubled runs its popover lists before it says "and N
