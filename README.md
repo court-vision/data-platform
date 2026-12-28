@@ -91,7 +91,7 @@ data-platform/
 │   ├── base.py              # The connection pool, plugged into cv-core's tables; init_db(), close_db()
 │   └── models/              # Only the tables the backend never touches; the rest are cv_core.db.models
 │       ├── data_quality_run.py / data_quality_check.py
-│       └── nba/             # PipelineBatch (every batch *decision*), CronJobRun, PlayoffSeries,
+│       └── nba/             # PipelineBatch (every batch *decision*), PlayoffSeries,
 │                            # ModelScore, NightLine, NightPrice, MorningInputs, InjuryReport
 │
 ├── schemas/                 # Pydantic response models (pipeline, dashboard, quality)
@@ -299,7 +299,7 @@ Response models the dashboard consumes extend `schemas.common.ApiModel`, so fiel
 
 | Route | Endpoint | What it shows |
 |---|---|---|
-| `/` Overview | `/status` (30 s), `/services` (60 s), `/scheduler?hours=` (only past 6 h) | Every pipeline by category with a Run button, the scheduler timeline, data quality, batch jobs, what is deployed. The timeline looks back 6 h, 24 h, 3 d or 7 d (`?scheduler=24h\|3d\|7d` in the URL); runs that land in the same column are drawn as one mark in the worst colour among them, so a night of 5-second polls stays readable and a failure still shows; such a mark opens onto its newest run (duration, HTTP status, and at 6 h the response body) and the runs in it that failed or were retried. Past 6 hours the columns are counted on the server |
+| `/` Overview | `/status` (30 s), `/services` (60 s), `/scheduler?hours=` (only past 6 h) | Every pipeline by category with a Run button, the scheduler timeline, data quality, batch jobs, what is deployed. The timeline looks back 6 h, 24 h, 3 d or 7 d (`?scheduler=24h\|3d\|7d` in the URL); runs that land in the same column are drawn as one mark in the worst colour among them, so a night of 5-second polls stays readable and a failure still shows; such a mark opens onto its newest run (duration, HTTP status, why it failed, the request id) and the runs in it that failed or were retried. Past 6 hours the columns are counted on the server |
 | `/data` Data | `/freshness` (60 s) | Every table a pipeline writes (`PipelineConfig.target_table`): the date it runs through, its last write, and whether that is what the season expects. Nightly tables are judged against the schedule's game days (post-game tables through the last settled night, pre-game tables through the last day whose first tip-off has passed); live, scheduled and conditional writers are shown, not judged |
 | `/projections` Projections | `/projections` (on open, after a write, on Refresh) | Court Vision's projection: every player's published line with our rank beside ESPN's, in points or 9-cat. A row opens onto the four lines it is built from, the versions of its adjustment, and the editor. An edit must be previewed (the line and the rank move) before it can be saved; a save republishes. Format, filter, sort, search and the open player are in the URL. Its second view (`?view=analyst`, reading `/projections/analyst` on open and on Refresh) is the analyst's morning, in shadow: each read with why the screen picked the player, what it came to, the note it left with the items it rests on and what it says against a note written by hand; the player on the live projection beside the second one; the widest moves between the two points boards; the morning's cost and the month against its cap. `?day=` picks an older morning and `?reads=changed\|trouble` narrows the reads; a name opens the player's row on his season note |
 | `/model` Model | `/model/lines` (30 min), `/model/lines/nights/{date}`, `/model/lines/players/{id}` | What the pricing model projected each morning against what happened that night, in one view: pick a stat, a night or a player and the rest follows, and the address keeps the pick. The season's chart (projected, actual, a flag where the model changed, how much closer than the usual lines alone it has been over four weeks), who made the night's miss, and why a line says what it says: the steps it was built in, each with the adopted ideas behind it. Above it, what has been wrong with the model for weeks |
@@ -373,7 +373,7 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/internal/pipelines/deploy` | Nightly production deploy: GitHub `repository_dispatch` (`nightly-deploy`) to the backend and data-platform repos. `?service=backend\|data_platform` limits it to one; `?source=manual` (dashboard) self-records the run in `nba.cron_job_runs`. Answers **502** `{"status":"error","error_code":"DEPLOY_DISPATCH_FAILED","data":{...}}` when any dispatch fails (so gofer would record a failure) |
+| `POST` | `/v1/internal/pipelines/deploy` | Nightly production deploy: GitHub `repository_dispatch` (`nightly-deploy`) to the backend and data-platform repos. `?service=backend\|data_platform` limits it to one. Nothing calls it today. Answers **502** `{"status":"error","error_code":"DEPLOY_DISPATCH_FAILED","data":{...}}` when any dispatch fails |
 
 ### Durable flows
 
@@ -389,13 +389,6 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `POST` | `/v1/internal/flows/news-reader/look` | One run of the news-claims reader, and its next look while it left work (`services/news_reader_flow.py`) |
 | `POST` | `/v1/internal/flows/timers` | Every time that is set, read from the database: the flows service asks when it starts and sets the ones it doesn't hold (`services/flow_timers.py`) |
 | `POST` | `/v1/internal/engine/reprice` | Have the pricing engine price again, for a change made by hand in the database: the Model page's Reprice now |
-
-### Cron Job Runs
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/v1/internal/cron/job-runs` | Ingest one gofer execution report: a row, and a point of `job.run` (see [Alerting](#alerting)) |
-| `GET` | `/v1/internal/cron/job-runs` | Recent runs for the dashboard timeline (`?limit`, `?job_name`) |
 
 ### Background Job Status
 
@@ -439,7 +432,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard/metrics` | Token | Every metric a service has said it measures, how its points ended on each day of the `?window=` (`7d`, `30d`, `90d`; default 30), typical and slow values, and the alerts open or closed in it (`services/metrics_service.py`). Days are UTC. Reads moxie's tables (`ops.metric*`, `ops.alerts`) and writes nothing; `available` is false until the backend's migration has made them |
 | `GET` | `/v1/dashboard/metrics/one` | Token | One metric of `?service=` and `?name=` over the `?window=`: the same by day and by subject, why points went wrong, and its newest 100 points, all or only those of one `?outcome=` |
 | `GET` | `/v1/dashboard/pipelines/{name}/runs` | Token | One pipeline's registry config and its newest runs (`?limit=`, 1–200, default 50) with a summary over that window; only `last_success_at` is all-time. A row left `running` past the two-hour cutoff of `PipelineRun.is_running` has the status `stuck`. 404 for a name not in the registry |
-| `GET` | `/v1/dashboard/scheduler` | Token | gofer job runs over the last `?hours=` (1–168, default 24), newest first, without response bodies. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Overview's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer reports about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours with bodies |
+| `GET` | `/v1/dashboard/scheduler` | Token | gofer job runs over the last `?hours=` (1–168, default 24), newest first, from the points of its metric `job.run` (`services/job_runs.py`): how long a run took, what it was answered, why it failed in a few fixed words, and the request id its call has in the logs. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Overview's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer has about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours |
 | `GET` | `/v1/dashboard/quality` | Token | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
 | `GET` | `/v1/dashboard/quality/runs/{run_id}` | Token | One run's outcomes, errors and failures first, each with its definition (`null` once the check is gone from the code), and the ids of the runs before and after. 404 for an unknown or malformed id |
 
@@ -626,7 +619,6 @@ A metric or a check is declared at the top of the module it is about, with its r
 
 | Metric | One point of it | An alert after |
 |---|---|---|
-| `job.run` | A run that gofer reported, by job | Critical. Two failures in a row, or the job's own number in `IN_A_ROW`: nine of `live-stats` (45 s), three of a durable flow's look |
 | `pipeline.run` | A run of a pipeline. One that found its source not there yet (`DataNotReady`) is a normal no, which no rule counts | Critical, one failure. Warning after ten in a row for the four that run all day (`live_game_stats`, `news_feed`, `availability`, `news_claims`), whose job has its own rule |
 | `pipeline.whole` | Whether a run that went through got nearly all it went for: not when nothing succeeded, or more than 20 % was lost | Warning, one. Three in a row for `news_feed` and `availability`, 24 for `live_game_stats` |
 | `post_game.night` | A night whose post-game window closed: whether every pipeline ran. Once a night, latched on a `window_closed` row in `nba.pipeline_batches` | Critical, one |
@@ -653,31 +645,6 @@ All but the last two and `quality.check` are in `services/ops_checks.py`.
 | `playoff_bracket` | a series upsert raised | — |
 | `game_start_times` | a game with an unparseable `gameDateTimeEst`; the CDN → static-file fallback counts as one failed fetch | preseason / placeholder / non-NBA games |
 | `live_game_stats` | a tipped-off game with no live box score | games not started yet |
-
-### Trying it in production
-
-The whole way from a failed run to the owner's phone, without breaking anything: report a job that doesn't exist. The route is on the private process only, so it runs from inside the container (`railway ssh --service data-platform --environment production`, then `python3`, since the image has no `curl`). A job nobody listed alerts after two.
-
-```bash
-cat > /tmp/report.py <<'PY'
-import json, os, sys, urllib.request
-from datetime import datetime, timezone
-for result in sys.argv[1:]:
-    now = datetime.now(timezone.utc).isoformat()
-    body = {"job_name": "alert-test", "triggered_at": now, "completed_at": now, "duration_ms": 0, "result": result,
-            "http_status": 200 if result == "success" else 502, "attempts": 1,
-            "error_message": None if result == "success" else "alert drill"}
-    req = urllib.request.Request("http://[::1]:8001/v1/internal/cron/job-runs", data=json.dumps(body).encode(), method="POST",
-        headers={"Authorization": f"Bearer {os.environ['PIPELINE_API_TOKEN']}", "Content-Type": "application/json"})
-    print(result, urllib.request.urlopen(req).status)
-PY
-python3 /tmp/report.py failure failure failure   # -> one push: "A job of gofer's keeps failing"
-python3 /tmp/report.py success                   # once that push is there -> "Recovered: A job of gofer's keeps failing"
-```
-
-Wait for the first push before the success: the two in one batch are a job that failed and is over, which nobody needs to hear of.
-
-The four `alert-test` rows show up in the dashboard timeline; remove them with `DELETE FROM nba.cron_job_runs WHERE job_name = 'alert-test'` when done.
 
 ## Database Schema Overview
 

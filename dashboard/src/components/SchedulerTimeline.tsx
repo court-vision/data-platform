@@ -12,7 +12,7 @@ import {
   runTone,
   type Cluster,
   type Counted,
-  type CronRun,
+  type JobRun,
   type TimelineRange,
 } from "@/lib/timeline"
 import s from "./sheet.module.css"
@@ -20,13 +20,13 @@ import o from "./overview.module.css"
 
 /**
  * How many of a group's troubled runs its popover lists before it says "and N
- * more". A counted column comes with that many (SCHEDULER_LISTED in
- * api/v1/dashboard.py).
+ * more". A counted column comes with that many (LISTED in
+ * services/job_runs.py).
  */
 const LISTED = 5
 
 interface Props {
-  runs: CronRun[]
+  runs: JobRun[]
   now: number
   range?: TimelineRange
   onRangeChange?: (range: TimelineRange) => void
@@ -127,7 +127,7 @@ export function SchedulerTimeline({ runs, now, range = DEFAULT_RANGE, onRangeCha
   )
 }
 
-function RunMarker({ run, left }: { run: CronRun; left: number }) {
+function RunMarker({ run, left }: { run: JobRun; left: number }) {
   const tone = runTone(run)
 
   return (
@@ -148,15 +148,24 @@ function RunMarker({ run, left }: { run: CronRun; left: number }) {
         <Row label="Time" value={formatCentralLong(run.triggered_at)} />
         <Row label="Result" value={resultWords(run)} tone={tone} />
         <Row label="Duration" value={formatDuration(run.duration_seconds)} />
-        <Row label="HTTP" value={run.http_status?.toString() ?? "—"} />
-        {run.error_message && <Row label="Error" value={run.error_message} tone="failure" />}
+        <Answer run={run} />
       </dl>
-      {run.response_snippet && <pre className={`${s.pre} ${o.snippet}`}>{run.response_snippet}</pre>}
     </Pop>
   )
 }
 
-function resultWords(run: CronRun): string {
+/** What the call was answered, why it failed, and the id its service's logs know it by. */
+function Answer({ run }: { run: JobRun }) {
+  return (
+    <>
+      <Row label="HTTP" value={run.http_status?.toString() ?? "—"} />
+      {run.why && <Row label="Why" value={run.why} tone="failure" />}
+      {run.request && <Row label="Request" value={run.request} />}
+    </>
+  )
+}
+
+function resultWords(run: JobRun): string {
   return run.result + (run.attempts > 1 ? ` after ${run.attempts} attempts` : "")
 }
 
@@ -192,8 +201,7 @@ function ClusterMarker({ job, cluster }: { job: string; cluster: Cluster }) {
 
 /**
  * What a group's popover says: what it holds, its newest run as a lone dot
- * would show it (a poll that did nothing says why in its response body), and
- * the troubled runs it came with.
+ * would show it, and the troubled runs it came with.
  */
 export function ClusterDetail({ job, cluster }: { job: string; cluster: Cluster }) {
   const listed = cluster.runs.filter((run) => runTone(run) !== "success").slice(0, LISTED)
@@ -214,9 +222,8 @@ export function ClusterDetail({ job, cluster }: { job: string; cluster: Cluster 
             <Row label="Latest run" value={formatCentralLong(latest.triggered_at)} />
             <Row label="Result" value={resultWords(latest)} tone={runTone(latest)} />
             <Row label="Duration" value={formatDuration(latest.duration_seconds)} />
-            <Row label="HTTP" value={latest.http_status?.toString() ?? "—"} />
+            <Answer run={latest} />
           </dl>
-          {latest.response_snippet && <pre className={`${s.pre} ${o.snippet}`}>{latest.response_snippet}</pre>}
         </div>
       )}
       {(listed.length > 0 || unlisted > 0) && (
@@ -230,7 +237,7 @@ export function ClusterDetail({ job, cluster }: { job: string; cluster: Cluster 
               <span className={s.muted}>
                 · {formatDuration(run.duration_seconds)} · HTTP {run.http_status ?? "—"}
               </span>
-              {run.error_message && <span className={o.runError}>{run.error_message}</span>}
+              {run.why && <span className={o.runError}>{run.why}</span>}
             </li>
           ))}
           {unlisted > 0 && <li className={s.muted}>and {unlisted} more</li>}

@@ -1,7 +1,6 @@
 """
 services.ops_checks: how many failures of what are an alert, and what a point says. That each is recorded where the thing
-happens: the tests of those places (test_pipeline_partial, test_lineup_alerts_auto, tests/api/test_job_reports,
-test_health and test_post_game_batch).
+happens: the tests of those places (test_pipeline_partial, test_lineup_alerts_auto, test_health and test_post_game_batch).
 """
 
 from datetime import date
@@ -22,15 +21,6 @@ def rule_of(metric, subject):
     named = [rule for rule in rules if subject in rule.get("subjects", ())]
     (rule,) = named or [rule for rule in rules if "subjects" not in rule]
     return rule
-
-
-@pytest.mark.parametrize("job, count", [
-    ("live-stats", 9), ("live-plays", 18), ("post-game", 3), ("availability", 3), ("scheduled-pickups", 5),
-    ("metrics-morning", 3), ("a-job-nobody-listed", 2),
-])
-def test_how_many_failed_runs_of_a_job_are_an_alert(job, count):
-    rule = rule_of(ops_checks.JOB, job)
-    assert (rule["count"], rule["level"]) == (count, "critical")
 
 
 @pytest.mark.parametrize("metric, subject, count, level", [

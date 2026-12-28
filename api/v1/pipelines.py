@@ -1235,7 +1235,6 @@ async def _run_pipelines_background(
 
 @router.post("/deploy")
 async def trigger_deploy(
-    source: Optional[str] = Query(None, description="'manual' when triggered from dashboard"),
     service: Optional[str] = Query(None, description="'backend' or 'data_platform'; omit to deploy both"),
     _: str = Security(verify_pipeline_token),
 ) -> dict:
@@ -1246,10 +1245,6 @@ async def trigger_deploy(
     which fires their deploy workflows (railway up + smoke tests). Called by gofer
     daily at 2AM CST and available for manual dashboard triggers.
 
-    When source=manual the endpoint self-records to cron_job_runs so the result
-    appears in the scheduler timeline and deployments section immediately. Gofer
-    triggered runs are recorded by gofer's reporter instead.
-
     Any dispatch failing answers **502** `{status: "error", data: outcomes}`.
 
     Requires:
@@ -1257,7 +1252,6 @@ async def trigger_deploy(
         BACKEND_GITHUB_REPO  — e.g. "username/backend"
         DATA_PLATFORM_GITHUB_REPO — e.g. "username/data-platform"
     """
-    import json as _json
     from core.settings import settings
 
     token = settings.github_deploy_token.get_secret_value() if settings.github_deploy_token else None
@@ -1277,8 +1271,7 @@ async def trigger_deploy(
             detail=f"GitHub deploy config not set: {missing}",
         )
 
-    log.info("github_dispatch_firing", repos=list(repos.values()), source=source)
-    triggered_at = datetime.now(timezone.utc)
+    log.info("github_dispatch_firing", repos=list(repos.values()))
 
     headers = {
         "Authorization": f"Bearer {token}",
@@ -1295,9 +1288,6 @@ async def trigger_deploy(
             *[dispatch(repo) for repo in repos.values()],
             return_exceptions=True,
         )
-
-    completed_at = datetime.now(timezone.utc)
-    duration_ms = int((completed_at - triggered_at).total_seconds() * 1000)
 
     outcomes: dict = {}
     all_ok = True
@@ -1322,29 +1312,7 @@ async def trigger_deploy(
     if all_ok:
         log.info("github_dispatch_fired", status=deploy_status, outcomes=outcomes)
     else:
-        log.error("github_dispatch_failed", status=deploy_status, outcomes=outcomes, source=source)
-
-    # Self-record when triggered manually from the dashboard so the run
-    # appears in the timeline and deployment cards without waiting for gofer.
-    if source == "manual":
-        snippet = _json.dumps(outcomes)[:300]
-        error_msg = None if all_ok else _json.dumps(failed_repos)
-
-        def _record() -> None:
-            from db.models.nba.cron_job_run import CronJobRun
-            CronJobRun.create(
-                job_name="deploy",
-                triggered_at=triggered_at,
-                completed_at=completed_at,
-                duration_ms=duration_ms,
-                result="success" if all_ok else "failure",
-                http_status=None,
-                attempts=1,
-                error_message=error_msg,
-                response_snippet=snippet,
-            )
-
-        await run_in_db_thread(_record)
+        log.error("github_dispatch_failed", status=deploy_status, outcomes=outcomes)
 
     if not all_ok:
         return JSONResponse(

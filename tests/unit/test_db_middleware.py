@@ -119,7 +119,7 @@ def test_paths_outside_v1_skip_the_database(monkeypatch):
 @pytest.mark.parametrize("path", [
     "/v1/dashboard/status",
     "/v1/internal/pipelines/post-game",
-    "/v1/internal/cron/job-runs",
+    "/v1/internal/live-plays",
 ])
 def test_api_paths_get_a_connection(path):
     assert needs_db(path)

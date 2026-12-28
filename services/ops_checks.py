@@ -1,5 +1,5 @@
 """
-The little checks on this service's own work: that its jobs and pipelines run, that a night closes complete, that the
+The little checks on this service's own work: that its pipelines run, that a night closes complete, that the
 pricing model stays level. What used to send an alert by itself is a metric here, with its rule and what to do beside it.
 
 Each records to the metrics proxy (the repo moxie), which keeps it, shows it on the dashboard's Metrics page, and tells the
@@ -15,42 +15,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime
-from functools import partial
+from datetime import date
 from typing import Any, Optional
 
 from metrics_client import check, in_a_row, metric
 
-# How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
-IN_A_ROW = {
-    "live-stats": 9,            # every five seconds while games are on: nine misses is 45 s
-    "live-plays": 18,           # beside live-stats, on its beat: a minute and a half without a play read, not a slow file
-    "night-prices": 10,         # after each rerun of the engine: a miss costs the Model page one bar
-    # One run an attempt, and a failed one is tried again within minutes
-    "scheduled-pickups": 5,
-    "stream-lanes": 5,
-    "dime-asks": 5,
-    # The durable flows' looks: one that isn't answered is tried again after 30 s, then a minute, two, four and every five
-    **dict.fromkeys(("post-game", "daily-rankings", "engine-rerun", "day-turn", "data-quality", "preseason-market", "playoffs",
-                     "pre-game", "news", "news-claims", "player-profiles", "schedule-sync", "late-scratch", "dime-checkins",
-                     "metrics-morning", "metrics-clean-up"), 3),
-    "availability": 3,          # every two minutes
-}
-OF_A_JOB = 2
-
-
-_keeps_failing = partial(
-    in_a_row, level="critical", title="A job of gofer's keeps failing",
-    do="Find it on the scheduler's timeline, on the dashboard's Overview: each failed run has the answer it got. If the "
-       "service behind it is down, see its deploys on Railway.")
-
-JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit="ms", alert=[
-    *(_keeps_failing(count, subjects=[job for job, its in IN_A_ROW.items() if its == count])
-      for count in sorted(set(IN_A_ROW.values()))),
-    _keeps_failing(OF_A_JOB),
-])
-
-# These run every few minutes or seconds, and their job's own rule says when they keep failing
+# These run every few minutes or seconds, and the rule of their job says when they keep failing (gofer's job.run)
 POLLED = ("live_game_stats", "news_feed", "availability", "news_claims")
 
 PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", unit="ms", alert=[
@@ -97,16 +67,6 @@ ESPN_IDS = check("espn_id.clash", "No player's ESPN id is held by somebody else'
                  title="Two players claim one ESPN id",
                  do="The point's detail has the ids. Clear espn_id on the row of nba.players that has it wrongly, and the "
                     "next run gives it to the right one.")
-
-
-def job_ran(job: str, ok: bool, *, at: datetime, ms: int, status: Optional[int]) -> None:
-    """A run that gofer reported, started `at`: a report can come late, and what counts is the order they ran in. What the
-    answer said stays in the run's own row."""
-    if ok:
-        JOB.ok(job=job, value=ms, at=at)
-    else:
-        JOB.failed("no answer" if status is None else f"HTTP {status}" if status >= 400 else "it answered that it failed",
-                   job=job, value=ms, at=at)
 
 
 def pipeline_ran(pipeline: str, run_id: object, seconds: float, *, processed: int = 0, lost: int = 0,

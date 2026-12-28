@@ -56,7 +56,7 @@ export function Overview() {
             now={now}
             range={range}
             onRangeChange={(next) => setParams(next.key === DEFAULT_RANGE.key ? {} : { scheduler: next.key }, { replace: true })}
-            {...(defaultRange ? { runs: data.cron_job_runs } : schedulerWindow(range, longer))}
+            {...(defaultRange ? { runs: data.job_runs } : schedulerWindow(range, longer))}
           />
           <QualityPanel
             quality_latest={data.quality_latest}

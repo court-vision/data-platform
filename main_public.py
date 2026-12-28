@@ -5,7 +5,7 @@ Serves the pipeline monitoring dashboard on a public-facing port
 (0.0.0.0:$PORT): the React app at / (core/spa.py) and, beside it, the routes
 the dashboard calls, all token-authed: its status API, the projections editor,
 the latency page, the metrics page, the availability scorecard, the AI spend page, the pipeline triggers, the quality checks
-and the engine's reprice. Live routes, cron reporting and the API docs stay on
+and the engine's reprice. Live routes and the API docs stay on
 the private port (::8001) only.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes

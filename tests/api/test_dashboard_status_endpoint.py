@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from peewee import SqliteDatabase
 
 from api.v1 import dashboard
-from db.models.nba.cron_job_run import CronJobRun
 from cv_core.db.models.pipeline_run import PipelineRun
 
 
@@ -134,24 +133,18 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
 
 
 @pytest.mark.api
-def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks() -> None:
+def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks(monkeypatch) -> None:
     # The Overview's Run button posts what its row says. The availability route
     # skips a call with no source due, the news-claims route one with no item
     # unread, and the daily-rankings route one whose day is stored, so without
     # ?force=true Run did nothing.
-    # The run tables are bound to in-memory SQLite (schema stripped), empty.
-    models = [PipelineRun, CronJobRun]
-    saved = {model: model._meta.schema for model in models}
-    for model in models:
-        model._meta.schema = None
+    # The runs' table is bound to in-memory SQLite (schema stripped), empty.
+    monkeypatch.setattr(PipelineRun._meta, "schema", None)
+    monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {})
     db = SqliteDatabase(":memory:")
-    try:
-        with db.bind_ctx(models):
-            db.create_tables(models)
-            rows = dashboard._build_pipeline_health()
-    finally:
-        for model, schema in saved.items():
-            model._meta.schema = schema
+    with db.bind_ctx([PipelineRun]):
+        db.create_tables([PipelineRun])
+        rows = dashboard._build_pipeline_health()
 
     assert [row.name for row in rows if row.force_on_run] == [
         "availability", "news_claims", "live_projection", "daily_rankings",

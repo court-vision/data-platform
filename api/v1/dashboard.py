@@ -6,7 +6,7 @@ main_public). Everything here but the redirect takes the pipeline bearer token.
 
 Routes:
     GET  /v1/dashboard           — redirect to /, where the app lives (no auth)
-    GET  /v1/dashboard/status    — pipeline health, cron runs, quality, jobs (token auth)
+    GET  /v1/dashboard/status    — pipeline health, job runs, quality, jobs (token auth)
     GET  /v1/dashboard/services  — running version of each deployed service (token auth)
     GET  /v1/dashboard/freshness — what date each pipeline's table runs through (token auth)
     GET  /v1/dashboard/pipelines/{name}/runs — one pipeline's config and run history (token auth)
@@ -33,13 +33,12 @@ from cv_core.pipeline_auth import verify_pipeline_token
 from core.settings import settings
 from db.base import db, run_in_db_thread
 from cv_core.db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
-from db.models.nba.cron_job_run import CronJobRun
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
-from schemas.cron import CronJobRunEntry
 from schemas.dashboard import (
     DashboardStatusData,
     DashboardStatusResponse,
     FreshnessResponse,
+    JobRun,
     PipelineInfo,
     PipelineRunEntry,
     PipelineRunsData,
@@ -55,7 +54,6 @@ from schemas.dashboard import (
     QualityOverviewResponse,
     QualityRunDetailData,
     QualityRunDetailResponse,
-    SchedulerBucket,
     SchedulerRunsData,
     SchedulerRunsResponse,
     ServiceInfo,
@@ -63,6 +61,7 @@ from schemas.dashboard import (
     ServicesResponse,
 )
 from schemas.pipeline import PipelineJobInfo
+from services import job_runs
 from services.data_quality_service import DataQualityService, SQLQualityCheck
 from services.freshness_service import build_freshness
 
@@ -122,10 +121,10 @@ async def get_dashboard_status(
 
     Also returns the last 10 background jobs from the in-memory job manager.
     """
-    pipeline_entries, quality_payload, cron_runs = await asyncio.gather(
+    pipeline_entries, quality_payload, runs = await asyncio.gather(
         run_in_db_thread(_build_pipeline_health),
         run_in_db_thread(_build_quality_status),
-        run_in_db_thread(_build_cron_runs),
+        run_in_db_thread(_build_job_runs),
     )
 
     job_manager = get_job_manager()
@@ -155,7 +154,7 @@ async def get_dashboard_status(
             quality_latest=quality_payload["quality_latest"],
             recent_quality_runs=quality_payload["recent_quality_runs"],
             quality_failed_checks=quality_payload["quality_failed_checks"],
-            cron_job_runs=cron_runs,
+            job_runs=runs,
         ),
     )
 
@@ -395,7 +394,7 @@ def _build_runs(name: str, limit: int) -> PipelineRunsData:
 
 # The scheduler timeline: the status payload carries the last 6 hours; a longer
 # look comes from /scheduler, with the runs counted per column instead of
-# carried. gofer reports about 7,000 a day on a game night (live-stats
+# carried. gofer's jobs run about 7,000 times a day on a game night (live-stats
 # every 5 seconds while a game is on and every 15 the rest of its 16 hours,
 # some 6,000 of them; then availability every two minutes and news every five;
 # the rest run only when there is something to do), and 11,000 on a day
@@ -408,10 +407,6 @@ SCHEDULER_MAX_HOURS = 7 * 24
 # status payload) still comes as rows: at most some 5,000 at the 5-second tick.
 SCHEDULER_MAX_RUNS = 8000
 SCHEDULER_ROWS_MAX_HOURS = SCHEDULER_DEFAULT_HOURS
-# Both mirror the timeline: SLOTS in dashboard/src/lib/timeline.ts, and LISTED
-# in SchedulerTimeline.tsx (the failed or retried runs one mark's popover lists).
-SCHEDULER_COLUMNS = 96
-SCHEDULER_LISTED = 5
 
 QUALITY_DEFAULT_LIMIT = 20
 QUALITY_MAX_LIMIT = 100
@@ -427,8 +422,7 @@ async def get_scheduler_runs(
 ) -> SchedulerRunsResponse:
     """
     gofer's job runs over a longer window than the status payload's
-    six hours, for the Overview's range selector. Newest first, without the
-    response bodies.
+    six hours, for the Overview's range selector. Newest first.
 
     Up to 6 hours: every run, and `truncated` says the window held more than
     the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets`
@@ -437,20 +431,20 @@ async def get_scheduler_runs(
     that failed or were retried).
     """
     if hours > SCHEDULER_ROWS_MAX_HOURS:
-        data = await run_in_db_thread(_build_scheduler_counts, hours)
+        data = await run_in_db_thread(job_runs.counted, hours)
         counted = sum(bucket.runs for bucket in data.buckets or [])
         return SchedulerRunsResponse(
             status="success",
-            message=f"{counted} cron runs in the last {hours} hours",
+            message=f"{counted} job runs in the last {hours} hours",
             data=data,
         )
     # One over the cap is how a full page is told from a cut one. The raising
     # read: a query that failed must not answer as a window with no runs in it.
-    runs = await run_in_db_thread(_query_cron_runs, hours, SCHEDULER_MAX_RUNS + 1, False)
+    runs = await run_in_db_thread(job_runs.recent, hours, SCHEDULER_MAX_RUNS + 1)
     truncated = len(runs) > SCHEDULER_MAX_RUNS
     return SchedulerRunsResponse(
         status="success",
-        message=f"{min(len(runs), SCHEDULER_MAX_RUNS)} cron runs in the last {hours} hours",
+        message=f"{min(len(runs), SCHEDULER_MAX_RUNS)} job runs in the last {hours} hours",
         data=SchedulerRunsData(
             hours=hours,
             runs=runs[:SCHEDULER_MAX_RUNS],
@@ -609,183 +603,36 @@ def _build_quality_run(run_id: str) -> Optional[QualityRunDetailData]:
     )
 
 
-def _build_cron_runs(
-    hours: int = SCHEDULER_DEFAULT_HOURS,
-    limit: Optional[int] = None,
-    snippets: bool = True,
-) -> list[CronJobRunEntry]:
-    """
-    Cron job runs for the dashboard's scheduler timeline: the last `hours`
-    hours (6 on the status payload), newest first. (A 48-hour side query for
-    the nightly `deploy` job used to live here; that job went with the
-    2026-09-06 move to deploy-on-merge.)
-
-    `limit` caps the rows; `snippets=False` leaves each run's response body
-    out, which is most of a row's weight over hours of 5-second polls.
-
-    A failed query is an empty list here, so one broken section does not cost
-    the status payload its others. `_query_cron_runs` is the same read that
-    raises, for a caller whose whole answer this is.
-
-    Runs synchronously — caller must wrap in asyncio.to_thread.
-    """
+def _build_job_runs() -> list[JobRun]:
+    """The last six hours of the scheduler timeline, for the status payload. A failed query is an empty list here, so one
+    broken section does not cost the payload its others; /scheduler, whose whole answer this is, raises."""
     try:
-        return _query_cron_runs(hours, limit, snippets)
+        return job_runs.recent(SCHEDULER_DEFAULT_HOURS)
     except Exception as exc:
-        log.warning("dashboard_cron_runs_failed", error=str(exc))
+        log.warning("dashboard_job_runs_failed", error=str(exc))
         return []
-
-
-def _query_cron_runs(hours: int, limit: Optional[int], snippets: bool) -> list[CronJobRunEntry]:
-    window_start = datetime.now(timezone.utc) - timedelta(hours=hours)
-    query = (
-        CronJobRun.select()
-        .where(CronJobRun.triggered_at >= window_start)
-        .order_by(CronJobRun.triggered_at.desc())
-    )
-    if limit is not None:
-        query = query.limit(limit)
-    return [_cron_run_entry(r, snippets) for r in query]
-
-
-def _cron_run_entry(r: CronJobRun, snippets: bool) -> CronJobRunEntry:
-    return CronJobRunEntry(
-        id=str(r.id),
-        job_name=r.job_name,
-        triggered_at=r.triggered_at,
-        completed_at=r.completed_at,
-        duration_ms=r.duration_ms,
-        duration_seconds=r.duration_seconds,
-        result=r.result,
-        http_status=r.http_status,
-        attempts=r.attempts,
-        error_message=r.error_message,
-        response_snippet=r.response_snippet if snippets else None,
-    )
-
-
-# Every run in the window, counted per job and column. `retried` is the
-# timeline's own word for a success that took more than one attempt.
-_SCHEDULER_COUNTS_SQL = """
-    SELECT job_name,
-           FLOOR(EXTRACT(EPOCH FROM triggered_at) / %s)::bigint AS col,
-           COUNT(*) AS runs,
-           COUNT(*) FILTER (WHERE result = 'failure') AS failed,
-           COUNT(*) FILTER (WHERE result <> 'failure' AND attempts > 1) AS retried,
-           MIN(triggered_at) AS first_triggered_at,
-           MAX(triggered_at) AS last_triggered_at
-    FROM nba.cron_job_runs
-    WHERE triggered_at >= %s
-    GROUP BY job_name, col
-    ORDER BY job_name, col
-"""
-
-# The rows a mark can open: each job-and-column's newest run, and its newest
-# few that failed or were retried. Bounded by the columns, not by the runs.
-_SCHEDULER_ROWS_SQL = """
-    SELECT id, job_name, triggered_at, completed_at, duration_ms, result,
-           http_status, attempts, error_message
-    FROM (
-        SELECT run.*,
-               ROW_NUMBER() OVER (
-                   PARTITION BY job_name, col ORDER BY triggered_at DESC
-               ) AS newest,
-               ROW_NUMBER() OVER (
-                   PARTITION BY job_name, col, troubled ORDER BY triggered_at DESC
-               ) AS newest_of_its_kind
-        FROM (
-            SELECT id, job_name, triggered_at, completed_at, duration_ms, result,
-                   http_status, attempts, error_message,
-                   FLOOR(EXTRACT(EPOCH FROM triggered_at) / %s) AS col,
-                   (result = 'failure' OR attempts > 1) AS troubled
-            FROM nba.cron_job_runs
-            WHERE triggered_at >= %s
-        ) run
-    ) ranked
-    WHERE newest = 1 OR (troubled AND newest_of_its_kind <= %s)
-    ORDER BY triggered_at DESC
-"""
-
-
-def _build_scheduler_counts(hours: int, now: Optional[datetime] = None) -> SchedulerRunsData:
-    """
-    The scheduler window past six hours: every run counted per job and column, and
-    as rows only the runs a mark can open. A week at gofer's cadence is
-    a few hundred counts and rows, not seventy thousand.
-
-    A column is the window cut in SCHEDULER_COLUMNS, measured from the epoch
-    rather than from the window's start, so a column holds the same runs from
-    one poll to the next. `now` pins the window's end, for tests.
-
-    Runs synchronously — caller must wrap in run_in_db_thread.
-    """
-    now = now or datetime.now(timezone.utc)
-    seconds = hours * 3600 // SCHEDULER_COLUMNS
-    # triggered_at is stored naive, in UTC: held to a naive value, the
-    # session's timezone has no say in the comparison.
-    since = _naive(now - timedelta(hours=hours))
-    # One snapshot for both reads: a run reported between them would otherwise
-    # open from a mark whose counts leave it out (a green column that lists a
-    # failure). The connection is in autocommit, so each read alone would see
-    # its own moment.
-    with db.atomic(isolation_level="REPEATABLE READ"):
-        counted = list(CronJobRun.raw(_SCHEDULER_COUNTS_SQL, seconds, since).dicts())
-        rows = list(CronJobRun.raw(_SCHEDULER_ROWS_SQL, seconds, since, SCHEDULER_LISTED))
-    buckets = [
-        SchedulerBucket(
-            job_name=row["job_name"],
-            start=datetime.fromtimestamp(row["col"] * seconds, timezone.utc).replace(tzinfo=None),
-            runs=row["runs"],
-            failed=row["failed"],
-            retried=row["retried"],
-            first_triggered_at=row["first_triggered_at"],
-            last_triggered_at=row["last_triggered_at"],
-        )
-        for row in counted
-    ]
-    return SchedulerRunsData(
-        hours=hours,
-        runs=[_cron_run_entry(r, snippets=False) for r in rows],
-        buckets=buckets,
-        bucket_seconds=seconds,
-        truncated=False,  # nothing is cut: what is not carried is counted
-        fetched_at=now,
-    )
 
 
 def _build_pipeline_health() -> list[PipelineHealthEntry]:
     """
     Query pipeline_run table for each registered pipeline, supplemented by
-    CronJobRun when PipelineRun data is missing or stale.
+    the last run of its gofer job when PipelineRun data is missing or stale.
 
     PipelineRun is the authoritative source (records actual execution results
-    including record counts and error messages). CronJobRun is written by the
-    gofer after each HTTP trigger and reflects recency accurately even
+    including record counts and error messages). gofer measures each of its
+    runs (services/job_runs.py), which reflects recency accurately even
     when PipelineRun records stop being written (e.g. after a service restart
     that called reset_stale_runs()).
 
-    When CronJobRun.triggered_at is more recent than PipelineRun.started_at,
-    CronJobRun data is used for last_run_at and last_status. PipelineRun data
+    When the job's run is more recent than PipelineRun.started_at, it is used
+    for last_run_at and last_status. PipelineRun data
     is still used for error_streak, records_processed, and is_running.
 
     Runs synchronously — caller must wrap in asyncio.to_thread.
     """
-    # Pre-load the latest CronJobRun per job name so we avoid N extra queries.
     # Category-triggered pipelines share a job: gofer fires one endpoint
     # that runs every pipeline in the group.
-    cron_job_names = {
-        cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()
-    } - {None}
-    cron_latest: dict[str, CronJobRun] = {}
-    for job_name in cron_job_names:
-        row = (
-            CronJobRun.select()
-            .where(CronJobRun.job_name == job_name)
-            .order_by(CronJobRun.triggered_at.desc())
-            .first()
-        )
-        if row:
-            cron_latest[job_name] = row
+    job_latest = job_runs.latest({cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()} - {None})
 
     entries: list[PipelineHealthEntry] = []
 
@@ -831,34 +678,19 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
 
         is_running = PipelineRun.is_running(db_name)
 
-        # Determine whether CronJobRun data is fresher than PipelineRun.
-        # Both tables store naive UTC datetimes — compare directly.
-        cron_job_name = config.cron_job_name
-        cron_run = cron_latest.get(cron_job_name) if cron_job_name else None
+        # The job's run, where it is newer than the pipeline's own record. Both are naive UTC.
+        job_run = job_latest.get(config.cron_job_name) if config.cron_job_name else None
+        pipeline_run_at: datetime | None = _naive(latest_run.started_at) if latest_run else None
 
-        pipeline_run_at: datetime | None = latest_run.started_at if latest_run else None
-        cron_run_at: datetime | None = cron_run.triggered_at if cron_run else None
-
-        use_cron = cron_run is not None and (
-            _naive(cron_run_at) is not None
-            and (
-                _naive(pipeline_run_at) is None
-                or _naive(cron_run_at) > _naive(pipeline_run_at)  # type: ignore[operator]
-            )
-        )
-
-        if use_cron:
-            # CronJobRun has fresher data than PipelineRun — use it for recency/status.
-            # Map cron result ("success"/"failure") to PipelineRun status vocabulary.
-            last_run_at = cron_run_at
-            # A finished cron run is always "success" or "failed" (never None); is_running is reported separately.
-            last_status = "success" if cron_run.result == "success" else "failed"
-            last_duration_seconds = cron_run.duration_ms / 1000.0 if cron_run.duration_ms else None
+        if job_run is not None and (pipeline_run_at is None or job_run.triggered_at > pipeline_run_at):
+            last_run_at = job_run.triggered_at
+            # A finished run is always "success" or "failed" (never None); is_running is reported separately.
+            last_status = "success" if job_run.result == "success" else "failed"
+            last_duration_seconds = job_run.duration_seconds
             # Record counts are only available from PipelineRun; show whatever we have.
             last_records_processed = latest_run.records_processed if latest_run else None
-            # For last_success_at: prefer cron if it was a success, else fall back to PipelineRun.
-            if cron_run.result == "success" and cron_run_at:
-                last_success_at = cron_run.completed_at or cron_run_at
+            if job_run.result == "success":
+                last_success_at = job_run.triggered_at + timedelta(seconds=job_run.duration_seconds)
             else:
                 last_success_at = latest_success.completed_at if latest_success else None
         else:
