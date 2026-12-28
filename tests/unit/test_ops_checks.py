@@ -64,9 +64,16 @@ def test_what_a_night_misses_is_sent_before_it_is_closed(monkeypatch, measured, 
     """No look comes back to a closed night, so a stop between the two would be the last of it."""
     taken = []
     monkeypatch.setattr(post_game.metrics_client, "flush", lambda timeout: taken.append("sent") or True)
-    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: taken.append(row[3]))
+    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: taken.append(row[3]) or row)
     post_game.record_close(NIGHT, {"team_stats": {"status": ran}})
     assert taken == steps and len(measured("post_game.night")) == 1
+
+
+def test_a_close_that_was_not_stored_is_looked_at_again(monkeypatch, measured):
+    """`PipelineBatch.open` answers None when it can't write. Taken for a close, that would leave the night open for good."""
+    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: None)
+    with pytest.raises(RuntimeError, match="was not stored"):
+        post_game.record_close(NIGHT, {"team_stats": {"status": "success"}})
 
 
 def test_a_finding_opens_stays_and_closes_only_once_it_has_been_quiet(measured):
