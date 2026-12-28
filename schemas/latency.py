@@ -1,9 +1,10 @@
 """
-Latency page schemas: each backend route's response times and where they go.
+Latency page schemas: each route's response times, in every service that measures
+its own, and where the backend's go.
 
-The rows come from ops.request_timings, which the backend writes, one per
-request (backend/services/request_timings.py). `parts` splits a request's
-duration into buckets that add up to it ("espn", "postgres", "wait" for a
+They come from our own metrics, one point of `api.request` per request
+(services/latency_service.py). The backend's say more than how long it took:
+`parts` splits a request's duration into buckets that add up to it ("espn", "postgres", "wait" for a
 queue, "app" for the backend's own code, ...); here they are averaged per
 request, so a route's parts add up to its mean.
 
@@ -14,9 +15,9 @@ byte: a round trip plus the other side's own time), "receive", and "shared"
 for a read that joined an identical one in flight, and "other" for the rest of
 the call (the HTTP client's own time, a retry's pause), so a bucket's phases
 add up to its part. They are averaged over `network_requests`, the requests
-that recorded them: rows from before the backend's migration 0064 have none.
+that recorded them.
 
-Time on our own network (backend migration 0065): `wire` is the part of each of
+Time on our own network: `wire` is the part of each of
 our own pieces' bucket (postgres, redis, features, sqlmate, fantasy_writer)
 that the data spent in transit, in the same units as `parts` and never more
 than its bucket's part (Postgres and Redis estimated from a measured round
@@ -57,6 +58,7 @@ class RouteLatency(LatencyStats):
 
     method: str
     route: str
+    people: int = Field(default=0, description="How many different people asked, where the service knows who does")
     parts: dict[str, float] = Field(default_factory=dict, description="Mean ms per request, by bucket; sums to mean_ms")
     calls: dict[str, float] = Field(default_factory=dict, description="Mean calls per request, by bucket")
     network_requests: int = Field(
@@ -88,10 +90,11 @@ class RouteLatency(LatencyStats):
 
 class LatencyOverview(ApiModel):
     service: str
+    services: list[str] = Field(description="Every service that measures its requests")
     window: LatencyWindow
     since: datetime
     until: datetime
-    available: bool = Field(description="False until the backend's migration has created ops.request_timings")
+    available: bool = Field(description="False until the backend's migration has created the metrics tables")
     totals: LatencyStats
     routes: list[RouteLatency] = Field(description="Most total time first (requests × mean)")
 
@@ -155,70 +158,48 @@ class RouteLatencyResponse(ApiModel):
     data: RouteLatencyDetail
 
 
-# ------------------------------- the Rust shadow ------------------------------- #
-#
-# Rows from ops.optimizer_shadows, which the backend writes one per comparison
-# (backend/services/optimizer_shadows.py): each time Python answers the stream
-# planner, the streaming line or the trade finder, the Rust service on features
-# is asked the same question on the side and the two answers compared.
+# ----------------------------- questions to features ----------------------------- #
 
 
-class ShadowTimes(ApiModel):
-    """One side's times over the window's comparisons. None with no comparisons."""
+class QuestionTimes(ApiModel):
+    """Over the answers of the window. None with no answer."""
 
     p50_ms: Optional[float] = None
     p95_ms: Optional[float] = None
-    mean_ms: Optional[float] = None
 
 
-class ShadowEndpoint(ApiModel):
-    """One question the shadow asks (stream_plan, stream_line, trades_find) over the window."""
+class Question(ApiModel):
+    """One question that the backend asks the features service (stream_plan, day_plan, ...), over the window."""
 
-    endpoint: str
-    runs: int = Field(description="Every row: comparisons, failures and skips")
-    same: int = 0
-    tie: int = Field(default=0, description="Other holders, equal on every level the planner ranks plans by")
-    mismatch: int = 0
-    failed: int = Field(default=0, description="The Rust call failed (down, slow or refusing)")
-    skipped: int = Field(default=0, description="Not asked: the shadow's queue was full")
-    compared: int = Field(default=0, description="same + tie + mismatch: the rows with both sides' times")
-    python: ShadowTimes = Field(description="Python's time, over the compared rows")
-    rust: ShadowTimes = Field(description="Rust's time as the api saw it (its round trip), over the compared rows")
-    service: ShadowTimes = Field(description="The service's own time, where it reported one")
-    speedup: Optional[float] = Field(default=None, description="Median of Python's time over Rust's, per comparison")
-    answered: dict[str, int] = Field(default_factory=dict, description="Rows by the side whose answer the user got")
-    last_at: Optional[datetime] = None
+    question: str
+    answered: int
+    failed: int = Field(description="Asked, and got no answer that could be used")
+    not_asked: int = Field(description="Not asked, because the service had just been too slow")
+    trip: QuestionTimes = Field(description="As the backend saw it, the way there and back included")
+    service: QuestionTimes = Field(description="The service's own time, where it says it")
+    last_at: datetime
 
 
-class ShadowIssue(ApiModel):
-    """A comparison that came out different, or a Rust call that failed."""
-
+class FailedQuestion(ApiModel):
     at: datetime
-    endpoint: str
-    outcome: str = Field(description="mismatch or failed")
-    answered: str
-    fields: list[str] = Field(description="What differed")
-    python_ms: Optional[float] = None
-    rust_ms: Optional[float] = None
-    service_ms: Optional[float] = None
-    error: Optional[str] = Field(default=None, description="A failure's exception type")
-    context: dict[str, Any] = Field(description="The caller, league, team and window")
-    detail: dict[str, Any] = Field(description="The rest of the log line: sizes, both answers' numbers, a message")
-    version: Optional[str] = None
+    question: str
+    why: str = Field(description="The status it answered with, or the kind of error")
+    ms: Optional[float] = Field(description="How long the backend waited")
+    detail: dict[str, Any] = Field(description="What it was asked for: the caller, a league, a team, sizes")
 
 
-class ShadowOverview(ApiModel):
+class QuestionsOverview(ApiModel):
     window: LatencyWindow
     since: datetime
     until: datetime
-    available: bool = Field(description="False until the backend's migration has created ops.optimizer_shadows")
-    endpoints: list[ShadowEndpoint] = Field(description="stream_plan, stream_line and trades_find, then any other")
-    issues: list[ShadowIssue] = Field(description="The newest mismatches and failures, newest first")
+    available: bool = Field(description="False until the backend's migration has created the metrics tables")
+    questions: list[Question] = Field(description="The one asked most first")
+    failures: list[FailedQuestion] = Field(description="The newest first")
 
 
-class ShadowResponse(ApiModel):
-    """Response for GET /v1/dashboard/latency/shadow."""
+class QuestionsResponse(ApiModel):
+    """Response for GET /v1/dashboard/latency/questions."""
 
     status: str
     message: str
-    data: ShadowOverview
+    data: QuestionsOverview

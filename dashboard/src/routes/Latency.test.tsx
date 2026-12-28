@@ -4,19 +4,22 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 
-import { ShadowBlocks } from "@/components/ShadowBlocks"
-import { latencyQuery, routeLatencyQuery, shadowQuery } from "@/hooks/useLatency"
+import { QuestionBlocks } from "@/components/QuestionBlocks"
+import { latencyQuery as routesQuery, questionsQuery, routeLatencyQuery as routeQuery } from "@/hooks/useLatency"
 import type { LatencyBin, LatencyOverview, LatencyWindow, RouteLatency, RouteLatencyDetail } from "@/lib/latency"
 import { Latency } from "@/routes/Latency"
 import { LatencyRoute } from "@/routes/LatencyRoute"
-import type { ShadowEndpoint, ShadowOverview } from "@/lib/shadow"
+import type { Question, QuestionsOverview } from "@/lib/questions"
 import { pressed } from "@/test-helpers"
+
+const latencyQuery = (window: LatencyWindow, service = "backend") => routesQuery(window, service)
+const routeLatencyQuery = (method: string, route: string, window: LatencyWindow, service = "backend") => routeQuery(method, route, window, service)
 
 // No DOM and no network: each page renders to markup from a query cache filled
 // by hand, and is read as text.
 
 const MATCHUP: RouteLatency = {
-  method: "GET", route: "/v1/matchups/live/{team_id}", requests: 40, errors: 2,
+  method: "GET", route: "/v1/matchups/live/{team_id}", requests: 40, people: 0, errors: 2,
   p50_ms: 180, p95_ms: 900, p99_ms: 1400, mean_ms: 260, max_ms: 1500,
   parts: { espn: 200, postgres: 20, app: 35, wait: 5 }, calls: { espn: 1, postgres: 3 },
   network: { espn: { connect: 10, tls: 30, send: 1, reply: 140, receive: 15, other: 4 } }, network_requests: 40,
@@ -24,7 +27,7 @@ const MATCHUP: RouteLatency = {
   wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
 }
 const RANKINGS: RouteLatency = {
-  method: "GET", route: "/v1/rankings", requests: 1200, errors: 0,
+  method: "GET", route: "/v1/rankings", requests: 1200, people: 0, errors: 0,
   p50_ms: 7, p95_ms: 30, p99_ms: 45, mean_ms: 8, max_ms: 80,
   parts: { postgres: 3, app: 5 }, calls: { postgres: 2 }, network: {}, network_requests: 1200, new_connections: {},
   open_ms: {}, wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
@@ -32,7 +35,7 @@ const RANKINGS: RouteLatency = {
 
 function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
   return {
-    service: "api", window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
+    service: "backend", services: ["backend"], window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
     totals: { requests: 1240, errors: 2, p50_ms: 9, p95_ms: 400, p99_ms: 1100, mean_ms: 18, max_ms: 1500 },
     routes: [MATCHUP, RANKINGS],
     ...overrides,
@@ -136,126 +139,131 @@ describe("Latency", () => {
   })
 })
 
-const TIMES = { p50_ms: null, p95_ms: null, mean_ms: null }
+describe("Latency's services", () => {
+  const QUERY: RouteLatency = {
+    ...RANKINGS, method: "POST", route: "/query", requests: 90, errors: 3, mean_ms: 40, parts: {}, calls: {}, network_requests: 0,
+  }
 
-function question(endpoint: string, overrides: Partial<ShadowEndpoint> = {}): ShadowEndpoint {
+  test("the picker lists every service that times its requests, and the one in the URL is pressed", () => {
+    const html = render(<Latency />, "/latency?service=sqlmate", (client) =>
+      client.setQueryData(latencyQuery("24h", "sqlmate").queryKey, overview({ service: "sqlmate", services: ["backend", "sqlmate"], routes: [QUERY] })),
+    )
+    expect(html).toMatch(pressed("sqlmate"))
+    expect(html).not.toMatch(pressed("backend"))
+    expect(routeNames(html)).toEqual(["/query"])
+    expect(html).toContain('href="/latency/route?method=POST&amp;route=%2Fquery&amp;service=sqlmate"')
+  })
+
+  test("one that says only how long it took has no tags, no bars and no questions", () => {
+    const html = render(<Latency />, "/latency?service=sqlmate", (client) =>
+      client.setQueryData(latencyQuery("24h", "sqlmate").queryKey, overview({ service: "sqlmate", services: ["backend", "sqlmate"], routes: [QUERY] })),
+    )
+    for (const gone of ["Where the time goes", "Outside our code", ">Tag<", "Questions to features", "ESPN, NBA, Other"]) expect(html).not.toContain(gone)
+    expect(html).toContain(">3.60 s</td>")
+  })
+
+  test("with one service there is nothing to pick", () => {
+    const html = render(<Latency />, "/latency", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview()))
+    expect(html).not.toContain(">Service<")
+  })
+
+  test("one that isn't on screen can be picked, though no other times its requests", () => {
+    const html = render(<Latency />, "/latency", (client) =>
+      client.setQueryData(latencyQuery("24h").queryKey, overview({ services: ["data-platform"], routes: [] })))
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*data-platform</)
+    expect(html).toMatch(pressed("backend"))
+  })
+
+  test("a window that can't be loaded keeps the way to a shorter one, and back to the backend", () => {
+    const html = render(<Latency />, "/latency?service=sqlmate&window=30d", (client) => {
+      client.setDefaultOptions({ queries: { retryOnMount: false } })
+      client.getQueryCache().build(client, { queryKey: latencyQuery("30d", "sqlmate").queryKey }).setState({ status: "error", error: new Error("timed out") })
+    })
+    expect(html).toContain("Could not load the timings: timed out")
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*24h</)
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]*>)*backend</)
+  })
+
+  test("how many people used a route has its column once a service knows who asks", () => {
+    const page = (routes: RouteLatency[]) =>
+      render(<Latency />, "/latency?sort=people", (client) => client.setQueryData(latencyQuery("24h").queryKey, overview({ routes })))
+    const html = page([{ ...MATCHUP, people: 3 }, { ...RANKINGS, people: 21 }])
+    expect(sortedBy(html)).toEqual(["People", "descending"])
+    expect(routeNames(html)).toEqual(["/v1/rankings", "/v1/matchups/live/{team_id}"])
+    expect(html).toContain(">21</td>")
+    expect(page([MATCHUP, RANKINGS])).not.toContain(">People<")
+  })
+})
+
+function asked(question: string, overrides: Partial<Question> = {}): Question {
   return {
-    endpoint, runs: 0, same: 0, tie: 0, mismatch: 0, failed: 0, skipped: 0, compared: 0,
-    python: TIMES, rust: TIMES, service: TIMES, speedup: null, answered: {}, last_at: null, ...overrides,
+    question, answered: 0, failed: 0, not_asked: 0, trip: { p50_ms: null, p95_ms: null }, service: { p50_ms: null, p95_ms: null },
+    last_at: "2026-10-20T17:55:00Z", ...overrides,
   }
 }
 
-function shadow(overrides: Partial<ShadowOverview> = {}): ShadowOverview {
+function questions(overrides: Partial<QuestionsOverview> = {}): QuestionsOverview {
   return {
     window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
-    endpoints: [
-      question("stream_plan", {
-        runs: 40, same: 38, tie: 2, compared: 40, python: { p50_ms: 410, p95_ms: 900, mean_ms: 450 },
-        rust: { p50_ms: 60, p95_ms: 120, mean_ms: 70 }, speedup: 6.8, answered: { python: 40 },
-        last_at: "2026-10-20T17:55:00Z",
-      }),
-      question("stream_line", {
-        runs: 12, same: 9, mismatch: 1, failed: 1, skipped: 1, compared: 10,
-        python: { p50_ms: 2400, p95_ms: 5800, mean_ms: 2600 }, rust: { p50_ms: 610, p95_ms: 1400, mean_ms: 700 },
-        service: { p50_ms: 540, p95_ms: 1300, mean_ms: 600 }, speedup: 3.9, answered: { python: 12 },
-        last_at: "2026-10-20T17:40:00Z",
-      }),
-      question("trades_find"),
+    questions: [
+      asked("stream_plan", { answered: 1240, trip: { p50_ms: 60, p95_ms: 120 }, service: { p50_ms: 41, p95_ms: 95 } }),
+      asked("trades_find", { answered: 9, failed: 1, not_asked: 2, trip: { p50_ms: 900, p95_ms: 2400 } }),
     ],
-    issues: [
-      {
-        at: "2026-10-20T17:40:00Z", endpoint: "stream_line", outcome: "mismatch", answered: "python", fields: ["base"],
-        python_ms: 2500, rust_ms: 640, service_ms: 580, error: null, context: { league_id: 1234, window: "6-9" },
-        detail: { python_lines: [41.2, 38.6], rust_lines: [41.2, 38.7] }, version: "abc1234def",
-      },
-      {
-        at: "2026-10-20T16:10:00Z", endpoint: "trades_find", outcome: "failed", answered: "python", fields: [],
-        python_ms: 900, rust_ms: null, service_ms: null, error: "ReadTimeout", context: { league_id: 1234, team_id: 7 },
-        detail: { message: "timed out" }, version: null,
-      },
+    failures: [
+      { at: "2026-10-20T16:10:00Z", question: "trades_find", why: "ReadTimeout", ms: 8000, detail: { league_id: 1234, team_id: 7, caller: "desk" } },
     ],
     ...overrides,
   }
 }
 
-describe("Latency's Rust shadow", () => {
-  function page(data: ShadowOverview | null, window: LatencyWindow = "24h"): string {
+describe("Latency's questions to features", () => {
+  function page(data: QuestionsOverview | null, window: LatencyWindow = "24h"): string {
     return render(<Latency />, window === "24h" ? "/latency" : `/latency?window=${window}`, (client) => {
       client.setQueryData(latencyQuery(window).queryKey, overview({ window }))
-      if (data) client.setQueryData(shadowQuery(window).queryKey, data)
+      if (data) client.setQueryData(questionsQuery(window).queryKey, data)
     })
   }
 
-  test("each question's verdicts, both sides' times and the speedup, above the routes", () => {
-    const html = page(shadow())
-    expect(html.indexOf("Rust shadow")).toBeLessThan(html.indexOf("aria-label=\"Routes\""))
-    expect(html).toContain("1 mismatched")
-    expect(html).toContain("50 compared in the last 24h")
-    const line = html.split("<tr").find((row) => row.includes("Streaming line"))!
-    expect(line).toContain("stream_line")
-    expect(line).toContain(">2.40 s → 610 ms</td>")
-    expect(line).toContain(">5.80 s → 1.40 s</td>")
-    expect(line).toContain(">3.9×</td>")
-    expect(line).toMatch(/class="num bad">1</)
-    expect(line).toMatch(/class="num warn">1</)
-    expect(line).toContain("The service&#x27;s own time: 540 ms at p50")
-    expect(line).toContain("<td>Python</td>")
-    const plan = html.split("<tr").find((row) => row.includes("Stream planner"))!
-    expect(plan).toContain(">410 ms → 60 ms</td>")
-    expect(plan).toContain(">6.8×</td>")
-    // A question with no runs in the window keeps its row.
-    const trades = html.split("<tr").find((row) => row.includes("Trade finder") && row.includes("trades_find"))!
-    expect(trades).toContain(">0</td>")
+  test("each question's counts and times, above the routes", () => {
+    const html = page(questions())
+    expect(html.indexOf("Questions to features")).toBeLessThan(html.indexOf('aria-label="Routes"'))
+    expect(html).toContain("1 failed")
+    expect(html).toContain("1,249 answered in the last 24h")
+    const plan = html.split("<tr").find((row) => row.includes("Stream plan"))!
+    expect(plan).toContain('>60 ms<span class="under">41 ms its own</span>')
+    const trades = html.split("<tr").find((row) => row.includes("Trades find"))!
+    expect(trades).toMatch(/class="num bad">1</)
+    expect(trades).toContain(">2</td>")
+    expect(trades).toContain(">900 ms</td>")
   })
 
-  test("the newest mismatches and failures, with what differed and where", () => {
-    const html = page(shadow())
-    expect(html).toContain("Shadow mismatches and failures")
-    expect(html).toContain("differs: base · lines 41.2, 38.6 vs 41.2, 38.7 (Python vs Rust)")
-    expect(html).toContain("league 1234 · matchups 6-9")
-    expect(html).toContain("ReadTimeout: timed out")
-    expect(html).toContain("league 1234 · team 7")
-    expect(html).toContain(">Mismatch<")
-    expect(html).toContain(">Failed<")
+  test("the newest failures, with why and what was asked for", () => {
+    const html = page(questions())
+    const failure = html.split('aria-label="Questions that failed"')[1].split("</section>")[0]
+    expect(failure).toContain(">ReadTimeout</td>")
+    expect(failure).toContain(">8.00 s</td>")
+    expect(failure).toContain("league 1234 · team 7 · caller desk")
   })
 
-  test("a quiet window says so in both blocks", () => {
-    const quiet = [question("stream_plan"), question("stream_line"), question("trades_find")]
-    const html = page(shadow({ window: "1h", endpoints: quiet, issues: [] }), "1h")
-    expect(html).toContain("No shadow comparisons in the last 1h.")
-    expect(html).toContain("None in the last 1h.")
-    expect(html).not.toContain("0 mismatched")
+  test("a quiet window says so, and has no block of failures", () => {
+    const html = page(questions({ window: "1h", questions: [], failures: [] }), "1h")
+    expect(html).toContain("Nothing was asked in the last 1h.")
+    expect(html).not.toContain("Questions that failed")
+    expect(html).not.toContain("0 failed")
   })
 
-  test("before the backend keeps comparisons, and while they load", () => {
-    expect(page(shadow({ available: false, endpoints: [], issues: [] }))).toContain("No shadow comparisons yet.")
-    expect(page(null)).toContain("Loading the shadow")
+  test("before there are metrics, while they load, and when a refresh fails", () => {
+    expect(page(questions({ available: false, questions: [], failures: [] }))).toContain("Nothing is measured yet.")
+    expect(page(null)).toContain("Loading the questions")
+    const failed = render(<QuestionBlocks data={questions()} error={new Error("Bad gateway.")} right={null} now={0} />, "/latency", () => {})
+    expect(failed).toContain("Could not refresh the questions: Bad gateway.")
+    expect(failed).toContain("Stream plan")
   })
 
-  test("a failed refresh says so even before the backend keeps comparisons", () => {
-    const html = render(
-      <ShadowBlocks data={shadow({ available: false, endpoints: [], issues: [] })} error={new Error("Bad gateway.")} window="24h" right={null} now={0} />,
-      "/latency",
-      () => {},
-    )
-    expect(html).toContain("Could not refresh the shadow: Bad gateway.")
-    expect(html).toContain("No shadow comparisons yet.")
-  })
-
-  test("the shadow shows whatever the timings' state", () => {
-    const withoutTimings = render(<Latency />, "/latency", (client) => {
-      client.setQueryData(latencyQuery("24h").queryKey, overview({ available: false, routes: [] }))
-      client.setQueryData(shadowQuery("24h").queryKey, shadow())
-    })
-    expect(withoutTimings).toContain("No request timings yet.")
-    expect(withoutTimings).toContain("50 compared in the last 24h")
-    expect(withoutTimings.indexOf("Rust shadow")).toBeLessThan(withoutTimings.indexOf("No request timings yet."))
-
-    const timingsLoading = render(<Latency />, "/latency", (client) =>
-      client.setQueryData(shadowQuery("24h").queryKey, shadow()),
-    )
-    expect(timingsLoading).toContain("Loading latency")
-    expect(timingsLoading).toContain("50 compared in the last 24h")
+  test("they show whatever the timings' state", () => {
+    const html = render(<Latency />, "/latency", (client) => client.setQueryData(questionsQuery("24h").queryKey, questions()))
+    expect(html).toContain("Loading latency")
+    expect(html).toContain("1,249 answered in the last 24h")
   })
 })
 
@@ -265,7 +273,7 @@ function bin(at: string, overrides: Partial<LatencyBin> = {}): LatencyBin {
 
 function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = {}): RouteLatencyDetail {
   return {
-    service: "api", window, since: "2026-10-20T15:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
+    service: "backend", window, since: "2026-10-20T15:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
     bin_seconds: 3600, route: MATCHUP,
     series: [
       bin("2026-10-20T15:00:00Z", { requests: 10, p50_ms: 150, p95_ms: 600, parts: { espn: 150, app: 30 } }),
@@ -400,6 +408,24 @@ describe("LatencyRoute", () => {
     expect(html).toContain("No GET requests to this route in the last 1h.")
     expect(html).toMatch(pressed("1h"))
     expect(html).toContain('href="/latency?window=1h"')
+  })
+
+  test("a route of a service that says only how long it took", () => {
+    const plain: RouteLatency = { ...MATCHUP, method: "POST", route: "/query", parts: {}, calls: {}, network: {}, network_requests: 0 }
+    const html = render(<LatencyRoute />, "/latency/route?method=POST&route=%2Fquery&service=sqlmate", (client) =>
+      client.setQueryData(
+        routeLatencyQuery("POST", "/query", "24h", "sqlmate").queryKey,
+        detail("24h", {
+          service: "sqlmate", route: plain,
+          slowest: [{ started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status_code: 503, parts: {}, calls: {}, network: {},
+                      new_connections: {}, wire: {}, browser: {}, trace_id: null, version: null }],
+        }),
+      ),
+    )
+    expect(html).toContain('aria-label="Response time"')
+    expect(html).toContain(">503</td>")
+    expect(html).toContain('href="/latency?service=sqlmate"')
+    for (const gone of ["Where the time went", "Average request", "Network (ours)", "Calls on the wire", ">Trace<"]) expect(html).not.toContain(gone)
   })
 
   test("without a route there is nothing to show", () => {

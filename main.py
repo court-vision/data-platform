@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 
 import metrics_client
 from fastapi import FastAPI
+from metrics_client.asgi import Timed
 
 from core.middleware import setup_middleware
 from core.db_middleware import DatabaseMiddleware
@@ -29,6 +30,7 @@ from core.settings import settings
 from core.telemetry import init_sentry
 from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
+from services.cut_runs import close_cut_runs
 from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, cron, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
@@ -59,10 +61,7 @@ async def lifespan(app: FastAPI):
     except FileNotFoundError as e:
         log.warning("calendar_unavailable", season=settings.nba_season, error=str(e))
 
-    from cv_core.db.models.pipeline_run import PipelineRun
-    reset_count = PipelineRun.reset_stale_runs()
-    if reset_count:
-        log.warning("stale_runs_reset", count=reset_count)
+    close_cut_runs()
 
     # Each of the two processes sends its own points to the metrics proxy
     metrics_client.start("data-platform", url=settings.metrics_url,
@@ -83,10 +82,11 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# Middlewares (order matters — first added = outermost)
+# Middlewares (order matters: the last one added is the outermost)
 app.add_middleware(RequestContextMiddleware)  # correlation id + one http_request log line
 app.add_middleware(DatabaseMiddleware)        # per-request connection on the loop thread
 setup_middleware(app)                         # exception handlers + CORS
+app.add_middleware(Timed)                     # how long each request took, all of the above included
 
 # Routes
 app.include_router(pipelines.router, prefix="/v1/internal")

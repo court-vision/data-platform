@@ -13,6 +13,7 @@ import {
   groupOf,
   oursRows,
   groupsUsed,
+  latencyHref,
   msTick,
   niceMs,
   parseDirection,
@@ -32,7 +33,7 @@ import {
 
 function route(overrides: Partial<RouteLatency>): RouteLatency {
   return {
-    method: "GET", route: "/v1/x", requests: 1, errors: 0,
+    method: "GET", route: "/v1/x", requests: 1, people: 0, errors: 0,
     p50_ms: 10, p95_ms: 20, p99_ms: 30, mean_ms: 12, max_ms: 40, parts: {}, calls: {},
     network: {}, network_requests: 0, new_connections: {}, open_ms: {},
     wire: {}, wire_requests: 0, browser: {}, browser_requests: 0,
@@ -187,6 +188,9 @@ describe("latency", () => {
       "/latency/route?method=GET&route=%2Fv1%2Fplayers%2F%7Bplayer_id%7D%2Fstats&window=7d",
     )
     expect(routeHref({ method: "POST", route: "/v1/x" }, "24h")).toBe("/latency/route?method=POST&route=%2Fv1%2Fx")
+    expect(routeHref({ method: "POST", route: "/query" }, "24h", "sqlmate")).toBe("/latency/route?method=POST&route=%2Fquery&service=sqlmate")
+    expect(latencyHref("24h", "backend")).toBe("/latency")
+    expect(latencyHref("1h", "sqlmate")).toBe("/latency?window=1h&service=sqlmate")
   })
 
   test("a bar's tooltip lists its groups in the bar's order, with the buckets a folded group holds", () => {
