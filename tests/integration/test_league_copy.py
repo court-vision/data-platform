@@ -14,7 +14,7 @@ from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
 from cv_core.db.models.leagues import League
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
-from cv_core.resilience import NetworkError
+from cv_core.resilience import ClientError, NetworkError
 from db.base import db
 from schemas.flows import Look
 from services import league_copy, league_copy_check, league_flow
@@ -269,9 +269,10 @@ def test_a_league_no_member_can_read_waits(espn):
     assert LeagueCopy.select().count() == 0
 
 
-def test_espn_down_leaves_the_copy_as_it_was(league, espn):
+@pytest.mark.parametrize("down", [NetworkError("ESPN request timed out"), ClientError("ESPN answered 404", status_code=404)])
+def test_espn_down_leaves_the_copy_as_it_was(league, espn, down):
     look(league)
-    espn.down = NetworkError("ESPN request timed out")
+    espn.down = down
     answer = look(league, NOW + timedelta(minutes=1), open_until=NOW + timedelta(minutes=5))
     assert "didn't answer" in answer.did and answer.due_at == NOW + timedelta(minutes=2)
     assert look(league, NOW + timedelta(minutes=1)).due_at == NOW + timedelta(minutes=16)

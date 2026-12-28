@@ -1,10 +1,13 @@
 """The questions about a league go to ESPN over connections that stay open, each with its own sign-in alone."""
 
+import inspect
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
 
+from cv_core.resilience import ClientError, NetworkError, ServerError
 from pipelines.extractors import espn
 from pipelines.extractors.espn import ESPNExtractor, ProviderAuthError
 
@@ -57,3 +60,30 @@ def test_one_connection_serves_them_all_and_no_sign_in_goes_with_the_next(server
     assert paths[:2] == ("/2027/555?view=mTeam&view=mMatchup&scoringPeriodId=67", "/2027/555?view=mTeam")
     assert sign_ins == ("espn_s2=mine; SWID={1}", "espn_s2=yours; SWID={2}", "espn_s2=expired; SWID={3}", "espn_s2=; SWID=")
     assert len(set(connections)) == 1
+
+
+def answers(monkeypatch, handler) -> None:
+    """ESPN answers this way, and a question that failed isn't asked again."""
+    monkeypatch.setattr(espn, "_leagues", espn.leagues_client(httpx.MockTransport(handler)))
+    monkeypatch.setattr(ESPNExtractor, "ask_league", inspect.unwrap(ESPNExtractor.ask_league))
+
+
+def raises(error: Exception):
+    def handler(_request):
+        raise error
+    return handler
+
+
+@pytest.mark.parametrize("handler, error, status", [
+    (lambda _: httpx.Response(404, json={"messages": ["League 555 doesn't exist"]}), ClientError, 404),
+    (lambda _: httpx.Response(503), ServerError, 503),
+    (lambda _: httpx.Response(200, text="<html>Back soon</html>"), ServerError, 200),
+    (raises(httpx.ReadTimeout("slow")), NetworkError, None),
+    (raises(httpx.RemoteProtocolError("closed")), NetworkError, None),
+    (raises(httpx.TooManyRedirects("round and round")), NetworkError, None),
+])
+def test_whatever_keeps_espn_from_answering_is_an_error_its_callers_know(monkeypatch, handler, error, status):
+    answers(monkeypatch, handler)
+    with pytest.raises(error) as failed:
+        ESPNExtractor().ask_league(555, "mine", "{1}", 2027, ("mTeam",))
+    assert getattr(failed.value, "status_code", None) == status

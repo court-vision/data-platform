@@ -508,6 +508,9 @@ class ESPNExtractor(BaseExtractor):
         401/403 raise `ProviderAuthError` (not retried, does not count against
         the circuit) so a caller holding several users' cookies can try the
         next pair. Public leagues read with empty cookies.
+
+        Whatever else keeps ESPN from answering is a `ClientError` (a league that is
+        gone) or a `RetryableError`, never an error of the HTTP library.
         """
         params: dict[str, Any] = {"view": list(views)}
         if scoring_period_id is not None:
@@ -522,7 +525,7 @@ class ESPNExtractor(BaseExtractor):
             )
         except httpx.TimeoutException:
             raise NetworkError("ESPN request timed out")
-        except httpx.TransportError:
+        except httpx.RequestError:
             raise NetworkError("ESPN connection failed")
 
         if etag and response.status_code == 304:
@@ -534,8 +537,12 @@ class ESPNExtractor(BaseExtractor):
             raise RateLimitError("ESPN rate limited", retry_after=retry_after)
         if response.status_code >= 500:
             raise ServerError("ESPN server error", status_code=response.status_code)
-        response.raise_for_status()
-        return LeagueAnswer(payload=response.json(), etag=response.headers.get("ETag"))
+        if response.status_code != 200:
+            raise ClientError(f"ESPN answered {response.status_code}", status_code=response.status_code)
+        try:
+            return LeagueAnswer(payload=response.json(), etag=response.headers.get("ETag"))
+        except ValueError:
+            raise ServerError("ESPN's answer can't be read", status_code=response.status_code)
 
     def get_league(
         self,
