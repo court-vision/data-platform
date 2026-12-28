@@ -22,8 +22,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 import metrics_client
-from fastapi import FastAPI
 from metrics_client.asgi import QUIET, Timed
+from fastapi import FastAPI
 
 from cv_core.correlation_middleware import RequestContextMiddleware
 from core.db_middleware import DatabaseMiddleware
