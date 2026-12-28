@@ -43,6 +43,7 @@ def timings(metric_tables):
         if browser is not None:
             setup, transit, queued = browser
             _point("browser.trip", minutes_ago, "ok", value=transit, detail={"key": key, "setup": setup, "queued": queued})
+        return key
 
     return add
 
@@ -127,6 +128,15 @@ def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorde
     assert old.network == {} and old.new_connections == {}
     assert cold.network == {"espn": {"connect": 40.0, "tls": 80.0, "reply": 250.0, "receive": 20.0, "other": 10.0}}
     assert cold.new_connections == {"espn": 1}
+
+
+def test_a_timing_sent_again_the_next_day_counts_once(timings):
+    key = timings(MATCHUP, 10, 100.0, {"app": 100.0}, browser=(30.0, 60.0, 2.0))
+    _point("browser.trip", -60 * 8, "ok", value=60.0, detail={"key": key, "setup": 30.0, "queued": 2.0})
+
+    [matchup] = build_overview("24h", now=NOW).routes
+    assert (matchup.requests, matchup.browser_requests) == (1, 1)
+    assert len(build_route("GET", MATCHUP, "24h", now=NOW).slowest) == 1
 
 
 def test_a_busy_route_keeps_the_one_connection_it_opened(timings):

@@ -60,13 +60,14 @@ WITH request AS (
 """
 _ONLY_ROUTE = "AND subject = %(subject)s"
 
-# A page sends its timing after the answer, so it has no end here.
+# A page sends its timing after the answer, so it has no end here. One sent again after midnight (UTC) is kept a second time.
 _TRIPS = """
-SELECT detail->>'key' AS key, (detail->>'setup')::double precision AS setup, value AS transit,
+SELECT DISTINCT ON (detail->>'key') detail->>'key' AS key, (detail->>'setup')::double precision AS setup, value AS transit,
        (detail->>'queued')::double precision AS queued
 FROM ops.metric_points
 WHERE metric = 'browser.trip' AND service = %(service)s
     AND day >= (%(since)s AT TIME ZONE 'UTC')::date AND at >= %(since)s
+ORDER BY detail->>'key', at
 """
 
 _STATS = """
