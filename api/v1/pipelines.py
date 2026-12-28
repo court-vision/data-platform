@@ -15,7 +15,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
-import httpx
+import httpx  # noqa: TID251 GitHub's client, for a deploy by hand
 from fastapi import APIRouter, Security, HTTPException, Query
 from fastapi.responses import JSONResponse
 
@@ -443,7 +443,7 @@ async def trigger_post_game(
         PipelineBatch.open, "post_game", night, DISPATCHED, "dispatched",
         {name: {"decision": "run", "reason": "forced"} for name in names}, job.job_id, True,
     )
-    asyncio.create_task(
+    asyncio.create_task(  # noqa: TID251 runs asked for by hand. A deploy cuts them
         _run_pipelines_background(
             job.job_id,
             date_override=date,
@@ -881,7 +881,7 @@ async def trigger_all_pipelines(
 
     job_manager = get_job_manager()
     job = await job_manager.create_job(len(pipeline_names))
-    asyncio.create_task(_run_all(job.job_id, date, pipeline_names))
+    asyncio.create_task(_run_all(job.job_id, date, pipeline_names))  # noqa: TID251 runs asked for by hand. A deploy cuts them
 
     log.info(
         "pipeline_job_started",
@@ -1368,7 +1368,7 @@ _POSTSEASON_RUNS: set[asyncio.Task] = set()
 
 def _start_in_background(coro) -> None:
     """Run a coroutine after the response, keeping a reference until it ends."""
-    task = asyncio.create_task(coro)
+    task = asyncio.create_task(coro)  # noqa: TID251 runs asked for by hand. A deploy cuts them
     _POSTSEASON_RUNS.add(task)
     task.add_done_callback(_POSTSEASON_RUNS.discard)
 

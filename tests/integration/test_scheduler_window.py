@@ -77,7 +77,6 @@ def _row(job: str, at: datetime) -> dict:
 @pytest.fixture(scope="module")
 def firings(integration_db) -> list[tuple[str, datetime]]:
     """Eight days and a bit at the registry's cadence, written once for the module."""
-    db.create_tables([CronJobRun], safe=True)
     CronJobRun.delete().execute()
     seeded = registry_firings(SEEDED_FROM, NOW.replace(tzinfo=None))
     rows = [_row(job, at) for job, at in seeded]

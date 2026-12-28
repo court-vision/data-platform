@@ -1,4 +1,4 @@
-"""services/website_service.py against Postgres, on the tables as the backend's migration makes them (tests/metric_tables.py)."""
+"""services/website_service.py against Postgres, on the tables as the backend's migrations make them."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import pytest
 
 from db.base import db
 from services.website_service import STEPS, build_website
-from tests.metric_tables import drop_metric_tables
+from tests.metric_tables import NAMES
+from tests.schema import without
 
 pytestmark = pytest.mark.integration
 
@@ -106,5 +107,5 @@ def test_steps_come_in_their_order_and_desks_by_use(metric_tables):
 
 
 def test_before_the_backend_has_made_the_tables(integration_db):
-    drop_metric_tables()
-    assert build_website("7d", NOW).available is False
+    with without(*NAMES):
+        assert build_website("7d", NOW).available is False

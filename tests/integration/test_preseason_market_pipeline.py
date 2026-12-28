@@ -17,7 +17,7 @@ import pytest
 
 from core.settings import settings
 from db.base import db
-from cv_core.db.models.nba import DraftMarket, PlayerProjection
+from cv_core.db.models.nba import DraftMarket
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
 from pipelines.extractors.espn import parse_draft_market_players
@@ -30,14 +30,8 @@ AS_OF = date(2026, 9, 20)  # inside the preseason window
 SEASON = settings.nba_season
 
 
-@pytest.fixture(scope="module", autouse=True)
-def market_tables(integration_db):
-    db.create_tables([DraftMarket, PlayerProjection], safe=True)
-    yield
-
-
 @pytest.fixture(autouse=True)
-def clean_market_tables(market_tables, clean_integration_tables):
+def clean_market_tables(clean_integration_tables):
     db.execute_sql("TRUNCATE TABLE nba.draft_market, nba.player_projections RESTART IDENTITY CASCADE")
     yield
 

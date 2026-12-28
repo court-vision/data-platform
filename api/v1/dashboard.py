@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
-import httpx
+import httpx  # noqa: TID251 asks the backend whether it is up
 from fastapi import APIRouter, HTTPException, Query, Security
 from fastapi.responses import RedirectResponse
 

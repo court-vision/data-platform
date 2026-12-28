@@ -77,7 +77,7 @@ class GamePlaysPipeline(BasePipeline):
                 ctx.log.info("game_plays_left", left=len(nights) - tried, refused=refused == REFUSALS)
                 break
             if tried:
-                time.sleep(PAUSE_SECONDS)
+                time.sleep(PAUSE_SECONDS)  # noqa: TID251 paces the NBA
             found = game_plays.start_reads([game_id], have)[0].result()
             tried += 1
             try:

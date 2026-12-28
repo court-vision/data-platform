@@ -47,17 +47,10 @@ BASE = "/v1/dashboard/projections"
 SEASON = settings.nba_season
 LAST_SEASON = season_label(season_start(SEASON) - 1)
 STAR, VET, RETIRED = 201, 202, 203
-MODELS = [PlayerProfile, PlayerHistory, PlayerProjection, DraftMarket]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def editor_tables(integration_db, adjustments_table):
-    db.create_tables(MODELS, safe=True)
-    yield
 
 
 @pytest.fixture(autouse=True)
-def seeded(editor_tables, clean_integration_tables):
+def seeded(clean_integration_tables):
     db.execute_sql("""
         TRUNCATE TABLE nba.projection_adjustments, nba.player_projections, nba.player_history,
                        nba.player_profiles, nba.draft_market

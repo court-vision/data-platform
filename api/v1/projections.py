@@ -335,7 +335,7 @@ async def _rebuild_live(player_id: int) -> NoteSaved:
     async with engine_told("a season note was changed"):     # it reads the notes too, whatever the run does
         for attempt in range(REBUILD_ATTEMPTS):
             if attempt:
-                await asyncio.sleep(REBUILD_RETRY_SECONDS)
+                await asyncio.sleep(REBUILD_RETRY_SECONDS)  # noqa: TID251 for the projection run that is going to end
             result = await run_pipeline("live_projection", options={"rebuild": True})
             if result.status not in (ApiStatus.SKIPPED, ApiStatus.SKIPPED.value):
                 break
