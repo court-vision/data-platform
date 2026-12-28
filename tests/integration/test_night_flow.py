@@ -225,13 +225,13 @@ def test_a_window_that_closes_on_a_pipeline_that_never_ran_says_so_once(night, m
     assert len(night.state["ran"]) == ran and len(measured("post_game.night")) == 1
 
 
-def test_a_late_look_counts_only_the_nights_own_runs(night):
+def test_a_late_look_counts_only_the_nights_own_runs(night, measured):
     """Asked days late, when the next game night has run: its runs are not this night's."""
     for name in NAMES:
         PipelineRun.create(pipeline_name=name, started_at=et(1, day=7), status="success")
     night.memory = NightMemory(final=True)
     assert night.look(et(7, day=7)).did == f"closed: its window has closed; never ran: {', '.join(sorted(NAMES))}"
-    assert night.state["ran"] == [] and len(night.state["alerts"]) == 1
+    assert night.state["ran"] == [] and [point["outcome"] for point in measured("post_game.night")] == ["failed"]
 
 
 def test_an_early_last_tip_still_leaves_the_night_its_snapshot(night):
