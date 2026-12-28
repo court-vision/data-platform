@@ -3,7 +3,7 @@ import { Block, Choice, Head, Lost, Notice, Page, RefreshNote, Sep, SheetSkeleto
 import { AnatomyColumns, PercentileChart } from "@/components/LatencyCharts"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
-import { LATENCY_REFETCH_MS, useRouteLatency } from "@/hooks/useLatency"
+import { latencyRefetchMs, useRouteLatency } from "@/hooks/useLatency"
 import { useViewParams } from "@/hooks/useViewParams"
 import {
   BACKEND,
@@ -80,7 +80,7 @@ export function LatencyRoute() {
             </>
           )
         }
-        actions={<RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={LATENCY_REFETCH_MS} />}
+        actions={<RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={latencyRefetchMs(window)} />}
       />
 
       {query.error && (

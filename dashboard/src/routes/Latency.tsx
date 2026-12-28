@@ -6,7 +6,7 @@ import { Block, Choice, Head, Notice, Page, Pop, RefreshNote, Sep, SheetSkeleton
 import { QuestionBlocks } from "@/components/QuestionBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
-import { LATENCY_REFETCH_MS, useLatency, useQuestions } from "@/hooks/useLatency"
+import { latencyRefetchMs, useLatency, useQuestions } from "@/hooks/useLatency"
 import { useViewParams } from "@/hooks/useViewParams"
 import {
   ALL,
@@ -98,7 +98,7 @@ export function Latency() {
         }
         actions={
           <>
-            <RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={LATENCY_REFETCH_MS} />
+            <RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={latencyRefetchMs(window)} />
             <ServiceChoice services={data?.services ?? []} service={service} onChange={(value) => update("service", value, ALL)} />
           </>
         }

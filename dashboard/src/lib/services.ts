@@ -49,7 +49,7 @@ export const SERVICES: readonly Placed[] = [
   { key: "backend", at: [1, 1], label: "backend", role: "The API, and Dime", watched: ["api", "backend"], figures: REQUESTS },
   { key: "features", at: [2, 1], label: "features", role: "Prices, lineups and trades", figures: REQUESTS },
   { key: "data-platform", at: [3, 1], label: "data platform", role: "NBA, ESPN and news come in", figures: [count("pipelines", "pipeline.run"), count("checks", "quality.check"), p50("p50", "api.request")] },
-  { key: "clock", at: [3, 0], label: "clock", role: "Starts work when it is time", figures: [count("runs", "job.run"), { label: "failed", metric: "job.run", show: "failed" }, p50("p50", "job.run")] },
+  { key: "clock", at: [3, 0], label: "clock", role: "Starts work when it is time", figures: [count("gofer runs", "job.run"), { label: "failed", metric: "job.run", show: "failed" }, p50("p50", "job.run")] },
   { key: "flows", at: [4, 1], label: "flows", role: "Work done step by step", figures: [count("runs", "job.run"), { label: "failed", metric: "job.run", show: "failed" }, p50("p50", "job.run")] },
   { key: "live-wire", at: [0, 0], label: "live wire", role: "Live stats to open tabs", figures: [count("streams", "wire.stream"), count("pushes", "wire.push"), p50("age", "wire.push")] },
   { key: "fantasy-writer", at: [0, 2], label: "fantasy writer", role: "Sends moves to ESPN", figures: REQUESTS },
@@ -74,6 +74,7 @@ const FROM_A_PAGE = /^(browser|page|visitor|person|desk|signup)\./
 /** The service a metric is about: the one that sends it, but for what one service says of another. */
 export function homeOf({ service, name }: { service: string; name: string }): string {
   if (service === "backend" && FROM_A_PAGE.test(name)) return "website"
+  // Data-platform keeps gofer's runs, the clock's and the flows' in one metric. Most are the clock's.
   if (service === "data-platform" && name === "job.run") return "clock"
   return service
 }
@@ -180,7 +181,7 @@ export const LINES: readonly Line[] = [
   { from: "website", to: "backend", what: "What the desks ask", metric: { of: "website", name: "browser.trip", show: "p50" } },
   { from: "live-wire", to: "website", what: "Live stats, pushed to every open tab", metric: { of: "live-wire", name: "wire.push", show: "count", unit: "pushes" } },
   { from: "clock", to: "live-wire", what: "The night's stats, each time they change", metric: { of: "live-wire", name: "api.request", show: "count", unit: "requests" } },
-  { from: "clock", to: "data-platform", what: "The jobs it starts", metric: { of: "clock", name: "job.run", show: "count", unit: "runs" } },
+  { from: "clock", to: "data-platform", what: "The jobs it starts, and the flows' calls to outside sources", metric: { of: "clock", name: "job.run", show: "count", unit: "runs" } },
   { from: "clock", to: "flows", what: "What it saw, for the flows to act on" },
   { from: "backend", to: "features", what: "What the backend asks the engine", metric: { of: "backend", name: "features.answer", show: "p50" } },
   { from: "data-platform", to: "features", what: "Each morning's prices, and the reruns", metric: { of: "features", name: "engine.build", show: "p50" } },
