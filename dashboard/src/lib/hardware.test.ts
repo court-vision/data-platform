@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { describeSlice, formatTotalMemory, linePath, MEASURES, newest, roundTop, timeTicks, type HardwareSlice } from "@/lib/hardware"
+import { ticks } from "@/lib/runs"
 
 const slice = (at: string, services = 9): HardwareSlice => ({ at, memory: services ? 1600 : null, cpu: services ? 20 : null, services })
 const quarters = (from: string, count = 96) => Array.from({ length: count }, (_, nth) => slice(new Date(Date.parse(from) + nth * 900_000).toISOString()))
@@ -9,6 +10,16 @@ const days = (count: number) => Array.from({ length: count }, (_, nth) => slice(
 describe("the axes", () => {
   test("end on a round number whose half is round too", () => {
     expect([1, 20, 21, 99, 1640, 2001, 0].map(roundTop)).toEqual([1, 20, 30, 100, 2000, 3000, 1])
+  })
+
+  test("say a small number without the noise of its arithmetic", () => {
+    const [, cpu] = MEASURES
+    expect([0.21, 0.55, 0.65, 0.021].map((most) => ticks(roundTop(most)).map(cpu.tick))).toEqual([
+      ["0", "0.15%", "0.3%"],
+      ["0", "0.3%", "0.6%"],
+      ["0", "0.4%", "0.8%"],
+      ["0", "0.015%", "0.03%"],
+    ])
   })
 
   test("are read in the unit of each", () => {

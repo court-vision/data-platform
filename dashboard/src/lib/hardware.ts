@@ -42,7 +42,8 @@ export const MEASURES: readonly Measure[] = [
 export function roundTop(most: number): number {
   if (!(most > 0)) return 1
   const power = 10 ** Math.floor(Math.log10(most))
-  return ([1, 2, 3, 4, 5, 6, 8].find((step) => step * power >= most) ?? 10) * power
+  const top = ([1, 2, 3, 4, 5, 6, 8].find((step) => step * power >= most) ?? 10) * power
+  return Number(top.toPrecision(1)) // 3 * 0.1 is 0.30000000000000004
 }
 
 /** The line, 100 wide and 100 high, each slice at its middle. It breaks where nobody said anything, and a slice on its own is a dot. */

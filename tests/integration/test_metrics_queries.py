@@ -271,6 +271,19 @@ def test_what_all_services_took_counts_each_once_however_often_it_spoke(metric_t
     assert all((s.memory, s.cpu, s.services) == (None, None, 0) for s in (*found.slices[:-4], found.slices[-3]))
 
 
+def test_a_reading_on_the_edge_of_two_quarters_counts_once_in_the_one_it_ends(metric_tables):
+    declare_hardware()
+    takes(0, 100)
+    takes(15, 200)
+    takes(30, 300)
+    takes(24 * 60 - 15, 400)                                        # the end of the first quarter
+    takes(24 * 60, 9999)                                            # its start, which is the end of one before the window
+
+    found = build_hardware("24h", NOW)
+    assert [s.memory for s in found.slices if s.memory is not None] == [400, 300, 200, 100]
+    assert [found.slices[nth].memory for nth in (0, -3, -2, -1)] == [400, 300, 200, 100]
+
+
 def test_more_than_a_day_is_added_up_from_the_daily_totals(metric_tables):
     declare_hardware()
     takes(10, 400, 2)
