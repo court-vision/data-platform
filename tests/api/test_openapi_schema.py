@@ -2,7 +2,7 @@
 The public app's OpenAPI schema: not served, but a contract surface.
 
 Not served, because data.courtvision.dev is the one port the internet can
-reach and /openapi.json alone lists every trigger route. A contract surface,
+reach and /openapi.json alone lists every route. A contract surface,
 because the dashboard's types are generated from `scripts/export_openapi.py`,
 so a route without a response model generates `unknown` and drops out of the
 contract without anything failing.
@@ -11,9 +11,7 @@ contract without anything failing.
 import pytest
 from fastapi.routing import iter_route_contexts
 
-from api.v1.dashboard import trigger_endpoint
 from main_public import app
-from pipelines import PIPELINE_REGISTRY
 
 
 @pytest.fixture(scope="module")
@@ -71,21 +69,12 @@ class TestDashboardRoutesHaveConcreteSchemas:
         ("/v1/dashboard/availability", "get", "AvailabilityResponse"),
         ("/v1/dashboard/ai-spend", "get", "AiSpendResponse"),
         ("/v1/dashboard/ai-spend/caps", "put", "AiCapResponse"),
-        ("/v1/internal/quality/run", "post", "DataQualityRunResponse"),
-        ("/v1/internal/quality/runs", "get", "DataQualityRunListResponse"),
-        ("/v1/internal/quality/runs/{run_id}", "get", "DataQualityRunResponse"),
-        ("/v1/internal/engine/reprice", "post", "BaseResponse"),
-        ("/v1/internal/pipelines/jobs", "get", "JobListResponse"),
+        ("/v1/dashboard/quality/run", "post", "DataQualityRunResponse"),
+        ("/v1/dashboard/engine/reprice", "post", "BaseResponse"),
+        ("/v1/dashboard/pipelines/{name}/run", "post", "PipelineResponse"),
     ])
     def test_declares_its_response_model(self, paths, path, method, ref):
         assert _response_ref(paths, path, method) == ref
-
-    @pytest.mark.parametrize("name,cls", sorted(PIPELINE_REGISTRY.items()))
-    def test_every_trigger_route_declares_a_response_model(self, paths, name, cls):
-        endpoint = trigger_endpoint(cls.config)
-        assert _response_ref(paths, endpoint, "post"), (
-            f"POST {endpoint} ({name}) has no response model"
-        )
 
 
 @pytest.mark.api

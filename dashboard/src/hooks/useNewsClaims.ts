@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { Days } from "@/lib/availability"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** The news feed ticks every 5 minutes, and the reader runs after it. */
 export const NEWS_CLAIMS_REFETCH_MS = 300_000
@@ -23,6 +23,6 @@ export function newsClaimsQuery(days: Days) {
 
 /** The shadow news reader's answers about the last `days` game dates, graded. */
 export function useNewsClaims(days: Days) {
-  const token = useToken()
-  return useQuery({ ...newsClaimsQuery(days), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...newsClaimsQuery(days), enabled: signedIn })
 }

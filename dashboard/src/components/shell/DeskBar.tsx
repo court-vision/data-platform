@@ -2,6 +2,7 @@ import * as Popover from "@radix-ui/react-popover"
 import { ArrowUpRight, ChevronDown, Ellipsis, LogOut, RotateCw } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
+import { toast } from "sonner"
 
 import { LogoMark, Wordmark } from "@/from-frontend/components/brand/Logo"
 import { MORE, PAGES, type Page, pageFor } from "@/components/shell/nav"
@@ -11,7 +12,7 @@ import { CrustLeaves } from "@/from-frontend/components/desk/FallLeaves"
 import { ThemePicker } from "@/desk/ThemePicker"
 import { themeLeaves } from "@/from-frontend/components/desk/themes"
 import { useDeskTheme } from "@/desk/useDeskTheme"
-import { clearToken } from "@/lib/token"
+import { signOut } from "@/lib/api"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
@@ -61,9 +62,9 @@ export function DeskBar({ context, onRefresh }: { context: string | null; onRefr
           <button
             type="button"
             className={dk.iconBtn}
-            onClick={clearToken}
-            aria-label="Forget token"
-            title="Forget the pipeline token in this browser"
+            onClick={() => signOut().catch((error: Error) => toast.error("Not signed out", { description: error.message }))}
+            aria-label="Sign out"
+            title="Sign out"
           >
             <LogOut size={14} />
           </button>

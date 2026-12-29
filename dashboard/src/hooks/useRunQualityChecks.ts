@@ -9,9 +9,7 @@ export function useRunQualityChecks() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () =>
-      apiFetch<Schemas["DataQualityRunResponse"]>("/v1/internal/quality/run?triggered_by=dashboard", {
-        method: "POST",
-      }),
+      apiFetch<Schemas["DataQualityRunResponse"]>("/v1/dashboard/quality/run", { method: "POST" }),
     onSuccess: ({ data }) => {
       const summary = `${data.passed_checks}/${data.total_checks} passed`
       if (data.failed_checks > 0) toast.warning(`Data checks: ${data.failed_checks} failed`, { description: summary })

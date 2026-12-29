@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryUnlessMissing, type Schemas } from "@/lib/api"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 export const RUNS_REFETCH_MS = 30_000
 
@@ -30,6 +30,6 @@ export function pipelineRunsQuery(name: string, limit: number) {
 
 /** One pipeline's config and newest runs. */
 export function usePipelineRuns(name: string, limit: number) {
-  const token = useToken()
-  return useQuery({ ...pipelineRunsQuery(name, limit), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...pipelineRunsQuery(name, limit), enabled: signedIn })
 }

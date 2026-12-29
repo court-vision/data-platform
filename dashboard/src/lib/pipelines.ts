@@ -3,23 +3,23 @@ import type { PipelineHealth } from "@/hooks/useDashboardStatus"
 export type PipelineState = "running" | "stuck" | "failed" | "success" | "never"
 
 /** What it takes to run a pipeline from a button: the Data page's rows and the
- * detail page's PipelineInfo both have these five. */
+ * detail page's PipelineInfo both have these six. */
 export type Runnable = Pick<
   PipelineHealth,
-  "display_name" | "is_running" | "trigger_endpoint" | "accepts_date" | "force_on_run"
+  "name" | "display_name" | "is_running" | "trigger_endpoint" | "accepts_date" | "force_on_run"
 >
 
 /**
- * Where the Run button posts: the trigger route, with `?date=` for a backfill,
+ * Where the Run button posts: the pipeline's run, with `?date=` for a backfill,
  * and `?force=true` where the route skips a cron tick with nothing to do
  * (scheduled pickups) — an operator's Run should still run.
  */
-export function triggerUrl(pipeline: Runnable, date?: string): string {
+export function runUrl(pipeline: Runnable, date?: string): string {
   const params = new URLSearchParams()
   if (date) params.set("date", date)
   if (pipeline.force_on_run) params.set("force", "true")
   const query = params.toString()
-  return query ? `${pipeline.trigger_endpoint}?${query}` : pipeline.trigger_endpoint
+  return `/v1/dashboard/pipelines/${encodeURIComponent(pipeline.name)}/run${query && `?${query}`}`
 }
 
 /**

@@ -1,11 +1,10 @@
 """
-/v1/dashboard/ai-spend: token-gated, the window and cap changes passed to the
+/v1/dashboard/ai-spend: behind the sign-in, the window and cap changes passed to the
 backend, the backend's own refusals passed back with its status and words, and
 an unreachable backend a 502. The backend is stubbed behind its real client, whose HTTP
 handling is in tests/unit/test_ai_spend_client.py.
 """
 
-import os
 from decimal import Decimal
 
 import pytest
@@ -19,10 +18,11 @@ from services.ai_spend_client import AiSpendClient
 from services.service_client import NoAnswer
 from tests.ai_spend_answers import BILL, CAP, REPORT
 from tests.backend_fakes import StandIn
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 
 
 class FakeClient(StandIn, AiSpendClient):

@@ -37,7 +37,7 @@ test("reads what the table says there is, each contract from its own branch, and
   expect(asked.filter(({ file }) => file.includes("schemas/"))).toHaveLength(3)
 })
 
-test("GitHub is never sent the pipeline token, and is asked again for a branch but not for a commit", async () => {
+test("GitHub is sent nothing of ours, and is asked again for a branch but not for a commit", async () => {
   await loadRegistry()
   for (const { file, init } of asked) {
     expect(init?.headers).toBeUndefined()

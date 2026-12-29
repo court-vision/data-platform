@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Generic, Mapping, Optional, Protocol, Self, TypeVar, overload
 
-import requests
+import requests  # noqa: TID251 the client of our own services
 from typestry import Route
 
 from cv_core.logging import get_logger

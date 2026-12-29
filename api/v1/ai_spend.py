@@ -5,7 +5,7 @@ The API behind the dashboard's /ai-spend page: what Dime's chat, its check-ins a
 the live rankings' analyst have spent, and the monthly caps they run under, which
 the page can change. The backend owns all of it (the spend ledger, the caps and
 every model call); these routes ask it with the shared pipeline token and pass its
-answer through. Everything takes the pipeline bearer token.
+answer through. Everything takes the dashboard's sign-in.
 
 Routes:
     GET /v1/dashboard/ai-spend       — this month against each cap, and the last N UTC days
@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Query, Security
 from typestry import backend_jobs
 
 from cv_core.logging import get_correlation_id
-from cv_core.pipeline_auth import verify_pipeline_token
+from core.dashboard_auth import signed_in
 from core.settings import settings
 from schemas.ai_spend import AiBillResponse, AiCapRequest, AiCapResponse, AiSpendResponse
 from services.ai_spend_client import AiSpendClient, BackendRefused, BackendUnavailable
@@ -29,7 +29,7 @@ from services.ai_spend_client import AiSpendClient, BackendRefused, BackendUnava
 router = APIRouter(
     prefix="/dashboard/ai-spend",
     tags=["ai spend"],
-    dependencies=[Security(verify_pipeline_token)],
+    dependencies=[Security(signed_in)],
 )
 
 MAX_DAYS = 90

@@ -19,7 +19,7 @@ from datetime import date, datetime
 from functools import partial
 from typing import Any, Optional
 
-from metrics_client import check, in_a_row, metric, often
+from metrics_client import check, in_a_row, metric, often, silent
 
 # How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
 IN_A_ROW = {
@@ -53,7 +53,14 @@ JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit
 # These run every few minutes or seconds, and their job's own rule says when they keep failing
 POLLED = ("live_game_stats", "news_feed", "availability", "news_claims")
 
+# The night tries a failed one again after 15 minutes until its window closes, and `NIGHT` says at once if one never ran
+OF_A_NIGHT = ("player_game_stats", "player_ownership", "player_season_stats", "player_rolling_stats", "player_advanced_stats",
+              "game_schedule", "team_stats", "daily_matchup_scores", "lineup_snapshots", "move_ledger", "game_plays")
+
 PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", unit="ms", alert=[
+    in_a_row(1, subjects=OF_A_NIGHT, level="warning", title="A post-game pipeline failed",
+             do="Open the pipeline on the dashboard. If a later run went through, the night caught up by itself and there is "
+                "nothing to run: read the error, in case it comes back."),
     in_a_row(1, level="critical", title="A pipeline failed",
              do="Open the pipeline on the dashboard: the run has the error. One that isn't tried again by itself can be run "
                 "from there, before the next games tip off."),
@@ -101,10 +108,16 @@ ESPN_IDS = check("espn_id.clash", "No player's ESPN id is held by somebody else'
                  do="The point's detail has the ids. Clear espn_id on the row of nba.players that has it wrongly, and the "
                     "next run gives it to the right one.")
 
-LEAGUE_COPY = check("league.copy", "Our copy of a fantasy league says what ESPN says", subject="league", level="warning",
-                    title="Our copy of a league is off",
-                    do="Search the data platform's log for league_copy_off: it says what differs. Home reads the copy, so "
-                       "if it is lineups, set LEAGUES_IN_FLOWS to false on the flows service, and Home reads ESPN again.")
+# Refused while ESPN doesn't answer, or takes nobody's sign-in: that is no silence, and nothing of ours is broken
+LEAGUE_COPY = metric("league.copy", "Our copy of a fantasy league says what ESPN says", subject="league", alert=[
+    in_a_row(1, level="warning", title="Our copy of a league is off",
+             do="Search the data platform's log for league_copy_off: it says what differs. The desks and Dime read the copy, so "
+                "if it is lineups, set LEAGUES_IN_FLOWS to false on the flows service, and they read ESPN again."),
+    # Each league is held against ESPN every half hour, day and night
+    silent(3, level="warning", title="Nobody looks at the leagues any more",
+           do="The desks work, only slower: they read ESPN themselves. See the League objects in Restate, then the flows "
+              "service's log. If LEAGUES_IN_FLOWS is false there, or the season is over, this is as it should be."),
+])
 
 
 def job_ran(job: str, ok: bool, *, at: datetime, ms: int, status: Optional[int]) -> None:

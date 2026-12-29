@@ -102,7 +102,7 @@ class DailyActionsPipeline(BasePipeline):
         for user, team in teams:
             try:
                 self._process_team(ctx, user, team, today)
-                time_mod.sleep(1)    # pace the backend: each call reads ESPN and may write
+                time_mod.sleep(1)  # noqa: TID251 paces the backend: each call reads ESPN and may write
             except Exception as e:
                 ctx.log.warning("daily_actions_team_error", user_id=user.user_id, team_id=team.team_id, error=str(e))
                 ctx.increment_failed(1, type(e).__name__)

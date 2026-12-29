@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryUnlessMissing, type Schemas } from "@/lib/api"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 export const QUALITY_REFETCH_MS = 60_000
 
@@ -34,12 +34,12 @@ export function qualityRunQuery(runId: string) {
 
 /** Every check's definition and its result in the newest runs. */
 export function useQualityOverview(limit: number) {
-  const token = useToken()
-  return useQuery({ ...qualityOverviewQuery(limit), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...qualityOverviewQuery(limit), enabled: signedIn })
 }
 
 /** One run: every check's outcome. */
 export function useQualityRun(runId: string) {
-  const token = useToken()
-  return useQuery({ ...qualityRunQuery(runId), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...qualityRunQuery(runId), enabled: signedIn })
 }

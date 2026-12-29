@@ -333,7 +333,7 @@ class TestTheEndOfABatch:
             return PipelineResult(status="success", message=name, started_at="2026-03-05T06:00:00")
 
         async def no_connection(fn, *args, **kwargs):
-            if fn is PipelineBatch.close:
+            if fn == PipelineBatch.close:           # `is` never holds: each look at a class method makes a new one
                 raise RuntimeError("connection pool exhausted")
             return fn(*args, **kwargs)
 

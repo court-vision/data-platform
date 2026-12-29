@@ -11,6 +11,7 @@ they only have to run clean.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from itertools import count
 
 import pytest
 
@@ -26,22 +27,6 @@ from pipelines import PIPELINE_REGISTRY
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
 from services.data_quality_service import TIMING_CHECKS, DataQualityService, SQLQualityCheck
 from services.pre_game_schedule import load_teams
-
-
-@pytest.fixture(scope="session", autouse=True)
-def quality_tables(integration_db):
-    """What the checks read beside this service's own tables."""
-    # The backend's (migrations 0028, 0030 and 0055), as far as `scheduled_work_an_hour_overdue` reads them.
-    db.execute_sql("""
-        CREATE TABLE IF NOT EXISTS usr.scheduled_pickups (
-            id serial PRIMARY KEY, status varchar(12) NOT NULL, not_before_at timestamptz NOT NULL,
-            next_attempt_at timestamptz);
-        CREATE TABLE IF NOT EXISTS usr.stream_lanes (
-            id serial PRIMARY KEY, status varchar(8) NOT NULL, next_decision_at timestamptz);
-        CREATE TABLE IF NOT EXISTS usr.ai_asks (
-            id bigserial PRIMARY KEY, state text NOT NULL, due_at timestamptz NOT NULL);
-    """)
-    yield
 
 
 # ---------------------------------------------------------------------------
@@ -131,43 +116,51 @@ def _run_single_check(service: DataQualityService, check_name: str) -> dict:
 class TestScheduledWorkOverdue:
     """`scheduled_work_an_hour_overdue`, one of each kind at a time."""
 
+    players = count(1)      # a team waits for a player once, and has one lane for a spot
+
     @pytest.fixture(autouse=True)
-    def rows(self, integration_db, quality_tables):
-        db.execute_sql("DELETE FROM usr.scheduled_pickups; DELETE FROM usr.stream_lanes; DELETE FROM usr.ai_asks")
-        yield
-        db.execute_sql("DELETE FROM usr.scheduled_pickups; DELETE FROM usr.stream_lanes; DELETE FROM usr.ai_asks")
+    def a_team(self, teams):
+        teams.add(1)
+
+    def pickup(self, status: str, not_before: str, next_attempt: str | None = None) -> None:
+        self.add("scheduled_pickups", status=status, not_before_at=not_before, next_attempt_at=next_attempt,
+                 add_player_id=next(self.players), add_name="Somebody", scoring_period_id=1, nba_date="today")
+
+    def lane(self, status: str, next_decision: str | None) -> None:
+        self.add("stream_lanes", status=status, next_decision_at=next_decision, start_period=1, next_period=1, end_period=2,
+                 end_date="today", holder_player_id=next(self.players), holder_name="Somebody", original_player_id=1, original_name="Somebody")
+
+    def ask(self, state: str, due: str) -> None:
+        self.add("ai_asks", state=state, due_at=due, what="Look at my team")
+
+    def add(self, table: str, **row) -> None:
+        """A row of the team's. A time is how long from now, as Postgres reads it: "-61 minutes"."""
+        row = {"user_id": 1, "team_id": 1} | row
+        values = ", ".join("now() + %s::interval" if name.endswith("_at") else "%s" for name in row)
+        db.execute_sql(f"INSERT INTO usr.{table} ({', '.join(row)}) VALUES ({values})", tuple(row.values()))
 
     def failures(self) -> int:
         return _run_single_check(DataQualityService(), "scheduled_work_an_hour_overdue")["failures"]
 
     def test_a_pickup_is_late_an_hour_after_the_later_of_its_times(self):
-        db.execute_sql("""
-            INSERT INTO usr.scheduled_pickups (status, not_before_at, next_attempt_at) VALUES
-                ('pending', NOW() + INTERVAL '10 hours', NULL),
-                ('pending', NOW() - INTERVAL '50 minutes', NULL),
-                ('executed', NOW() - INTERVAL '10 hours', NULL),
-                ('pending', NOW() - INTERVAL '10 hours', NOW() - INTERVAL '5 minutes')
-        """)
+        self.pickup("pending", "10 hours")
+        self.pickup("pending", "-50 minutes")
+        self.pickup("executed", "-10 hours")
+        self.pickup("pending", "-10 hours", "-5 minutes")
         assert self.failures() == 0
-        db.execute_sql("""
-            INSERT INTO usr.scheduled_pickups (status, not_before_at, next_attempt_at) VALUES
-                ('pending', NOW() - INTERVAL '61 minutes', NULL),
-                ('pending', NOW() - INTERVAL '10 hours', NOW() - INTERVAL '90 minutes')
-        """)
+        self.pickup("pending", "-61 minutes")
+        self.pickup("pending", "-10 hours", "-90 minutes")
         assert self.failures() == 2
 
     def test_a_lane_and_an_ask_are_late_like_a_pickup(self):
-        db.execute_sql("""
-            INSERT INTO usr.stream_lanes (status, next_decision_at) VALUES
-                ('active', NOW() - INTERVAL '5 minutes'), ('active', NULL), ('stopped', NOW() - INTERVAL '2 days');
-            INSERT INTO usr.ai_asks (state, due_at) VALUES
-                ('pending', NOW() + INTERVAL '1 day'), ('done', NOW() - INTERVAL '2 days');
-        """)
+        self.lane("active", "-5 minutes")
+        self.lane("active", None)
+        self.lane("ended", "-2 days")
+        self.ask("pending", "1 day")
+        self.ask("started", "-2 days")
         assert self.failures() == 0
-        db.execute_sql("""
-            INSERT INTO usr.stream_lanes (status, next_decision_at) VALUES ('active', NOW() - INTERVAL '2 hours');
-            INSERT INTO usr.ai_asks (state, due_at) VALUES ('pending', NOW() - INTERVAL '2 hours');
-        """)
+        self.lane("active", "-2 hours")
+        self.ask("pending", "-2 hours")
         assert self.failures() == 2
 
 
@@ -180,7 +173,7 @@ class TestScheduledWorkOverdue:
 class TestQualityChecksHappyPath:
     """Every check passes when data is valid."""
 
-    def test_all_checks_pass_on_clean_data(self, integration_db, quality_tables):
+    def test_all_checks_pass_on_clean_data(self, integration_db):
         _seed_clean_data()
         service = DataQualityService()
         run, _ = service.run_checks(triggered_by="test")
@@ -204,7 +197,7 @@ class TestNullCoreFieldsCheck:
     null in player_id OR game_date OR team_id.
     """
 
-    def test_detects_null_team_id(self, integration_db, quality_tables):
+    def test_detects_null_team_id(self, integration_db):
         """A row with NULL team_id should trigger the null fields check."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         # team_id is nullable (null=True in model), so this insert succeeds
@@ -228,7 +221,7 @@ class TestNullCoreFieldsCheck:
 class TestNonNegativeMinutesCheck:
     """player_game_stats_non_negative_minutes"""
 
-    def test_detects_negative_minutes(self, integration_db, quality_tables):
+    def test_detects_negative_minutes(self, integration_db):
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         # Use raw SQL to insert negative minutes — ORM would accept it since
         # IntegerField has no min-value constraint, but the quality check catches it.
@@ -252,7 +245,7 @@ class TestNonNegativeMinutesCheck:
 class TestStalePipelineRunsCheck:
     """pipeline_runs_no_stale_running"""
 
-    def test_detects_stale_running_pipeline(self, integration_db, quality_tables):
+    def test_detects_stale_running_pipeline(self, integration_db):
         """A pipeline stuck in 'running' for >6 hours should be flagged."""
         PipelineRun.create(
             pipeline_name="test_stale",
@@ -265,7 +258,7 @@ class TestStalePipelineRunsCheck:
         assert check["status"] == "failed"
         assert check["failures"] >= 1
 
-    def test_recent_running_is_not_stale(self, integration_db, quality_tables):
+    def test_recent_running_is_not_stale(self, integration_db):
         """A pipeline running for <6 hours should not be flagged."""
         PipelineRun.create(
             pipeline_name="test_recent",
@@ -282,7 +275,7 @@ class TestStalePipelineRunsCheck:
 class TestFreshnessCheck:
     """pipeline_runs_recent_success_freshness"""
 
-    def test_detects_no_recent_success(self, integration_db, quality_tables):
+    def test_detects_no_recent_success(self, integration_db):
         """No successful run in 36 hours should trigger failure."""
         PipelineRun.create(
             pipeline_name="old_run",
@@ -296,7 +289,7 @@ class TestFreshnessCheck:
         check = _run_single_check(service, "pipeline_runs_recent_success_freshness")
         assert check["status"] == "failed"
 
-    def test_recent_success_passes(self, integration_db, quality_tables):
+    def test_recent_success_passes(self, integration_db):
         """A successful run within 36 hours should pass."""
         PipelineRun.create(
             pipeline_name="recent_run",
@@ -315,7 +308,7 @@ class TestFreshnessCheck:
 class TestTeamGameMatchCheck:
     """player_game_stats_team_has_matching_game"""
 
-    def test_detects_orphan_game_stats(self, integration_db, quality_tables):
+    def test_detects_orphan_game_stats(self, integration_db):
         """Game stats for a team/date with no matching game record."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         # Stats on a date with no game record seeded for GSW
@@ -348,7 +341,7 @@ class TestOrphanPlayersCheck:
     which is the same mechanism pg_restore uses.
     """
 
-    def test_detects_orphan_season_stats(self, integration_db, quality_tables):
+    def test_detects_orphan_season_stats(self, integration_db):
         """Season stats referencing a player_id not in the players table."""
         # Bypass FK enforcement for this insert — simulates a bulk load or restore
         db.execute_sql("SET session_replication_role = replica")
@@ -379,7 +372,7 @@ class TestOrphanPlayersCheck:
 class TestRollingStatsWindowCheck:
     """player_rolling_stats_window_allowed_values"""
 
-    def test_detects_invalid_window_days(self, integration_db, quality_tables):
+    def test_detects_invalid_window_days(self, integration_db):
         """window_days=99 should be flagged as invalid."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         db.execute_sql(
@@ -406,7 +399,7 @@ class TestRollingStatsWindowCheck:
 class TestStatRangesCheck:
     """player_game_stats_stat_ranges_valid"""
 
-    def test_detects_made_greater_than_attempted(self, integration_db, quality_tables):
+    def test_detects_made_greater_than_attempted(self, integration_db):
         """fgm > fga should be flagged as invalid."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         db.execute_sql(
@@ -424,7 +417,7 @@ class TestStatRangesCheck:
         assert check["status"] == "failed"
         assert check["failures"] >= 1
 
-    def test_detects_negative_stat(self, integration_db, quality_tables):
+    def test_detects_negative_stat(self, integration_db):
         """A negative pts value should be flagged."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         db.execute_sql(
@@ -447,7 +440,7 @@ class TestStatRangesCheck:
 class TestSeasonTotalsCheck:
     """player_season_stats_totals_match_game_log"""
 
-    def test_detects_large_discrepancy(self, integration_db, quality_tables):
+    def test_detects_large_discrepancy(self, integration_db):
         """Season pts deviating >50 from summed game log should be flagged."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         # Seed 5 game stats totalling 150 pts
@@ -478,7 +471,7 @@ class TestSeasonTotalsCheck:
         assert check["status"] == "failed"
         assert check["failures"] >= 1
 
-    def test_passes_when_totals_match(self, integration_db, quality_tables):
+    def test_passes_when_totals_match(self, integration_db):
         """Season pts matching game log sum should pass."""
         Player.create(id=201939, name="Stephen Curry", name_normalized="stephen curry")
         for i in range(5):
@@ -541,7 +534,7 @@ class TestGameNightTimingChecks:
     POST_GAME = "player_game_stats_ran_for_last_game_night"
     PRE_GAME = "daily_actions_ran_for_last_game_night"
 
-    def test_a_night_without_games_expects_no_run(self, integration_db, quality_tables):
+    def test_a_night_without_games_expects_no_run(self, integration_db):
         """2026-11-27: Thanksgiving had no games, and every batch's check failed the day after."""
         _ran("player_game_stats", datetime.utcnow() - timedelta(hours=40))
 
@@ -549,21 +542,21 @@ class TestGameNightTimingChecks:
         assert _run_single_check(service, self.POST_GAME)["status"] == "passed"
         assert _run_single_check(service, self.PRE_GAME)["status"] == "passed"
 
-    def test_a_game_night_nothing_ran_for_fails(self, integration_db, quality_tables):
+    def test_a_game_night_nothing_ran_for_fails(self, integration_db):
         _games_on(_last_due_night())
 
         check = _run_single_check(DataQualityService(), self.POST_GAME)
         assert check["status"] == "failed"
         assert "no successful run for the last night with games" in check["message"]
 
-    def test_a_run_after_the_nights_games_passes(self, integration_db, quality_tables):
+    def test_a_run_after_the_nights_games_passes(self, integration_db):
         night = _last_due_night()
         _games_on(night)
         _ran("player_game_stats", _eastern(night, 25))   # 1 AM the next morning
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "passed"
 
-    def test_the_night_befores_run_does_not_count(self, integration_db, quality_tables):
+    def test_the_night_befores_run_does_not_count(self, integration_db):
         """Its last retry can come as late as 8:45 AM Eastern on the night's own date."""
         night = _last_due_night()
         _games_on(night)
@@ -571,14 +564,14 @@ class TestGameNightTimingChecks:
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
 
-    def test_a_failed_run_does_not_count(self, integration_db, quality_tables):
+    def test_a_failed_run_does_not_count(self, integration_db):
         night = _last_due_night()
         _games_on(night)
         _ran("player_game_stats", _eastern(night, 25), status="failed")
 
         assert _run_single_check(DataQualityService(), self.POST_GAME)["status"] == "failed"
 
-    def test_a_pre_game_run_counts_from_the_morning_of_the_night(self, quality_tables, teams):
+    def test_a_pre_game_run_counts_from_the_morning_of_the_night(self, teams):
         """A noon tip opens the pre-game window at 9:30 AM; the day before's run is not this night's."""
         teams.add(7, account={"daily_actions_level": "act"})
         night = _last_due_night()
@@ -599,7 +592,7 @@ class TestGameNightTimingChecks:
         ({"account": {"daily_actions_level": "act"}, "provider": "yahoo"}, "passed"),
         ({"account": {"daily_actions_level": "act"}, "sport": "nfl"}, "passed"),
     ])
-    def test_daily_actions_are_expected_only_while_a_team_has_them_on(self, quality_tables, teams, team, expected):
+    def test_daily_actions_are_expected_only_while_a_team_has_them_on(self, teams, team, expected):
         """2026-12-26 to 28: nobody had them on, and the check warned every morning."""
         teams.add(7, **team)
         assert bool(load_teams()) == (expected == "failed")     # the pre-game job's own word on it
@@ -611,14 +604,14 @@ class TestGameNightTimingChecks:
         ({"account": {"lineup_alerts_enabled": True}}, "failed"),
         ({"account": {"lineup_alerts_enabled": True}, "lineup_alerts_enabled": False}, "passed"),
     ])
-    def test_and_so_are_lineup_alerts(self, quality_tables, teams, team, expected):
+    def test_and_so_are_lineup_alerts(self, teams, team, expected):
         teams.add(7, **team)
         assert bool(load_teams()) == (expected == "failed")
         _games_on(_last_due_night())
 
         assert _run_single_check(DataQualityService(), "lineup_alerts_ran_for_last_game_night")["status"] == expected
 
-    def test_a_team_whose_league_cant_be_read_expects_no_run(self, quality_tables, teams):
+    def test_a_team_whose_league_cant_be_read_expects_no_run(self, teams):
         teams.add(7, account={"daily_actions_level": "act"})
         Team.update(league_info="not json").execute()
         _games_on(_last_due_night())
@@ -632,17 +625,17 @@ class TestDailyTimingChecks:
 
     CHECK = "news_feed_ran_within_24h"
 
-    def test_timing_check_fails_when_pipeline_never_ran(self, integration_db, quality_tables):
+    def test_timing_check_fails_when_pipeline_never_ran(self, integration_db):
         """A pipeline with no recent successful run should trigger the timing check."""
         assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "failed"
 
-    def test_timing_check_passes_when_pipeline_ran_recently(self, integration_db, quality_tables):
+    def test_timing_check_passes_when_pipeline_ran_recently(self, integration_db):
         """A pipeline that ran within 24 hours should pass."""
         _ran("news_feed", datetime.utcnow())
 
         assert _run_single_check(DataQualityService(), self.CHECK)["status"] == "passed"
 
-    def test_timing_check_fails_when_only_old_run_exists(self, integration_db, quality_tables):
+    def test_timing_check_fails_when_only_old_run_exists(self, integration_db):
         """A successful run older than 24 hours should not satisfy the timing check."""
         _ran("news_feed", datetime.utcnow() - timedelta(hours=25))
 

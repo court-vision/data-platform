@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import { type Counted, type CronRun, type TimelineRange } from "@/lib/timeline"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 export type SchedulerRuns = Schemas["SchedulerRunsData"]
 
@@ -29,8 +29,8 @@ export function schedulerRunsQuery(hours: number) {
  * status payload brought those six hours, unless it couldn't be read.
  */
 export function useSchedulerRuns(hours: number, wanted: boolean) {
-  const token = useToken()
-  return useQuery({ ...schedulerRunsQuery(hours), enabled: token !== null && wanted })
+  const signedIn = useSignedIn()
+  return useQuery({ ...schedulerRunsQuery(hours), enabled: signedIn && wanted })
 }
 
 /** What the timeline is handed for a range past the default. */

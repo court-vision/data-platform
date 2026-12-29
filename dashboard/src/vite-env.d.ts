@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** Dev server only: start signed in with this pipeline token. */
-  readonly VITE_DEV_TOKEN?: string
+  /** Dev server only: start past the sign-in, for pages whose answers are made up. */
+  readonly VITE_DEV_SIGNED_IN?: string
 }
 
 interface ImportMeta {

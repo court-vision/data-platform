@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Iterable, Optional, Sequence
 
-import requests
+import requests  # noqa: TID251 the news feeds' client
 
 from core.settings import settings
 from pipelines.extractors.espn_injuries import EspnInjury

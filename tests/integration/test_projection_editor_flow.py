@@ -18,7 +18,6 @@ runs in the order production runs it.
 
 from __future__ import annotations
 
-import os
 from datetime import date, datetime
 
 import pytest
@@ -38,26 +37,20 @@ from cv_core.db.models.nba import (
 from cv_core.db.models.nba.players import Player
 from schemas.common import ApiStatus
 from services.projection_shapes import season_label, season_start
+from tests.dashboard_sign_in import signed_in
 from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 BASE = "/v1/dashboard/projections"
 SEASON = settings.nba_season
 LAST_SEASON = season_label(season_start(SEASON) - 1)
 STAR, VET, RETIRED = 201, 202, 203
-MODELS = [PlayerProfile, PlayerHistory, PlayerProjection, DraftMarket]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def editor_tables(integration_db, adjustments_table):
-    db.create_tables(MODELS, safe=True)
-    yield
 
 
 @pytest.fixture(autouse=True)
-def seeded(editor_tables, clean_integration_tables):
+def seeded(clean_integration_tables):
     db.execute_sql("""
         TRUNCATE TABLE nba.projection_adjustments, nba.player_projections, nba.player_history,
                        nba.player_profiles, nba.draft_market

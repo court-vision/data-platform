@@ -20,7 +20,7 @@ from cv_core.logging import get_logger
 from cv_core.resilience import CircuitBreakerError, ClientError, RetryableError
 from pipelines.extractors.espn import ESPNExtractor
 from schemas.flows import Look, LookAnswer, Timer
-from services import league_copy, league_copy_check
+from services import league_copy, league_copy_check, ops_checks
 
 log = get_logger("league_flow")
 
@@ -44,9 +44,11 @@ async def look(league_id: int, req: Look) -> LookAnswer:
     except league_copy.LeagueUnreadable as refused:
         # Its members have to sign in at ESPN again: asking faster changes nothing
         log.warning("league_unreadable", league_id=league_id, error=str(refused))
+        ops_checks.LEAGUE_COPY.refused("ESPN takes nobody's sign-in", league=league_id)
         return _answer(str(refused), now + EVERY)
     except (RetryableError, ClientError, CircuitBreakerError) as unanswered:
         log.warning("league_unanswered", league_id=league_id, error=str(unanswered), error_type=type(unanswered).__name__)
+        ops_checks.LEAGUE_COPY.refused("ESPN didn't answer", league=league_id)
         return _answer(f"ESPN didn't answer: {unanswered}", now + (UNANSWERED if is_open else EVERY))
     if copied is None:
         return _answer("no league of ours this season", None)

@@ -2,16 +2,17 @@
 Pipeline Monitoring Dashboard
 
 The JSON behind the React dashboard (dashboard/, served from / by
-main_public). Everything here but the redirect takes the pipeline bearer token.
+main_public). Everything here but the redirect takes the dashboard's own
+sign-in (core/dashboard_auth.py).
 
 Routes:
     GET  /v1/dashboard           — redirect to /, where the app lives (no auth)
-    GET  /v1/dashboard/status    — pipeline health, cron runs, quality, jobs (token auth)
-    GET  /v1/dashboard/services  — running version of each deployed service (token auth)
-    GET  /v1/dashboard/freshness — what date each pipeline's table runs through (token auth)
-    GET  /v1/dashboard/pipelines/{name}/runs — one pipeline's config and run history (token auth)
-    GET  /v1/dashboard/quality   — every check's definition and its result in recent runs (token auth)
-    GET  /v1/dashboard/quality/runs/{run_id} — one run: every check's outcome (token auth)
+    GET  /v1/dashboard/status    — pipeline health, cron runs, quality, jobs (signed in)
+    GET  /v1/dashboard/services  — running version of each deployed service (signed in)
+    GET  /v1/dashboard/freshness — what date each pipeline's table runs through (signed in)
+    GET  /v1/dashboard/pipelines/{name}/runs — one pipeline's config and run history (signed in)
+    GET  /v1/dashboard/quality   — every check's definition and its result in recent runs (signed in)
+    GET  /v1/dashboard/quality/runs/{run_id} — one run: every check's outcome (signed in)
 """
 
 import asyncio
@@ -21,7 +22,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
-import httpx
+import httpx  # noqa: TID251 asks the backend whether it is up
 from fastapi import APIRouter, HTTPException, Query, Security
 from fastapi.responses import RedirectResponse
 
@@ -29,7 +30,7 @@ from api.v1.pipelines import router as pipelines_router
 from core.health import service_info
 from core.job_manager import get_job_manager
 from cv_core.logging import get_logger
-from cv_core.pipeline_auth import verify_pipeline_token
+from core.dashboard_auth import signed_in
 from core.settings import settings
 from db.base import db, run_in_db_thread
 from cv_core.db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
@@ -76,13 +77,13 @@ def _naive(dt: datetime | None) -> datetime | None:
         return None
     return dt.replace(tzinfo=None) if dt.tzinfo else dt
 
-# Where main.py / main_public.py mount api.v1.pipelines.router. A pipeline's own
-# trigger route is this plus its config.trigger_slug; the dashboard posts to it.
+# Where main.py mounts api.v1.pipelines.router. A pipeline's own trigger route is
+# this plus its config.trigger_slug; the dashboard's Run gets there through api/v1/by_hand.py.
 PIPELINE_ROUTE_PREFIX = "/v1/internal/pipelines"
 
 
 def trigger_endpoint(config: PipelineConfig) -> str:
-    """Path the dashboard POSTs to run one pipeline ("" when it has no route)."""
+    """The route on the private server that runs one pipeline ("" when it has none)."""
     if not config.trigger_slug:
         return ""
     return f"{PIPELINE_ROUTE_PREFIX}/{config.trigger_slug}"
@@ -111,7 +112,7 @@ async def get_dashboard() -> RedirectResponse:
 
 @router.get("/status", response_model=DashboardStatusResponse)
 async def get_dashboard_status(
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> DashboardStatusResponse:
     """
     Return pipeline health summary and recent job history.
@@ -165,7 +166,7 @@ BACKEND_HEALTH_TIMEOUT_S = 3.0
 
 @router.get("/services", response_model=ServicesResponse)
 async def get_services(
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> ServicesResponse:
     """
     The running version of each deployed service, for the dashboard's service
@@ -197,7 +198,7 @@ async def get_services(
 
 @router.get("/freshness", response_model=FreshnessResponse)
 async def get_freshness(
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> FreshnessResponse:
     """
     What date each pipeline's table runs through and when it was last written,
@@ -263,7 +264,7 @@ RUNS_MAX_LIMIT = 200
 async def get_pipeline_runs(
     name: str,
     limit: int = Query(RUNS_DEFAULT_LIMIT, ge=1, le=RUNS_MAX_LIMIT, description="Newest runs to return"),
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> PipelineRunsResponse:
     """
     One pipeline's page: what the registry says about it (trigger, cron job,
@@ -423,7 +424,7 @@ async def get_scheduler_runs(
         24, ge=1, le=SCHEDULER_MAX_HOURS,
         description="How far back to look, in hours (up to a week)",
     ),
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> SchedulerRunsResponse:
     """
     gofer's job runs over a longer window than the status payload's
@@ -463,7 +464,7 @@ async def get_scheduler_runs(
 @router.get("/quality", response_model=QualityOverviewResponse)
 async def get_quality(
     limit: int = Query(QUALITY_DEFAULT_LIMIT, ge=1, le=QUALITY_MAX_LIMIT, description="Newest runs to return"),
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> QualityOverviewResponse:
     """
     The quality page: every check as it is defined (what it asserts, the table
@@ -481,7 +482,7 @@ async def get_quality(
 @router.get("/quality/runs/{run_id}", response_model=QualityRunDetailResponse)
 async def get_quality_run(
     run_id: str,
-    _: str = Security(verify_pipeline_token),
+    _: None = Security(signed_in),
 ) -> QualityRunDetailResponse:
     """One run: every check's outcome, not only the failures, each with its definition."""
     try:

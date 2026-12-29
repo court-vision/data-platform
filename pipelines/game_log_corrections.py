@@ -264,7 +264,7 @@ def read_log_back(read: Callable[[date, date], Any], since: date, through: date,
             return LogRead(rows, reached, f"out of time after {READ_BUDGET:.0f} s", requests)
         start = max(since, end - timedelta(days=nights - 1))
         if requests:
-            time.sleep(PAUSE_BETWEEN_READS)
+            time.sleep(PAUSE_BETWEEN_READS)  # noqa: TID251 paces the NBA
         requests += 1
         try:
             frame = read(start, end)
