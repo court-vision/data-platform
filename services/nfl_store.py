@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, Type
 
-from peewee import EXCLUDED, Case, Expression, Model, Tuple, fn
+from peewee import EXCLUDED, SQL, Case, Expression, Model, Tuple, fn
 
 from cv_core.db.models.nfl import Game, Player, PlayerWeek, WeekReport
 from cv_core.db.models.nfl.games import FINAL
@@ -26,6 +26,12 @@ from db.base import db
 from pipelines.transformers import nfl
 
 BATCH = 1000
+
+SAID = ("roster_status", "depth_rank", "report_status", "practice", "injury", "starter")
+"""What nflverse's reports say of a player's week, beside his team and position."""
+
+PLAYED = SQL("EXISTS (SELECT 1 FROM nfl.player_weeks w WHERE (w.player_id, w.season, w.week) = (EXCLUDED.player_id, EXCLUDED.season, EXCLUDED.week))")
+"""Whether nflverse has a line of the player's for the week of the report being written."""
 
 
 def _upsert(table: Type[Model], rows: Sequence[Mapping[str, Any]], on_conflict: Mapping[str, Any]) -> int:
@@ -72,17 +78,18 @@ def store_schedule(games: Sequence[Mapping[str, Any]]) -> int:
 
 
 def store_lines(lines: nfl.Lines, slate: nfl.Slate) -> int:
-    """ESPN's projections. nflverse says which team a player's week was for once it has his row. Somebody ESPN expects
-    nothing of has no row for that alone, but one that is there is told so: he may have been projected an hour ago."""
+    """ESPN's projections. nflverse says which team a player's week was for once it has him on a roster or in a game.
+    Somebody ESPN expects nothing of has no row for that alone, but one that is there is told so: he may have been
+    projected an hour ago."""
     rows, nothing = [], []
     for (player_id, season, week), (team, position, line) in lines.items():
         if line and slate.plays(team, season, week):
             rows.append({"player_id": player_id, "season": season, "week": week, "team": team, "position": position, "espn_line": line})
         elif not line:
             nothing.append((player_id, season, week))
-    unsaid = WeekReport.roster_status.is_null()
-    ours = {name: Case(None, ((unsaid, getattr(EXCLUDED, name)),), WeekReport._meta.fields[name]) for name in ("team", "position")}
-    return _upsert(WeekReport, rows, {**ours, **_take("espn_line")}) + _expect_nothing(nothing)
+    theirs = WeekReport.roster_status.is_null(False) | PLAYED
+    whose = {name: Case(None, ((theirs, WeekReport._meta.fields[name]),), getattr(EXCLUDED, name)) for name in ("team", "position")}
+    return _upsert(WeekReport, rows, {**whose, **_take("espn_line")}) + _expect_nothing(nothing)
 
 
 def _expect_nothing(keys: Sequence[nfl.Key]) -> int:
@@ -122,10 +129,28 @@ def store_player_weeks(rows: Sequence[Mapping[str, Any]]) -> int:
 
 
 def store_reports(rows: Sequence[Mapping[str, Any]], with_lines: bool) -> int:
-    """What was known before the games. `with_lines`: they carry ESPN's projections as just read from it. Else those are
-    our own of a while ago, which an hour's run may have replaced since."""
-    said = _take("team", "position", "roster_status", "depth_rank", "report_status", "practice", "injury", "starter")
-    return _upsert(WeekReport, rows, said | (_fill(WeekReport, "espn_line") if with_lines else {}))
+    """What was known before the games, a season's or more at a time. `with_lines`: they carry ESPN's projections as just
+    read from it. Else those are our own of a while ago, which an hour's run may have replaced since, and so is the team of
+    a player whom nothing but his projection puts on one."""
+    if with_lines:
+        whose = _take("team", "position") | _fill(WeekReport, "espn_line")
+    else:
+        theirs = EXCLUDED.roster_status.is_null(False) | PLAYED
+        whose = {name: Case(None, ((theirs, getattr(EXCLUDED, name)),), WeekReport._meta.fields[name]) for name in ("team", "position")}
+    return _upsert(WeekReport, rows, whose | _take(*SAID)) + _unsay(rows)
+
+
+def _unsay(rows: Sequence[Mapping[str, Any]]) -> int:
+    """A player these seasons' reports have nothing on for a week any more has nothing said of him there. ESPN's
+    projection of him, if he has one, stays."""
+    if not rows:
+        return 0
+    return db.execute_sql(f"""
+        UPDATE nfl.week_reports r SET {", ".join(f"{name} = NULL" for name in SAID)}, updated_at = now()
+        WHERE r.season = ANY(%s::smallint[]) AND num_nonnulls({", ".join(f"r.{name}" for name in SAID)}) > 0 AND NOT EXISTS (
+            SELECT 1 FROM unnest(%s::bigint[], %s::smallint[], %s::smallint[]) AS k (player_id, season, week)
+            WHERE (k.player_id, k.season, k.week) = (r.player_id, r.season, r.week))
+    """, (list({r["season"] for r in rows}), [r["player_id"] for r in rows], [r["season"] for r in rows], [r["week"] for r in rows])).rowcount
 
 
 def stored_lines(season: int) -> nfl.Lines:

@@ -12,6 +12,7 @@ from pipelines import nfl_week, run_pipeline
 from pipelines.extractors.espn_nfl import EspnNflExtractor
 from pipelines.extractors.nflverse import NflverseExtractor, NotPublished
 from schemas.common import ApiStatus
+from services import nfl_store
 from tests.unit.test_nfl_transforms import BIJAN, KELCE, MAHOMES, PEOPLE, game, roster, stats
 
 pytestmark = pytest.mark.integration
@@ -126,6 +127,42 @@ def test_a_stat_taken_back(sources):
     sources.files[file] = [stats("00-M", "KC", "QB", passing_yards="301"), sources.files[file][1]]
     assert sources.run("nfl_stats") == 2
     assert {(w.player_id, *w.line.values()) for w in PlayerWeek.select()} == {(MAHOMES, 301), (BIJAN, 90)}
+
+
+def test_one_who_played_stays_with_the_team_he_played_for(sources):
+    """Though no roster of the week names him, and ESPN has him elsewhere by Tuesday."""
+    sources.week, sources.lines[BIJAN, 15] = 15, {"24": 70}
+    rosters = sources.files["weekly_rosters/roster_weekly_2026"]
+    sources.files["weekly_rosters/roster_weekly_2026"] = [row for row in rosters if row["gsis_id"] != "00-B"]
+    sources.run("nfl_week")
+    sources.run("nfl_stats")
+    sources.listed[BIJAN], sources.lines[BIJAN, 15] = ("Bijan Robinson", 2, 12, "ACTIVE"), {"24": 75}
+    sources.run("nfl_week")
+    mine = report(BIJAN, 15)
+    assert (mine.roster_status, mine.team, mine.espn_line) == (None, "ATL", {"rush_yds": 75})
+
+
+def test_a_team_espn_gave_while_the_season_was_read_stands(sources, monkeypatch):
+    sources.run("nfl_week")
+    read = nfl_store.stored_lines(2026)
+    sources.listed[BIJAN] = ("Bijan Robinson", 2, 12, "ACTIVE")
+    sources.run("nfl_week")
+    monkeypatch.setattr(nfl_store, "stored_lines", lambda season: read)
+    sources.run("nfl_stats")
+    assert (read[BIJAN, 2026, 16][0], report(BIJAN, 16).team) == ("ATL", "KC")
+
+
+def test_what_is_said_of_nobody_any_more_goes(sources):
+    sources.run("nfl_week")
+    sources.run("nfl_stats")
+    assert (report(MAHOMES, 16).roster_status, report(KELCE, 16).roster_status) == ("ACT", "RES")
+    file = "weekly_rosters/roster_weekly_2026"
+    sources.files[file] = [row for row in sources.files[file] if str(row["week"]) != "16"]
+    assert sources.run("nfl_stats") == 2
+    assert report(MAHOMES, 16).roster_status is None
+    kelce = report(KELCE, 16)               # ESPN projects him still
+    assert (kelce.roster_status, kelce.team, kelce.espn_line) == (None, "KC", {"rec": 6})
+    assert report(KELCE, 15).roster_status == "ACT" and sources.run("nfl_stats") == 0
 
 
 def test_a_past_season_asked_for_has_espn_s_lines_too(sources):

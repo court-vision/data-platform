@@ -14,7 +14,7 @@ import io
 from collections.abc import Iterator, Sequence
 from typing import Any, Optional
 
-import requests
+import requests  # noqa: TID251 nflverse's client
 
 from core.settings import settings
 from cv_core.resilience import NetworkError, RateLimitError, ServerError, with_retry

@@ -13,7 +13,7 @@ import json
 from collections.abc import Sequence
 from typing import Any, Optional
 
-import requests
+import requests  # noqa: TID251 ESPN's client
 
 from core.settings import settings
 from cv_core.resilience import NetworkError, RateLimitError, ServerError, espn_api_circuit, with_retry
