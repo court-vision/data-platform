@@ -202,7 +202,7 @@ class GameHistoryPipeline(BasePipeline):
         failed: list[str] = []
         for season in seasons:
             for season_type in season_types:
-                time.sleep(PAUSE_BETWEEN_CALLS)
+                time.sleep(PAUSE_BETWEEN_CALLS)  # noqa: TID251 paces the NBA
                 try:
                     rows = self.nba_extractor.get_season_game_logs(season, SEASON_TYPE_PARAMS[season_type])
                 except Exception as exc:  # one bad call must not lose the rest of a long load

@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 from uuid import uuid4
 
-import httpx
+import httpx  # noqa: TID251 Restate's client
 
 from cv_core.logging import get_logger
 from core.settings import settings

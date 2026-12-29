@@ -16,8 +16,8 @@ import pytest
 
 from core.settings import settings
 from db.base import db
-from cv_core.db.models.nba import PlayerHistory, PlayerProfile, PlayerProjection
-from db.models.nba import ModelScore, NightLine, NightPrice
+from cv_core.db.models.nba import PlayerHistory, PlayerProjection
+from db.models.nba import ModelScore, NightLine
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
@@ -32,6 +32,7 @@ from services.live_projection_inputs import LIVE_STATS_PIPELINE
 from services.live_projection_shapes import LINE_KEYS
 from services.projection_shapes import season_label, season_start
 from tests.features_fakes import StandIn
+from tests.schema import without
 
 pytestmark = pytest.mark.integration
 
@@ -42,13 +43,6 @@ NIGHTS = [date(YEAR, 12, day) for day in (1, 8, 15, 21)]
 WEMBY, CASTLE, JOKIC, MOVED = 1641705, 1642264, 203999, 7
 LINE = dict.fromkeys(LINE_KEYS, 1.0)
 STEPS = ["usual", "recent", "opponent"]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def tables(integration_db):
-    db.create_tables([PlayerProfile, PlayerHistory, PlayerProjection, ModelScore, NightLine, NightPrice], safe=True)
-    yield
-    db.drop_tables([ModelScore, NightLine, NightPrice])
 
 
 def _game_id(n: int) -> str:
@@ -286,12 +280,9 @@ def test_a_night_the_engine_cannot_score_fails_the_run_and_the_next_takes_it_up(
 def test_nothing_is_done_before_the_table_exists_or_a_morning_is_stored(engine):
     PlayerProjection.delete().execute()
     assert _run().status == ApiStatus.SUCCESS and engine.asked == []
-    db.drop_tables([ModelScore])
-    try:
+    with without("nba.model_scores"):
         result = _run()
         assert result.status == ApiStatus.SUCCESS and result.records_skipped == 1
-    finally:
-        db.create_tables([ModelScore])
 
 
 def test_the_page_reads_what_was_stored(engine):

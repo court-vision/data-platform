@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-import requests
+import requests  # noqa: TID251 the notifier's client
 from typestry import notifier
 
 from core.settings import settings
@@ -40,7 +40,7 @@ class Notifier(ServiceClient):
                 if none.status_code not in WORTH_ANOTHER_TRY and not isinstance(none.__cause__, requests.ConnectionError):
                     raise
                 self._log.info("notifier_asked_again", key=message["key"], reason=none.reason, after_seconds=pause)
-            time.sleep(pause)
+            time.sleep(pause)  # noqa: TID251 before asking the notifier again
         return self._once(message)
 
     def _once(self, message: notifier.Notification) -> notifier.Sent:

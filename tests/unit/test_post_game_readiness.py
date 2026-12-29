@@ -74,6 +74,7 @@ def season(monkeypatch):
         row for row in pipeline.newest if row.player_id in player_ids
     ]
     pipeline._rewrite_totals = lambda row_id, values: pipeline.rewrites.append((row_id, values))
+    pipeline._settle_from_box_scores = lambda ctx, season, night: None     # tests/integration/test_box_score_settlement_pipeline.py
 
     monkeypatch.setattr(Player, "upsert_player", classmethod(lambda cls, **kw: None))
     monkeypatch.setattr(

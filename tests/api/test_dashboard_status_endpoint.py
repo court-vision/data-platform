@@ -112,6 +112,7 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
 
     monkeypatch.setattr(dashboard, "_build_pipeline_health", fake_pipeline_health)
     monkeypatch.setattr(dashboard, "_build_quality_status", fake_quality_status)
+    monkeypatch.setattr(dashboard, "_build_job_runs", lambda: [])
     monkeypatch.setattr(dashboard, "get_job_manager", lambda: _FakeJobManager())
 
     client = TestClient(_make_app())

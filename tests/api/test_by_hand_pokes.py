@@ -59,6 +59,7 @@ def by_hand(monkeypatch):
     monkeypatch.setattr(pipelines_api, "run_all_pipelines", run_all)
     monkeypatch.setattr(pipelines_api, "poke_engine", poke)
     monkeypatch.setattr(flows_client, "poke_engine", poke)
+    monkeypatch.setattr(pipelines_api.model_tuning, "next_run", lambda since: None)      # neither a refit nor its trial is due
     app = FastAPI()
     app.include_router(pipelines_api.router, prefix="/v1/internal")
     with TestClient(app) as client:

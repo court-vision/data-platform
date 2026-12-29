@@ -16,7 +16,7 @@ import pytest
 
 from db.base import db
 from services import job_runs, metric_reads
-from tests.metric_tables import TABLES, drop_metric_tables
+from tests.metric_tables import empty
 
 pytestmark = pytest.mark.integration
 
@@ -84,12 +84,11 @@ def _keep(runs: list[tuple[str, datetime]], **said) -> None:
 @pytest.fixture(scope="module")
 def firings(integration_db) -> list[tuple[str, datetime]]:
     """Eight days and a bit at the registry's cadence, written once for the module."""
-    drop_metric_tables()
-    db.execute_sql(TABLES)
+    empty()
     seeded = registry_firings(SEEDED_FROM, NOW.replace(tzinfo=None))
     _keep(seeded)
     yield seeded
-    drop_metric_tables()
+    empty()
 
 
 def _within(firings, hours: int) -> list[tuple[str, datetime]]:
