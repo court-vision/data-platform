@@ -154,3 +154,14 @@ def test_a_traded_players_team_on_a_date_comes_from_his_own_lines():
     assert team_on(lines, DAY + timedelta(days=7), "LAL") == "LAL"
     assert team_on(lines[3:], DAY, "BOS") == "LAL"                      # only a line after it
     assert team_on([], DAY, "BOS") == "BOS"                             # no lines: his profile's
+
+
+def test_a_regular_has_three_games_in_the_sixty_days_before_at_fifteen_minutes():
+    as_of, recent = date(2026, 12, 12), [date(2026, 12, 1), date(2026, 12, 5), date(2026, 12, 9)]
+    lines = [(d, 15.0) for d in recent]
+    assert is_regular(lines, as_of)
+    assert not is_regular(lines[:2], as_of)
+    assert not is_regular([(d, 14.9) for d in recent], as_of)
+    # a game on the day itself is not before it, and one 61 days back is out of the window
+    assert not is_regular(lines[:2] + [(as_of, 30.0)], as_of)
+    assert not is_regular(lines[:2] + [(as_of - timedelta(days=61), 30.0)], as_of)

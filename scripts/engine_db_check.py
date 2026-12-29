@@ -53,7 +53,7 @@ import pytz  # noqa: E402
 from db.base import db  # noqa: E402
 from pipelines.live_projection import publish  # noqa: E402
 from services.engine_client import ANALYST, engine_client_from_settings  # noqa: E402
-from services.live_projection_shapes import LINE_KEYS  # noqa: E402
+from services.projection_shapes import LINE_KEYS  # noqa: E402
 
 SEASON_FILE = "season_a.json.gz"
 MORNING = "a/2026-11-14/live/after-2-games"

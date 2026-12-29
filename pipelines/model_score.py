@@ -53,19 +53,18 @@ from typestry import features
 from cv_core.logging import get_correlation_id
 from core.settings import settings
 from db.base import db
-from cv_core.db.models.nba import Game
+from cv_core.db.models.nba import Game, PlayerGameStats, PlayerHistory, PlayerProfile
 from db.models.nba import ModelScore, NightLine
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
-from pipelines.live_projection import SOURCE
+from pipelines.live_projection import LIVE_STATS_PIPELINE, SOURCE
 from pipelines.readiness import REGULAR_SEASON_PREFIX
 from services import ops_checks
 from services.engine_client import ScoredNight, engine_client_from_settings
-from services.live_projection_inputs import box_lines, live_written_games, player_ages
-from services.live_projection_shapes import LINE_KEYS, BoxLine
 from services.model_scores import DAYS_AHEAD, findings, lately_found, stored_nights
+from services.projection_shapes import LINE_KEYS, season_label, season_start
 
 # The NBA corrects its box scores for a few days
 RESCORE_DAYS = 3
@@ -99,6 +98,62 @@ _SUMMARY: tuple[Literal["player_id", "chance", "minutes", "points", "had_minutes
 class ModelScoreFailed(RuntimeError):
     """The engine could not score a night. What was scored before it is stored, and the next run
     takes up the rest."""
+
+
+@dataclass(frozen=True)
+class BoxLine:
+    """One player's regular-season game (nba.player_game_stats)."""
+
+    player_id: int
+    team: str
+    game_id: str
+    game_date: date
+    minutes: float
+    stats: Mapping[str, float]                  # LINE_KEYS
+
+
+def box_lines(season: str, before: date) -> list[BoxLine]:
+    G = PlayerGameStats
+    columns = [getattr(G, k) for k in LINE_KEYS]
+    query = (
+        G.select(G.player, G.team, G.game, G.game_date, G.min, *columns)
+        .where((G.season == season) & (G.season_type == "regular") & (G.game_date < before)
+               & G.game.is_null(False) & G.team.is_null(False))
+        .tuples()
+    )
+    return [
+        BoxLine(player_id=pid, team=team, game_id=game_id, game_date=day, minutes=float(minutes or 0),
+                stats={k: float(v or 0) for k, v in zip(LINE_KEYS, stats)})
+        for pid, team, game_id, day, minutes, *stats in query
+    ]
+
+
+def live_written_games(season: str, since: date) -> frozenset[str]:
+    """The games from `since` on whose every line the live-stats run wrote: over, but not yet in
+    the NBA's game log as the night's box-score batch stores it."""
+    rows = db.execute_sql(
+        "SELECT s.game_id FROM nba.player_game_stats s "
+        "LEFT JOIN nba.pipeline_runs r ON r.id = s.pipeline_run_id "
+        "WHERE s.season = %s AND s.game_date >= %s AND s.game_id IS NOT NULL "
+        "GROUP BY s.game_id HAVING bool_and(r.pipeline_name IS NOT DISTINCT FROM %s)",
+        (season, since, LIVE_STATS_PIPELINE),
+    ).fetchall()
+    return frozenset(game_id for (game_id,) in rows)
+
+
+def player_ages(season: str, as_of: date) -> dict[int, float]:
+    last = season_label(season_start(season) - 1)
+    ages = {
+        pid: float(age) + 1.0
+        for pid, age in PlayerHistory.select(PlayerHistory.player_id, PlayerHistory.age)
+        .where((PlayerHistory.season == last) & PlayerHistory.age.is_null(False)).tuples()
+    }
+    opening = date(season_start(season), 10, 20)        # an age is "as of the season", as nba.player_history counts it
+    for pid, born in (PlayerProfile.select(PlayerProfile.player, PlayerProfile.birthdate)
+                      .where(PlayerProfile.birthdate.is_null(False)).tuples()):
+        if pid not in ages:
+            ages[pid] = (opening - born).days / 365.25
+    return ages
 
 
 @dataclass

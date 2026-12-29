@@ -133,7 +133,6 @@ from pipelines.transformers.availability import (
     should_record,
     team_day_words,
 )
-from services.live_projection_inputs import COACH, LAST_GAME_WITHIN, LISTED
 
 # ---- when each source is due ----------------------------------------------------------
 
@@ -1202,7 +1201,12 @@ PREVIOUS_GAME_DATES_SQL = """
     GROUP BY team
 """
 PREVIOUS_GAME_LOOKBACK = timedelta(days=365)
-# Who was listed for his team's last game, as the prices read it (`read_feed`'s `was_out`)
+# Who was listed for his team's last game, as the prices read it (features, `read_feed`'s `was_out`): with a
+# verdict that explains why he missed it, or nearly did, unless his coach left him off the active list, which
+# no injury report says. The last game is looked for past the All-Star break
+LISTED = frozenset({"out", "doubtful", "questionable"})
+COACH = "INACTIVE_COACH"
+LAST_GAME_WITHIN = timedelta(days=10)
 LISTED_LAST_GAME_SQL = f"""
     SELECT a.player_id
     FROM ({PREVIOUS_GAME_DATES_SQL}) last (team, game_date)

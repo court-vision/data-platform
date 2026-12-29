@@ -6,7 +6,7 @@ the next morning.
 What must hold: a final box score lands once under the live run, and the night's state says when
 (`night.lines_at`, which the engine is poked on); a re-read that changes nothing writes nothing and
 moves no time; a line the night's batch stored is never written over; and the morning build still
-waits for the batch (`live_written_games`, `games_missing`), because its boards build on the NBA's game log.
+waits for the batch (`games_missing`), because its boards build on the NBA's game log.
 
 These run the real pipeline against Postgres, one poll at a time under freeze_time, with the NBA
 extractor faked.
@@ -26,8 +26,8 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.live_game_stats import LiveGameStatsPipeline
 from pipelines.live_projection import games_missing
+from pipelines.model_score import live_written_games
 from schemas.common import ApiStatus
-from services.live_projection_inputs import LiveInputs, box_lines, live_written_games
 from services.night_state import night_state
 
 pytestmark = pytest.mark.integration
@@ -99,14 +99,6 @@ def _batch_line(pid: int, team: str, points: int) -> None:
                                       team_id=team, pipeline_run_id=run.id, game_id=SPURS_SUNS)
 
 
-def _inputs() -> LiveInputs:
-    """The next morning's inputs as far as `games_missing` reads them."""
-    morning = date(2026, 12, 12)
-    return LiveInputs(season=SEASON, as_of=morning, lines=box_lines(SEASON, morning), ahead={}, priors={},
-                      prior_source=None, prior_as_of=None, teams={},
-                      early=live_written_games(SEASON, GAME_DATE))
-
-
 def test_a_final_box_score_goes_into_the_game_log_once(game):
     night = Night()
     assert night.poll("2026-12-12T03:30:00").status == ApiStatus.SUCCESS
@@ -163,13 +155,13 @@ def test_the_morning_build_still_waits_for_the_batch(game):
     night.poll("2026-12-12T04:15:00")
     assert live_written_games(SEASON, GAME_DATE) == {SPURS_SUNS}
 
-    assert games_missing(_inputs(), GAME_DATE) == [SPURS_SUNS]
+    assert games_missing(SEASON, GAME_DATE) == [SPURS_SUNS]
 
     # the batch stores the NBA's log over every line: the game is in
     for pid, team in ((WEMBY, "SAS"), (FOX, "SAS"), (BOOKER, "PHX")):
         _batch_line(pid, team, 20)
     assert live_written_games(SEASON, GAME_DATE) == frozenset()
-    assert games_missing(_inputs(), GAME_DATE) == []
+    assert games_missing(SEASON, GAME_DATE) == []
 
 
 def test_a_game_nba_games_does_not_have_is_left_to_the_batch(integration_db):

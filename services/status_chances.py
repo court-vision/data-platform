@@ -71,7 +71,6 @@ from schemas.status_chances import (
     StatusChances,
     StatusGroup,
 )
-from services.status_table import ROLE_DAYS, ROLE_GAMES, ROLE_MINUTES, is_regular
 from services.availability_scorecard import (
     BOX,
     CLAIM,
@@ -84,6 +83,10 @@ from services.availability_scorecard import (
 )
 
 MAX_DAYS = 120
+# A regular: `ROLE_GAMES` or more games in the `ROLE_DAYS` days before, at `ROLE_MINUTES` or more a game
+ROLE_DAYS = 60
+ROLE_GAMES = 3
+ROLE_MINUTES = 15.0
 PRIOR = 4.0
 MORNING = time(10, 0)
 FIT_SHARE = 2 / 3
@@ -110,9 +113,16 @@ class Sample:
     status: str
     played: bool
     regular: bool = False
+    player_id: int = 0
 
 
 # ------------------------------- the fit (pure) ------------------------------- #
+
+
+def is_regular(minutes: Sequence[tuple], day: date) -> bool:
+    """`minutes`: his games as (date, minutes, ...)."""
+    recent = [m for d, m, *_ in minutes if day - timedelta(days=ROLE_DAYS) <= d < day]
+    return len(recent) >= ROLE_GAMES and sum(recent) / len(recent) >= ROLE_MINUTES
 
 
 def read_at(reports: Sequence[Report], game, at: datetime) -> Optional[str]:
@@ -306,7 +316,7 @@ def collect_samples(
                 continue
             status = read_at(rows, game, at)
             if status is not None:
-                samples[read].append(Sample(day, status, played, regular))
+                samples[read].append(Sample(day, status, played, regular, pid))
     return samples, graded_dates
 
 

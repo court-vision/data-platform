@@ -9,8 +9,8 @@ from datetime import date
 import pytest
 from typestry import features
 
-from pipelines.model_score import Averages, line_of, mornings_to_score, nights_over
-from services.live_projection_shapes import LINE_KEYS, BoxLine
+from pipelines.model_score import Averages, BoxLine, line_of, mornings_to_score, nights_over
+from services.projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.unit
 

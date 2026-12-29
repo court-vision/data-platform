@@ -126,9 +126,11 @@ data-platform/
 
 Every projection Court Vision stores or shows is worked out by the pricing engine in the features
 service (Rust): the live projection each morning, the analyst's pair and its reading of the season,
-a note tried in the editor, the preseason projection. Its numbers are fitted there too. `services/` holds
-only what the facts are carried in (`live_projection_shapes.py`, `projection_shapes.py`) and the reads
-this platform decides something on (`live_projection_inputs.py`, `projection_inputs.py`).
+a note tried in the editor, which notes still hold, the chance behind an injury status, the preseason
+projection. Its numbers are fitted there too. The engine reads the season it prices off the database by
+itself, and this platform reads none of it a second time: `services/` holds what the preseason question
+carries with it (`projection_inputs.py`, `projection_shapes.py`), and the live-projection pipeline asks
+the tables only what it waits on, whether last night's box scores are in.
 
 One fitted file is still kept here, `static/cv_projection_coefficients.json`, because the question for the
 preseason projection carries its coefficients with it. It is fitted again once a year, by the engine:
@@ -725,7 +727,7 @@ Key tables written by this service:
 | `nba.night_prices` | No pipeline: `POST /v1/internal/night-prices` (`services/night_prices.py`), which gofer calls after the pricing engine has priced again |
 | `nba.player_history` | SeasonHistoryPipeline |
 | `nba.injury_reports`, `nba.injury_report_lines` | InjuryReportHistoryPipeline |
-| `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (`services/live_notes.py` says when one is still in force). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
+| `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (which parts of one still hold is the pricing engine's to say: `POST /v1/notes/standing`). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
 | `nba.team_stats` | TeamStatsPipeline |
 | `nba.games` | GameSchedulePipeline, GameStartTimesPipeline |
 | `nba.live_player_stats` | LiveGameStatsPipeline |
