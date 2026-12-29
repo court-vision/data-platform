@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react"
 import { Block, Head, Notice, Page, RefreshNote, SheetSkeleton, Tiles } from "@/components/blocks"
 import { Alerts, NoneYet } from "@/components/MetricBlocks"
 import { MetricsTable } from "@/components/MetricsTable"
+import { ProjectHardware } from "@/components/ProjectHardware"
 import { ServiceCards } from "@/components/ServiceCards"
 import { ServiceMap } from "@/components/ServiceMap"
 import { ServicePanel } from "@/components/ServicePanel"
@@ -11,6 +12,7 @@ import { NOW_REFETCH_MS, useMetrics, useMetricsNow } from "@/hooks/useMetrics"
 import { useNow } from "@/hooks/useNow"
 import { useOpenAt } from "@/hooks/useOpenAt"
 import { useViewParams } from "@/hooks/useViewParams"
+import { notIn, parseWindow as parseHardware } from "@/lib/hardware"
 import { formatMs } from "@/lib/latency"
 import { eachOnce, openAlerts, parseWindow, pointsOf } from "@/lib/metrics"
 import { isWork, readings, short, type MetricsNow } from "@/lib/services"
@@ -107,6 +109,13 @@ export function Overview() {
             <div ref={under}>
               <ServicePanel data={data} reading={picked} now={now} window={window} onEvery={() => pick(null)} />
             </div>
+          )}
+          {!picked && (
+            <ProjectHardware
+              window={parseHardware(params.get("hardware"))}
+              onWindow={(value) => update("hardware", value, "24h")}
+              notIn={notIn(readings(data).values())}
+            />
           )}
           {!critical && !picked && alerts}
           {measured}
