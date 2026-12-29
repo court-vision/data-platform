@@ -44,6 +44,7 @@ def point(hours_ago, outcome="ok", *, subject="manual", why=None, value=None, la
 
 
 def alert(key, *, opened, closed=None, metric="espn.move"):
+    # Here a key is also the title that a test finds it by. The proxy's are as in the test of the kinds below
     db.execute_sql("INSERT INTO ops.alerts (key, service, metric, subject, level, title, what_to_do, opened_at, last_at, failures, closed_at, closed_by) "
                    "VALUES (%s, 'backend', %s, '', 'critical', %s, 'Look', %s, %s, 3, %s, %s)",
                    (key, metric, key, NOW - timedelta(days=opened), NOW - timedelta(days=opened),
@@ -84,6 +85,22 @@ def test_open_alerts_come_first_and_old_closed_ones_drop_out(metric_tables):
     assert [a.title for a in build_overview("30d", NOW).alerts] == ["another's", "open since long", "closed lately"]
     declare()
     assert [a.title for a in build_metric("backend", "espn.move", "30d", None, NOW).alerts] == ["open since long", "closed lately"]
+
+
+def test_the_new_kinds_of_rule_and_what_kind_an_alert_is_of(metric_tables):
+    often = {"kind": "often", "count": 10, "of": 50, "level": "warning", "title": "Moves often fail", "do": "Look."}
+    # The proxy keeps with a rule about silence when that began to count, which is nobody else's
+    silent = {"kind": "silent", "count": 1, "hours": 26, "level": "warning", "title": "No moves", "do": "Look.", "since": "2026-12-24T09:00:00Z"}
+    over = {"kind": "over", "count": 5, "of": 10, "limit": 2000, "level": "warning", "title": "Slow", "do": "Look."}
+    declare(rules=[RULE, often, silent, over])
+    rules = build_metric("backend", "espn.move", "30d", None, NOW).metric.rules
+    assert [(r.kind, r.count, r.of, r.limit, r.hours) for r in rules] == [
+        ("in_a_row", 3, None, None, None), ("often", 10, 50, None, None), ("silent", 1, None, None, 26), ("over", 5, 10, 2000, None)]
+
+    alert("backend espn.move often:10/50:\"\":warning \"manual\"", opened=1)
+    alert("backend espn.move silent:26h:\"\":warning \"\"", opened=2)
+    alert("backend espn.move in_a_row:3:\"team\":critical \"auto\"", opened=3)
+    assert [a.kind for a in build_overview("30d", NOW).alerts] == ["often", "silent", "in_a_row"]
 
 
 def test_every_open_alert_shows_however_many_there_are(metric_tables, monkeypatch):

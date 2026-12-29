@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Any, Optional
 
-from metrics_client import check, in_a_row, metric
+from metrics_client import check, in_a_row, metric, often
 
 # These run every few minutes or seconds, and the rule of their job says when they keep failing (gofer's job.run)
 POLLED = ("live_game_stats", "news_feed", "availability", "news_claims")
@@ -29,6 +29,9 @@ PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", uni
                 "from there, before the next games tip off."),
     in_a_row(10, subjects=POLLED, level="warning", title="A pipeline that runs all day keeps failing",
              do="Open the pipeline on the dashboard: its runs have the error. Its source may be down, or have changed."),
+    often(10, of=50, subjects=POLLED, level="warning", title="A pipeline that runs all day often fails",
+          do="Open the pipeline on the dashboard: its runs have the error. What fails now and then is often its source being "
+             "slow, or one item it can't read."),
 ])
 
 WHOLE = metric("pipeline.whole", "A pipeline that ran got nearly everything it went for", subject="pipeline", unit="lost", alert=[

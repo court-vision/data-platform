@@ -27,7 +27,7 @@ function measured(service: string, name: string, more: Partial<MetricNow> = {}):
 }
 
 const OPEN: MetricAlert = {
-  id: 7, service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
+  id: 7, kind: "in_a_row", service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
   what_to_do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
   opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z", closed_at: null, closed_by: null,
 }

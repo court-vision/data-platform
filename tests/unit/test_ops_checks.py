@@ -15,9 +15,10 @@ pytestmark = pytest.mark.unit
 NIGHT = date(2026, 12, 26)
 
 
-def rule_of(metric, subject):
-    """The rule that looks at this subject, as the proxy picks it: one that names it, or else the one that names nobody."""
-    rules = metric.said["rules"]
+def rule_of(metric, subject, kind="in_a_row"):
+    """The rule of this kind that looks at this subject, as the proxy picks it: one that names it, or else the one that names
+    nobody."""
+    rules = [rule for rule in metric.said["rules"] if rule["kind"] == kind]
     named = [rule for rule in rules if subject in rule.get("subjects", ())]
     (rule,) = named or [rule for rule in rules if "subjects" not in rule]
     return rule
@@ -33,6 +34,12 @@ def rule_of(metric, subject):
 def test_how_many_runs_of_a_pipeline_are(metric, subject, count, level):
     rule = rule_of(metric, subject)
     assert (rule["count"], rule["level"]) == (count, level)
+
+
+def test_one_that_runs_all_day_may_not_fail_one_time_in_five_either():
+    rule = rule_of(ops_checks.PIPELINE, "news_feed", "often")
+    assert (rule["count"], rule["of"], rule["level"]) == (10, 50, "warning")
+    assert set(rule["subjects"]) == set(ops_checks.POLLED)     # any other is an alert at its first failure
 
 
 def test_the_pipelines_with_a_rule_of_their_own_are_pipelines():
