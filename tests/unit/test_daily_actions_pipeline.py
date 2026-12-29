@@ -307,7 +307,7 @@ def test_the_client_never_raises_on_a_timeout():
     assert (out.outcome, out.reason) == ("unavailable", "timeout")
 
 
-# ---- teams named by the pre-game route (their pre_game.due came) -------------------------
+# ---- teams named by the pre-game job (their own time came) -------------------------------
 
 
 @pytest.mark.unit

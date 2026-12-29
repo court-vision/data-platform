@@ -1,14 +1,10 @@
 """
-Batch gate decisions, as pure functions.
+Gate decisions, as pure functions: what a look at a post-game night may run, and
+whether the preseason's market is worth pulling.
 
-The pre-game and post-game endpoints decide, each time gofer calls them
-(a clock for pre-game; an event or a due time for post-game), whether there is
-work to do. Those decisions used to be inline in `api/v1/pipelines.py`,
-where the only way to test them was to re-implement them in the test file —
-which is what `tests/unit/test_gating.py` did, so a bug in the endpoint and its
-copy in the test agreed with each other. Everything here takes its inputs
-explicitly (clock included) and returns a decision plus a stable reason slug,
-so the endpoint is an I/O shell and the tests exercise the real code.
+Everything here takes its inputs explicitly (clock included) and returns a
+decision plus a stable reason slug, so the flows' looks (services/night_flow.py,
+services/calendar_flow.py) are I/O shells and the tests exercise the real code.
 
 Reason slugs are load-bearing: they go into the log line, into
 `nba.pipeline_batches.reason`, and into test assertions. Treat them as an
@@ -53,48 +49,16 @@ class GateDecision:
 
 @dataclass(frozen=True)
 class Window:
-    """A batch's time window, and where `now` sits relative to it.
+    """A night's time window, and where `now` sits relative to it.
 
     `state` is "before", "open" or "closed". "closed" is the interesting one:
-    it is the moment the night's last chance has passed, which is when the
-    post-game endpoint checks whether anything was missed.
+    it is the moment the night's last chance has passed, which is when a look
+    checks whether anything was missed and closes the night.
     """
 
     opens_at: datetime
-    closes_at: Optional[datetime]
+    closes_at: datetime
     state: str
-
-    @property
-    def open(self) -> bool:
-        return self.state == "open"
-
-    @property
-    def closed(self) -> bool:
-        return self.state == "closed"
-
-
-# ---------------------------------------------------------------------------
-# Pre-game
-# ---------------------------------------------------------------------------
-
-
-def pre_game_window(
-    now_et_naive: datetime,
-    first_game_time: time,
-    nba_date: date,
-    window_minutes: int,
-) -> Window:
-    """Opens `window_minutes` before the first tip and never closes.
-
-    Pre-game work stays useful right up to tip-off (and past it, for the teams
-    playing later), so there is no upper bound — the per-pipeline dedup is what
-    stops it repeating.
-    """
-    opens_at = datetime.combine(nba_date, first_game_time) - timedelta(
-        minutes=window_minutes
-    )
-    state = "open" if now_et_naive >= opens_at else "before"
-    return Window(opens_at=opens_at, closes_at=None, state=state)
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +89,7 @@ def post_game_window(
 
     `closes_no_earlier_than` (naive ET) holds the close back on an early night,
     so pipelines gated on the small hours (`earliest_run_time_cst`, the ESPN
-    batch gate) still get polls; the endpoint passes `post_game_close_floor`.
+    batch gate) still get their looks; `post_game.times` passes `post_game_close_floor`.
     It never brings a late night's close forward.
     """
     opens_at = datetime.combine(nba_date, latest_game_time) + timedelta(
@@ -148,8 +112,8 @@ def tonight_since(nba_date: date, latest_game_time: time) -> datetime:
     """The cutoff for "ran tonight": the night's last tip, as naive UTC (the run table's frame).
 
     It was the window's opening (the last tip plus the estimated game length).
-    The night now starts when live stats says every game is final and stored
-    (`slate.final`), which on a quick night comes before that estimate, and a
+    The night now starts when live stats says every game is final and stored,
+    which on a quick night comes before that estimate, and a
     run then has to count as tonight's. Last night's runs are all before
     tonight's last tip.
     """

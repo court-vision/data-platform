@@ -33,7 +33,6 @@ from pipelines.availability import (
     WRITE_LOCK,
     AvailabilityPipeline,
     Observation,
-    VerdictChange,
     mark_report_read,
     record_boxscore,
     record_claims,
@@ -83,14 +82,14 @@ def _game(game_id: str, day: date, home: str, away: str, tip: time) -> None:
 
 
 @pytest.fixture
-def night(integration_db, emit_event):
+def night(integration_db, late_scratches):
     for pid, (name, espn_id, team) in PLAYERS.items():
         Player.create(id=pid, name=name, name_normalized=name.lower().strip(), espn_id=espn_id)
         PlayerProfile.create(player=pid, team=team, to_year=None)
     _game(KNICKS_CELTICS, GAME_DAY, "NYK", "BOS", time(19, 30))
     _game(LAKERS_WARRIORS, GAME_DAY, "LAL", "GSW", time(22, 0))
     mark_report_read(None)       # a new process: no report read yet
-    return Feeds()
+    return Feeds(late_scratches)
 
 
 class Tick(NamedTuple):
@@ -102,7 +101,7 @@ class Tick(NamedTuple):
 class Feeds:
     """ESPN and the NBA as the pipeline sees them; `tick` runs one poll of the given sources."""
 
-    def __init__(self):
+    def __init__(self, late_scratches):
         self.injuries: list[EspnInjury] = []
         self.fantasy: dict[str, dict] = {}
         self.boxes: dict[str, dict] = {}
@@ -110,11 +109,17 @@ class Feeds:
         # The NBA's newest report: a made one, a real file's bytes, or None when none is up.
         self.report: Union[InjuryReport, bytes, None] = None
         self.report_requests: list[datetime] = []
+        self._late_scratches = late_scratches
         self.reactions: list[tuple[int, date, str]] = []
 
-    def tick(self, at: str, sources=BOTH_ESPN, boxscore_games: tuple[str, ...] = (), *, record=None) -> Tick:
-        """One poll. `record` stands in for the event's recording (a bus that is down); a run it
-        fails comes back as it ended, with no counters."""
+    def hear(self, at: str) -> list[tuple[int, date, str]]:
+        """What the late-scratch swap would hear of now, kept in `reactions` too."""
+        new = [(s.player_id, s.game_date, s.verdict) for s in self._late_scratches(at)]
+        self.reactions += new
+        return new
+
+    def tick(self, at: str, sources=BOTH_ESPN, boxscore_games: tuple[str, ...] = ()) -> Tick:
+        """One poll, and what the source's look passes on after it."""
         pipeline = AvailabilityPipeline()
         pipeline.injuries_extractor.extract = self._feed("espn_injuries", lambda: (list(self.injuries), 0))
         pipeline.espn_extractor.get_player_data = self._feed("espn_fantasy", lambda: dict(self.fantasy))
@@ -122,24 +127,14 @@ class Feeds:
         pipeline.report_extractor.fetch = self._feed("nba_report", self._report_pdf)
         seen = []
         pipeline.after_execute = seen.append
-        with freeze_time(at), patch("pipelines.availability.parse_injury_report", self._parse), \
-                patch("pipelines.availability.record_reactions", record or self._record):
+        with freeze_time(at), patch("pipelines.availability.parse_injury_report", self._parse):
             result = pipeline._run_sync(
                 options={"sources": list(sources), "boxscore_games": list(boxscore_games)},
             )
-        if record is not None and result.status != ApiStatus.SUCCESS:
-            return Tick(result, {}, {})
         assert result.status == ApiStatus.SUCCESS, result.error
+        self.hear(at)
         ctx = seen[0]
         return Tick(result, dict(ctx.skip_reasons), dict(ctx.failure_reasons))
-
-    def _record(self, game_date: date, held) -> Optional[int]:
-        """The verdict.reaction event the run records (ops.emit_event is the backend's; its own test is
-        test_the_late_scratches_are_recorded_as_one_event): what the late-scratch swap would hear."""
-        if not held:
-            return None
-        self.reactions += [(e.player_id, game_date, e.verdict) for e in held]
-        return len(self.reactions)
 
     def _report_pdf(self, stamp: datetime) -> Optional[bytes]:
         self.report_requests.append(stamp)
@@ -229,18 +224,17 @@ def on_box(pid: int, status: str = "ACTIVE", reason: Optional[str] = None,
 
 
 def claim(pid: int, status: str, written: str, *, read: Optional[str] = None, day: date = GAME_DAY,
-          game_id: Optional[str] = KNICKS_CELTICS, note: str = "A beat writer's note") -> list[VerdictChange]:
+          game_id: Optional[str] = KNICKS_CELTICS, note: str = "A beat writer's note") -> None:
     """A news claim as the news-claims pipeline hands it over: a note `written` (UTC) and `read`
-    then, or later. Returns the late scratches the hand-off found."""
+    then, or later."""
     at = _utc(read or written)
     with freeze_time(at):
-        _, held = record_claims(day, [Observation(
+        record_claims(day, [Observation(
             pid,
             Report(source="news_claim", status=status, observed_at=at, source_time=_utc(written), game_id=game_id,
                    detail=note, confidence=58),
             team=PLAYERS[pid][2],
         )], now=at, run_id=None)
-    return held
 
 
 def reports(pid: Optional[int] = None) -> list[tuple]:
@@ -290,7 +284,7 @@ def test_a_tick_logs_what_the_feeds_say_and_a_quiet_one_writes_nothing(night):
         "Knee", "Brunson (knee) will not play Tuesday against Boston.", 80)
     assert (tatum.verdict, tatum.game_id) == ("questionable", KNICKS_CELTICS)   # the blurb's word for the game
     assert verdict(HART) is None and verdict(CURRY) is None  # healthy and never listed: no row
-    # Brunson going out is what the reactor would hear; questionable is not (decision 8).
+    # Brunson going out is what the late-scratch swap would hear; questionable is not (decision 8).
     assert first.skips == {} and night.reactions == [(BRUNSON, GAME_DAY, "out")]
 
     rows = {pid: (aware(verdict(pid).changed_at), aware(verdict(pid).updated_at)) for pid in (BRUNSON, TATUM)}
@@ -538,7 +532,7 @@ def test_with_the_copy_off_player_injuries_is_left_alone(night, monkeypatch):
     assert injury_rows() == {}
 
 
-def test_a_failed_injuries_copy_still_records_the_late_scratches(night, monkeypatch):
+def test_a_failed_injuries_copy_still_passes_on_the_late_scratches(night, monkeypatch):
     from pipelines import availability as module
 
     def broken(game_date, run_id):
@@ -552,44 +546,6 @@ def test_a_failed_injuries_copy_still_records_the_late_scratches(night, monkeypa
     assert verdict(BRUNSON).verdict == "out"
     assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
     assert tick.failures == {"injuries_write_failed": 1}
-
-
-def test_a_late_scratch_whose_event_cannot_be_recorded_is_not_written_until_it_can(night):
-    """The verdict and its event are one write. A verdict kept without its event would never be
-    news again (the next tick finds it unchanged), and the swap it calls for would never be made."""
-    def no_bus(game_date, held):
-        if held:
-            raise psycopg2.OperationalError("server closed the connection unexpectedly")
-
-    night.injuries = [listed(BRUNSON)]
-
-    failed = night.tick("2026-10-27T16:00:00", record=no_bus)
-
-    assert failed.result.status == ApiStatus.ERROR and "server closed the connection" in failed.result.error
-    assert reports() == [] and verdict(BRUNSON) is None and night.reactions == []
-
-    night.tick("2026-10-27T16:02:00")
-
-    assert verdict(BRUNSON).verdict == "out"
-    assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
-
-
-def test_the_late_scratches_are_recorded_as_one_event(night, emit_event):
-    from pipelines.availability import record_reactions
-
-    night.injuries = [listed(BRUNSON), listed(HART, reason="Hamstring")]
-    night.tick("2026-10-27T16:00:00")
-    changes = [VerdictChange(v.player_id, v.verdict, v.previous_verdict, v.decided_by, v.game_id, True,
-                             reason=v.reason, changed_at=aware(v.changed_at)) for v in (verdict(BRUNSON), verdict(HART))]
-
-    event_id = record_reactions(GAME_DAY, changes)
-
-    (kind, keys), = db.execute_sql("SELECT kind, keys FROM ops.events WHERE id = %s", (event_id,)).fetchall()
-    assert kind == "verdict.reaction"
-    assert keys["players"] == sorted([BRUNSON, HART]) and keys["dates"] == ["2026-10-27"]
-    assert [(c["player_id"], c["verdict"], c["source"]) for c in keys["changes"]] == [
-        (BRUNSON, "out", "espn_injuries"), (HART, "out", "espn_injuries")]
-    assert record_reactions(GAME_DAY, []) is None
 
 
 # ---- the NBA's report -------------------------------------------------------------------
@@ -660,7 +616,7 @@ def test_news_moves_the_verdict_first_and_the_report_takes_it_back_when_its_line
     assert night.reactions == [(BRUNSON, GAME_DAY, "out")]
     assert [r for r in reports(BRUNSON) if r[1] == "nba_report"] == [(BRUNSON, "nba_report", "questionable")]
 
-    # 4:30 PM: the report catches up. Same verdict, now the report's; nothing new for the reactor.
+    # 4:30 PM: the report catches up. Same verdict, now the report's; nothing new for the swap.
     night.report = nba_report("2026-10-27T16:30", filed("NYK", line(BRUNSON, "out")))
     night.tick("2026-10-27T20:32:00", sources=REPORT)
     row = verdict(BRUNSON)
@@ -935,11 +891,11 @@ def test_a_failed_write_of_tomorrows_games_still_posts_todays_scratch_and_is_tri
 
 def test_a_claim_moves_the_verdict_and_the_report_answers_it_when_the_teams_list_changes_without_him(night):
     # 1 PM ET: a note has Brunson out tonight. Nothing else has named him.
-    held = claim(BRUNSON, "out", "2026-10-27T17:00:00", note="Jalen Brunson: Out Tuesday")
+    claim(BRUNSON, "out", "2026-10-27T17:00:00", note="Jalen Brunson: Out Tuesday")
     row = verdict(BRUNSON)
     assert (row.verdict, row.decided_by, row.game_id, row.detail, row.confidence) == (
         "out", "news_claim", KNICKS_CELTICS, "Jalen Brunson: Out Tuesday", 58)
-    assert [(v.player_id, v.verdict) for v in held] == [(BRUNSON, "out")]         # tonight's game: a late scratch
+    assert night.hear("2026-10-27T17:02:00") == [(BRUNSON, GAME_DAY, "out")]      # tonight's game: a late scratch
 
     # 1:30 PM: the Knicks' list reads differently (Hart is new on it), and Brunson is not on it.
     night.report = nba_report("2026-10-27T13:30", filed("NYK", line(HART, "out")))
@@ -951,7 +907,7 @@ def test_a_claim_moves_the_verdict_and_the_report_answers_it_when_the_teams_list
     assert aware(answer.source_time) == datetime(2026, 10, 27, 13, 30, tzinfo=ET) and answer.game_id == KNICKS_CELTICS
     row = verdict(BRUNSON)
     assert (row.verdict, row.previous_verdict, row.decided_by) == ("available", "out", "nba_report")
-    assert sorted(night.reactions) == sorted([(HART, GAME_DAY, "out"), (BRUNSON, GAME_DAY, "available")])
+    assert sorted(night.reactions[1:]) == sorted([(HART, GAME_DAY, "out"), (BRUNSON, GAME_DAY, "available")])
 
     # 1:45 PM: the same list again. Nothing is said twice.
     night.report = nba_report("2026-10-27T13:45", filed("NYK", line(HART, "out")))
@@ -980,9 +936,9 @@ def test_a_note_read_after_his_teams_list_changed_without_him_never_moves_the_ve
     night.tick("2026-10-27T17:32:00", sources=REPORT)
     night.reactions.clear()
 
-    held = claim(BRUNSON, "out", "2026-10-27T17:20:00", read="2026-10-27T17:40:00")
+    claim(BRUNSON, "out", "2026-10-27T17:20:00", read="2026-10-27T17:40:00")
 
-    assert held == []
+    assert night.hear("2026-10-27T17:42:00") == []
     assert reports(BRUNSON) == [(BRUNSON, "news_claim", "out"), (BRUNSON, "nba_report", "available")]
     answer = AvailabilityReport.get((AvailabilityReport.player == BRUNSON) & (AvailabilityReport.source == "nba_report"))
     assert aware(answer.source_time) == datetime(2026, 10, 27, 13, 30, tzinfo=ET)       # as of the change
@@ -1039,8 +995,8 @@ def test_a_claim_days_ahead_stands_until_the_report_first_carries_his_teams_list
     wednesday = GAME_DAY + timedelta(days=1)
     _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
     for pid in (BRUNSON, JAMES):
-        held = claim(pid, "out", "2026-10-25T20:00:00", day=wednesday, game_id="0022600110")
-        assert held == []                                             # not today's game: nobody is told yet
+        claim(pid, "out", "2026-10-25T20:00:00", day=wednesday, game_id="0022600110")
+        assert night.hear("2026-10-25T20:02:00") == []                # not today's game: nobody is told yet
     assert [(verdict(pid, wednesday).verdict, verdict(pid, wednesday).decided_by) for pid in (BRUNSON, JAMES)] == [
         ("out", "news_claim")] * 2
 
@@ -1095,6 +1051,7 @@ def test_back_in_shadow_the_claims_leave_the_verdicts_and_the_report_answers_non
     wednesday = GAME_DAY + timedelta(days=1)                          # and one about tomorrow's game
     _game("0022600110", wednesday, "LAL", "NYK", time(22, 0))
     claim(JAMES, "out", "2026-10-27T17:00:00", day=wednesday, game_id="0022600110")
+    night.hear("2026-10-27T17:02:00")
     night.reactions.clear()
 
     # NEWS_CLAIMS_LIVE=false: the next tick resolves each of them again without his claim.

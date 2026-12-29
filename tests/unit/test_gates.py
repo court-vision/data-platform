@@ -3,7 +3,7 @@ Batch gate decisions (`pipelines/gates.py`).
 
 Every test below names the defect it pins. The ESPN gate had five, and four of
 them were invisible in the old shape of the code because the decision was
-inline in the endpoint and the tests re-implemented it rather than calling it.
+inline in an endpoint and the tests re-implemented it rather than calling it.
 
 Times are constructed explicitly rather than frozen: these functions take their
 clock as an argument, which is the point of extracting them.
@@ -19,7 +19,6 @@ from pipelines.gates import (
     espn_fallback_at,
     post_game_close_floor,
     post_game_window,
-    pre_game_window,
 )
 
 NBA_DATE = date(2026, 3, 4)
@@ -51,23 +50,6 @@ def gate(**overrides):
 
 
 @pytest.mark.unit
-class TestPreGameWindow:
-    def test_closed_before_the_window_opens(self):
-        w = pre_game_window(datetime(2026, 3, 4, 16, 0), time(19, 30), NBA_DATE, 150)
-        assert not w.open and w.opens_at == datetime(2026, 3, 4, 17, 0)
-
-    def test_open_at_the_exact_boundary(self):
-        assert pre_game_window(
-            datetime(2026, 3, 4, 17, 0), time(19, 30), NBA_DATE, 150
-        ).open
-
-    def test_per_pipeline_override_is_tighter(self):
-        now = datetime(2026, 3, 4, 17, 20)  # 130 min before a 19:30 tip
-        assert pre_game_window(now, time(19, 30), NBA_DATE, 150).open
-        assert not pre_game_window(now, time(19, 30), NBA_DATE, 120).open
-
-
-@pytest.mark.unit
 class TestPostGameWindow:
     def test_before_during_and_after(self):
         args = (time(22, 0), NBA_DATE, 150, 210)  # opens 00:30, closes 04:00
@@ -77,9 +59,9 @@ class TestPostGameWindow:
 
     def test_boundaries_are_inclusive(self):
         args = (time(22, 0), NBA_DATE, 150, 210)
-        assert post_game_window(datetime(2026, 3, 5, 0, 30), *args).open
-        assert post_game_window(datetime(2026, 3, 5, 4, 0), *args).open
-        assert post_game_window(datetime(2026, 3, 5, 4, 1), *args).closed
+        assert post_game_window(datetime(2026, 3, 5, 0, 30), *args).state == "open"
+        assert post_game_window(datetime(2026, 3, 5, 4, 0), *args).state == "open"
+        assert post_game_window(datetime(2026, 3, 5, 4, 1), *args).state == "closed"
 
     def test_closed_is_distinct_from_before(self):
         """The completeness sweep hangs off this distinction.
@@ -113,17 +95,17 @@ class TestPostGameCloseFloor:
         assert post_game_close_floor(date(2026, 3, 4)) == datetime(2026, 3, 5, 4, 30)
         assert post_game_close_floor(date(2026, 4, 1)) == datetime(2026, 4, 2, 4, 30)
 
-    def test_a_nine_pm_last_tip_still_has_polls_after_two_central(self):
+    def test_a_nine_pm_last_tip_still_has_looks_after_two_central(self):
         nba_date = date(2026, 11, 16)
         args = (time(21, 0), nba_date, 150, 210)  # tip close: 03:00 ET on the 17th
         floor = post_game_close_floor(nba_date)
 
         two_fifteen_cst = datetime(2026, 11, 17, 3, 15)  # naive ET
-        assert post_game_window(two_fifteen_cst, *args).closed  # what happened
-        assert post_game_window(two_fifteen_cst, *args, closes_no_earlier_than=floor).open
-        # Past the fallback (02:30 CST) too, with polls to spare.
-        assert post_game_window(datetime(2026, 11, 17, 4, 30), *args, closes_no_earlier_than=floor).open
-        assert post_game_window(datetime(2026, 11, 17, 4, 31), *args, closes_no_earlier_than=floor).closed
+        assert post_game_window(two_fifteen_cst, *args).state == "closed"  # what happened
+        assert post_game_window(two_fifteen_cst, *args, closes_no_earlier_than=floor).state == "open"
+        # Past the fallback (02:30 CST) too, with looks to spare.
+        assert post_game_window(datetime(2026, 11, 17, 4, 30), *args, closes_no_earlier_than=floor).state == "open"
+        assert post_game_window(datetime(2026, 11, 17, 4, 31), *args, closes_no_earlier_than=floor).state == "closed"
 
     def test_the_floor_never_brings_a_late_night_forward(self):
         nba_date = date(2026, 11, 17)
@@ -132,7 +114,7 @@ class TestPostGameCloseFloor:
             datetime(2026, 11, 18, 4, 45), *args,
             closes_no_earlier_than=post_game_close_floor(nba_date),
         )
-        assert window.open
+        assert window.state == "open"
         assert window.closes_at == datetime(2026, 11, 18, 5, 0)
 
     def test_the_floor_does_not_move_the_opening(self):
