@@ -13,7 +13,7 @@ import { useOpenAt } from "@/hooks/useOpenAt"
 import { useViewParams } from "@/hooks/useViewParams"
 import { formatMs } from "@/lib/latency"
 import { eachOnce, openAlerts, parseWindow, pointsOf } from "@/lib/metrics"
-import { readings, short, type MetricsNow } from "@/lib/services"
+import { isWork, readings, short, type MetricsNow } from "@/lib/services"
 
 /** Where a link to what is wrong leads (/metrics, which moxie's alerts and its morning email link to). */
 export const ALERTS = "alerts"
@@ -129,7 +129,7 @@ function Totals({ data }: { data: MetricsNow }) {
   const asked = all.filter(({ state }) => state !== "asleep")
   const up = asked.filter(({ state }) => state === "up").length
   const down = asked.filter(({ state }) => state === "down")
-  const sum = (of: (metric: MetricsNow["metrics"][number]) => number) => data.metrics.reduce((total, metric) => total + of(metric), 0)
+  const sum = (of: (metric: MetricsNow["metrics"][number]) => number) => data.metrics.filter(isWork).reduce((total, metric) => total + of(metric), 0)
   const failed = sum((metric) => metric.failed)
   const critical = data.alerts.filter((alert) => alert.level === "critical").length
   const requests = data.metrics.find((metric) => metric.service === "backend" && metric.name === "api.request")

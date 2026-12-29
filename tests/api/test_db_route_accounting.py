@@ -23,12 +23,15 @@ from core.db_middleware import NO_DB_V1_PATHS, needs_db
 from schemas.dashboard import ServiceInfo
 
 # Routes that get no connection, none of which reads the database. `/health`
-# probes it on its own thread (core.health); the rest are liveness, docs and the
+# probes it on its own thread (core.health), as `/hardware/database` asks it
+# (services.database_hardware); the rest are liveness, docs and the
 # dashboard, down to its two /v1 routes that only read settings and the backend.
 NO_DB_ROUTES = {
     "/",
     "/ping",
     "/health",
+    "/hardware",
+    "/hardware/database",
     "/docs",
     "/docs/oauth2-redirect",
     "/redoc",

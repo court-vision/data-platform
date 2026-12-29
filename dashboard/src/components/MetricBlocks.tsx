@@ -1,7 +1,7 @@
 import { Link } from "react-router"
 
 import { Block, Chip, Sep, Tag, type Tone } from "@/components/blocks"
-import { metricHref, openAlerts, OUTCOMES, pointsOf, type MetricAlert, type MetricDay, type MetricsWindow, type Outcome } from "@/lib/metrics"
+import { describeCount, metricHref, openAlerts, OUTCOMES, pointsOf, type MetricAlert, type MetricDay, type MetricsWindow, type Outcome } from "@/lib/metrics"
 import { formatCentral, formatUptime, parseUtc, relativeTime } from "@/lib/time"
 import s from "./sheet.module.css"
 import m from "./metrics.module.css"
@@ -78,10 +78,14 @@ export function OpenAlerts({ alerts, now, window, named = true }: OpenProps) {
                   </>
                 )}
                 <span>since {formatCentral(alert.opened_at)}</span>
-                <Sep />
-                <span>
-                  {alert.failures} {alert.failures === 1 ? "failure" : "failures"}, the last {relativeTime(alert.last_at, now)}
-                </span>
+                {describeCount(alert) && (
+                  <>
+                    <Sep />
+                    <span>
+                      {describeCount(alert)}, the last {relativeTime(alert.last_at, now)}
+                    </span>
+                  </>
+                )}
                 {alert.why && (
                   <>
                     <Sep />
@@ -110,7 +114,7 @@ function Closed({ alerts, inAll, window, named }: { alerts: MetricAlert[]; inAll
               <th scope="col">Level</th>
               <th scope="col">Opened</th>
               <th scope="col" className={s.num}>Lasted</th>
-              <th scope="col" className={s.num}>Failures</th>
+              <th scope="col" className={s.num}>Counted</th>
               <th scope="col">Last reason</th>
             </tr>
           </thead>
@@ -133,7 +137,7 @@ function Closed({ alerts, inAll, window, named }: { alerts: MetricAlert[]; inAll
                 </td>
                 <td className={`${s.mono} ${s.nowrap}`}>{formatCentral(alert.opened_at)}</td>
                 <td className={s.num}>{lasted(alert)}</td>
-                <td className={s.num}>{alert.failures.toLocaleString("en-US")}</td>
+                <td className={`${s.num} ${s.nowrap}`}>{describeCount(alert) ?? "—"}</td>
                 <td className={m.why}>{alert.closed_by === "rule gone" ? "No longer measured" : (alert.why ?? "—")}</td>
               </tr>
             ))}

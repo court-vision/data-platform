@@ -107,6 +107,7 @@ data-platform/
 │   ├── night_prices.py          # Tonight's prices, kept as the engine changes them
 │   ├── ops_checks.py            # What we measure of our own jobs, pipelines and nights, and when it alerts
 │   ├── price_checks.py          # The same, of the boards and tonight's prices
+│   ├── database_hardware.py     # How much memory and processor Postgres takes, which it can't say itself
 │   ├── notifier.py              # The notification service's client: a user's alert, sent the way they picked
 │   └── owners.py                # Telling the owners something at once, through the same service
 ├── utils/
@@ -493,6 +494,7 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 | `GET` | `/` | Service info |
 | `GET` | `/ping` | Liveness only; never touches the database. On the public port it answers for both processes (503 when the private one refuses, or answers with an error), and is Railway's health check |
 | `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). The watcher goes by the status code; CI asserts `.status == "ok"` |
+| `POST` | `/hardware`, `/hardware/database` | A reading of how much memory and processor this service's container takes, and Postgres's, sent to the metrics proxy. gofer's clock asks every five minutes, with `METRICS_TOKEN` as a bearer. On the private port only; answers 204 |
 
 ## Pipeline Architecture
 
@@ -630,18 +632,19 @@ A metric or a check is declared at the top of the module it is about, with its r
 | Metric | One point of it | An alert after |
 |---|---|---|
 | `job.run` | A run that gofer reported, by job | Critical. Two failures in a row, or the job's own number in `IN_A_ROW`: nine of `live-stats` (45 s), three of a durable flow's look |
-| `pipeline.run` | A run of a pipeline. One that found its source not there yet (`DataNotReady`) is a normal no, which no rule counts | Critical, one failure. Warning after ten in a row for the four that run all day (`live_game_stats`, `news_feed`, `availability`, `news_claims`), whose job has its own rule |
+| `pipeline.run` | A run of a pipeline. One that found its source not there yet (`DataNotReady`) is a normal no, which no rule counts | Critical, one failure. Warning after ten in a row for the four that run all day (`live_game_stats`, `news_feed`, `availability`, `news_claims`), whose job has its own rule, and when 10 of the last 50 runs of one failed |
 | `pipeline.whole` | Whether a run that went through got nearly all it went for: not when nothing succeeded, or more than 20 % was lost | Warning, one. Three in a row for `news_feed` and `availability`, 24 for `live_game_stats` |
 | `post_game.night` | A night whose post-game window closed: whether every pipeline ran. Once a night, latched on a `window_closed` row in `nba.pipeline_batches` | Critical, one |
 | `health` | What `GET /health` found of the database and, on the public port, of the private server. When it changes, and otherwise once a minute | Critical, two in a row of one of them |
-| `quality.check` | A data check: how many rows were wrong, with the first five of them. See `services/data_quality_service.py` | One: critical for a `critical` check, else a warning |
+| `quality.check` | A data check: how many rows were wrong, with the first five of them. See `services/data_quality_service.py` | One: critical for a `critical` check, else a warning. Warning when none ran for 26 hours |
 | `lineup_alerts.backend` | A look at the lineups: whether the backend answered for all but two teams | Warning, one |
 | `model.finding` | What the newest scored night says of the pricing model, by finding: over four weeks (ten nights or more), lines or minutes that run at least half a point or half a minute high or low, chances to play at least 4 points off, each three times past what luck does, or lines no closer than a plain season average. It is well again once no night of two weeks has had it | Warning, one |
 | `espn_id.clash` | Whether every ESPN id went to the player it was matched to. One that another row of `nba.players` holds is left there, and his line is stored without it | Warning, one |
 | `board.prices` | A board stored in the morning has enough players (`services/price_checks.py`) | Warning, one |
 | `night.prices` | Every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none | Warning, two in a row |
+| `database.memory`, `database.cpu` | What Postgres's container takes, which the database reads from its own files for us: memory in MB, processor in percent of one core. One of each whenever gofer's clock asks, at `POST /hardware/database`. The first look after a start has no processor, which takes two (`services/database_hardware.py`) | None |
 
-All but the last two and `quality.check` are in `services/ops_checks.py`.
+All but the last three rows and `quality.check` are in `services/ops_checks.py`.
 
 **The morning check** is gofer's `data-quality` job (7:00 AM ET). Its warnings go out with the morning's email, a few minutes later.
 
