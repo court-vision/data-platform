@@ -1,10 +1,9 @@
 """
-GET /v1/dashboard/quality and /v1/dashboard/quality/runs/{run_id}: token-gated,
+GET /v1/dashboard/quality and /v1/dashboard/quality/runs/{run_id}: behind the sign-in,
 and the payloads the quality pages read. The queries are stubbed here; they run
 against real rows in tests/integration/test_quality_dashboard_queries.py.
 """
 
-import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -22,8 +21,9 @@ from schemas.dashboard import (
     QualityRunEntry,
 )
 from services.data_quality_service import CORE_SQL_CHECKS
+from tests.dashboard_sign_in import signed_in
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 RUN_ID = str(uuid.UUID(int=7))
 FETCHED = datetime(2026, 3, 5, 13, 0, tzinfo=timezone.utc)
 

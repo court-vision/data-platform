@@ -11,7 +11,6 @@ import pytest
 from fastapi.routing import iter_route_contexts
 
 import main
-import main_public
 from api.v1.dashboard import PIPELINE_ROUTE_PREFIX, trigger_accepts_date, trigger_endpoint
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
 from pipelines.config import CATEGORY_CRON_JOBS
@@ -61,13 +60,10 @@ class TestTriggerRoutes:
             f"{name} has no trigger_slug: its dashboard card cannot run it"
         )
 
-    @pytest.mark.parametrize("app_module", [main, main_public], ids=["private", "public"])
     @pytest.mark.parametrize("name,cls", REGISTERED)
-    def test_trigger_endpoint_is_a_real_post_route(self, name, cls, app_module):
+    def test_trigger_endpoint_is_a_real_post_route(self, name, cls):
         endpoint = trigger_endpoint(cls.config)
-        assert endpoint in _post_paths(app_module.app), (
-            f"{name}: {endpoint} is not a POST route on {app_module.__name__}"
-        )
+        assert endpoint in _post_paths(main.app), f"{name}: {endpoint} is not a POST route"
 
     def test_trigger_slugs_are_unique(self):
         slugs = [cls.config.trigger_slug for cls in PIPELINE_REGISTRY.values()]
@@ -81,7 +77,7 @@ class TestTriggerRoutes:
         assert trigger_endpoint(config) == ""
 
     def test_prefix_is_where_the_router_is_mounted(self):
-        assert f"{PIPELINE_ROUTE_PREFIX}/post-game" in _post_paths(main_public.app)
+        assert f"{PIPELINE_ROUTE_PREFIX}/post-game" in _post_paths(main.app)
 
 
 @pytest.mark.api
@@ -149,13 +145,13 @@ class TestDateOverride:
     """`accepts_date` tells the dashboard where a backfill date box belongs."""
 
     @pytest.fixture(scope="class")
-    def public_paths(self):
-        return main_public.app.openapi()["paths"]
+    def private_paths(self):
+        return main.app.openapi()["paths"]
 
     @pytest.mark.parametrize("name,cls", REGISTERED)
-    def test_matches_the_route_schema(self, name, cls, public_paths):
+    def test_matches_the_route_schema(self, name, cls, private_paths):
         # FastAPI's own schema for the route is the independent source.
-        params = public_paths[trigger_endpoint(cls.config)]["post"].get("parameters", [])
+        params = private_paths[trigger_endpoint(cls.config)]["post"].get("parameters", [])
         in_schema = any(p["name"] == "date" and p["in"] == "query" for p in params)
         assert trigger_accepts_date(cls.config) is in_schema, name
 
@@ -177,17 +173,17 @@ FORCED = [(n, c) for n, c in REGISTERED if c.config.force_on_run]
 
 @pytest.mark.api
 class TestForceOnRun:
-    """`force_on_run` makes the dashboard's Run button post ?force=true."""
+    """`force_on_run` makes the dashboard's Run button ask with ?force=true."""
 
     @pytest.fixture(scope="class")
-    def public_paths(self):
-        return main_public.app.openapi()["paths"]
+    def private_paths(self):
+        return main.app.openapi()["paths"]
 
     @pytest.mark.parametrize("name,cls", FORCED)
-    def test_the_route_takes_force(self, name, cls, public_paths):
+    def test_the_route_takes_force(self, name, cls, private_paths):
         # FastAPI ignores a query parameter the route does not declare, so a
         # flag on a route without one would make Run silently do nothing new.
-        params = public_paths[trigger_endpoint(cls.config)]["post"].get("parameters", [])
+        params = private_paths[trigger_endpoint(cls.config)]["post"].get("parameters", [])
         assert any(p["name"] == "force" and p["in"] == "query" for p in params), name
 
     def test_only_the_gated_ticks_are_forced(self):

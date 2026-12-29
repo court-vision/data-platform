@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { Days } from "@/lib/availability"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** The availability pipeline ticks every 2 minutes; the scorecard can change no faster. */
 export const AVAILABILITY_REFETCH_MS = 120_000
@@ -23,6 +23,6 @@ export function availabilityQuery(days: Days) {
 
 /** The availability pipeline's verdicts against ESPN fantasy over the last `days` game dates. */
 export function useAvailability(days: Days) {
-  const token = useToken()
-  return useQuery({ ...availabilityQuery(days), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...availabilityQuery(days), enabled: signedIn })
 }

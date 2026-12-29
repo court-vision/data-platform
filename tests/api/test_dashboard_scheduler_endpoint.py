@@ -6,7 +6,6 @@ past six hours counts, against real rows at gofer's cadence, is in
 tests/integration/test_scheduler_window.py.
 """
 
-import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,8 +15,9 @@ from fastapi.testclient import TestClient
 from api.v1 import dashboard
 from core.middleware import setup_middleware
 from schemas.dashboard import SchedulerBucket, SchedulerRunsData
+from tests.dashboard_sign_in import signed_in
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 NOW = datetime(2026, 3, 5, 13, 0, tzinfo=timezone.utc)
 
 

@@ -1,5 +1,5 @@
 """
-/v1/dashboard/projections: token-gated, the page's payload, a preview that
+/v1/dashboard/projections: behind the sign-in, the page's payload, a preview that
 writes nothing, and the two writes — each followed by a republish. The
 database read, the backend call and the pipeline run are stubbed. The lines
 are the pricing engine's; here its stand-in works them out plainly from what the
@@ -37,11 +37,12 @@ from services.live_projection_shapes import BoxLine, Prior
 from services.projection_inputs import ProjectionInputs
 from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from tests import engine_standin
+from tests.dashboard_sign_in import signed_in
 from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 BASE = "/v1/dashboard/projections"
 FLAT = Coefficients(curve={}, gp_beta=[0.72, 0, 0, 0, 0, 0, 0, 0, 0], weights=(7, 2, 1),
                     reg_minutes=0.0, reg_games=0.0, gp_shrink=0.0, espn_weight=0.5, version="test-1")

@@ -3,11 +3,10 @@ Court Vision Data Platform — Public Interface
 
 Serves the pipeline monitoring dashboard on a public-facing port
 (0.0.0.0:$PORT): the React app at / (core/spa.py) and, beside it, the routes
-the dashboard calls, all token-authed: its status API, the projections editor,
-the latency page, the metrics page, the website page, the availability
-scorecard, the AI spend page, the pipeline triggers, the quality checks and the
-engine's reprice. Live routes, cron reporting and the API docs stay on the
-private port (::8001) only.
+the page calls and no others. They take the page's own sign-in
+(core/dashboard_auth.py), and none takes the pipeline token: whatever our
+services ask of each other is on the private port (::8001) only. What the page
+sets off there (a pipeline, the checks, a reprice) goes through api/v1/by_hand.py.
 
 Started alongside main.py by entrypoint.sh. `GET /health` here also probes
 the private process, so the watcher (which only asks this port) notices when
@@ -22,7 +21,7 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 
-import httpx
+import httpx  # noqa: TID251 asks the private app whether it is up
 import metrics_client
 from metrics_client.asgi import QUIET, Timed
 from fastapi import FastAPI
@@ -38,7 +37,7 @@ from core.spa import DIST, EVERY_PATH, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
 from services import database_hardware  # noqa: F401 - so that both processes say the same metrics (services/price_checks.py)
-from api.v1 import ai_spend, availability, dashboard, engine, latency, metrics, model_scores, pipelines, projections, quality, webhooks, website
+from api.v1 import ai_spend, availability, by_hand, dashboard, latency, metrics, model_scores, projections, sign_in, webhooks, website
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -82,7 +81,7 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
     # No API docs on the public interface. openapi_url too: /openapi.json alone
-    # lists every trigger route. app.openapi() still builds the schema offline
+    # lists every route. app.openapi() still builds the schema offline
     # (scripts/export_openapi.py).
     docs_url=None,
     redoc_url=None,
@@ -92,11 +91,13 @@ app = FastAPI(
 # Middlewares (order matters: the last one added is the outermost)
 app.add_middleware(RequestContextMiddleware)  # correlation id + one http_request log line
 app.add_middleware(DatabaseMiddleware)        # per-request connection on the loop thread
-setup_middleware(app)                         # exception handlers + CORS
+setup_middleware(app, other_origins=False)    # exception handlers; no page but our own may read an answer
 app.add_middleware(Timed, quiet={*QUIET, EVERY_PATH})     # how long each request took, all of the above included
 
-# Dashboard + pipeline triggers (triggers are token-authed via verify_pipeline_token)
+# The dashboard's routes. tests/api/test_dashboard_sign_in.py holds each to asking for the sign-in.
+app.include_router(sign_in.router, prefix="/v1")
 app.include_router(dashboard.router, prefix="/v1")
+app.include_router(by_hand.router, prefix="/v1")
 app.include_router(projections.router, prefix="/v1")
 app.include_router(latency.router, prefix="/v1")
 app.include_router(metrics.router, prefix="/v1")
@@ -104,9 +105,6 @@ app.include_router(website.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")
-app.include_router(pipelines.router, prefix="/v1/internal")
-app.include_router(quality.router, prefix="/v1/internal")
-app.include_router(engine.router, prefix="/v1/internal")
 # Railway's project webhook (deploys that failed, crashed or ran out of memory) -> ops alerts
 app.include_router(webhooks.router, prefix="/v1")
 

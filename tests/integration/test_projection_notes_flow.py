@@ -15,7 +15,6 @@ plain figures (tests/engine_standin.py).
 
 from __future__ import annotations
 
-import os
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -27,7 +26,6 @@ from api.v1 import projections
 from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import (
-    DraftMarket,
     NewsItem,
     NewsItemPlayer,
     PlayerHistory,
@@ -41,12 +39,13 @@ from cv_core.db.models.nba.players import Player
 from pipelines import live_projection
 from services import projection_notes as notes
 from services.projection_shapes import season_label, season_start
+from tests.dashboard_sign_in import signed_in
 from tests.engine_standin import CHANCE, expand
 from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 BASE = "/v1/dashboard/projections"
 SEASON = settings.nba_season
 YEAR = season_start(SEASON)
@@ -61,13 +60,6 @@ ROSTER = ((STAR, "Star", "DEN", 34), (STARTER, "Starter", "DEN", 30), (BENCH, "B
           (CELTIC, "Celtic", "BOS", 32))
 PER_MINUTE = {"pts": 0.66, "reb": 0.2, "ast": 0.15, "stl": 0.03, "blk": 0.02, "tov": 0.06,
               "fgm": 0.24, "fga": 0.5, "fg3m": 0.06, "fg3a": 0.16, "ftm": 0.12, "fta": 0.15}
-MODELS = [PlayerProfile, PlayerHistory, PlayerProjection, DraftMarket]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def notes_tables(integration_db, adjustments_table):
-    db.create_tables(MODELS, safe=True)
-    yield
 
 
 def _game_id(n: int) -> str:
@@ -75,7 +67,7 @@ def _game_id(n: int) -> str:
 
 
 @pytest.fixture(autouse=True)
-def morning(notes_tables, clean_integration_tables, monkeypatch, engine):
+def morning(clean_integration_tables, monkeypatch, engine):
     db.execute_sql("""
         TRUNCATE TABLE nba.projection_adjustments, nba.player_projections, nba.player_history,
                        nba.player_profiles, nba.draft_market

@@ -167,8 +167,7 @@ class LineupAlertsPipeline(BasePipeline):
                         ctx, user, team, prefs, teams_playing, today, now_et_time, earliest_game_time,
                         due=named is not None,
                     )
-                    # Pace the backend (each call may hit ESPN and the writer)
-                    time_mod.sleep(1)
+                    time_mod.sleep(1)  # noqa: TID251 paces the backend: each call may hit ESPN and the writer
                 except Exception as e:
                     ctx.log.warning(
                         "team_alert_error",
