@@ -19,9 +19,19 @@ export class ApiError extends Error {
   }
 }
 
-/** A query's `retry`: two more tries, but not for a rejected token, which would only repeat the 401. */
+/** A query's `retry`: two more tries, but not for a rejected token, which would only repeat the 401, nor for a read that the
+ *  server cut off because it was too much (504): the database would be asked for all of it again. */
 export const retryRead = (failures: number, error: Error) =>
-  !(error instanceof ApiError && error.unauthorized) && failures < 2
+  !(error instanceof ApiError && error.unauthorized) && !wasCutOff(error) && failures < 2
+
+export const wasCutOff = (error: Error | null) => error instanceof ApiError && error.status === 504
+
+/** A query's `refetchInterval`: every `ms`, until the server cuts a read off. A page left open doesn't ask for that one again by
+ *  itself, or only after `later`. */
+export const every =
+  (ms: number, later: number | false = false) =>
+  (query: { state: { error: Error | null } }) =>
+    wasCutOff(query.state.error) ? later : ms
 
 /** The same, and a 404 is an answer too. */
 export const retryUnlessMissing = (failures: number, error: Error) =>

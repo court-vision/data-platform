@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from db.base import db
+from services import latency_service, metric_reads
 from services.latency_service import build_overview, build_route
+from services.metric_reads import TooSlowToReadError, snapshot
 from services.question_service import build_questions
 from tests.metric_tables import drop_metric_tables, keep
 
@@ -256,6 +258,72 @@ def test_time_on_our_own_network_is_each_parts_share_over_the_requests_that_reco
     assert [(r.wire, r.browser) for r in timed] == [
         ({"postgres": 2.0, "features": 10.0}, {"setup": 30.0, "transit": 60.0, "queued": 2.0})]
     assert detail.slowest[0].wire == {} and detail.slowest[0].browser == {}  # the one that recorded none
+
+
+def test_a_week_is_added_up_from_the_daily_totals(timings):
+    _measures(("backend", "api.request", "ms"), ("sqlmate", "api.request", "ms"), ("backend", "ai.answer", "ms"), ("backend", "espn.move", ""))
+    for days_ago, ms, status in ((0, 100.0, 200), (0, 400.0, 500), (6, 100.0, 200), (7, 9000.0, 200)):       # the last is too old
+        timings(MATCHUP, 60 * 24 * days_ago, ms, {"app": ms}, status=status, user=11)
+    timings("/query", 10, 40.0, None, service="sqlmate")
+    _point("ai.answer", 60 * 48, "failed", value=3000.0)
+    _point("ai.answer", 10, "failed")
+    _point("espn.move", 10, "ok", value=5.0)
+    db.execute_sql("DELETE FROM ops.metric_points")         # nothing here may read them
+
+    data = build_overview("7d", now=NOW)
+
+    assert data.by_day and data.since == datetime(2026, 10, 14, tzinfo=timezone.utc)
+    assert (data.totals.requests, data.totals.errors, data.totals.max_ms, data.totals.mean_ms) == (4, 1, 400.0, 160.0)
+    assert [(one.service, one.requests) for one in data.by_service] == [("backend", 3), ("sqlmate", 1)]
+    [matchup, query] = data.routes
+    assert (matchup.service, matchup.method, matchup.route, matchup.requests, matchup.mean_ms) == ("backend", "GET", MATCHUP, 3, 200.0)
+    assert matchup.p50_ms == pytest.approx(100.0, rel=0.05) and matchup.p95_ms == pytest.approx(400.0, rel=0.05)
+    assert (matchup.parts, matchup.people, query.route) == ({}, 0, "/query")
+    [answers] = data.timed
+    assert (answers.name, answers.points, answers.failed, answers.max_ms) == ("ai.answer", 2, 2, 3000.0)
+    assert [one.route for one in build_overview("30d", "backend", now=NOW).routes] == [MATCHUP]
+    assert build_overview("24h", now=NOW).by_day is False
+
+
+def test_a_route_is_read_by_day_only_when_it_had_too_many_requests(timings, monkeypatch):
+    timings(MATCHUP, 10, 400.0, {"app": 400.0})
+    timings(MATCHUP, 20, 100.0, {"app": 100.0}, status=500)
+    timings(MATCHUP, 60 * 48, 200.0, {"app": 200.0})
+    timings(RANKINGS, 10, 5000.0, {"app": 5000.0})
+
+    few = build_route("GET", MATCHUP, "7d", "backend", now=NOW)
+    assert not few.by_day and [r.duration_ms for r in few.slowest] == [400.0, 200.0, 100.0]
+
+    monkeypatch.setattr(latency_service, "READ_AT_MOST", 2)
+    many = build_route("GET", MATCHUP, "7d", "backend", now=NOW)
+    assert many.by_day and many.slowest == [] and many.route
+    assert (many.route.requests, many.route.errors, many.route.max_ms, many.route.parts) == (3, 1, 400.0, {})
+    assert [(s.at.day, s.requests, s.errors) for s in many.series] == [
+        (14, 0, 0), (15, 0, 0), (16, 0, 0), (17, 0, 0), (18, 1, 0), (19, 0, 0), (20, 2, 1)]
+    assert many.series[4].p50_ms == pytest.approx(200.0, rel=0.05)
+    assert not build_route("GET", MATCHUP, "24h", "backend", now=NOW).by_day
+
+
+def test_a_route_goes_without_the_browsers_trips_when_there_are_too_many_to_look_through(timings, monkeypatch):
+    timings(MATCHUP, 10, 100.0, {"app": 100.0}, browser=(30.0, 60.0, 2.0))
+    for minutes_ago in (20, 30):
+        timings(RANKINGS, minutes_ago, 100.0, {"app": 100.0}, browser=(30.0, 60.0, 2.0))
+    monkeypatch.setattr(latency_service, "READ_AT_MOST", 2)
+
+    week = build_route("GET", MATCHUP, "7d", "backend", now=NOW)
+    assert week.trips_left_out and not week.by_day and week.route
+    assert (week.route.parts, week.route.browser, week.route.browser_requests, week.slowest[0].browser) == ({"app": 100.0}, {}, 0, {})
+    day = build_route("GET", MATCHUP, "24h", "backend", now=NOW)
+    assert not day.trips_left_out and day.route and day.route.browser_requests == 1 and day.slowest[0].browser
+
+
+def test_a_read_that_takes_too_long_is_cut_off_and_says_so(integration_db, monkeypatch):
+    monkeypatch.setattr(metric_reads, "CUT_OFF_MS", 20)
+    with pytest.raises(TooSlowToReadError) as stopped:
+        with snapshot():
+            db.execute_sql("SELECT pg_sleep(5)")
+    assert stopped.value.status_code == 504
+    assert db.execute_sql("SELECT current_setting('statement_timeout')").fetchone() == ("0",)      # only in there
 
 
 def test_what_the_backend_asked_the_features_service(metric_tables):

@@ -642,6 +642,8 @@ export interface LatencyResponse {
 export interface LatencyOverview {
   /** False until the backend's migration has created the metrics tables */
   available: boolean;
+  /** The numbers are the daily totals': percentiles within 5%, and not who asked or where the time went */
+  by_day: boolean;
   /** Of all services: each one, the busiest first */
   by_service: ServiceLatency[];
   /** Most total time first (requests × mean) */
@@ -808,14 +810,24 @@ export interface RouteLatencyResponse {
 export interface RouteLatencyDetail {
   available: boolean;
   bin_seconds: number;
+  /**
+   * It had too many requests to read them, so the numbers are the daily totals': percentiles within
+   * 5%, and not who asked or where the time went
+   */
+  by_day: boolean;
   /** None when the route had no requests in the window */
   route: RouteLatency | null;
   series: LatencyBin[];
   service: string;
   /** (RFC 3339) */
   since: string;
-  /** The slowest requests in the window, slowest first */
+  /** The slowest requests in the window, slowest first; none by day */
   slowest: SlowRequest[];
+  /**
+   * Browsers sent too many timings in the window to look for this route's, so no `browser` here has
+   * any
+   */
+  trips_left_out: boolean;
   /** (RFC 3339) */
   until: string;
   window: "1h" | "24h" | "7d" | "30d";
@@ -1023,8 +1035,15 @@ export interface MetricDetail {
   metric: MetricSummary | null;
   /** The newest first */
   points: MetricPoint[];
+  /**
+   * The first day they were looked for on: later than `since` when there may be more before it
+   * (YYYY-MM-DD)
+   */
+  points_since: string | null;
   /** The most common first */
   reasons: MetricReason[];
+  /** The first day they are of: later than `since` when there were too many points to read (YYYY-MM-DD) */
+  reasons_since: string | null;
   /** (YYYY-MM-DD) */
   since: string;
   /** Those with the most failures first */

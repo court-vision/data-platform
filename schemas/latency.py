@@ -2,8 +2,9 @@
 Latency page schemas: each route's response times, in every service that measures
 its own, and where the backend's go.
 
-They come from our own metrics, one point of `api.request` per request
-(services/latency_service.py). The backend's say more than how long it took:
+They come from our own metrics, one point of `api.request` per request, or
+the daily totals of those where a window has too many of them (`by_day`; see
+services/latency_service.py). The backend's say more than how long it took:
 `parts` splits a request's duration into buckets that add up to it ("espn", "postgres", "wait" for a
 queue, "app" for the backend's own code, ...); here they are averaged per
 request, so a route's parts add up to its mean.
@@ -115,6 +116,10 @@ class LatencyOverview(ApiModel):
     since: datetime
     until: datetime
     available: bool = Field(description="False until the backend's migration has created the metrics tables")
+    by_day: bool = Field(
+        default=False,
+        description="The numbers are the daily totals': percentiles within 5%, and not who asked or where the time went",
+    )
     totals: LatencyStats
     by_service: list[ServiceLatency] = Field(default_factory=list, description="Of all services: each one, the busiest first")
     timed: list[TimedMetric] = Field(default_factory=list, description="What else they time, in ms, the slowest first")
@@ -158,10 +163,17 @@ class RouteLatencyDetail(ApiModel):
     since: datetime
     until: datetime
     available: bool
+    by_day: bool = Field(
+        default=False,
+        description="It had too many requests to read them, so the numbers are the daily totals': percentiles within 5%, and not who asked or where the time went",
+    )
+    trips_left_out: bool = Field(
+        default=False, description="Browsers sent too many timings in the window to look for this route's, so no `browser` here has any"
+    )
     bin_seconds: int
     route: Optional[RouteLatency] = Field(description="None when the route had no requests in the window")
     series: list[LatencyBin]
-    slowest: list[SlowRequest] = Field(description="The slowest requests in the window, slowest first")
+    slowest: list[SlowRequest] = Field(description="The slowest requests in the window, slowest first; none by day")
 
 
 class LatencyResponse(ApiModel):

@@ -15,6 +15,7 @@ Usage:
 import utils.patches  # noqa: F401 - imported for side effect (patches nba_api)
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 import metrics_client
@@ -46,6 +47,8 @@ async def lifespan(app: FastAPI):
         service_name=settings.service_name,
         version=settings.version,
     )
+    # A line for every request of its own: a league that somebody has open is two of them every ten seconds
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     log = get_logger()
     log.info("application_starting", service=settings.service_name, process="private",
              version=settings.version, environment=settings.environment)

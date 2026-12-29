@@ -15,15 +15,20 @@ requests a page sent a timing for. A service that records only how long it took 
 
 Every request is a point of its own: `api.request` has a rule, and the proxy never asks for a share of a metric that has
 one, so nothing here looks at how many a point stands for.
+
+A week or a month is far too many points to read (services/metric_reads.py), so those windows are whole days, today's included,
+and their numbers are the daily totals' (ops.metric_days): how many, how many failed, and percentiles that are within 5%. The
+totals don't know who asked or where the time went. A route that had few enough requests is still read point by point, without
+the browser's trips when there are too many of those to look through.
 Blocking: call these through `run_in_db_thread`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable
-from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
 from db.base import db
@@ -38,6 +43,8 @@ from schemas.latency import (
     SlowRequest,
     TimedMetric,
 )
+from services.metric_reads import READ_AT_MOST, snapshot
+from services.metrics_service import percentile
 
 # Each window and the width of one slice of its time series.
 WINDOWS: dict[str, tuple[timedelta, int]] = {
@@ -46,10 +53,13 @@ WINDOWS: dict[str, tuple[timedelta, int]] = {
     "7d": (timedelta(days=7), 6 * 3600),
     "30d": (timedelta(days=30), 86400),
 }
+BY_DAY: frozenset[str] = frozenset({"7d", "30d"})
+A_DAY = 86400
 SLOWEST = 20
 ALL = "all"             # every service at once
 
-# The requests of a window, one row each; `subject` narrows them to one route. The day picks the table's partitions.
+# The requests of a window, one row each, and the browser's trips; `subject` narrows the requests to one route. The day picks the
+# table's partitions.
 _REQUESTS = """
 WITH request AS (
     SELECT at, service, service || ' ' || subject AS route, outcome, value AS ms, labels->>'status' AS status,
@@ -60,7 +70,7 @@ WITH request AS (
     FROM ops.metric_points
     WHERE metric = 'api.request' AND service = ANY(%(services)s)
         AND day >= (%(since)s AT TIME ZONE 'UTC')::date AND at >= %(since)s AND at < %(until)s {only}
-)
+), trip AS ({trips})
 """
 _ONLY_ROUTE = "AND subject = %(subject)s"
 
@@ -73,6 +83,7 @@ WHERE metric = 'browser.trip' AND service = ANY(%(services)s)
     AND day >= (%(since)s AT TIME ZONE 'UTC')::date AND at >= %(since)s
 ORDER BY detail->>'key', at
 """
+_NO_TRIPS = "SELECT ''::text AS key, 0::double precision AS setup, 0::double precision AS transit, 0::double precision AS queued WHERE false"
 
 _STATS = """
     count(*) AS requests,
@@ -119,16 +130,16 @@ CROSS JOIN LATERAL jsonb_each_text(map.entries) AS entry
 GROUP BY 1, 2, 3
 """
 
-_TRIP_SUMS_SQL = f"""
-SELECT {{by}}, count(*), sum(setup), sum(transit), sum(queued)
-FROM request JOIN ({_TRIPS}) AS trip USING (key)
+_TRIP_SUMS_SQL = """
+SELECT {by}, count(*), sum(setup), sum(transit), sum(queued)
+FROM request JOIN trip USING (key)
 GROUP BY 1
 """
 
-_SLOWEST_SQL = f"""
+_SLOWEST_SQL = """
 SELECT at, ms, status, parts, calls, network, new_connections, wire, trace_id, version, setup, transit, queued
 FROM (SELECT * FROM request ORDER BY ms DESC, at DESC LIMIT %(slowest)s) AS slow
-LEFT JOIN ({_TRIPS}) AS trip USING (key)
+LEFT JOIN trip USING (key)
 ORDER BY ms DESC, at DESC
 """
 
@@ -143,13 +154,36 @@ WHERE m.unit = 'ms' AND m.name <> 'api.request' AND m.gone_at IS NULL
 GROUP BY p.service, p.metric, m.about
 """
 
+# The daily totals of every route, or of one, and of whatever else is timed.
+_TOTALS = "points, failed, \"values\", total, longest, buckets"
+_ROUTE_DAYS_SQL = f"""
+SELECT service, subject, day, {_TOTALS} FROM ops.metric_days
+WHERE metric = 'api.request' AND service = ANY(%(services)s) AND day >= (%(since)s AT TIME ZONE 'UTC')::date
+    AND day <= (%(until)s AT TIME ZONE 'UTC')::date {{only}}
+"""
+_HOW_MANY_SQL = """
+SELECT coalesce(sum(points), 0) FROM ops.metric_days
+WHERE service = %(service)s AND metric = %(metric)s AND day >= (%(since)s AT TIME ZONE 'UTC')::date
+"""
+_TIMED_DAYS_SQL = f"""
+SELECT d.service, d.metric, m.about, {_TOTALS}
+FROM ops.metric_days d JOIN ops.metrics m ON m.service = d.service AND m.name = d.metric
+WHERE m.unit = 'ms' AND m.name <> 'api.request' AND m.gone_at IS NULL
+    AND (%(service)s::text IS NULL OR d.service = %(service)s::text)
+    AND d.day >= (%(since)s AT TIME ZONE 'UTC')::date AND d.day <= (%(until)s AT TIME ZONE 'UTC')::date
+"""
+
 _SERVICES_SQL = "SELECT service FROM ops.metrics WHERE name = 'api.request' AND gone_at IS NULL ORDER BY service"
 
 
 def window_bounds(window: LatencyWindow, now: Optional[datetime] = None) -> tuple[datetime, datetime]:
-    """The window as [since, until): every query counts requests from `since` up to, not including, `until`."""
-    until = now or datetime.now(timezone.utc)
-    return until - WINDOWS[window][0], until
+    """The window as [since, until): every query counts requests from `since` up to, not including, `until`. One of days
+    starts with the first of them (in UTC, as the totals count them)."""
+    until = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    since = until - WINDOWS[window][0]
+    if window in BY_DAY:
+        since = datetime.combine(since.date() + timedelta(days=1), time.min, timezone.utc)
+    return since, until
 
 
 def available() -> bool:
@@ -225,15 +259,6 @@ def total_time(route: RouteLatency) -> float:
     return route.requests * (route.mean_ms or 0.0)
 
 
-@contextmanager
-def snapshot() -> Generator[None]:
-    """One snapshot for a page's several queries: a route's parts, calls and stats count the same requests. Postgres is
-    told not to compile them, which over a month of points takes longer than it saves."""
-    with db.atomic(isolation_level="REPEATABLE READ"):
-        db.execute_sql("SET LOCAL jit = off")
-        yield
-
-
 type _Sums = dict[str, dict[str, float]]        # {"parts": {"espn": ms}, "calls": ...}
 type _Trip = tuple[int, float, float, float]    # the requests a page timed, and their setup, transit and queued ms
 
@@ -241,8 +266,9 @@ type _Trip = tuple[int, float, float, float]    # the requests a page timed, and
 class _Asked:
     """The requests of one page, and the questions asked of them."""
 
-    def __init__(self, services: list[str], since: datetime, until: datetime, subject: Optional[str] = None, bin_seconds: int = 1):
-        self._requests = _REQUESTS.format(only=_ONLY_ROUTE if subject else "")
+    def __init__(self, services: list[str], since: datetime, until: datetime, subject: Optional[str] = None, bin_seconds: int = 1,
+                 with_trips: bool = True):
+        self._requests = _REQUESTS.format(only=_ONLY_ROUTE if subject else "", trips=_TRIPS if with_trips else _NO_TRIPS)
         self._params: dict[str, Any] = {
             "services": services, "since": since, "until": until, "subject": subject, "bin": bin_seconds, "slowest": SLOWEST}
 
@@ -284,6 +310,14 @@ class _Counted:
     routes: list[RouteLatency]          # the costliest first
 
 
+def _busiest_first(by_service: list[ServiceLatency]) -> list[ServiceLatency]:
+    return sorted(by_service, key=lambda s: (-s.requests, s.service))
+
+
+def _costliest_first(routes: list[RouteLatency]) -> list[RouteLatency]:
+    return sorted(routes, key=lambda r: (-total_time(r), r.route, r.method, r.service))
+
+
 def _counted(asked: _Asked, sums: dict[Any, _Sums], trips: dict[Any, _Trip]) -> _Counted:
     totals, by_service, routes = LatencyStats(), [], []
     for service, key, *columns, timed, wired, people in asked.rows(_ROUTES_SQL):
@@ -313,9 +347,61 @@ def _counted(asked: _Asked, sums: dict[Any, _Sums], trips: dict[Any, _Trip]) -> 
             browser=browser_trip(*trip),
             browser_requests=trip[0],
         ))
-    routes.sort(key=lambda r: (-total_time(r), r.route, r.method, r.service))
-    by_service.sort(key=lambda s: (-s.requests, s.service))
-    return _Counted(totals, by_service, routes)
+    return _Counted(totals, _busiest_first(by_service), _costliest_first(routes))
+
+
+@dataclass
+class _Totals:
+    """Daily totals, added up."""
+
+    points: int = 0
+    failed: int = 0
+    timed: int = 0          # how many of the points said how long they took
+    ms: float = 0.0
+    longest: Optional[float] = None
+    buckets: Counter[str] = field(default_factory=Counter)
+
+    def add(self, points: int, failed: int, timed: int, ms: float, longest: Optional[float], buckets: Mapping[str, int]) -> None:
+        self.points += points
+        self.failed += failed
+        self.timed += timed
+        self.ms += ms
+        if longest is not None:
+            self.longest = longest if self.longest is None else max(self.longest, longest)
+        self.buckets.update(buckets)
+
+    def percentile(self, share: float) -> Optional[float]:
+        """The middle of the bucket it falls in, which can be past the longest of them."""
+        value = percentile(self.buckets, share)
+        return value if value is None or self.longest is None else min(value, self.longest)
+
+    def stats(self) -> LatencyStats:
+        mean = self.ms / self.timed if self.timed else None
+        return stats((self.points, self.failed, *map(self.percentile, (0.5, 0.95, 0.99)), mean, self.longest))
+
+
+def _route_days(services: list[str], bounds: tuple[datetime, datetime], subject: Optional[str] = None) -> list[tuple]:
+    since, until = bounds
+    return db.execute_sql(_ROUTE_DAYS_SQL.format(only=_ONLY_ROUTE if subject else ""),
+                          {"services": services, "since": since, "until": until, "subject": subject}).fetchall()
+
+
+def _named(service: str, subject: str, base: LatencyStats) -> RouteLatency:
+    method, _, route = subject.partition(" ")
+    return RouteLatency(**base.model_dump(), service=service, method=method, route=route)
+
+
+def _counted_by_day(services: list[str], bounds: tuple[datetime, datetime]) -> _Counted:
+    totals = _Totals()
+    by_service: dict[str, _Totals] = {}
+    by_route: dict[tuple[str, str], _Totals] = {}
+    for service, subject, _, *day in _route_days(services, bounds):
+        for of in (totals, by_service.setdefault(service, _Totals()), by_route.setdefault((service, subject), _Totals())):
+            of.add(*day)
+    return _Counted(
+        totals.stats(),
+        _busiest_first([ServiceLatency(service=service, **of.stats().model_dump()) for service, of in by_service.items()]),
+        _costliest_first([_named(service, subject, of.stats()) for (service, subject), of in by_route.items()]))
 
 
 def services() -> list[str]:
@@ -323,28 +409,41 @@ def services() -> list[str]:
     return [name for (name,) in db.execute_sql(_SERVICES_SQL)]
 
 
-def _timed(bounds: tuple[datetime, datetime], service: str) -> list[TimedMetric]:
+def _timed(bounds: tuple[datetime, datetime], service: str, by_day: bool) -> list[TimedMetric]:
     since, until = bounds
-    rows = db.execute_sql(_TIMED_SQL, {"service": None if service == ALL else service, "since": since, "until": until})
+    params = {"service": None if service == ALL else service, "since": since, "until": until}
     found = []
-    for of, name, about, points, failed, middle, longest in rows:
-        p50, p95 = middle or (None, None)
-        found.append(TimedMetric(service=of, name=name, about=about, points=int(points), failed=int(failed or 0),
-                                 p50_ms=_ms(p50), p95_ms=_ms(p95), max_ms=_ms(longest)))
+    if by_day:
+        every: dict[tuple[str, str, str], _Totals] = {}
+        for of, name, about, *day in db.execute_sql(_TIMED_DAYS_SQL, params):
+            every.setdefault((of, name, about), _Totals()).add(*day)
+        for (of, name, about), totals in every.items():
+            found.append(TimedMetric(service=of, name=name, about=about, points=totals.points, failed=totals.failed,
+                                     p50_ms=_ms(totals.percentile(0.5)), p95_ms=_ms(totals.percentile(0.95)), max_ms=_ms(totals.longest)))
+    else:
+        for of, name, about, points, failed, middle, longest in db.execute_sql(_TIMED_SQL, params):
+            p50, p95 = middle or (None, None)
+            found.append(TimedMetric(service=of, name=name, about=about, points=int(points), failed=int(failed or 0),
+                                     p50_ms=_ms(p50), p95_ms=_ms(p95), max_ms=_ms(longest)))
     return sorted(found, key=lambda one: (-(one.p95_ms or 0), one.service, one.name))
 
 
 def build_overview(window: LatencyWindow, service: str = ALL, now: Optional[datetime] = None) -> LatencyOverview:
     since, until = window_bounds(window, now)
+    by_day = window in BY_DAY
     if not available():
         return LatencyOverview(service=service, services=[], window=window, since=since, until=until, available=False,
                                totals=LatencyStats(), routes=[])
     with snapshot():
         known = services()
-        asked = _Asked(known if service == ALL else [service], since, until)
-        counted = _counted(asked, asked.sums(_BY_ROUTE), asked.trips(_BY_ROUTE))
-        timed = _timed((since, until), service)
-    return LatencyOverview(service=service, services=known, window=window, since=since, until=until, available=True,
+        whose = known if service == ALL else [service]
+        if by_day:
+            counted = _counted_by_day(whose, (since, until))
+        else:
+            asked = _Asked(whose, since, until)
+            counted = _counted(asked, asked.sums(_BY_ROUTE), asked.trips(_BY_ROUTE))
+        timed = _timed((since, until), service, by_day)
+    return LatencyOverview(service=service, services=known, window=window, since=since, until=until, available=True, by_day=by_day,
                            totals=counted.totals, by_service=counted.by_service if service == ALL else [], timed=timed,
                            routes=counted.routes)
 
@@ -374,6 +473,23 @@ def fill_series(
     return series
 
 
+def _route_by_day(service: str, subject: str, window: LatencyWindow, bounds: tuple[datetime, datetime],
+                  days: list[tuple]) -> RouteLatencyDetail:
+    """A route that had too many requests to read: how many and how long, a slice a day."""
+    since, until = bounds
+    totals = _Totals()
+    slices = {}
+    for _, _, day, *one in days:
+        of = _Totals()
+        of.add(*one)
+        totals.add(*one)
+        slices[int(datetime.combine(day, time.min, timezone.utc).timestamp()) // A_DAY] = (
+            of.points, of.failed, of.percentile(0.5), of.percentile(0.95))
+    return RouteLatencyDetail(
+        service=service, window=window, since=since, until=until, available=True, by_day=True, bin_seconds=A_DAY,
+        route=_named(service, subject, totals.stats()), series=fill_series(since, until, A_DAY, slices, {}), slowest=[])
+
+
 def build_route(
     method: str,
     route: str,
@@ -389,8 +505,15 @@ def build_route(
 
     subject = f"{method} {route}"
     key = f"{service} {subject}"
-    asked = _Asked([service], since, until, subject, bin_seconds)
+    with_trips = True
     with snapshot():
+        if window in BY_DAY:
+            days = _route_days([service], (since, until), subject)
+            if sum(points for _, _, _, points, *_ in days) > READ_AT_MOST:
+                return _route_by_day(service, subject, window, (since, until), days)
+            [trips_in_all] = db.execute_sql(_HOW_MANY_SQL, {"service": service, "metric": "browser.trip", "since": since}).fetchone()
+            with_trips = trips_in_all <= READ_AT_MOST
+        asked = _Asked([service], since, until, subject, bin_seconds, with_trips)
         sums, trips = asked.sums(_BY_SLICE), asked.trips(_BY_SLICE)
         timed, setup, transit, queued = (sum(column) for column in zip(_NO_TRIP, *trips.values()))
         found = _counted(asked, {key: _added(sums.values())}, {key: (int(timed), setup, transit, queued)}).routes
@@ -410,7 +533,7 @@ def build_route(
         slice_bin.wire = on_wire(slice_bin.parts, of.get("wire", {}), of.get("wired_parts", {}))
         slice_bin.browser = browser_trip(*trips.get(slice_, _NO_TRIP))
     return RouteLatencyDetail(
-        service=service, window=window, since=since, until=until, available=True, bin_seconds=bin_seconds,
+        service=service, window=window, since=since, until=until, available=True, bin_seconds=bin_seconds, trips_left_out=not with_trips,
         route=found[0] if found else None,
         series=series,
         slowest=slowest,

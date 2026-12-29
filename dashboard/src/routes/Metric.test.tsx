@@ -29,6 +29,7 @@ const OPEN: MetricAlert = {
 function detail(overrides: Partial<MetricDetail> = {}): MetricDetail {
   return {
     window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, metric: MOVES, alerts: [OPEN], closed_alerts: 0,
+    reasons_since: "2026-11-26", points_since: "2026-11-26",
     subjects: [{ subject: "auto", ok: 1000, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25" }],
     reasons: [{ outcome: "failed", why: "ESPN answered 404", points: 4, last_at: "2026-12-25T09:12:40Z" }],
     points: [
@@ -77,6 +78,13 @@ describe("Metric", () => {
 
   test("a point that stands for others says for how many", () => {
     expect(one(detail())).toContain("×10")
+  })
+
+  test("says how far back it looked when the window has too many points to read", () => {
+    expect(one(detail())).not.toContain("too much to read at once")
+    const html = one(detail({ reasons_since: "2026-12-20", points_since: "2026-12-23" }))
+    expect(html).toContain("the most common first, since Dec 20 (more is too much to read at once)")
+    expect(html).toContain("Central time, since Dec 23 (more is too much to read at once)")
   })
 
   test("the filter in the URL asks for only those points", () => {

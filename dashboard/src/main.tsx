@@ -22,10 +22,11 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
 import { App } from "@/App"
+import { wasCutOff } from "@/lib/api"
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 10_000, refetchOnWindowFocus: true },
+    queries: { staleTime: 10_000, refetchOnWindowFocus: (query) => !wasCutOff(query.state.error) },
   },
 })
 

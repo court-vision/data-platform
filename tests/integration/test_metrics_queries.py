@@ -53,7 +53,7 @@ def alert(key, *, opened, closed=None, metric="espn.move"):
 def test_a_metric_s_window_adds_up_its_subjects_and_shows_every_day(metric_tables):
     declare(rules=[RULE])
     day(0, "manual", ok=3, failed=1, buckets={"b72": 3}, longest=530)
-    day(0, "auto", ok=10, buckets={"b80": 9, "b96": 1}, longest=4100)
+    day(0, "auto", ok=10, buckets={"b80": 8, "b96": 2}, longest=4100)
     day(2, "auto", refused=2)
     day(40, "auto", ok=500)                                      # before the window
 
@@ -110,7 +110,8 @@ def test_one_metric_by_subject_with_its_reasons_and_latest_points(metric_tables)
     declare()
     declare("job.run")
     day(0, "auto", ok=20, buckets={"b80": 20}, longest=1100)
-    day(1, "manual", ok=1, refused=2, failed=1, buckets={"b72": 1}, longest=515)
+    day(1, "manual", ok=1, buckets={"b72": 1}, longest=515)
+    day(0, "manual", refused=2, failed=1)
     day(0, "manual", ok=99, name="job.run")
     point(1, value=1090, subject="auto", labels={"team": "25"})
     point(2, "refused", why="TRAN_ROSTER_FULL", stands_for=2)
@@ -125,6 +126,50 @@ def test_one_metric_by_subject_with_its_reasons_and_latest_points(metric_tables)
 
     assert [p.outcome for p in build_metric("backend", "espn.move", "30d", "failed", NOW).points] == ["failed"]
     assert build_metric("backend", "nope", "30d", None, NOW).metric is None
+
+
+def test_only_the_newest_days_are_read_when_there_are_too_many_points(metric_tables, monkeypatch):
+    declare()
+    for days_ago in range(5):
+        day(days_ago, "manual", ok=9, failed=1)
+        day(days_ago, "auto", ok=1000)                      # it went well: none of these are read to find what didn't
+        point(24 * days_ago, "failed", why=f"{days_ago} days ago")
+    monkeypatch.setattr("services.metrics_service.READ_AT_MOST", 25)
+
+    found = build_metric("backend", "espn.move", "30d", "failed", NOW)
+    assert [r.why for r in found.reasons] == ["0 days ago", "1 days ago"]
+    assert [p.why for p in found.points] == ["0 days ago", "1 days ago"]
+    assert found.reasons_since == found.points_since == (NOW - timedelta(days=1)).date()
+
+    monkeypatch.setattr("services.metrics_service.READ_AT_MOST", 1)
+    found = build_metric("backend", "espn.move", "30d", None, NOW)
+    assert [r.why for r in found.reasons] == ["0 days ago"]          # the newest day always counts
+    monkeypatch.setattr("services.metrics_service.READ_AT_MOST", 10**6)
+    found = build_metric("backend", "espn.move", "30d", "failed", NOW)
+    assert len(found.reasons) == len(found.points) == 5 and found.reasons_since == found.points_since == found.since
+
+
+def test_a_busy_subject_that_failed_once_is_read_on_that_day_alone(metric_tables):
+    declare()
+    for days_ago in range(3):
+        day(days_ago, "manual", ok=9, failed=1)
+        point(24 * days_ago, "failed", why="full")
+        day(days_ago, "auto", ok=1000, failed=int(days_ago == 1))
+        point(24 * days_ago, "failed", subject="auto", why=f"{days_ago} days ago")      # the totals know of the middle one only
+    found = build_metric("backend", "espn.move", "7d", "failed", NOW)
+    assert {r.why: r.points for r in found.reasons} == {"full": 3, "1 days ago": 1}
+    assert [p.subject for p in found.points].count("auto") == 1
+
+
+def test_points_that_stand_for_many_dont_end_the_search_for_the_newest(metric_tables):
+    """A day's totals count what its points stand for: the ten of today seem to be the hundred that the page shows."""
+    declare()
+    for days_ago in (0, 1):
+        day(days_ago, "manual", ok=100)
+        for minute in range(10):
+            point(24 * days_ago + minute / 60, stands_for=10)
+    found = build_metric("backend", "espn.move", "30d", None, NOW)
+    assert len(found.points) == 20 and found.points_since == found.since
 
 
 def test_before_the_backend_has_made_the_tables(integration_db):
