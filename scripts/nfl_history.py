@@ -29,7 +29,7 @@ os.environ.setdefault("PIPELINE_API_TOKEN", "none")
 from pipelines.extractors.espn_nfl import EspnNflExtractor  # noqa: E402
 from pipelines.extractors.nflverse import NflverseExtractor  # noqa: E402
 from pipelines.transformers import nfl  # noqa: E402
-from services.nfl_facts import Everybody, Season, merge_players, read_season  # noqa: E402
+from services.nfl_facts import Everybody, Season, espn_lines, merge_players, read_season  # noqa: E402
 
 _everybody: list[Everybody] = []
 
@@ -39,7 +39,7 @@ def _start(everybody: Everybody) -> None:
 
 
 def _season(season: int) -> Season:
-    return read_season(season, _everybody[0], NflverseExtractor(), EspnNflExtractor())
+    return read_season(season, _everybody[0], NflverseExtractor(), espn_lines(season, EspnNflExtractor()))
 
 
 def _write(path: Path, rows: list[dict]) -> None:

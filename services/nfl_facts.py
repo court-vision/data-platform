@@ -7,14 +7,15 @@ One way in for the nightly pipeline (`pipelines/nfl_stats.py`), its backfills an
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Optional
 
 from pipelines.extractors.espn_nfl import EspnNflExtractor
 from pipelines.extractors.nflverse import NflverseExtractor, NotPublished
 from pipelines.transformers import nfl
 
+#: The first season read. The model is fitted from here on, and nobody has checked the files of the ones before
+SEASONS_FROM = 2012
 #: ESPN serves its projections of past weeks from this season on
 ESPN_LINES_FROM = 2019
 #: nflverse counts snaps from this season on (its file of the one before is broken)
@@ -43,9 +44,16 @@ class Season:
     week_reports: list[dict]
 
 
-def read_season(season: int, everybody: Everybody, source: NflverseExtractor, espn: Optional[EspnNflExtractor] = None) -> Season:
-    """Everything of one season. With `espn`, its projected lines are on the reports; without, they are left empty. Until
-    a game of it is final, a file of the season that nflverse hasn't published is nothing yet."""
+def espn_lines(season: int, espn: EspnNflExtractor) -> nfl.Lines:
+    """ESPN's projection of every week of a season, where it has them."""
+    if season < ESPN_LINES_FROM:
+        return {}
+    return nfl.espn_lines(espn.players(season, range(1, nfl.WEEKS + 1)), season)
+
+
+def read_season(season: int, everybody: Everybody, source: NflverseExtractor, lines: nfl.Lines) -> Season:
+    """Everything of one season, with ESPN's projections of it (`lines`) on the reports. Until a game of it is final, a
+    file of the season that nflverse hasn't published is nothing yet."""
     games = nfl.games_from_nflverse(everybody.games, [season])
     begun = any(game["status"] == 3 for game in games)
 
@@ -61,9 +69,6 @@ def read_season(season: int, everybody: Everybody, source: NflverseExtractor, es
     ids = nfl.Ids.of(everybody.players, rosters)
     players = nfl.players_from_nflverse(everybody.players, rosters, ids)
     slate = nfl.Slate(games)
-    lines: Mapping[nfl.Key, Any] = {}
-    if espn is not None and games and season >= ESPN_LINES_FROM:
-        lines = nfl.espn_lines(espn.players(season, sorted({game["week"] for game in games})), season)
     snaps = rows("snap_counts/snap_counts", nfl.SNAP_COLUMNS) if season >= SNAPS_FROM else ()
     stats = list(rows("stats_player/stats_player_week", nfl.STATS_COLUMNS))
     weeks = nfl.player_weeks(stats, snaps, rosters, players, slate, ids)

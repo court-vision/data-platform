@@ -32,9 +32,13 @@ from cv_core.transformers import normalize_name
 Row = Mapping[str, Any]
 #: A player in a season's week, or a team in one (the first part is an ESPN id or a team's code)
 Key = tuple[Any, int, int]
+#: ESPN's projections: a player's team that week, his position, and the line
+Lines = Mapping[Key, tuple[Optional[str], str, Mapping[str, float]]]
 
 EASTERN = ZoneInfo("America/New_York")
 WEEKS = 18
+#: The Eastern hour a game is put at until its own is known: most of a week's games kick off then
+NO_TIME_YET = "13:00"
 
 # ---------------------------------------------------------------- words
 
@@ -242,10 +246,8 @@ def defenses(pro_teams: Iterable[Row]) -> list[dict]:
 
 # ---------------------------------------------------------------- games
 
-def _kickoff(row: Row) -> datetime:
-    """nflverse writes a kickoff as Eastern wall time; a game with no time yet is put at one o'clock."""
-    day = date.fromisoformat(row["gameday"])
-    hour, minute = (_text(row.get("gametime")) or "13:00").split(":")[:2]
+def _eastern(day: date, clock: str) -> datetime:
+    hour, minute = clock.split(":")[:2]
     return datetime(day.year, day.month, day.day, int(hour), int(minute), tzinfo=EASTERN).astimezone(timezone.utc)
 
 
@@ -258,7 +260,7 @@ def games_from_nflverse(games: Iterable[Row], seasons: Iterable[int]) -> list[di
             continue
         home, away = whole(row.get("home_score")), whole(row.get("away_score"))
         out.append({
-            "id": whole(row["espn"]), "season": int(row["season"]), "week": int(row["week"]), "kickoff_at": _kickoff(row),
+            "id": whole(row["espn"]), "season": int(row["season"]), "week": int(row["week"]), "kickoff_at": _eastern(date.fromisoformat(row["gameday"]), _text(row.get("gametime")) or NO_TIME_YET),
             "home_team": team_code(row["home_team"]), "away_team": team_code(row["away_team"]),
             "home_score": home, "away_score": away, "status": 1 if home is None or away is None else 3, "period": None, "clock": None,
             "spread": number(row.get("spread_line")), "total": number(row.get("total_line")), "roof": _text(row.get("roof")),
@@ -277,6 +279,8 @@ def games_from_espn(pro_teams: Iterable[Row], season: int, now: datetime) -> lis
                 if home is None or away is None or not game.get("date") or not 1 <= int(week) <= WEEKS:
                     continue
                 kickoff = datetime.fromtimestamp(game["date"] / 1000, timezone.utc)
+                if game.get("startTimeTBD"):
+                    kickoff = _eastern(kickoff.astimezone(EASTERN).date(), NO_TIME_YET)
                 status = 3 if game.get("statsOfficial") else 2 if kickoff <= now else 1
                 out[int(game["id"])] = {"id": int(game["id"]), "season": season, "week": int(week), "kickoff_at": kickoff,
                                         "home_team": home, "away_team": away, "status": status}
@@ -425,7 +429,7 @@ def daily_charts(charts: Iterable[Row], season: int, slate: Slate, ids: Ids) -> 
     return {(espn, season, week): rank for (_, week), mine in ranks.items() for espn, rank in mine.items()}
 
 
-def espn_lines(players: Iterable[Row], season: int) -> dict[Key, tuple[Optional[str], str, dict[str, float | int]]]:
+def espn_lines(players: Iterable[Row], season: int) -> Lines:
     """ESPN's projected line of each week it was asked for: his team in it, his position and the line. A line that is
     there and empty is ESPN expecting nothing of him."""
     out = {}
@@ -451,7 +455,7 @@ def _injury(row: Row) -> dict[str, Optional[str]]:
 
 
 def week_reports(rosters: Iterable[Row], injuries: Iterable[Row], charts: Mapping[Key, int], games: Iterable[Row],
-                 lines: Mapping[Key, tuple[Optional[str], str, dict]], slate: Slate, ids: Ids, weeks: Iterable[Row] = ()) -> list[dict]:
+                 lines: Lines, slate: Slate, ids: Ids, weeks: Iterable[Row] = ()) -> list[dict]:
     """What was known of a player before a week's games. One on a practice squad or let go has a row only when something
     else is known of him, and a team's week off has none. `weeks` is what they did (`player_weeks`): the team he played for
     is the one his row carries, on a week he was moved between two."""
