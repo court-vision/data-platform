@@ -645,7 +645,7 @@ A metric or a check is declared at the top of the module it is about, with its r
 | `espn_id.clash` | Whether every ESPN id went to the player it was matched to. One that another row of `nba.players` holds is left there, and his line is stored without it | Warning, one |
 | `board.prices` | A board stored in the morning has enough players (`services/price_checks.py`) | Warning, one |
 | `night.prices` | Every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none | Warning, two in a row |
-| `database.memory`, `database.cpu` | What Postgres's container takes, which the database reads from its own files for us: memory in MB, processor in percent of one core. One each time gofer's clock asks for it, at `POST /hardware/database` (`services/database_hardware.py`) | None |
+| `database.memory`, `database.cpu` | What Postgres's container takes, which the database reads from its own files for us: memory in MB, processor in percent of one core. One of each whenever gofer's clock asks, at `POST /hardware/database`. The first look after a start has no processor, which takes two (`services/database_hardware.py`) | None |
 
 All but the last three rows and `quality.check` are in `services/ops_checks.py`.
 
