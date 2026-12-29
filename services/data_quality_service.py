@@ -301,7 +301,8 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
                         LEFT JOIN usr.notification_preferences a ON a.user_id = t.user_id
                         LEFT JOIN usr.notification_team_preferences o ON o.user_id = t.user_id AND o.team_id = t.team_id
                         WHERE CASE WHEN t.league_info IS JSON OBJECT
-                                   THEN coalesce(t.league_info::json ->> 'provider', 'espn') = 'espn' END
+                                   THEN coalesce(t.league_info::json ->> 'provider', 'espn') = 'espn'
+                                        AND coalesce(t.league_info::json ->> 'sport', 'nba') = 'nba' END
                           AND {_SWITCHED_ON[name]}
                     ) THEN 0""" if name in _SWITCHED_ON else ""
             sql = f"""

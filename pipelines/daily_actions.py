@@ -35,6 +35,8 @@ from cv_core.logging import get_correlation_id
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.teams import Team
+from cv_core.db.saved_teams import plays
+from cv_core.sports import NBA
 from cv_core.db.models.users import User
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
@@ -170,7 +172,7 @@ class DailyActionsPipeline(BasePipeline):
 
         out = []
         people = {int(u.user_id): u for u in User.select().where(User.user_id.in_(sorted(users)))}
-        query = Team.select().where(Team.user_id.in_(sorted(users)))
+        query = Team.select().where(Team.user_id.in_(sorted(users)) & plays(NBA))
         if team_ids is not None:
             if not team_ids:
                 return []

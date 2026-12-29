@@ -597,6 +597,7 @@ class TestGameNightTimingChecks:
         ({"account": {"daily_actions_level": "off"}, "daily_actions_level": "act"}, "failed"),
         ({"account": {"daily_actions_level": "act"}, "daily_actions_level": "notify"}, "passed"),
         ({"account": {"daily_actions_level": "act"}, "provider": "yahoo"}, "passed"),
+        ({"account": {"daily_actions_level": "act"}, "sport": "nfl"}, "passed"),
     ])
     def test_daily_actions_are_expected_only_while_a_team_has_them_on(self, quality_tables, teams, team, expected):
         """2026-12-26 to 28: nobody had them on, and the check warned every morning."""

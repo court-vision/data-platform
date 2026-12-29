@@ -10,7 +10,8 @@ from typing import Optional
 
 from core.settings import settings
 from cv_core.db.models.teams import Team
-from cv_core.db.saved_teams import of_an_account
+from cv_core.db.saved_teams import of_an_account, plays
+from cv_core.sports import NBA
 from cv_core.db import credentials
 from cv_core.db.models.stats.daily_matchup_score import DailyMatchupScore
 from pipelines.base import BasePipeline
@@ -228,7 +229,7 @@ class DailyMatchupScoresPipeline(BasePipeline):
         )
 
         # Get every account's saved teams
-        teams = list(Team.select().where(of_an_account()))
+        teams = list(Team.select().where(of_an_account() & plays(NBA)))
         ctx.log.info("teams_found", count=len(teams))
 
         for team in teams:

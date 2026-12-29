@@ -74,7 +74,8 @@ from db.base import db
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.teams import Team
-from cv_core.db.saved_teams import of_an_account
+from cv_core.db.saved_teams import of_an_account, plays
+from cv_core.sports import NBA
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
@@ -310,7 +311,7 @@ class SnapshotStore:
 
 
 def _load_teams() -> list[Team]:
-    return list(Team.select().where(of_an_account()))
+    return list(Team.select().where(of_an_account() & plays(NBA)))
 
 
 class LeagueUnreadable(Exception):
