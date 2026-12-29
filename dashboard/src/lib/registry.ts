@@ -1,8 +1,8 @@
 /**
  * The type registry, read as it is on GitHub: github.com/court-vision/typestry, which is public. Its
  * `catalog/` is written for this page (gen/catalog.py there), so a contract is here minutes after it is
- * merged and nothing of it is kept in this repo. Never through `apiFetch`: the pipeline token is for this
- * origin only.
+ * merged and nothing of it is kept in this repo. Never through `apiFetch`, which
+ * takes a refusal for the end of the sign-in here.
  */
 
 /** A row of the registry's table of documents (`catalog/index.json`). */

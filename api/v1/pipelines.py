@@ -2,7 +2,7 @@
 Pipeline API Routes
 
 Endpoints for triggering data pipelines. Uses token-based authentication
-(not Clerk), the one the ops dashboard and the other services hold.
+(not Clerk), the one our services share. The ops dashboard's buttons come through api/v1/by_hand.py.
 
 The /all endpoint uses a fire-and-forget pattern:
 - Returns immediately with a job ID
@@ -72,7 +72,7 @@ from cv_core.schedule_service import get_season_phase
 #
 # The routes that ask before they run (live-stats, availability) are `async def`, so
 # they run on the private process's one event loop, which they share with
-# /health, the flows' looks and cron-run ingestion. Every blocking
+# /health and the flows' looks. Every blocking
 # call in them goes to a worker thread: run_in_db_thread for Peewee,
 # asyncio.to_thread for the NBA scoreboard, whose sync tenacity retry sleeps
 # 2-30 s between attempts. Run inline, the live-stats gate stalled the loop

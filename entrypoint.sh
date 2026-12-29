@@ -25,5 +25,8 @@ echo "Starting public server on 0.0.0.0:${PUBLIC_PORT}"
 uvicorn main_public:app --host 0.0.0.0 --port "$PUBLIC_PORT" --no-access-log &
 PUBLIC_PID=$!
 
-# Block until either process exits, then cleanup kills the other
-wait "$PRIVATE_PID" "$PUBLIC_PID"
+# Block until either process exits, then cleanup kills the other. -n: without it bash waits for both, and the
+# container stays up with no pipelines when the private one dies. Railway starts the container again after a failure,
+# so one that stopped by itself is that, whatever it said.
+wait -n "$PRIVATE_PID" "$PUBLIC_PID"
+exit 1

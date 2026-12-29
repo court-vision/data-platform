@@ -2,15 +2,6 @@
 
 /** The contract of the Court Vision Data Platform. Pipeline monitoring dashboard */
 
-/** a game in the NBA's numbering (nba.games.game_id) */
-export type NbaGameId = string & { readonly __is?: "NbaGameId" };
-
-/** a player in ESPN's numbering, not the NBA's */
-export type EspnPlayerId = number & { readonly __is?: "EspnPlayerId" };
-
-/** a player in the NBA's numbering (nba.players.id) */
-export type NbaPlayerId = number & { readonly __is?: "NbaPlayerId" };
-
 export type AiLine =
   | "desk"
   | "autopilot"
@@ -581,6 +572,18 @@ export interface StatusGroup {
   players: number;
   /** played / players; None when no player had it */
   share: number | null;
+}
+
+/**
+ * Base response model that all API responses should extend. Provides consistent structure across all
+ * endpoints.
+ */
+export interface BaseResponse {
+  data?: unknown | null;
+  error_code?: string | null;
+  message: string;
+  status: ApiStatus;
+  timestamp?: string | null;
 }
 
 /** Response for GET /v1/dashboard/freshness. */
@@ -1597,6 +1600,29 @@ export interface ModelVersionTrial {
   takes: number;
 }
 
+/** Response for a single pipeline trigger */
+export interface PipelineResponse {
+  data?: PipelineResult | null;
+  message: string;
+  status: ApiStatus;
+}
+
+/** Result of a single pipeline execution */
+export interface PipelineResult {
+  completed_at?: string | null;
+  /** Left out, it reads as true. */
+  done?: boolean;
+  duration_seconds?: number | null;
+  error?: string | null;
+  message: string;
+  partial?: boolean;
+  records_failed?: number;
+  records_processed?: number | null;
+  records_skipped?: number;
+  started_at: string;
+  status: ApiStatus;
+}
+
 /** Response for GET /v1/dashboard/pipelines/{name}/runs. */
 export interface PipelineRunsResponse {
   data: PipelineRunsData;
@@ -2088,22 +2114,6 @@ export interface AdjustmentSaved {
   published: boolean;
 }
 
-/** Result of a single pipeline execution */
-export interface PipelineResult {
-  completed_at?: string | null;
-  /** Left out, it reads as true. */
-  done?: boolean;
-  duration_seconds?: number | null;
-  error?: string | null;
-  message: string;
-  partial?: boolean;
-  records_failed?: number;
-  records_processed?: number | null;
-  records_skipped?: number;
-  started_at: string;
-  status: ApiStatus;
-}
-
 export interface AdjustmentHistoryResponse {
   data: AdjustmentHistory;
   message: string;
@@ -2219,6 +2229,36 @@ export interface QualityRunEntry {
   triggered_by: string | null;
 }
 
+export interface DataQualityRunResponse {
+  data: DataQualityRunDetail;
+  message: string;
+  status: ApiStatus;
+}
+
+export interface DataQualityRunDetail {
+  checks: DataQualityCheckResult[];
+  completed_at: string | null;
+  duration_seconds: number | null;
+  error_message: string | null;
+  failed_checks: number;
+  passed_checks: number;
+  run_id: string;
+  started_at: string;
+  status: string;
+  total_checks: number;
+  triggered_by: string | null;
+}
+
+export interface DataQualityCheckResult {
+  check_name: string;
+  details: { [key: string]: unknown } | null;
+  duration_ms: number | null;
+  failures: number;
+  message: string | null;
+  severity: string;
+  status: string;
+}
+
 /** Response for GET /v1/dashboard/quality/runs/{run_id}. */
 export interface QualityRunDetailResponse {
   data: QualityRunDetailData;
@@ -2328,6 +2368,10 @@ export interface ServiceInfo {
   ok: boolean;
   uptime_s: number | null;
   version: string | null;
+}
+
+export interface SignInReq {
+  key: string;
 }
 
 /** Response for GET /v1/dashboard/status. */
@@ -2472,246 +2516,6 @@ export interface WebsiteVital {
   vital: "ttfb" | "fcp" | "lcp" | "inp" | "cls";
 }
 
-/**
- * Base response model that all API responses should extend. Provides consistent structure across all
- * endpoints.
- */
-export interface BaseResponse {
-  data?: unknown | null;
-  error_code?: string | null;
-  message: string;
-  status: ApiStatus;
-  timestamp?: string | null;
-}
-
-/** Response when a job is created (fire-and-forget). */
-export interface JobCreatedResponse {
-  data: PipelineJobInfo;
-  message: string;
-  status: ApiStatus;
-}
-
-/** Response for triggering all pipelines */
-export interface AllPipelinesResponse {
-  data?: { [key: string]: PipelineResult } | null;
-  message: string;
-  status: ApiStatus;
-}
-
-/** Response for a single pipeline trigger */
-export interface PipelineResponse {
-  data?: PipelineResult | null;
-  message: string;
-  status: ApiStatus;
-}
-
-/** Response for listing jobs. */
-export interface JobListResponse {
-  data: PipelineJobInfo[];
-  message: string;
-  status: ApiStatus;
-}
-
-/** Response for job status queries. */
-export interface JobStatusResponse {
-  data: PipelineJobDetail;
-  message: string;
-  status: ApiStatus;
-}
-
-/** Full details of a pipeline job including results. */
-export interface PipelineJobDetail {
-  completed_at: string | null;
-  created_at: string;
-  current_pipeline: string | null;
-  duration_seconds: number | null;
-  error: string | null;
-  job_id: string;
-  pipelines_completed: number;
-  pipelines_failed: number;
-  pipelines_total: number;
-  results: { [key: string]: PipelineJobResult };
-  started_at: string | null;
-  status: JobStatus;
-}
-
-/** Result of a single pipeline within a job. */
-export interface PipelineJobResult {
-  completed_at?: string | null;
-  duration_seconds?: number | null;
-  error?: string | null;
-  message: string;
-  pipeline_name: string;
-  records_processed?: number | null;
-  started_at?: string | null;
-  status: string;
-}
-
-/** The answer of a live-stats call. */
-export interface LiveStatsResponse {
-  data: LiveStatsData;
-  message: string;
-  status: ApiStatus;
-}
-
-/** What one call for the live stats did. */
-export interface LiveStatsData {
-  /** every game of the night is final */
-  all_games_complete?: boolean;
-  duration_seconds?: number | null;
-  games_total?: number;
-  /**
-   * where the night stands, for the flow that runs it; null before the games start, on a day without
-   * any, and when it could not be read
-   */
-  night?: NightState | null;
-  pipeline_name: string;
-  /**
-   * The games whose plays are to be read now: those in play, and those just over until their plays
-   * have been read to the end or the night has settled (its box scores stored for good, 15 minutes
-   * after the last final; the night's own run reads what is left). Only named beside a sheet. gofer
-   * asks POST /v1/internal/live-plays for them, beside this call's own beat, so a slow read of the
-   * plays holds up no stat line. Null when there are none.
-   */
-  plays_due?: NbaGameId[] | null;
-  /**
-   * No game is on: no games today, more than 15 minutes before the first tip, or every game final and
-   * stored. Nothing was read, and gofer asks every 15 s instead of every 5 until an answer isn't
-   * quiet. A run that read box scores, or lost the run lock to one that is reading them, is not quiet.
-   */
-  quiet?: boolean;
-  records_processed?: number;
-  /** the night as this run left it; null when nothing ran, or when it could not be read back */
-  sheet?: LiveSheet | null;
-  /** how the run went, or "skipped" when the route answered without one */
-  status: string;
-}
-
-/**
- * Where a game night stands, as live stats has it. It is a state and not a change: gofer's clock sends
- * it on until it is taken, and again when it reads differently, and a repeat changes nothing.
- */
-export interface NightState {
-  /** every game of the night is final and its final box score is stored */
-  final: boolean;
-  /**
-   * when a final box score's lines last went into the game log, which the pricing engine reads (RFC
-   * 3339)
-   */
-  lines_at?: string | null;
-  /** which night, an Eastern date (YYYY-MM-DD) */
-  night: string;
-}
-
-/** The night as a live run left it, or the part of it that changed. */
-export interface LiveSheet {
-  /** the night, an Eastern date (YYYY-MM-DD) */
-  game_date: string;
-  games: LiveSheetGame[];
-  lines: LiveSheetLine[];
-  /** the newest stamp on the sheet: UTC, written without an offset */
-  written_at: string | null;
-}
-
-/** A game's newest score snapshot (nba.live_game_score_snapshots). */
-export interface LiveSheetGame {
-  away_score: number;
-  away_team: string;
-  /** when the snapshot was taken: UTC, written without an offset */
-  captured_at: string | null;
-  /** time left in the period, an ISO 8601 duration as the NBA writes it (PT07M23.00S) */
-  game_clock: string | null;
-  game_id: NbaGameId;
-  /** 1 scheduled, 2 in play, 3 final */
-  game_status: number;
-  home_score: number;
-  home_team: string;
-  period: number | null;
-}
-
-/**
- * One player's line in one game as the run left it: the fields of the backend's GET
- * /v1/live/players/today (LivePlayerItem), so a screen can lay it over the answer it holds.
- */
-export interface LiveSheetLine {
-  ast: number;
-  blk: number;
-  espn_id: EspnPlayerId | null;
-  fg3a: number;
-  fg3m: number;
-  fga: number;
-  fgm: number;
-  fpts: number;
-  fta: number;
-  ftm: number;
-  /** time left in the period, an ISO 8601 duration as the NBA writes it (PT07M23.00S) */
-  game_clock: string | null;
-  /** the night, an Eastern date (YYYY-MM-DD) */
-  game_date: string;
-  game_id: NbaGameId;
-  /** 1 scheduled, 2 in play, 3 final */
-  game_status: number;
-  /** when the line was written, which every run does: UTC, written without an offset */
-  last_updated: string | null;
-  min: number;
-  period: number | null;
-  player_id: NbaPlayerId;
-  player_name: string;
-  pts: number;
-  reb: number;
-  stl: number;
-  tov: number;
-}
-
-export interface DataQualityRunResponse {
-  data: DataQualityRunDetail;
-  message: string;
-  status: ApiStatus;
-}
-
-export interface DataQualityRunDetail {
-  checks: DataQualityCheckResult[];
-  completed_at: string | null;
-  duration_seconds: number | null;
-  error_message: string | null;
-  failed_checks: number;
-  passed_checks: number;
-  run_id: string;
-  started_at: string;
-  status: string;
-  total_checks: number;
-  triggered_by: string | null;
-}
-
-export interface DataQualityCheckResult {
-  check_name: string;
-  details: { [key: string]: unknown } | null;
-  duration_ms: number | null;
-  failures: number;
-  message: string | null;
-  severity: string;
-  status: string;
-}
-
-export interface DataQualityRunListResponse {
-  data: DataQualityRunInfo[];
-  message: string;
-  status: ApiStatus;
-}
-
-export interface DataQualityRunInfo {
-  completed_at: string | null;
-  duration_seconds: number | null;
-  error_message: string | null;
-  failed_checks: number;
-  passed_checks: number;
-  run_id: string;
-  started_at: string;
-  status: string;
-  total_checks: number;
-  triggered_by: string | null;
-}
-
 /** Every type by the name the API gives it. */
 export interface components {
   schemas: {
@@ -2756,6 +2560,8 @@ export interface components {
     "StatusChanceCheck": StatusChanceCheck;
     "StatusChance": StatusChance;
     "StatusGroup": StatusGroup;
+    "BaseResponse": BaseResponse;
+    "ApiStatus": ApiStatus;
     "FreshnessResponse": FreshnessResponse;
     "FreshnessData": FreshnessData;
     "TableFreshness": TableFreshness;
@@ -2806,7 +2612,6 @@ export interface components {
     "ModelIdeaRun": ModelIdeaRun;
     "ModelIdeaMark": ModelIdeaMark;
     "ModelIdeaGroup": ModelIdeaGroup;
-    "ApiStatus": ApiStatus;
     "LineSeasonResponse": LineSeasonResponse;
     "LineSeason": LineSeason;
     "LineNight": LineNight;
@@ -2829,6 +2634,8 @@ export interface components {
     "ModelVersionEntry": ModelVersionEntry;
     "ModelVersionMoved": ModelVersionMoved;
     "ModelVersionTrial": ModelVersionTrial;
+    "PipelineResponse": PipelineResponse;
+    "PipelineResult": PipelineResult;
     "PipelineRunsResponse": PipelineRunsResponse;
     "PipelineRunsData": PipelineRunsData;
     "PipelineInfo": PipelineInfo;
@@ -2864,7 +2671,6 @@ export interface components {
     "AdjustmentSave": AdjustmentSave;
     "AdjustmentSavedResponse": AdjustmentSavedResponse;
     "AdjustmentSaved": AdjustmentSaved;
-    "PipelineResult": PipelineResult;
     "AdjustmentHistoryResponse": AdjustmentHistoryResponse;
     "AdjustmentHistory": AdjustmentHistory;
     "PlayerNewsResponse": PlayerNewsResponse;
@@ -2876,6 +2682,9 @@ export interface components {
     "QualityOverviewData": QualityOverviewData;
     "QualityCheckRow": QualityCheckRow;
     "QualityRunEntry": QualityRunEntry;
+    "DataQualityRunResponse": DataQualityRunResponse;
+    "DataQualityRunDetail": DataQualityRunDetail;
+    "DataQualityCheckResult": DataQualityCheckResult;
     "QualityRunDetailResponse": QualityRunDetailResponse;
     "QualityRunDetailData": QualityRunDetailData;
     "QualityCheckOutcome": QualityCheckOutcome;
@@ -2887,6 +2696,7 @@ export interface components {
     "ServicesResponse": ServicesResponse;
     "ServicesData": ServicesData;
     "ServiceInfo": ServiceInfo;
+    "SignInReq": SignInReq;
     "DashboardStatusResponse": DashboardStatusResponse;
     "DashboardStatusData": DashboardStatusData;
     "PipelineHealthEntry": PipelineHealthEntry;
@@ -2900,28 +2710,6 @@ export interface components {
     "WebsiteDesk": WebsiteDesk;
     "WebsitePage": WebsitePage;
     "WebsiteVital": WebsiteVital;
-    "BaseResponse": BaseResponse;
-    "JobCreatedResponse": JobCreatedResponse;
-    "AllPipelinesResponse": AllPipelinesResponse;
-    "PipelineResponse": PipelineResponse;
-    "JobListResponse": JobListResponse;
-    "JobStatusResponse": JobStatusResponse;
-    "PipelineJobDetail": PipelineJobDetail;
-    "PipelineJobResult": PipelineJobResult;
-    "LiveStatsResponse": LiveStatsResponse;
-    "LiveStatsData": LiveStatsData;
-    "NightState": NightState;
-    "NbaGameId": NbaGameId;
-    "LiveSheet": LiveSheet;
-    "LiveSheetGame": LiveSheetGame;
-    "LiveSheetLine": LiveSheetLine;
-    "EspnPlayerId": EspnPlayerId;
-    "NbaPlayerId": NbaPlayerId;
-    "DataQualityRunResponse": DataQualityRunResponse;
-    "DataQualityRunDetail": DataQualityRunDetail;
-    "DataQualityCheckResult": DataQualityCheckResult;
-    "DataQualityRunListResponse": DataQualityRunListResponse;
-    "DataQualityRunInfo": DataQualityRunInfo;
   };
 }
 
@@ -3008,6 +2796,11 @@ export interface routes {
     };
     takes: undefined;
     answers: StatusChancesResponse;
+  };
+  "POST /v1/dashboard/engine/reprice": {
+    query: undefined;
+    takes: undefined;
+    answers: BaseResponse;
   };
   /**
    * What date each pipeline's table runs through and when it was last written, judged against the
@@ -3184,6 +2977,15 @@ export interface routes {
     takes: undefined;
     answers: ModelVersionsResponse;
   };
+  "POST /v1/dashboard/pipelines/{name}/run": {
+    query: {
+      /** (YYYY-MM-DD) */
+      date?: string;
+      force?: boolean;
+    };
+    takes: undefined;
+    answers: PipelineResponse;
+  };
   /**
    * One pipeline's page: what the registry says about it (trigger, cron job, gates, dependencies) and
    * its newest runs with a summary over that window.
@@ -3319,6 +3121,11 @@ export interface routes {
     takes: undefined;
     answers: QualityOverviewResponse;
   };
+  "POST /v1/dashboard/quality/run": {
+    query: undefined;
+    takes: undefined;
+    answers: DataQualityRunResponse;
+  };
   /** One run: every check's outcome, not only the failures, each with its definition. */
   "GET /v1/dashboard/quality/runs/{run_id}": {
     query: undefined;
@@ -3350,6 +3157,16 @@ export interface routes {
     takes: undefined;
     answers: ServicesResponse;
   };
+  "POST /v1/dashboard/sign-in": {
+    query: undefined;
+    takes: SignInReq;
+    answers: BaseResponse;
+  };
+  "POST /v1/dashboard/sign-out": {
+    query: undefined;
+    takes: undefined;
+    answers: BaseResponse;
+  };
   /**
    * Return pipeline health summary and recent job history. For each registered pipeline: last run
    * time, status, duration, records processed, last success, current running state, and consecutive
@@ -3372,610 +3189,6 @@ export interface routes {
     };
     takes: undefined;
     answers: WebsiteResponse;
-  };
-  /**
-   * Have the pricing engine read its tables again. The answer says it was asked, not that it is done:
-   * it prices within a few seconds.
-   */
-  "POST /v1/internal/engine/reprice": {
-    query: undefined;
-    takes: undefined;
-    answers: BaseResponse;
-  };
-  /** List all available pipelines. Returns pipeline names, descriptions, and target tables. */
-  "GET /v1/internal/pipelines/": {
-    query: undefined;
-    takes: undefined;
-    answers: { [key: string]: unknown };
-  };
-  /**
-   * Trigger all non-SCHEDULED pipelines in the background (fire-and-forget). Returns immediately with
-   * a job ID. Use GET /jobs/{job_id} to check status. Intended for backfills and manual use. Pass
-   * ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
-   */
-  "POST /v1/internal/pipelines/all": {
-    query: {
-      /** Override game date (YYYY-MM-DD) for all pipelines. Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: JobCreatedResponse;
-  };
-  /**
-   * Trigger all non-SCHEDULED pipelines synchronously (blocks until complete). WARNING: This can take
-   * several minutes. Use POST /all for fire-and-forget. Only use this endpoint if you need the results
-   * immediately and can wait. Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
-   */
-  "POST /v1/internal/pipelines/all/sync": {
-    query: {
-      /** Override game date (YYYY-MM-DD) for all pipelines. Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: AllPipelinesResponse;
-  };
-  /**
-   * Trigger the analyst's morning run (the Live rankings plan, steps 4 and 5). A fixed screen picks
-   * the players whose stored news might say something a box score cannot; each gets one read from the
-   * backend's analyst, whose proposal is checked here (it must cite a stored item and stay inside its
-   * bounds) before it becomes a note in nba.projection_adjustments' `analyst` scope. Every read is
-   * logged in nba.analyst_reads. Then the morning's projection is built again with those notes applied
-   * and the backend's two boards are built on it. Live (`ANALYST_LIVE`, the default), they replace the
-   * day's own (`cv_live`, `cv`), and the same morning without the notes is kept beside them
-   * (`cv_live_shadow`, boards `cv_plain`). In shadow they are the pair kept beside (`cv_live_shadow`,
-   * boards `cv_shadow`) and nothing a user sees reads any of it. A morning runs it by itself, once the
-   * day's boards are stored (services/morning_flow.py). This route is the same run on demand, and is
-   * never a second bill: a player whose facts are the ones his last completed read saw is not read
-   * again. The run takes minutes, so the route answers at once unless `wait` is set; the reads show in
-   * the projections editor's digest as they finish.
-   */
-  "POST /v1/internal/pipelines/analyst": {
-    query: {
-      /** Answer with the run's result instead of starting it in the background (it takes minutes). */
-      wait?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the availability pipeline: the NBA's injury report, ESPN's injury list, ESPN fantasy's
-   * injury statuses and pre-tip box scores into nba.availability_reports, resolved into one verdict
-   * per player and game date in nba.player_availability. Decides from the clock and the date's
-   * nba.games which sources are due (one query, no run row when none is) and polls only those; the
-   * rules are `due_sources` in pipelines/availability.py. The availability source's flow does the same
-   * every 2 minutes (services/source_flow.py), and its next look passes on what a run from here moved.
-   */
-  "POST /v1/internal/pipelines/availability": {
-    query: {
-      /** Poll every source now, due or not (the dashboard's Run button). */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the cumulative player stats pipeline. Updates season totals and rankings for players who
-   * played on the given date. Runs on its own, outside the post-game batch: it does not wait for the
-   * night's game log, and a success here after the post-game window opens counts as the night's run,
-   * so the batch will not run it again. Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/cumulative-player-stats": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the cv-projection pipeline. Builds Court Vision's projection — three seasons of history,
-   * ESPN's line, the curated adjustments — into nba.player_projections with source 'cv'. It has no
-   * time of its own: it runs after the preseason-market snapshot, and the projections editor runs it
-   * after an adjustment is saved.
-   */
-  "POST /v1/internal/pipelines/cv-projection": {
-    query: {
-      /** Override snapshot date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-      /** Run outside the Aug 15 - Oct 31 preseason window. */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the daily actions pipeline (the Daily actions row's Act level). Asks the backend to make
-   * each Act team's IR moves and fill its open roster spots with the day's best free agents, never a
-   * drop, and emails what was made. Self-gates: does nothing on a day without games or after the first
-   * tip. Safe to call frequently (every 15 min); the day's log row settles each team once, and a
-   * failed run is retried by the next call.
-   */
-  "POST /v1/internal/pipelines/daily-actions": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the daily matchup scores pipeline. Fetches current matchup scores for all saved teams and
-   * records daily snapshots for visualization. Pass ?date=YYYY-MM-DD to backfill a specific date.
-   * Direct trigger: the gate that waits for ESPN's nightly batch is the night's
-   * (services/post_game.py), and doesn't hold a run from here.
-   */
-  "POST /v1/internal/pipelines/daily-matchup-scores": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the daily player stats pipeline. Fetches game stats from NBA API and ESPN ownership data,
-   * then inserts into nba.player_game_stats table. Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/daily-player-stats": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the morning's rankings: the live-projection pipeline (every player's line for each game
-   * left), then the daily-rankings pipeline: Court Vision's two standard boards (points and 9-cat,
-   * from the backend, which reads that projection) and ESPN's ranks that morning, into
-   * nba.daily_rankings. A morning runs them by itself, from 03:15 ET (services/morning_flow.py); this
-   * route is the same run on demand. Gates on the calendar and on the day (no run row): outside the
-   * regular season there is nothing to store, and once today's boards and ESPN's ranks are both in
-   * there is nothing to do. A call before last night's box scores have landed fails as waiting. The
-   * boards wait for the projection through the early morning: a run whose projection was not built (it
-   * is waiting, or it failed) stores no boards, and answers with the projection's result. From 10 AM
-   * ET they are stored on what there is: the backend reads the newest projection it has and, with none
-   * in the last days, the blend it used before, and the board's `model` says which. A projection run
-   * that was skipped because another one holds its lock (a note saved in the editor, the morning's own
-   * run) is still building today's projection, so no boards are built, forced or not: they would read
-   * yesterday's projection and, kept for the day, never see today's. `force` skips both gates and
-   * those waits, and replaces today's rows. Between midnight and 3 AM ET the backend's day is still
-   * yesterday, and a run then, forced or not, stores nothing: yesterday morning's projection and
-   * boards are never replaced by ones that have seen last night's games. Once the boards are stored,
-   * the model-score pipeline is started in the background: how the stored lines did on the nights
-   * since. Then what those nights call for, a refit of the model or a refit's trial, on the mornings
-   * they call for one (services/model_tuning.py). Nothing waits for either, and the next morning's run
-   * makes up for one that failed.
-   */
-  "POST /v1/internal/pipelines/daily-rankings": {
-    query: {
-      /** Rebuild today's projection and boards even when they are stored (the dashboard's Run button). */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger nightly production deploys via GitHub repository_dispatch. Sends a `nightly-deploy` event
-   * to both the backend and data-platform GitHub repos, which fires their deploy workflows (railway up
-   * + smoke tests). Called by gofer daily at 2AM CST and available for manual dashboard triggers. Any
-   * dispatch failing answers **502** `{status: "error", data: outcomes}`. Requires:
-   * GITHUB_DEPLOY_TOKEN — GitHub PAT with repo + workflow scopes BACKEND_GITHUB_REPO — e.g.
-   * "username/backend" DATA_PLATFORM_GITHUB_REPO — e.g. "username/data-platform"
-   */
-  "POST /v1/internal/pipelines/deploy": {
-    query: {
-      /** 'backend' or 'data_platform'; omit to deploy both */
-      service?: string;
-    };
-    takes: undefined;
-    answers: { [key: string]: unknown };
-  };
-  /**
-   * Trigger the game-history pipeline. Writes whole seasons of games and box scores into nba.games and
-   * nba.player_game_stats, one PlayerGameLogs call per season and season type. The history load passes
-   * the seasons wanted; a re-run updates rows in place.
-   */
-  "POST /v1/internal/pipelines/game-history": {
-    query: {
-      /**
-       * Seasons to load, e.g. `seasons=2012-13&seasons=2013-14`. Omit for this season's postseason (a
-       * no-op outside it). Left out, it reads as [].
-       */
-      seasons?: string[];
-      /**
-       * Any of `regular`, `play_in`, `playoffs`. Omit for all three (with `seasons`). Left out, it
-       * reads as [].
-       */
-      season_types?: string[];
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the game plays pipeline: every play of the night's games once more, for what the NBA has
-   * corrected since they ended, and of any earlier game of the season whose plays are missing or stop
-   * short (pipelines/game_plays.py). Part of the post-game batch; while a game is on, its plays are
-   * read by POST /v1/internal/live-plays instead. Pass ?date=YYYY-MM-DD to settle a specific night,
-   * and the season up to it.
-   */
-  "POST /v1/internal/pipelines/game-plays": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the game schedule pipeline. Fetches NBA game schedule and results and upserts to
-   * nba.games. Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/game-schedule": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the game start times pipeline. Loads the NBA schedule feed for settings.nba_season and
-   * upserts every regular-season game's tip-off time to nba.games. Used by the pre-game, post-game and
-   * live gates. The schedule source reads it weekly by itself, as ?source=cdn does
-   * (services/source_flow.py).
-   */
-  "POST /v1/internal/pipelines/game-start-times": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-      /**
-       * Schedule feed source: 'cdn' fetches cdn.nba.com (falls back to the static file), 'static'
-       * reads static/schedule_raw{YYYY}-{YYYY+1}.json. Left out, it reads as "cdn".
-       */
-      source?: "cdn" | "static";
-      /** Also upsert preseason games. Only honoured with DEVELOPMENT_MODE=true. */
-      include_preseason?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the injury-report-history pipeline. Stores the NBA's 5:30 PM ET injury report of every day
-   * a season's teams played, and of the day before, in nba.injury_reports and nba.injury_report_lines:
-   * what a replay of the pricing model reads to know who was listed as what. Manual: once for the
-   * history (some ten minutes for every season; a run that stopped is finished by the next), then once
-   * after each season. Days stored already are not read again.
-   */
-  "POST /v1/internal/pipelines/injury-report-history": {
-    query: {
-      /**
-       * Seasons to load, e.g. `seasons=2023-24&seasons=2024-25`. Omit for every season since 2019-20.
-       * Left out, it reads as [].
-       */
-      seasons?: string[];
-      /** Read the days that are stored already again */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /** List recent pipeline jobs. Returns most recent jobs first. */
-  "GET /v1/internal/pipelines/jobs": {
-    query: {
-      /** Max jobs to return. Left out, it reads as 10. */
-      limit?: number;
-    };
-    takes: undefined;
-    answers: JobListResponse;
-  };
-  /**
-   * Get the status of a pipeline job. Returns current status, progress, and results for completed
-   * pipelines.
-   */
-  "GET /v1/internal/pipelines/jobs/{job_id}": {
-    query: undefined;
-    takes: undefined;
-    answers: JobStatusResponse;
-  };
-  /**
-   * Trigger the lineup alerts pipeline. Asks the backend for each opted-in team's fill plan and emails
-   * it (or, for auto-lineup users, emails what the backend applied to ESPN). Self-gates based on game
-   * start times - if no games are within the notification window, returns immediately. Safe to call
-   * frequently (every 15 min); deduplication prevents repeat notifications.
-   */
-  "POST /v1/internal/pipelines/lineup-alerts": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the lineup snapshots pipeline. Captures every ESPN team's lineup for each finished scoring
-   * period (usr.lineup_snapshots). Production reaches it through the post-game batch, where it waits
-   * for daily_matchup_scores (whose ESPN gate is what waits for ESPN's nightly flip); this direct
-   * trigger skips that dependency. Pass ?date=YYYY-MM-DD to re-capture one day — the stored rows are
-   * replaced and any difference is logged as `lineup_snapshot_drift`.
-   */
-  "POST /v1/internal/pipelines/lineup-snapshots": {
-    query: {
-      /**
-       * Capture exactly this NBA date's ESPN day for every league, replacing what is stored
-       * (YYYY-MM-DD). Omit for the nightly catch-up. (YYYY-MM-DD)
-       */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the live-projection pipeline: every player's line for each game his team has left, as of
-   * this morning, into nba.player_projections under source `cv_live`. It has no time of its own: it
-   * runs first every morning of the season, so the day's boards are built on it. This route is the
-   * same run on demand. The day's projection is kept once stored and the run waits for last night's
-   * box scores; `force` skips both and replaces today's rows.
-   */
-  "POST /v1/internal/pipelines/live-projection": {
-    query: {
-      /** Rebuild today's projection even when it is stored (the dashboard's Run button). */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Read the live box scores into nba.live_player_stats, and answer with the night as the run left it.
-   * Called every 5 seconds by gofer's live-stats job while a game is on. Self-gates against the game
-   * schedule: returns at once, without a run, if no games are scheduled today, if it is more than 15
-   * minutes before tip-off, or once every game is final and stored. Those answers say `quiet`, and
-   * gofer then asks every 15 seconds until one isn't. After a run the answer carries the night's
-   * `sheet` (services/live_sheet.py), which gofer hands to the live wire for the open screens, and
-   * names the games whose plays are due (`plays_due`), which gofer then asks for on their own. It also
-   * says where the night stands (`night`), once the games start and until the next day: gofer hands
-   * that to the night's durable flow, whose post-game work starts when every game is final and stored.
-   * The answer is part of this service's contract (schemas/live_stats.py).
-   */
-  "POST /v1/internal/pipelines/live-stats": {
-    query: undefined;
-    takes: undefined;
-    answers: LiveStatsResponse;
-  };
-  /**
-   * Trigger the model-refit pipeline: the pricing model's numbers fitted again on every season stored,
-   * into nba.model_versions with how they did on seasons they had not seen. Two or three minutes. The
-   * daily-rankings trigger starts one when four weeks of new nights are in, or two with a miss that
-   * lasts; this route is the same run on demand. It changes no price: one that passes is tried on the
-   * nights that follow (`/model-trial`), and priced from once it held, or once it is adopted by hand
-   * (`POST /v1/dashboard/model/versions/{id}/adopt`).
-   */
-  "POST /v1/internal/pipelines/model-refit": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the model-score pipeline: how far off the live projection's lines and chances to play were
-   * on every night since that has no score yet, and on the last few nights again, into
-   * nba.model_scores. It has no time of its own: it runs once the day's boards are stored. This route
-   * is the same run on demand.
-   */
-  "POST /v1/internal/pipelines/model-score": {
-    query: {
-      /** Score every night of the season again, not only the ones with no score. */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the model-trial pipeline: the newest refit that passed, beside the numbers in force on the
-   * nights since it was made. After a week of nights it is adopted and the engine prices from it, or
-   * it did harm and never is. The daily-rankings trigger starts it on each morning with a night to
-   * try; this route is the same run on demand. With no refit on trial, or no night since, it stores
-   * nothing.
-   */
-  "POST /v1/internal/pipelines/model-trial": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the move ledger pipeline. Asks the backend to rebuild the move ledger (usr.move_outcomes)
-   * of every league with a recent lineup snapshot: each add and drop, who made it, and what it earned.
-   * Production reaches it through the post-game batch, after lineup_snapshots and player_game_stats;
-   * this direct trigger skips those dependencies. A rebuild replaces each league's rows, so it is safe
-   * to rerun.
-   */
-  "POST /v1/internal/pipelines/move-ledger": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the news feed pipeline: ESPN's injury notes and per-player news, Rotowire and RealGM into
-   * nba.news_items, linked to the players and teams each item is about. No gate: each run reads its
-   * share of the sources (pipelines/news_feed.py). What follows a stored item isn't started here: the
-   * news source's next look (services/source_flow.py, every 5 minutes) finds what this run stored and
-   * passes it on.
-   */
-  "POST /v1/internal/pipelines/news": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the news-claims reader: a decision model (Jev, through OpenRouter) is asked what each new
-   * injury, availability or lineup item says about each of its players' next game, and the answers are
-   * stored in nba.news_claims. One it is sure of is written to the report log as a news claim, where
-   * it moves the player's verdict until the NBA's report speaks (pipelines/news_claims.py;
-   * NEWS_CLAIMS_LIVE=false keeps it in shadow). It answers when the run is done. The reader's own flow
-   * (services/news_reader_flow.py) runs it as items come in, and again while a run left work; a
-   * verdict that a run from here moved is passed on by the availability source's next look. Each
-   * request costs a little, and nothing is asked without an OpenRouter key, with the reader switched
-   * off, or once the month's cap is spent (the run is then skipped, no run row); `force` runs it
-   * anyway, and the run then says why it asked nothing.
-   */
-  "POST /v1/internal/pipelines/news-claims": {
-    query: {
-      /** Run even when nothing is unread (the dashboard's Run button). */
-      force?: boolean;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /** Trigger the player advanced stats pipeline. Pass ?date=YYYY-MM-DD to backfill a specific date. */
-  "POST /v1/internal/pipelines/player-advanced-stats": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the player ownership pipeline. Fetches ESPN ownership percentages for all players and
-   * updates the nba.player_ownership table. Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/player-ownership": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the player profiles pipeline. Fetches biographical and position data for all active
-   * players and upserts to nba.players. Intended to run weekly (slow — fetches all active players from
-   * NBA API). Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/player-profiles": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the player rolling stats pipeline. Materializes L7, L14, and L30 rolling per-game averages
-   * from player_game_stats into nba.player_rolling_stats. Depends on player_game_stats having fresh
-   * data for the target date. Runs on its own, outside the post-game batch: it does not wait for the
-   * night's game log, and a success here after the post-game window opens counts as the night's run,
-   * so the batch will not run it again. Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/player-rolling-stats": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the playoff bracket pipeline, then the postseason box scores. Fetches current NBA playoff
-   * series standings from NBA Stats API (SeriesStandings) and upserts to nba.playoff_series. Then
-   * starts game_history with no options: this season's play-in and playoff games and box scores,
-   * reloaded whole (it idles outside the postseason). It runs in the background, because two
-   * whole-postseason calls take a while; its run has its own row in nba.pipeline_runs and alerts on
-   * failure like any run. The response is the bracket's. Each postseason morning the calendar runs the
-   * two by itself (services/calendar_flow.py).
-   */
-  "POST /v1/internal/pipelines/playoffs": {
-    query: undefined;
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Run every post-game pipeline by hand, in the background: `?force=true` for tonight,
-   * `?date=YYYY-MM-DD` for a backfill. The answer has the job's id. A game night doesn't come through
-   * here. Its flow runs the same pipelines one look at a time, each once it is due (POST
-   * /v1/internal/flows/nights/{night}/look), and goes on doing so whatever is run here. Neither runs
-   * what depends on a pipeline that hasn't succeeded. For tonight that is counted from the night's
-   * last tip: the night this is reached for is a night things are being held, and by the date alone a
-   * game log that fails in this batch would leave its dependents running on last night's success (and
-   * that run would then count as theirs for the rest of the night). A day without games has no last
-   * tip, and a backfill is not tonight's: both go by the date.
-   */
-  "POST /v1/internal/pipelines/post-game": {
-    query: {
-      /** Run every post-game pipeline for tonight now, with no gates. */
-      force?: boolean;
-      /** Run them for this game date instead, a backfill (YYYY-MM-DD). (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the preseason-market pipeline, and what goes with it. Player-profiles first: a new signing
-   * needs his nba.players row before the snapshot can attach ESPN's rank and line to him. Then the
-   * snapshot: ESPN draft ranks, auction values, and real-draft crowd averages (ADP, average auction
-   * price) into nba.draft_market, plus projected stat lines into nba.player_projections once ESPN
-   * publishes them. Then cv-projection, which is built on the day's ESPN line. Each runs whatever the
-   * one before it did. The last two no-op outside the Aug 15 – Oct 31 window and while the league has
-   * not rolled to the target season. Each day of the window the calendar runs the last two by itself,
-   * after player-profiles' own time (services/calendar_flow.py). The response is the market run's.
-   */
-  "POST /v1/internal/pipelines/preseason-market": {
-    query: {
-      /** Override snapshot date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-      /** Override the ESPN league to pull from (must be rolled to the target season). */
-      league_id?: number;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the season-history pipeline. Writes one row per player per completed regular season into
-   * nba.player_history — the Court Vision projection's input. Manual: the one-time backfill passes
-   * every season wanted; the yearly append passes nothing, after the regular season ends.
-   */
-  "POST /v1/internal/pipelines/season-history": {
-    query: {
-      /**
-       * Seasons to write, e.g. `seasons=2023-24&seasons=2024-25`. Omit for the season just finished.
-       * Left out, it reads as [].
-       */
-      seasons?: string[];
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  /**
-   * Trigger the team stats pipeline. Fetches season-to-date stats for all 30 NBA teams from NBA API
-   * (base counting stats + advanced efficiency metrics) and upserts to nba.team_stats. Runs on its
-   * own, outside the post-game batch: it does not wait for the night's game log, and a success here
-   * after the post-game window opens counts as the night's run, so the batch will not run it again.
-   * Pass ?date=YYYY-MM-DD to backfill a specific date.
-   */
-  "POST /v1/internal/pipelines/team-stats": {
-    query: {
-      /** Override game date (YYYY-MM-DD). Omit for automatic date. (YYYY-MM-DD) */
-      date?: string;
-    };
-    takes: undefined;
-    answers: PipelineResponse;
-  };
-  "POST /v1/internal/quality/run": {
-    query: {
-      /** Optional comma-separated check names */
-      checks?: string;
-      /** Who triggered this run (manual|schedule|ci). Left out, it reads as "manual". */
-      triggered_by?: string;
-    };
-    takes: undefined;
-    answers: DataQualityRunResponse;
-  };
-  "GET /v1/internal/quality/runs": {
-    query: {
-      /** Left out, it reads as 20. */
-      limit?: number;
-    };
-    takes: undefined;
-    answers: DataQualityRunListResponse;
-  };
-  "GET /v1/internal/quality/runs/{run_id}": {
-    query: undefined;
-    takes: undefined;
-    answers: DataQualityRunResponse;
   };
   /**
    * One Railway event. 200 unless the owners should hear of it and couldn't be told: Railway tries

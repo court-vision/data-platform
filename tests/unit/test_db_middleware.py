@@ -147,7 +147,7 @@ def test_everything_else_does_not(path):
 # have to answer in a database outage to say that is what it is, and the redirect
 # to the app. Exact paths, so their neighbours keep their connection.
 @pytest.mark.unit
-@pytest.mark.parametrize("path", ["/v1/dashboard/services", "/v1/dashboard"])
+@pytest.mark.parametrize("path", ["/v1/dashboard/services", "/v1/dashboard", "/v1/dashboard/sign-in", "/v1/dashboard/sign-out"])
 def test_the_dashboard_routes_that_read_nothing_do_not_either(path):
     assert not needs_db(path)
 

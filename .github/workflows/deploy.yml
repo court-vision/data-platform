@@ -78,27 +78,6 @@ jobs:
           echo "Last /health body: $body"
           exit 1
 
-      - name: Post-deploy verification
-        env:
-          DATA_PLATFORM_PRODUCTION_URL: ${{ vars.DATA_PLATFORM_PRODUCTION_URL }}
-          PRODUCTION_TOKEN: ${{ secrets.PRODUCTION_PIPELINE_TOKEN }}
-        run: |
-          health=$(curl -s -m 15 "$DATA_PLATFORM_PRODUCTION_URL/health" | jq -r '.status // "unknown"' 2>/dev/null || echo "unparseable"); health=${health:-unknown}
-          if [ "$health" != "ok" ]; then
-            echo "Post-deploy verification failed: /health status=$health"
-            echo "Roll back via Railway dashboard → Deployments → previous deployment → Redeploy"
-            exit 1
-          fi
-          status=$(curl -s -m 15 -o /dev/null -w "%{http_code}" \
-            -H "Authorization: Bearer $PRODUCTION_TOKEN" \
-            "$DATA_PLATFORM_PRODUCTION_URL/v1/internal/pipelines/" || echo "000")
-          if [ "$status" != "200" ]; then
-            echo "Post-deploy verification failed: pipeline listing HTTP $status"
-            echo "Roll back via Railway dashboard → Deployments → previous deployment → Redeploy"
-            exit 1
-          fi
-          echo "Production deployment verified (health=ok, pipeline listing=200)"
-
   # ------------------------------------------------------------------
   # Failure notification: one Discord embed per failed run.
   # No-op when ALERT_WEBHOOK_URL is not configured (secrets cannot be read

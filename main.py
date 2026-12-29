@@ -5,7 +5,8 @@ Standalone ETL service that runs all data pipelines for the Court Vision
 fantasy basketball platform. Triggered by gofer instances and writes
 to the shared PostgreSQL database via Railway's private network.
 
-No user-facing routes — this service is only called by gofer.
+No user-facing routes: only our own services call this process, and the ops
+dashboard's buttons through main_public.py.
 
 Usage:
     uvicorn main:app --host 0.0.0.0 --port 8001
@@ -34,7 +35,7 @@ from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
 from services import database_hardware
 from services.cut_runs import close_cut_runs
-from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine, website
+from api.v1 import engine, flows, live_plays, night_prices, pipelines, quality
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -93,21 +94,13 @@ app.add_middleware(DatabaseMiddleware)        # per-request connection on the lo
 setup_middleware(app)                         # exception handlers + CORS
 app.add_middleware(Timed, quiet={*QUIET, "/hardware/database"})       # how long each request took, all of the above included
 
-# Routes
+# Routes: what our own services ask, with the pipeline token. What the ops dashboard asks is on main_public.py.
 app.include_router(pipelines.router, prefix="/v1/internal")
 app.include_router(quality.router, prefix="/v1/internal")
 app.include_router(night_prices.router, prefix="/v1/internal")
 app.include_router(live_plays.router, prefix="/v1/internal")
 app.include_router(flows.router, prefix="/v1/internal")
 app.include_router(engine.router, prefix="/v1/internal")
-app.include_router(dashboard.router, prefix="/v1")
-app.include_router(projections.router, prefix="/v1")
-app.include_router(latency.router, prefix="/v1")
-app.include_router(metrics.router, prefix="/v1")
-app.include_router(website.router, prefix="/v1")
-app.include_router(availability.router, prefix="/v1")
-app.include_router(ai_spend.router, prefix="/v1")
-app.include_router(model_scores.router, prefix="/v1")
 
 
 @app.get("/")

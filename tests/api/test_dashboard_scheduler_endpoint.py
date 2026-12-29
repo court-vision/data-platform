@@ -5,7 +5,6 @@ The runs are stubbed here: no database. What services/job_runs.py reads, against
 real points at gofer's cadence, is in tests/integration/test_job_runs.py.
 """
 
-import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,8 +15,9 @@ from api.v1 import dashboard
 from core.middleware import setup_middleware
 from schemas.dashboard import JobRun, SchedulerBucket, SchedulerRunsData
 from services import job_runs
+from tests.dashboard_sign_in import signed_in
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 NOW = datetime(2026, 3, 5, 13, 0, tzinfo=timezone.utc)
 
 

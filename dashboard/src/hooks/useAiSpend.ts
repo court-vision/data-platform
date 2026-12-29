@@ -3,7 +3,7 @@ import { toast } from "sonner"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import type { CapLineKey, SpendWindow } from "@/lib/aiSpend"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** Spend lands a turn at a time; a minute is fresh enough for a page read by eye. */
 export const AI_SPEND_REFETCH_MS = 60_000
@@ -24,8 +24,8 @@ export function aiSpendQuery(window: SpendWindow) {
 
 /** This month against each cap, and the window's spend by day, feature, model and team. */
 export function useAiSpend(window: SpendWindow) {
-  const token = useToken()
-  return useQuery({ ...aiSpendQuery(window), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...aiSpendQuery(window), enabled: signedIn })
 }
 
 /** The backend keeps Anthropic's answer five minutes, and Anthropic's own data lags hours. */
@@ -43,8 +43,8 @@ export function aiBillQuery() {
 
 /** What Anthropic bills, last month and this one, beside the ledger. */
 export function useAiBill() {
-  const token = useToken()
-  return useQuery({ ...aiBillQuery(), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...aiBillQuery(), enabled: signedIn })
 }
 
 export interface CapChange {
