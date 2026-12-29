@@ -4,7 +4,7 @@ import { toast } from "sonner"
 import { MODEL_KEY } from "@/hooks/useModel"
 import { RUNS_KEY } from "@/hooks/usePipelineRuns"
 import { apiFetch, type Schemas } from "@/lib/api"
-import { triggerUrl, type Runnable } from "@/lib/pipelines"
+import { runUrl, type Runnable } from "@/lib/pipelines"
 
 interface TriggerArgs {
   pipeline: Runnable
@@ -26,13 +26,13 @@ export function refreshAfterRun(queryClient: QueryClient) {
   ])
 }
 
-/** POST the pipeline's trigger route, with `?date=` / `?force=true` as `triggerUrl` adds them. */
+/** Run the pipeline, with `?date=` / `?force=true` as `runUrl` adds them. */
 export function triggerPipeline({ pipeline, date }: TriggerArgs) {
-  return apiFetch<Schemas["PipelineResponse"]>(triggerUrl(pipeline, date), { method: "POST" })
+  return apiFetch<Schemas["PipelineResponse"]>(runUrl(pipeline, date), { method: "POST" })
 }
 
 /**
- * Run one pipeline. The trigger routes are synchronous — the request returns
+ * Run one pipeline. A run is synchronous — the request returns
  * when the pipeline has finished — so `isPending` is "running", and the toast
  * reports the outcome rather than the start. One instance per row, so rows
  * run independently.

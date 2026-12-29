@@ -1,9 +1,8 @@
 """
-/v1/dashboard/metrics: token-gated, the window and the filters passed through, and an honest message while the backend
+/v1/dashboard/metrics: behind the sign-in, the window and the filters passed through, and an honest message while the backend
 has not made the tables. The service is stubbed; its SQL runs in tests/integration.
 """
 
-import os
 from datetime import date, datetime, timezone
 
 import pytest
@@ -12,17 +11,18 @@ from fastapi.testclient import TestClient
 
 from api.v1 import metrics
 from schemas.metrics import Hardware, HardwareSlice, MetricAlert, MetricDetail, MetricsNow, MetricsOverview, MetricSummary, ServiceUp
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 AT = datetime(2026, 12, 25, 18, 0, tzinfo=timezone.utc)
 WINDOW = {"since": date(2026, 11, 26), "until": date(2026, 12, 25)}
 MOVES = MetricSummary(service="backend", name="espn.move", about="A move we sent to ESPN", ok=40, refused=2, failed=1)
 
 
 def alert(id_, closed_at=None):
-    return MetricAlert(id=id_, service="backend", metric="espn.move", level="critical", title="ESPN isn't taking our moves",
+    return MetricAlert(id=id_, kind="in_a_row", service="backend", metric="espn.move", level="critical", title="ESPN isn't taking our moves",
                        what_to_do="Check one by hand.", opened_at=AT, last_at=AT, failures=3, closed_at=closed_at)
 
 

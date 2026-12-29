@@ -1,11 +1,10 @@
 """
-/v1/dashboard/availability/status-chances: token-gated, `days` passed through
+/v1/dashboard/availability/status-chances: behind the sign-in, `days` passed through
 and bounded, and a message that says whether the fitted table beat the fixed
 one. The service is stubbed; its reads run in
 tests/integration/test_status_chances_reads.py.
 """
 
-import os
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -15,10 +14,11 @@ from fastapi.testclient import TestClient
 from api.v1 import availability
 from services import status_chances
 from services.status_chances import Sample, summarize
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 PATH = "/v1/dashboard/availability/status-chances"
 DAY = date(2026, 12, 1)
 

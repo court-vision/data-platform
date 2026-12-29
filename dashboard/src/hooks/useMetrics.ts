@@ -3,7 +3,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
 import type { HardwareWindow } from "@/lib/hardware"
 import type { MetricsWindow, OutcomeChoice } from "@/lib/metrics"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** A service sends what it measured a few seconds after it happened; a failure at once. */
 export const METRICS_REFETCH_MS = 60_000
@@ -27,8 +27,8 @@ export function metricsQuery(window: MetricsWindow) {
 
 /** Everything that is measured, and the alerts that were open in the window. */
 export function useMetrics(window: MetricsWindow) {
-  const token = useToken()
-  return useQuery({ ...metricsQuery(window), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...metricsQuery(window), enabled: signedIn })
 }
 
 /** The map of the services is watched, not read once: what a service sends is there within seconds. */
@@ -43,8 +43,8 @@ export const metricsNowQuery = queryOptions({
 
 /** The last 24 hours of every service: whether it is up, what it measured, and the open alerts. */
 export function useMetricsNow() {
-  const token = useToken()
-  return useQuery({ ...metricsNowQuery, enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...metricsNowQuery, enabled: signedIn })
 }
 
 export function hardwareQuery(window: HardwareWindow) {
@@ -60,8 +60,8 @@ export function hardwareQuery(window: HardwareWindow) {
 
 /** The memory and processor of all services together, over the window. */
 export function useHardware(window: HardwareWindow) {
-  const token = useToken()
-  return useQuery({ ...hardwareQuery(window), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...hardwareQuery(window), enabled: signedIn })
 }
 
 export function metricQuery(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {
@@ -81,6 +81,6 @@ export function metricQuery(service: string, name: string, window: MetricsWindow
 
 /** One metric: by day and by subject, why it went wrong, and its latest points. */
 export function useMetric(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {
-  const token = useToken()
-  return useQuery({ ...metricQuery(service, name, window, outcome), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...metricQuery(service, name, window, outcome), enabled: signedIn })
 }

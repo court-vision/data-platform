@@ -19,7 +19,7 @@ from datetime import date, datetime
 from functools import partial
 from typing import Any, Optional
 
-from metrics_client import check, in_a_row, metric
+from metrics_client import check, in_a_row, metric, often
 
 # How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
 IN_A_ROW = {
@@ -33,7 +33,7 @@ IN_A_ROW = {
     # The durable flows' looks: one that isn't answered is tried again after 30 s, then a minute, two, four and every five
     **dict.fromkeys(("post-game", "daily-rankings", "engine-rerun", "day-turn", "data-quality", "preseason-market", "playoffs",
                      "pre-game", "news", "news-claims", "player-profiles", "schedule-sync", "late-scratch", "dime-checkins",
-                     "metrics-morning", "metrics-clean-up"), 3),
+                     "metrics-morning", "metrics-clean-up", "metrics-silence"), 3),
     "availability": 3,          # every two minutes
 }
 OF_A_JOB = 2
@@ -53,12 +53,22 @@ JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit
 # These run every few minutes or seconds, and their job's own rule says when they keep failing
 POLLED = ("live_game_stats", "news_feed", "availability", "news_claims")
 
+# The night tries a failed one again after 15 minutes until its window closes, and `NIGHT` says at once if one never ran
+OF_A_NIGHT = ("player_game_stats", "player_ownership", "player_season_stats", "player_rolling_stats", "player_advanced_stats",
+              "game_schedule", "team_stats", "daily_matchup_scores", "lineup_snapshots", "move_ledger", "game_plays")
+
 PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", unit="ms", alert=[
+    in_a_row(1, subjects=OF_A_NIGHT, level="warning", title="A post-game pipeline failed",
+             do="Open the pipeline on the dashboard. If a later run went through, the night caught up by itself and there is "
+                "nothing to run: read the error, in case it comes back."),
     in_a_row(1, level="critical", title="A pipeline failed",
              do="Open the pipeline on the dashboard: the run has the error. One that isn't tried again by itself can be run "
                 "from there, before the next games tip off."),
     in_a_row(10, subjects=POLLED, level="warning", title="A pipeline that runs all day keeps failing",
              do="Open the pipeline on the dashboard: its runs have the error. Its source may be down, or have changed."),
+    often(10, of=50, subjects=POLLED, level="warning", title="A pipeline that runs all day often fails",
+          do="Open the pipeline on the dashboard: its runs have the error. What fails now and then is often its source being "
+             "slow, or one item it can't read."),
 ])
 
 WHOLE = metric("pipeline.whole", "A pipeline that ran got nearly everything it went for", subject="pipeline", unit="lost", alert=[

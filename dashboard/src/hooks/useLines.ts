@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { MODEL_KEY, MODEL_REFETCH_MS } from "@/hooks/useModel"
 import { apiFetch, retryUnlessMissing, type Schemas } from "@/lib/api"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 const lines = [...MODEL_KEY, "lines"] as const
 
@@ -17,8 +17,8 @@ export function lineSeasonQuery() {
 
 /** Every night of the season added up, stat by stat, with the steps of the projections. */
 export function useLineSeason() {
-  const token = useToken()
-  return useQuery({ ...lineSeasonQuery(), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...lineSeasonQuery(), enabled: signedIn })
 }
 
 export function lineNightQuery(night: string) {
@@ -33,8 +33,8 @@ export function lineNightQuery(night: string) {
 
 /** One night's players. */
 export function useLineNight(night: string | null) {
-  const token = useToken()
-  return useQuery({ ...lineNightQuery(night ?? ""), enabled: token !== null && night !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...lineNightQuery(night ?? ""), enabled: signedIn && night !== null })
 }
 
 export function linePlayerQuery(player: number) {
@@ -48,6 +48,6 @@ export function linePlayerQuery(player: number) {
 
 /** One player's nights. */
 export function useLinePlayer(player: number | null) {
-  const token = useToken()
-  return useQuery({ ...linePlayerQuery(player ?? 0), enabled: token !== null && player !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...linePlayerQuery(player ?? 0), enabled: signedIn && player !== null })
 }

@@ -47,8 +47,11 @@ class MetricDay(ApiModel):
 class MetricRule(ApiModel):
     """When a metric is a problem, as the service that measures it declared it."""
 
-    kind: str
-    count: int
+    kind: str = Field(description="in_a_row, often, over or silent. moxie's README has what each is")
+    count: int = Field(description="How many failed or were slow. 1 for silent, which counts none")
+    of: Optional[int] = Field(default=None, description="often and over: of how many, the last ones")
+    limit: Optional[float] = Field(default=None, description="over: what the value may not be over, in the metric's unit")
+    hours: Optional[int] = Field(default=None, description="silent: how long nothing may come")
     across: Optional[str] = Field(default=None, description="The label whose values the failures have to differ in")
     subjects: list[str] = Field(default=[], description="Which subjects it is for. Empty: every one no other rule names")
     level: str
@@ -71,9 +74,10 @@ class MetricSummary(MetricCounts):
 
 
 class MetricAlert(ApiModel):
-    """One problem: opened by a failure, closed by the next thing that went well."""
+    """One problem, from when a rule found it until it was over."""
 
     id: int
+    kind: str = Field(description="The kind of the rule that found it, as a rule has it")
     service: str
     metric: str
     subject: str = Field(default="", description="Empty when the rule looks across subjects")
@@ -82,8 +86,8 @@ class MetricAlert(ApiModel):
     what_to_do: str
     why: Optional[str] = None
     opened_at: datetime
-    last_at: datetime = Field(description="The latest failure it counted")
-    failures: int
+    last_at: datetime = Field(description="The latest that it counted")
+    failures: int = Field(description="How many failed, or were over the limit. None for silent")
     closed_at: Optional[datetime] = None
     closed_by: Optional[str] = None
     quiet: bool = Field(default=False, description="A warning that came back within a day, so nobody was told")

@@ -85,27 +85,45 @@ function whose({ subjects }: MetricRule, subject: string, others: boolean): stri
   return subjects.length <= NAMED ? ` for one of ${subjects.join(", ")}` : ` for one of ${subjects.length} ${subject}s`
 }
 
-/** When it is a problem, as a sentence. */
-export function describeRule(rule: MetricRule, subject: string, others = false): string {
+/** When it is a problem, as a sentence. `unit` is what the metric's values are in. */
+export function describeRule(rule: MetricRule, subject: string, others = false, unit = ""): string {
   const level = rule.level === "critical" ? "Critical" : "A warning"
-  if (rule.kind !== "in_a_row") return `${level}, by the rule ${rule.kind}`
-  if (rule.across) return `${level} after ${rule.count} failures in a row, each from another ${rule.across}`
-  const after = rule.count === 1 ? "at the first failure" : `after ${rule.count} failures in a row`
-  return `${level} ${after}${whose(rule, subject, others)}`
+  const of = whose(rule, subject, others)
+  switch (rule.kind) {
+    case "in_a_row":
+      if (rule.across) return `${level} after ${rule.count} failures in a row, each from another ${rule.across}`
+      return `${level} ${rule.count === 1 ? "at the first failure" : `after ${rule.count} failures in a row`}${of}`
+    case "often":
+      return `${level} when ${rule.count} of the last ${rule.of} failed${of}`
+    case "over":
+      return `${level} when ${rule.count} of the last ${rule.of} were over ${formatValue(rule.limit, unit)}${of}`
+    case "silent": // one that names nobody is about all of them together
+      return `${level} after ${rule.hours} ${rule.hours === 1 ? "hour" : "hours"} of nothing${rule.subjects.length > 0 ? of : ""}`
+    default:
+      return `${level}, by the rule ${rule.kind}`
+  }
 }
 
 const plain = (rule: MetricRule) => rule.kind === "in_a_row" && !rule.across && rule.count > 1
 
 /** All of a metric's rules. One that differs from the last only in how many and whose says only those. */
-export function describeRules(rules: readonly MetricRule[], subject: string): string {
+export function describeRules(rules: readonly MetricRule[], subject: string, unit = ""): string {
   if (rules.length === 0) return "never an alert"
-  const others = rules.some((rule) => rule.subjects.length > 0)
+  const named = new Set(rules.filter((rule) => rule.subjects.length > 0).map((rule) => rule.kind))
   return rules.reduce((said, rule, i) => {
     const last = rules[i - 1]
-    if (!last) return describeRule(rule, subject, others)
+    const others = named.has(rule.kind)
+    if (!last) return describeRule(rule, subject, others, unit)
     if (plain(last) && plain(rule) && last.level === rule.level) return `${said}, ${rule.count}${whose(rule, subject, others)}`
-    return `${said}; ${describeRule(rule, subject, others)}`
+    return `${said}; ${describeRule(rule, subject, others, unit)}`
   }, "")
+}
+
+/** How much an alert counted: failures, or what was over a limit. Silence counts nothing, and its reason says how long. */
+export function describeCount({ kind, failures }: Pick<MetricAlert, "kind" | "failures">): string | null {
+  if (kind === "silent") return null
+  if (kind === "over") return `${failures.toLocaleString("en-US")} over the limit`
+  return `${failures.toLocaleString("en-US")} ${failures === 1 ? "failure" : "failures"}`
 }
 
 export function metricHref({ service, name }: { service: string; name: string }, window: MetricsWindow): string {

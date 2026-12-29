@@ -89,6 +89,9 @@ class Settings(BaseSettings):
 
     # Pipeline Auth
     pipeline_api_token: SecretStr
+    # What the ops dashboard is signed in to with, and nothing else takes (core/dashboard_auth.py): at least 32
+    # characters, made by `openssl rand -hex 32`. Unset -> nobody can sign in. A new one signs everybody out.
+    dashboard_key: Optional[SecretStr] = None
 
     # GitHub repository_dispatch for nightly production deploys
     # Token requires repo + workflow scopes. Repos are the GitHub repos for each service.

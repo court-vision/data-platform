@@ -1,10 +1,9 @@
 """
-/v1/dashboard/availability/news-claims: token-gated, `days` passed through and
+/v1/dashboard/availability/news-claims: behind the sign-in, `days` passed through and
 bounded, and a message that says what was graded. The service is stubbed; its
 reads run in tests/integration/test_news_claims_scorecard_reads.py.
 """
 
-import os
 from datetime import date, datetime, timezone
 
 import pytest
@@ -14,10 +13,11 @@ from fastapi.testclient import TestClient
 from api.v1 import availability
 from schemas.news_claims import NewsClaimsScorecard, NewsClaimTally
 from services.news_claims_scorecard import summarize
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 PATH = "/v1/dashboard/availability/news-claims"
 
 

@@ -1,7 +1,6 @@
-"""/v1/dashboard/website: token-gated, the window passed through, and an honest message while there are no tables. The
+"""/v1/dashboard/website: behind the sign-in, the window passed through, and an honest message while there are no tables. The
 service is stubbed; its SQL runs in tests/integration."""
 
-import os
 from datetime import date
 
 import pytest
@@ -10,10 +9,11 @@ from fastapi.testclient import TestClient
 
 from api.v1 import website
 from schemas.website import WebsiteDay, WebsiteOverview
+from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 _URL = "/v1/dashboard/website"
 
 

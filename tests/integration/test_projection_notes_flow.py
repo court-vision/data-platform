@@ -15,7 +15,6 @@ plain figures (tests/engine_standin.py).
 
 from __future__ import annotations
 
-import os
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -41,12 +40,13 @@ from cv_core.db.models.nba.players import Player
 from pipelines import live_projection
 from services import projection_notes as notes
 from services.projection_shapes import season_label, season_start
+from tests.dashboard_sign_in import signed_in
 from tests.engine_standin import CHANCE, expand
 from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 BASE = "/v1/dashboard/projections"
 SEASON = settings.nba_season
 YEAR = season_start(SEASON)

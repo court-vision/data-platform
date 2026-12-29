@@ -8,7 +8,8 @@ from datetime import date
 
 import pytest
 
-from pipelines import PIPELINE_REGISTRY
+from pipelines import PIPELINE_REGISTRY, get_pipelines_by_category
+from pipelines.config import PipelineCategory
 from services import ops_checks, post_game
 
 pytestmark = pytest.mark.unit
@@ -16,9 +17,10 @@ pytestmark = pytest.mark.unit
 NIGHT = date(2026, 12, 26)
 
 
-def rule_of(metric, subject):
-    """The rule that looks at this subject, as the proxy picks it: one that names it, or else the one that names nobody."""
-    rules = metric.said["rules"]
+def rule_of(metric, subject, kind="in_a_row"):
+    """The rule of this kind that looks at this subject, as the proxy picks it: one that names it, or else the one that names
+    nobody."""
+    rules = [rule for rule in metric.said["rules"] if rule["kind"] == kind]
     named = [rule for rule in rules if subject in rule.get("subjects", ())]
     (rule,) = named or [rule for rule in rules if "subjects" not in rule]
     return rule
@@ -26,7 +28,7 @@ def rule_of(metric, subject):
 
 @pytest.mark.parametrize("job, count", [
     ("live-stats", 9), ("live-plays", 18), ("post-game", 3), ("availability", 3), ("scheduled-pickups", 5),
-    ("metrics-morning", 3), ("a-job-nobody-listed", 2),
+    ("metrics-morning", 3), ("metrics-silence", 3), ("a-job-nobody-listed", 2),
 ])
 def test_how_many_failed_runs_of_a_job_are_an_alert(job, count):
     rule = rule_of(ops_checks.JOB, job)
@@ -35,6 +37,7 @@ def test_how_many_failed_runs_of_a_job_are_an_alert(job, count):
 
 @pytest.mark.parametrize("metric, subject, count, level", [
     (ops_checks.PIPELINE, "daily_rankings", 1, "critical"),
+    (ops_checks.PIPELINE, "player_season_stats", 1, "warning"),
     (ops_checks.PIPELINE, "live_game_stats", 10, "warning"),
     (ops_checks.WHOLE, "daily_rankings", 1, "warning"),
     (ops_checks.WHOLE, "news_feed", 3, "warning"),
@@ -45,10 +48,22 @@ def test_how_many_runs_of_a_pipeline_are(metric, subject, count, level):
     assert (rule["count"], rule["level"]) == (count, level)
 
 
+def test_one_that_runs_all_day_may_not_fail_one_time_in_five_either():
+    rule = rule_of(ops_checks.PIPELINE, "news_feed", "often")
+    assert (rule["count"], rule["of"], rule["level"]) == (10, 50, "warning")
+    assert set(rule["subjects"]) == set(ops_checks.POLLED)     # any other is an alert at its first failure
+
+
 def test_the_pipelines_with_a_rule_of_their_own_are_pipelines():
     named = {subject for metric in (ops_checks.PIPELINE, ops_checks.WHOLE) for rule in metric.said["rules"]
              for subject in rule.get("subjects", ())}
     assert named <= set(PIPELINE_REGISTRY)
+
+
+def test_a_pipeline_that_the_night_tries_again_wakes_nobody_at_its_first_failure():
+    """The night's own close is what says at once that one never ran. So these are the night's pipelines, and no others."""
+    assert set(ops_checks.OF_A_NIGHT) == {cls.config.name for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)}
+    assert ops_checks.NIGHT.said["rules"][0]["level"] == "critical"
 
 
 def test_a_night_says_which_never_ran(measured):

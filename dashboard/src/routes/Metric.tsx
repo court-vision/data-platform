@@ -55,7 +55,7 @@ export function Metric() {
             <>
               <span>{service}</span>
               <Sep />
-              <span>{describeRules(metric.rules, metric.subject)}</span>
+              <span>{describeRules(metric.rules, metric.subject, metric.unit)}</span>
             </>
           )
         }
