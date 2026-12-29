@@ -39,14 +39,8 @@ SEASON = "2026-27"
 JOKIC, SGA, ROOKIE = 203999, 1628983, 1642843
 
 
-@pytest.fixture(scope="module", autouse=True)
-def rankings_table(integration_db):
-    db.create_tables([DailyRanking], safe=True)
-    yield
-
-
 @pytest.fixture(autouse=True)
-def morning(rankings_table, clean_integration_tables, monkeypatch):
+def morning(clean_integration_tables, monkeypatch):
     """Three players, a game last night, and a clock at 6 AM ET."""
     db.execute_sql("TRUNCATE TABLE nba.daily_rankings RESTART IDENTITY")
     for pid, name, espn_id in ((JOKIC, "Nikola Jokic", 3112335), (SGA, "Shai Gilgeous-Alexander", 4278073),

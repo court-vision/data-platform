@@ -334,11 +334,16 @@ The rest of `src/desk/` (frame, theme store, picker, Christmas trim) is this das
 ```bash
 source .venv/bin/activate
 pytest                        # Run all tests
-pytest tests/pipelines/       # Run pipeline tests only
+pytest -m "unit or api"       # Without a database
 pytest --cov=pipelines        # With coverage
 pyright                       # What is sent to the features service and read from it
-./run_tests.sh                # If the script exists
+ruff check .                  # What this service may not do (ruff.toml)
 ```
+
+The integration tests need a Postgres in `DATABASE_URL` and the backend's checkout beside this one: they make their tables from
+its migrations (`tests/schema.py`), so a column or a word that production refuses is refused there too. The database must be
+their own. One that an older checkout filled has tables that the migrations don't know: drop it once and make it again. CI runs
+every test on every pull request.
 
 ## API Endpoints
 
@@ -390,7 +395,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `POST` | `/v1/internal/flows/mornings/{day}/look` | A day's rankings: the projection and boards, then the scores of the nights since, then the analyst (`services/morning_flow.py`). First asked at the day turn, and again when the night's game logs are stored |
 | `POST` | `/v1/internal/flows/calendar/{job}/look` | `day-turn` (3:05 AM ET: the engine prices the new day, and the day's morning and night get their times), `data-quality` (7 AM ET), `preseason-market`, `playoffs` (`services/calendar_flow.py`), and `pre-game`: one automation (daily actions, then lineup alerts) on the teams it is due on, eight a look, and the time the next team is due (`services/pre_game_flow.py`) |
 | `POST` | `/v1/internal/flows/sources/{source}/look` | An outside source on gofer's beat (`availability`, `news`, `profiles`, `schedule`): its pipeline runs, and the answer is everything in the tables that changed since the last look, whoever wrote it (live stats, a news claim, a run by hand): whether the engine prices again, the late scratches, what Dime's teams hear, the news reader's time, and after a moved game all that a tip-off times. The answer's `mark` says how far it has passed on, and comes back with the next look (`services/source_flow.py`) |
-| `POST` | `/v1/internal/flows/leagues/{league}/look` | A fantasy league that somebody here has a team in, by its id: ESPN is asked whether it has changed since our copy of it (nearly always an empty answer), and what has is stored: one read for every team in the league (`usr.league_copies`, and each fantasy day's rosters in `usr.league_copy_days`) and one for its free agents. The answer says when to ask again: in seconds while somebody has the league open. With `asked_at`, a page has been waiting since then to draw the league: only what it needs is asked for (the league, its free agents and the next day's rosters), and nothing is if the league has been asked about since. Every half hour a day of the copy is held against a live read, and a difference is logged as `league_copy_off` and fails the check `league.copy` (`services/league_flow.py`, `services/league_copy.py`) |
+| `POST` | `/v1/internal/flows/leagues/{league}/look` | A fantasy league that somebody here has a team in, by its id: ESPN is asked whether it has changed since our copy of it (nearly always an empty answer), and what has is stored: one read for every team in the league (`usr.league_copies`, and each fantasy day's rosters in `usr.league_copy_days`) and one for its free agents. The answer says when to ask again: in seconds while somebody has the league open. With `asked_at`, a page has been waiting since then to draw the league: only what it needs is asked for (the league, its free agents and the next day's rosters), and nothing is if the league has been asked about since. Every half hour a day of the copy is held against a live read, and a difference is logged as `league_copy_off` and fails the metric `league.copy`, which also alerts once no league has been looked at for three hours (`services/league_flow.py`, `services/league_copy.py`) |
 | `POST` | `/v1/internal/flows/news-reader/look` | One run of the news-claims reader, and its next look while it left work (`services/news_reader_flow.py`) |
 | `POST` | `/v1/internal/flows/timers` | Every time that is set, read from the database: the flows service asks when it starts and sets the ones it doesn't hold (`services/flow_timers.py`) |
 | `POST` | `/v1/internal/engine/reprice` | Have the pricing engine price again, for a change made by hand in the database: the Model page's Reprice now |

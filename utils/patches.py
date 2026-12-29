@@ -57,8 +57,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from curl_cffi import requests
-from nba_api.library.http import NBAHTTP
+from curl_cffi import requests  # noqa: TID251 the NBA's client
+from nba_api.library.http import NBAHTTP  # noqa: TID251 the NBA's client
 
 from cv_core.logging import get_logger
 from cv_core.resilience import NetworkError, ServerError
@@ -330,7 +330,7 @@ def browser_impersonation_request(
             wait=delay,
             error=str(failure),
         )
-        time.sleep(delay)
+        time.sleep(delay)  # noqa: TID251 before asking the NBA again
         request_timeout = min(timeout or 30, left)
 
     if raise_exception_on_error and not data.valid_json():

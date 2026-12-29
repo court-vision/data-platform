@@ -116,9 +116,9 @@ class SeasonHistoryPipeline(BasePipeline):
             if name not in ("player_id", "season", "created_at")
         ]
         for season in seasons:
-            time.sleep(PAUSE_BETWEEN_CALLS)
+            time.sleep(PAUSE_BETWEEN_CALLS)  # noqa: TID251 paces the NBA
             totals = self.nba_extractor.get_season_totals(season)
-            time.sleep(PAUSE_BETWEEN_CALLS)
+            time.sleep(PAUSE_BETWEEN_CALLS)  # noqa: TID251 paces the NBA
             advanced = {row.get("PLAYER_ID"): row for row in self.nba_extractor.get_advanced_stats(season)}
             records = [
                 rec for rec in (

@@ -1,8 +1,7 @@
 """
 services/metrics_service.py against Postgres: counts by day and by subject, percentiles, reasons, and which alerts show.
 
-The tables (tests/metric_tables.py) have the columns that the backend's migration 0089 gives them (the backend owns the schema,
-and only the metrics proxy writes them; this suite only reads).
+Only the metrics proxy writes the tables; this suite only reads, and tests/metric_tables.py stands in for the proxy.
 """
 
 from __future__ import annotations
@@ -14,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from db.base import db
-from tests.metric_tables import drop_metric_tables, keep
+from tests.metric_tables import NAMES, keep
+from tests.schema import without
 from services.metrics_service import _CLOSED_ALERTS_SQL, build_hardware, build_metric, build_now, build_overview
 
 pytestmark = pytest.mark.integration
@@ -190,10 +190,10 @@ def test_points_that_stand_for_many_dont_end_the_search_for_the_newest(metric_ta
 
 
 def test_before_the_backend_has_made_the_tables(integration_db):
-    drop_metric_tables()
-    assert build_overview("7d", NOW).available is False
-    assert build_metric("backend", "espn.move", "7d", None, NOW).available is False
-    assert build_hardware("24h", NOW).available is False
+    with without(*NAMES):
+        assert build_overview("7d", NOW).available is False
+        assert build_metric("backend", "espn.move", "7d", None, NOW).available is False
+        assert build_hardware("24h", NOW).available is False
 
 
 def lately(minutes_ago, metric, outcome="ok", *, service="backend", **more):

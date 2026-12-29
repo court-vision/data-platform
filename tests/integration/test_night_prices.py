@@ -46,13 +46,6 @@ def _at(hour: int, minute: int = 0, day: int = 22) -> datetime:
 MORNING, BETWEEN, LATE = _at(13), _at(2, day=23), _at(4, day=23)      # 8 AM, 9 PM and 11 PM ET
 
 
-@pytest.fixture(scope="module", autouse=True)
-def tables(integration_db):
-    db.create_tables([PlayerProjection, ModelScore, NightPrice], safe=True)
-    yield
-    db.drop_tables([ModelScore, NightPrice])
-
-
 @pytest.fixture(autouse=True)
 def season(clean_integration_tables):
     db.execute_sql("TRUNCATE nba.player_projections, nba.model_scores, nba.night_prices RESTART IDENTITY CASCADE")

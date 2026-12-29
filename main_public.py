@@ -21,7 +21,7 @@ import asyncio
 import time
 from contextlib import asynccontextmanager
 
-import httpx
+import httpx  # noqa: TID251 asks the private app whether it is up
 import metrics_client
 from metrics_client.asgi import QUIET, Timed
 from fastapi import FastAPI

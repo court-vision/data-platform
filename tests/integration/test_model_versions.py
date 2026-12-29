@@ -21,6 +21,7 @@ from services import model_versions
 from services.model_tuning import UNASKED
 from services.model_versions import NoSuchVersion, NotNow
 from tests.features_fakes import StandIn
+from tests.schema import without
 
 pytestmark = pytest.mark.integration
 
@@ -53,7 +54,6 @@ class Engine(StandIn):
 
 @pytest.fixture(autouse=True)
 def engine(clean_integration_tables, monkeypatch):
-    db.create_tables([ModelVersion], safe=True)
     for season, day, game_id in [
         ("2017-18", date(2017, 11, 1), "0021700100"),       # before the injury reports
         ("2024-25", date(2024, 11, 1), "0022400100"),
@@ -67,7 +67,7 @@ def engine(clean_integration_tables, monkeypatch):
     monkeypatch.setattr(model_refit, "engine_client_from_settings", lambda: stand_in)
     monkeypatch.setattr(model_refit, "today_et", lambda now=None: date(2026, 10, 10))
     yield stand_in
-    db.drop_tables([ModelVersion])
+    db.execute_sql("TRUNCATE nba.model_versions RESTART IDENTITY")
 
 
 def _stored(**over) -> int:
@@ -91,7 +91,6 @@ def test_a_refit_is_asked_for_on_the_seasons_played_and_stored_unadopted(engine)
 
 
 def test_a_run_nobody_pressed_makes_none_when_one_was_made_while_it_waited(engine):
-    db.create_tables([ModelScore], safe=True)
     ModelScore.delete().execute()
     for _ in range(2):
         assert ModelRefitPipeline()._run_sync(options=UNASKED).status == ApiStatus.SUCCESS
@@ -108,11 +107,11 @@ def test_an_engine_with_no_refit_to_give_fails_the_run_and_stores_nothing(engine
 
 
 def test_without_the_table_a_run_fails_and_there_are_no_versions(engine):
-    db.drop_tables([ModelVersion])
-    assert ModelRefitPipeline()._run_sync().status == ApiStatus.ERROR
-    assert model_versions.listing(FILE).versions == []
-    with pytest.raises(NoSuchVersion):
-        model_versions.adopt(1, FILE)
+    with without("nba.model_versions"):
+        assert ModelRefitPipeline()._run_sync().status == ApiStatus.ERROR
+        assert model_versions.listing(FILE).versions == []
+        with pytest.raises(NoSuchVersion):
+            model_versions.adopt(1, FILE)
 
 
 def test_the_page_has_each_version_as_it_did(engine):

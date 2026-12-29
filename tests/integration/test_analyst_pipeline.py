@@ -74,7 +74,6 @@ STAR, STARTER, BENCH, WAITING, GONE, CELTIC, UNPROJECTED = 201, 202, 203, 204, 2
 EVERYONE = (STAR, STARTER, BENCH, WAITING, GONE, CELTIC, UNPROJECTED)
 PER_MINUTE = {"pts": 0.66, "reb": 0.2, "ast": 0.15, "stl": 0.03, "blk": 0.02, "tov": 0.06,
               "fgm": 0.24, "fga": 0.5, "fg3m": 0.06, "fg3a": 0.16, "ftm": 0.12, "fta": 0.15}
-MODELS = [PlayerProfile, PlayerHistory, PlayerProjection, DailyRanking, AnalystRead]
 
 # The boards everybody sees this morning, ESPN's, and the ones the backend builds on the shadow projection
 LIVE_ORDER = (STAR, CELTIC, STARTER, GONE, BENCH, WAITING, UNPROJECTED)
@@ -83,12 +82,6 @@ SHADOW_ORDER = (CELTIC, STARTER, STAR, GONE, BENCH, WAITING, UNPROJECTED)
 
 COST = 14_000
 NOTHING = {"decision": "none", "reason": "Nothing a box score cannot say."}
-
-
-@pytest.fixture(scope="module", autouse=True)
-def analyst_tables(integration_db, adjustments_table):
-    db.create_tables(MODELS, safe=True)
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +139,7 @@ def _live(force: bool = False) -> None:
 
 
 @pytest.fixture(autouse=True)
-def morning(analyst_tables, clean_integration_tables, monkeypatch, engine):
+def morning(clean_integration_tables, monkeypatch, engine):
     db.execute_sql("""
         TRUNCATE TABLE nba.analyst_reads, nba.daily_rankings, nba.projection_adjustments, nba.player_projections,
                        nba.player_history, nba.player_profiles
@@ -180,7 +173,7 @@ def morning(analyst_tables, clean_integration_tables, monkeypatch, engine):
     # The feed ruled the star out three hours ago, back for the third game from here
     PlayerAvailability.create(player=STAR, game_date=TODAY, verdict="out", reason="calf",
                               expected_return=AHEAD[2], changed_at=_stamp(NOW - timedelta(hours=3)))
-    ProjectionAdjustment.record(GONE, SEASON, kind="injury", games=0, note="Achilles", author="test")
+    ProjectionAdjustment.record(GONE, SEASON, kind="injury_current", games=0, note="Achilles", author="test")
     _clock(monkeypatch)
     _live()
     _board(SOURCE_CV, {pid: rank for rank, pid in enumerate(LIVE_ORDER, start=1)})
@@ -631,7 +624,7 @@ def test_a_report_from_the_availability_log_is_a_source(refs):
         player=CELTIC, game_date=TODAY, source="nba_report", status="out", reason="ankle sprain",
         expected_return=AHEAD[2], confidence=90, observed_at=_stamp(NOW - timedelta(hours=1)))
     # The box score's own reports are facts the projection reads already, not news
-    AvailabilityReport.create(player=CELTIC, game_date=PLAYED[-1], source="box_score", status="active",
+    AvailabilityReport.create(player=CELTIC, game_date=PLAYED[-1], source="nba_boxscore", status="active",
                               confidence=100, observed_at=_stamp(NOW - timedelta(hours=30)))
 
     _, backend, _ = _run({CELTIC: {"decision": "write", "kind": "injury_current", "reason": "The league's report.",

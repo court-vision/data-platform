@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Optional
 
-import requests
+import requests  # noqa: TID251 ESPN's client
 
 from cv_core.resilience import (
     NetworkError,
