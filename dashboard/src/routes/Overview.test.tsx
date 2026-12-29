@@ -190,6 +190,19 @@ describe("the service that was picked", () => {
     ])
   })
 
+  test("what its container takes is on its card and up close, and is nothing that it did", () => {
+    const takes = [measured("backend", "service.memory", { unit: "MB", ok: 288, p50: 436, longest: 612 }), measured("backend", "service.cpu", { unit: "% of a core", ok: 288, p50: 1.6, longest: 38 })]
+    const html = render({ search: "?service=backend", lately: now({ metrics: [...now().metrics, ...takes] }) })
+    expect(card(html, "backend")).toContain(">436 MB · 1.6% of a core<")
+    expect(card(html, "live wire")).not.toContain("of a core<")
+    const text = facts(html).map((fact) => fact.replace(/<[^>]*>/g, ""))
+    expect(text).toContain("Memory: 436 MB, 612 MB at most")
+    expect(text).toContain("Processor: 1.6% of a core, 38% of a core at most")
+    expect(text).toContain("Last 24 hours: 1,204 measured, 4 failed")
+    expect(html).toContain('href="/metrics/backend/service.memory"')
+    expect(tile(html, "Failed")).toBe(tile(render(), "Failed"))
+  })
+
   test("only its own open alerts are there", () => {
     const lately = now({ alerts: [{ ...OPEN, level: "warning" }, { ...OPEN, id: 8, service: "data-platform", metric: "health", level: "warning", title: "Postgres is slow" }] })
     const html = render({ search: "?service=backend", lately })

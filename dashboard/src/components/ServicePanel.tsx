@@ -6,8 +6,8 @@ import { OpenAlerts } from "@/components/MetricBlocks"
 import { useLatency } from "@/hooks/useLatency"
 import { useServices } from "@/hooks/useServices"
 import { formatMs, latencyHref, routeHref, sortRoutes, type RouteLatency } from "@/lib/latency"
-import type { MetricsWindow } from "@/lib/metrics"
-import { describeState, homeOf, type MetricsNow, type Reading } from "@/lib/services"
+import { metricHref, type MetricsWindow } from "@/lib/metrics"
+import { describeState, formatCpu, formatMemory, homeOf, type MetricNow, type MetricsNow, type Reading } from "@/lib/services"
 import { formatUptime } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import l from "./latency.module.css"
@@ -27,7 +27,7 @@ interface Props {
 
 /** The service picked on the map: how it is, what it runs, what is wrong with it and which of its routes are slow. */
 export function ServicePanel({ data, reading, now, window, onEvery }: Props) {
-  const { service, metrics, hours, failed } = reading
+  const { service, memory, cpu, metrics, hours, failed } = reading
   const running = useServices().data?.services.find(({ key }) => key.replaceAll("_", "-") === service.key)
   const answers = metrics.some((metric) => metric.service === service.key && metric.name === "api.request")
   const alerts = data.alerts.filter((alert) => homeOf({ service: alert.service, name: alert.metric }) === service.key)
@@ -54,6 +54,8 @@ export function ServicePanel({ data, reading, now, window, onEvery }: Props) {
           <Fact name="Last 24 hours">
             {measured === 0 ? "nothing measured" : `${measured.toLocaleString("en-US")} measured, ${failed === 0 ? "none" : failed.toLocaleString("en-US")} failed`}
           </Fact>
+          {memory?.p50 != null && <Fact name="Memory">{took(memory, formatMemory, window)}</Fact>}
+          {cpu?.p50 != null && <Fact name="Processor">{took(cpu, (percent) => `${formatCpu(percent)} of a core`, window)}</Fact>}
           <Fact name="Open alerts">{alerts.length || "none"}</Fact>
         </dl>
       </Block>
@@ -63,6 +65,18 @@ export function ServicePanel({ data, reading, now, window, onEvery }: Props) {
           {answers && <Slowest service={service.key} />}
         </div>
       )}
+    </>
+  )
+}
+
+/** What its container took of something in the last 24 hours, and a way to its days. */
+function took(metric: MetricNow, format: (value: number) => string, window: MetricsWindow): ReactNode {
+  return (
+    <>
+      <Link to={metricHref(metric, window)} className={s.textLink}>
+        {format(metric.p50!)}
+      </Link>
+      {metric.longest != null && `, ${format(metric.longest)} at most`}
     </>
   )
 }

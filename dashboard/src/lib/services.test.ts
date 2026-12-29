@@ -5,8 +5,11 @@ import {
   CARD_HEIGHT,
   corner,
   describeLine,
+  describeTakes,
   draw,
   figureOf,
+  formatCpu,
+  formatMemory,
   homeOf,
   labelOf,
   layout,
@@ -89,6 +92,36 @@ describe("readings", () => {
     const all = readings(now({ up: [up("api"), up("the-website", "down")] }))
     expect([...all.keys()].at(-1)).toBe("the-website")
     expect([all.get("the-website")!.state, all.has("api")]).toEqual(["down", false])
+  })
+})
+
+describe("what a container takes", () => {
+  const memory = metric("backend", "service.memory", { unit: "MB", p50: 436.4, longest: 612 })
+  const cpu = metric("backend", "service.cpu", { unit: "% of a core", p50: 1.62 })
+
+  test("stands apart from what the service did", () => {
+    const backend = readings(now({ metrics: [memory, metric("backend", "api.request"), cpu] })).get("backend")!
+    expect([backend.memory, backend.cpu, backend.metrics.length, backend.hours[0]]).toEqual([memory, cpu, 1, 1])
+    expect(describeTakes(backend)).toBe("436 MB · 1.6% of a core")
+  })
+
+  test("the database's comes from the service that asked it, and is on the database's card", () => {
+    const own = metric("data-platform", "service.memory", { unit: "MB", p50: 360 })
+    const its = metric("data-platform", "database.memory", { unit: "MB", p50: 688 })
+    const all = readings(now({ metrics: [own, its] }))
+    expect([all.get("data-platform")!.memory, all.get("postgres")!.memory]).toEqual([own, its])
+    expect(all.get("postgres")!.metrics).toEqual([])
+  })
+
+  test("half of it, or nothing, is said as it is", () => {
+    expect(describeTakes({ memory, cpu: null })).toBe("436 MB")
+    expect(describeTakes({ memory: null, cpu: null })).toBeNull()
+    expect(describeTakes({ memory: { ...memory, p50: null }, cpu })).toBe("1.6% of a core")
+  })
+
+  test("in the size that reads best", () => {
+    expect([8.6, 999.4, 999.6, 1240].map(formatMemory)).toEqual(["9 MB", "999 MB", "1.0 GB", "1.2 GB"])
+    expect([0, 1.62, 9.96, 142.3].map(formatCpu)).toEqual(["0.0%", "1.6%", "10%", "142%"])
   })
 })
 

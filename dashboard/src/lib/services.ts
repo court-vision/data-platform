@@ -74,6 +74,8 @@ const FROM_A_PAGE = /^(browser|page|visitor|person|desk|signup)\./
 /** The service a metric is about: the one that sends it, but for what one service says of another. */
 export function homeOf({ service, name }: { service: string; name: string }): string {
   if (service === "backend" && FROM_A_PAGE.test(name)) return "website"
+  // Postgres can't say what it takes: data-platform asks it
+  if (service === "data-platform" && name.startsWith("database.")) return "postgres"
   return service
 }
 
@@ -82,12 +84,21 @@ export function labelOf(key: string): string {
   return KNOWN.get(key)?.label ?? key
 }
 
+/** What a service's container takes. Every service says it every five minutes, whether it has work or not, so neither counts as something it did. */
+const MEMORY = ["service.memory", "database.memory"]
+const CPU = ["service.cpu", "database.cpu"]
+
+export const isWork = ({ name }: { name: string }): boolean => !MEMORY.includes(name) && !CPU.includes(name)
+
 export interface Reading {
   service: Service
   state: State
   up: ServiceUp | null
+  memory: MetricNow | null
+  cpu: MetricNow | null
+  /** What it did: all of its metrics but the two above. */
   metrics: MetricNow[]
-  /** Every point of its metrics, hour by hour, oldest first. */
+  /** Every point of those, hour by hour, oldest first. */
   hours: number[]
   failedHours: number[]
   failed: number
@@ -106,6 +117,8 @@ export function readings(now: MetricsNow): Map<string, Reading> {
       service,
       state: up?.state ?? (service.sleeps ? "asleep" : key === "watcher" ? watching(now) : "unknown"),
       up,
+      memory: null,
+      cpu: null,
       metrics: [],
       hours: Array<number>(24).fill(0),
       failedHours: Array<number>(24).fill(0),
@@ -122,6 +135,9 @@ export function readings(now: MetricsNow): Map<string, Reading> {
   for (const { service } of now.up) if (!heard.has(service)) ofService(service)
   for (const metric of now.metrics) {
     const of = ofService(homeOf(metric))
+    if (MEMORY.includes(metric.name)) of.memory = metric
+    if (CPU.includes(metric.name)) of.cpu = metric
+    if (!isWork(metric)) continue
     of.metrics.push(metric)
     of.failed += metric.failed
     metric.hours.forEach((n, hour) => (of.hours[hour] += n))
@@ -160,6 +176,22 @@ export function figureOf(metrics: readonly MetricNow[], { metric: name, show }: 
   if (show === "count") return short(pointsOf(metric))
   if (show === "failed") return short(metric.failed)
   return metric[show] == null ? null : formatValue(metric[show], metric.unit)
+}
+
+/** 436 MB, then 1.2 GB, a thousand to one as Railway counts them. */
+export function formatMemory(mb: number): string {
+  return mb < 999.5 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`
+}
+
+/** Of one core: 1.6%, 42%. */
+export function formatCpu(percent: number): string {
+  return `${percent < 9.95 ? percent.toFixed(1) : Math.round(percent)}%`
+}
+
+/** What its container took through the last 24 hours, the middle of its readings. Null for one that says nothing of that. */
+export function describeTakes({ memory, cpu }: Pick<Reading, "memory" | "cpu">): string | null {
+  const said = [memory?.p50 != null && formatMemory(memory.p50), cpu?.p50 != null && `${formatCpu(cpu.p50)} of a core`]
+  return said.filter(Boolean).join(" · ") || null
 }
 
 /* ---------------------------------------------------------------- the lines */
@@ -219,7 +251,7 @@ export function moving(metric: MetricNow | null, now: MetricsNow): boolean {
 
 /* ---------------------------------------------------------------- where they are */
 
-export const CARD_HEIGHT = 122
+export const CARD_HEIGHT = 137
 const GAP = { narrow: 62, wide: 92 }
 const ROW_GAPS = [48, 66]
 const WIDEST = 250
