@@ -55,6 +55,11 @@ def said(monkeypatch) -> list[tuple[str, dict]]:
     return lines
 
 
+def outcomes(points) -> list[str]:
+    """What the metric of our copies was told."""
+    return [point["outcome"] for point in points if point["metric"] == "league.copy"]
+
+
 def member(user: int, espn_s2: str = "") -> int:
     User.insert(user_id=user, email=f"{user}@example.com").execute()
     return Team.insert(team_id=user, user_id=user, team_identifier=str(user),
@@ -359,7 +364,7 @@ def test_a_league_no_member_can_read_waits(espn):
     assert "refused all 1 sign-ins" in answer.did and answer.due_at == NOW + timedelta(minutes=15)
     assert LeagueCopy.select().count() == 0
     # An ordinary no, which alerts nobody, and a word all the same: the leagues are still looked at
-    assert [(p["metric"], p["outcome"]) for p in points] == [("league.copy", "refused")]
+    assert outcomes(points) == ["refused"]
 
 
 @pytest.mark.parametrize("down", [NetworkError("ESPN request timed out"), ClientError("ESPN answered 404", status_code=404)])
@@ -368,7 +373,7 @@ def test_espn_down_leaves_the_copy_as_it_was(league, espn, down):
     espn.down = down
     with recording() as points:
         answer = look(league, NOW + timedelta(minutes=1), open_until=NOW + timedelta(minutes=5))
-    assert [(p["metric"], p["outcome"]) for p in points] == [("league.copy", "refused")]
+    assert outcomes(points) == ["refused"]
     assert "didn't answer" in answer.did and answer.due_at == NOW + timedelta(minutes=2)
     assert look(league, NOW + timedelta(minutes=1)).due_at == NOW + timedelta(minutes=16)
     assert (kept(league).version, kept(league).checked_at) == (1, NOW)
@@ -521,8 +526,9 @@ def test_a_move_made_during_the_check_is_no_difference(league, espn, said, monke
     espn.moves.clear()
     look(league, at)
     monkeypatch.setattr(league_copy, "AHEAD_EVERY", timedelta(days=1))
-    answer = look(league, at + timedelta(seconds=1), mark=None)
-    assert said == [] and answer.mark is not None
+    with recording() as points:
+        answer = look(league, at + timedelta(seconds=1), mark=None)
+    assert said == [] and answer.mark is not None and outcomes(points) == ["refused"]
     assert answer.due_at == at + timedelta(seconds=7)       # and the days ahead are read as after any move
 
 
@@ -547,5 +553,15 @@ def test_a_check_that_fails_costs_the_look_nothing(league, espn, said, monkeypat
     def refuse(*args):
         raise NetworkError("no")
     monkeypatch.setattr(espn, "get_league", refuse)
-    answer = look(league, mark=None)
+    with recording() as points:
+        answer = look(league, mark=None)
     assert answer.due_at == NOW + timedelta(minutes=15) and [event for event, _ in said] == ["league_copy_not_compared"]
+    assert outcomes(points) == ["refused"]      # a word all the same, or the check would alert that nobody looks
+
+
+def test_a_day_the_copy_does_not_keep_is_no_silence(league, said, monkeypatch):
+    look(league)
+    monkeypatch.setattr(league_copy_check.copies, "read", lambda *args: None)
+    with recording() as points:
+        look(league, NOW + timedelta(minutes=5), mark=None)
+    assert [event for event, _ in said] == ["league_copy_not_kept"] and outcomes(points) == ["refused"]
