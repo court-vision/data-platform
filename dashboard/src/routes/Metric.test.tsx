@@ -14,7 +14,7 @@ import { pressed } from "@/test-helpers"
 
 const MOVES: MetricSummary = {
   service: "backend", name: "espn.move", about: "A move we sent to ESPN", unit: "ms", subject: "source",
-  rules: [{ kind: "in_a_row", count: 3, across: "team", subjects: [], level: "critical", title: "ESPN isn't taking our moves", do: "Check one move by hand." }],
+  rules: [{ kind: "in_a_row", count: 3, of: null, limit: null, hours: null, across: "team", subjects: [], level: "critical", title: "ESPN isn't taking our moves", do: "Check one move by hand." }],
   days: [
     { day: "2026-12-24", ok: 20, refused: 1, failed: 0 },
     { day: "2026-12-25", ok: 1200, refused: 0, failed: 4 },
@@ -22,7 +22,7 @@ const MOVES: MetricSummary = {
   ok: 1220, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25", gone_at: null,
 }
 const OPEN: MetricAlert = {
-  id: 7, service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
+  id: 7, kind: "in_a_row", service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
   what_to_do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
   opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z", closed_at: null, closed_by: null,
 }
