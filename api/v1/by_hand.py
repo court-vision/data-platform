@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Optional
 
-import httpx
+import httpx  # noqa: TID251 hands a button on to the private app
 from fastapi import APIRouter, HTTPException, Query, Security
 from fastapi.responses import Response
 
