@@ -46,15 +46,21 @@ jobs:
         with:
           repository: court-vision/data-platform
 
-      # A change to both services has a branch of the same name in each. Called by the backend, it is that pull request's own.
+      # A change to both services has a branch of the same name in each, and the backend's counts while its pull request is open:
+      # a branch left behind would go on testing old tables. Called by the backend, it is that pull request's own.
       - name: Where the tables are written
         id: backend
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          ref=main
           if [ "$GITHUB_REPOSITORY" = court-vision/backend ]; then ref=
-          elif git ls-remote --exit-code --heads https://github.com/court-vision/backend "refs/heads/$BRANCH" > /dev/null; then ref=$BRANCH
-          else ref=main; fi
+          elif [ "$BRANCH" != main ]; then
+            open=$(gh api -X GET repos/court-vision/backend/pulls -f state=open -f head="court-vision:$BRANCH" --jq length)
+            if [ "$open" -gt 0 ]; then ref=$BRANCH; fi
+          fi
+          echo "The tables of the backend's ${ref:-own pull request}"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - name: Checkout the migrations

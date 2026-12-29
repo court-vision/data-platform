@@ -1,4 +1,5 @@
 import os
+import traceback
 from datetime import date, time
 
 import psycopg2
@@ -15,16 +16,11 @@ os.environ.setdefault("NBA_SEASON", "2025-26")
 
 # ---------------------------------------------------------------------------
 # Only a test marked `integration` or `quality` has a database. Any other stands in for what is read or written, but the code
-# around that still takes a connection: this is the one it gets, and nothing can be asked on it.
+# around that still takes a connection: this is the one it gets, and nothing can be asked on it. A test that asks all the same
+# fails, also when the code swallows the error: it would pass without what it means to test.
 # ---------------------------------------------------------------------------
 
-
-class NoDatabase:
-    closed = 0
-    server_version = 160000
-
-    def cursor(self, *_args, **_kwargs):
-        raise psycopg2.OperationalError("this test has no database: mark it `integration`, or stand in for what reads or writes")
+NO_DATABASE = "this test has no database: mark it `integration`, or stand in for what reads or writes"
 
 
 @pytest.fixture(autouse=True)
@@ -34,10 +30,25 @@ def no_database(request):
         return
     from db.base import db
 
+    asked = []
+
+    class NoDatabase:
+        closed = 0
+        server_version = 160000
+
+        def cursor(self, *_args, **_kwargs):
+            asked.append(next((f"{call.filename}:{call.lineno}" for call in reversed(traceback.extract_stack()[:-1])
+                               if "/site-packages/" not in call.filename), "?"))
+            raise psycopg2.OperationalError(NO_DATABASE)
+
     with pytest.MonkeyPatch.context() as patch:         # not the `monkeypatch` fixture: see no_season_game_log
         patch.setattr(db, "_connect", NoDatabase)
         patch.setattr(db, "_close", lambda *_args, **_kwargs: None)
         yield
+        if not db.is_closed():
+            db.close()                                  # or the next test, which may have a database, would take over this one's
+    if asked:
+        pytest.fail(f"{NO_DATABASE}. Asked at {', '.join(dict.fromkeys(asked))}", pytrace=False)
 
 
 # ---------------------------------------------------------------------------

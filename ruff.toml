@@ -24,9 +24,12 @@ external = ["E", "F", "BLE"] # the older notes, for linters that don't run here
 # Waiting
 "asyncio.sleep".msg = "Nothing here waits: answer with when to be asked again, and let Restate keep the time"
 "time.sleep".msg = "Nothing here waits: answer with when to be asked again, and let Restate keep the time"
-# What goes on after the answer
+# What goes on after the answer. `asyncio.to_thread` and a pool of threads are fine while the answer waits for them, and no
+# rule here can tell when it doesn't: that is for whoever reads the change.
 "asyncio.create_task".msg = "A deploy cuts what is left running after the answer: make it a flow's step"
 "asyncio.ensure_future".msg = "A deploy cuts what is left running after the answer: make it a flow's step"
+"asyncio.get_event_loop".msg = "A task put on the loop outlives the answer: make it a flow's step"
+"asyncio.get_running_loop".msg = "A task put on the loop outlives the answer: make it a flow's step"
 "fastapi.background".msg = "A deploy cuts what is left running after the answer: make it a flow's step"
 "fastapi.BackgroundTasks".msg = "A deploy cuts what is left running after the answer: make it a flow's step"
 "starlette.background".msg = "A deploy cuts what is left running after the answer: make it a flow's step"
@@ -36,7 +39,10 @@ external = ["E", "F", "BLE"] # the older notes, for linters that don't run here
 "aiohttp".msg = "Only a client opens a connection: ask the service's client"
 "anthropic".msg = "Only the backend asks Claude: ask the backend"
 "curl_cffi".msg = "Only a client opens a connection: ask the service's client"
+"http.client".msg = "Only a client opens a connection: ask the service's client"
 "httpx".msg = "Only a client opens a connection: ask the service's client"
 "nba_api".msg = "Only a client opens a connection: pipelines/extractors/nba_api.py has the NBA's"
 "requests".msg = "Only a client opens a connection: ask the service's client"
+"socket".msg = "Only a client opens a connection: ask the service's client"
 "urllib.request".msg = "Only a client opens a connection: ask the service's client"
+"urllib3".msg = "Only a client opens a connection: ask the service's client"
