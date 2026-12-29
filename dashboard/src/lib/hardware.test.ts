@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { describeSlice, formatTotalMemory, linePath, MEASURES, newest, roundTop, timeTicks, type HardwareSlice } from "@/lib/hardware"
+import { describeSlice, formatTotalMemory, linePath, MEASURES, newest, roundTop, sliceAt, timeOf, timeTicks, type HardwareSlice } from "@/lib/hardware"
 import { ticks } from "@/lib/runs"
 
 const slice = (at: string, services = 9): HardwareSlice => ({ at, memory: services ? 1600 : null, cpu: services ? 20 : null, services })
@@ -59,5 +59,29 @@ describe("the times", () => {
     const day = { slices: [...quarters("2026-12-28T21:45:00Z", 1), slice("2026-12-28T22:00:00Z", 0), slice("2026-12-28T22:15:00Z", 1)], slice_seconds: 900 }
     expect([0, 1, 2].map((nth) => describeSlice(day, nth))).toEqual(["3:45 PM · 9 services added up", "4:00 PM · nobody said", "The last 15 minutes · 1 service added up"])
     expect([0, 1].map((nth) => describeSlice({ slices: days(2), slice_seconds: 86_400 }, nth))).toEqual(["Dec 27 UTC · 9 services added up", "Today so far, UTC · 9 services added up"])
+  })
+})
+
+describe("a picked time", () => {
+  const from = (at: string) => ({ slices: quarters(at), slice_seconds: 900 })
+  const before = from("2026-12-27T18:00:00Z")
+
+  test("stays the same time while the slices move on with every read", () => {
+    const picked = timeOf(before, 50)
+    expect(new Date(picked).toISOString()).toBe("2026-12-28T06:37:30.000Z")
+    expect(sliceAt(before, picked)).toBe(50)
+    expect(sliceAt(from("2026-12-27T18:07:00Z"), picked)).toBe(50)
+    expect(sliceAt(from("2026-12-27T18:16:00Z"), picked)).toBe(49)
+  })
+
+  test("is none once it has left the window, or before anything was picked", () => {
+    expect(sliceAt(from("2026-12-27T18:16:00Z"), timeOf(before, 0))).toBeNull()
+    expect(sliceAt(before, timeOf(from("2026-12-28T18:00:00Z"), 0))).toBeNull()
+    expect([sliceAt(before, null), sliceAt({ slices: [], slice_seconds: 900 }, 0)]).toEqual([null, null])
+  })
+
+  test("is found in days as well", () => {
+    const week = { slices: days(7), slice_seconds: 86_400 }
+    expect(sliceAt(week, timeOf(week, 3))).toBe(3)
   })
 })

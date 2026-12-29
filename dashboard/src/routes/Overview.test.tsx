@@ -94,18 +94,20 @@ interface Shown {
   search?: string
   routes?: LatencyOverview
   hardware?: Hardware
+  /** The window that is still loading, while `hardware` stands in for it. */
+  loading?: Hardware["window"]
   /** Why the chart's newest read failed. */
   staleHardware?: Error
 }
 
-function render({ lately = now(), stale, month = days(), search = "", routes, hardware, staleHardware }: Shown = {}): string {
+function render({ lately = now(), stale, month = days(), search = "", routes, hardware, loading, staleHardware }: Shown = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
   if (lately instanceof Error) client.getQueryCache().build(client, { queryKey: metricsNowQuery.queryKey }).setState({ status: "error", error: lately })
   else client.setQueryData(metricsNowQuery.queryKey, lately)
   if (stale) client.getQueryCache().find({ queryKey: metricsNowQuery.queryKey })!.setState({ status: "error", error: stale })
   client.setQueryData(metricsQuery("30d").queryKey, month)
   client.setQueryData(["dashboard", "services"], { services: [{ key: "data_platform", name: "Data Platform", ok: true, version: "3f1c2ab", uptime_s: 18_540 }], fetched_at: UNTIL })
-  if (hardware) client.setQueryData(hardwareQuery(hardware.window).queryKey, hardware)
+  if (hardware) client.setQueryData(hardwareQuery(loading ?? hardware.window).queryKey, hardware)
   if (staleHardware) client.getQueryCache().find({ queryKey: hardwareQuery("24h").queryKey })!.setState({ status: "error", error: staleHardware })
   if (routes) client.setQueryData(latencyQuery("24h", "backend").queryKey, routes)
   return renderToStaticMarkup(
@@ -255,8 +257,10 @@ describe("all services together", () => {
   test("it says who the sum is without: not the website, nor one asleep", () => {
     const lately = now({ metrics: ["backend", "features"].map((service) => measured(service, "service.memory", { unit: "MB" })) })
     const said = block(render({ lately, hardware: taken() }))!
-    expect(said).toMatch(/Without data platform, clock, .* and backboard, which don&#x27;t say what they take\./)
+    expect(said).toMatch(/are without data platform, clock, .* and backboard, which haven&#x27;t said what they take in the last 24 hours\./)
     for (const name of ["website", "sqlmate", "backend", "features"]) expect(said.split("which")[0]).not.toContain(name)
+    const one = now({ metrics: ["service.memory", "service.cpu"].map((metric) => measured("clock", metric)) })
+    expect(block(render({ lately: { ...one, metrics: one.metrics.slice(1) }, hardware: taken() }))!.split("which")[0]).not.toContain("clock") // its processor alone counts too
   })
 
   test("before anybody said anything there is no line to draw", () => {
@@ -270,6 +274,13 @@ describe("all services together", () => {
     expect(said).toContain("Could not refresh it: It took over 5 seconds. Showing the last good data.")
     expect(said).toContain("9 services added up")
     expect(block(render({ hardware: taken() }))).not.toContain("Could not refresh")
+  })
+
+  test("while another window loads, the lines on screen keep the name of theirs", () => {
+    const said = block(render({ search: "?hardware=7d", loading: "7d", hardware: taken() }))!
+    expect(said).toContain("the last 24h, while 7d loads")
+    expect(said).toMatch(pressed("7d"))
+    expect(block(render({ hardware: taken() }))).not.toContain("loads")
   })
 
   test("the window is its own, and a service that is picked takes its place", () => {

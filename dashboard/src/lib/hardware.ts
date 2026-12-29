@@ -101,6 +101,18 @@ export function newest(slices: readonly HardwareSlice[]): number {
   return nth
 }
 
+/** The time in the middle of a slice. What is picked is kept as this and not as the slice's number, since the slices move on with every read. */
+export function timeOf({ slices, slice_seconds }: Pick<Hardware, "slices" | "slice_seconds">, nth: number): number {
+  return Date.parse(slices[nth].at) + slice_seconds * 500
+}
+
+/** The slice that a time is in, or null once it has left the window. */
+export function sliceAt({ slices, slice_seconds }: Pick<Hardware, "slices" | "slice_seconds">, time: number | null): number | null {
+  if (time === null || slices.length === 0) return null
+  const nth = Math.floor((time - Date.parse(slices[0].at)) / (slice_seconds * 1000))
+  return nth >= 0 && nth < slices.length ? nth : null
+}
+
 /** What the numbers beside the lines are of: when, and how many services they add up. */
 export function describeSlice({ slices, slice_seconds }: Pick<Hardware, "slices" | "slice_seconds">, nth: number): string {
   const { at, services } = slices[nth]
@@ -109,7 +121,9 @@ export function describeSlice({ slices, slice_seconds }: Pick<Hardware, "slices"
   return `${when} · ${services === 0 ? "nobody said" : `${services} ${services === 1 ? "service" : "services"} added up`}`
 }
 
-/** Who runs on Railway and says nothing of what it takes, so that the sum is without it. The website runs at Vercel, and one asleep takes nothing. */
+/** Who runs on Railway and said nothing of what it takes in the last 24 hours, so that the newest sum is without it. The website runs at Vercel, and one asleep takes nothing. */
 export function notIn(readings: Iterable<Reading>): string[] {
-  return [...readings].filter(({ service, state, memory }) => service.key !== "website" && state !== "asleep" && memory === null).map(({ service }) => service.label)
+  return [...readings]
+    .filter(({ service, state, memory, cpu }) => service.key !== "website" && state !== "asleep" && memory === null && cpu === null)
+    .map(({ service }) => service.label)
 }

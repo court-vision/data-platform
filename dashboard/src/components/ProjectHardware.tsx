@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import { Block, Choice, Notice } from "@/components/blocks"
 import { useHardware } from "@/hooks/useMetrics"
-import { describeSlice, linePath, MEASURES, newest, place, roundTop, timeTicks, WINDOWS, type Hardware, type HardwareWindow, type Measure } from "@/lib/hardware"
+import { describeSlice, linePath, MEASURES, newest, place, roundTop, sliceAt, timeOf, timeTicks, WINDOWS, type Hardware, type HardwareWindow, type Measure } from "@/lib/hardware"
 import { roveIndex, ticks } from "@/lib/runs"
 import c from "./chart.module.css"
 import h from "./hardware.module.css"
@@ -11,7 +11,7 @@ import s from "./sheet.module.css"
 interface Props {
   window: HardwareWindow
   onWindow: (value: HardwareWindow) => void
-  /** The services that the sum is without. */
+  /** The services that the newest sum is without. */
   notIn: readonly string[]
 }
 
@@ -22,9 +22,10 @@ export function ProjectHardware({ window, onWindow, notIn }: Props) {
   return (
     <Block
       title="All services together"
-      note="memory and processor, added up"
+      // The last window's lines stay while another loads, under their own name
+      note={data && data.window !== window ? `the last ${data.window}, while ${window} loads` : "memory and processor, added up"}
       right={<Choice label="Over" options={WINDOWS} value={window} onChange={onWindow} />}
-      text={said && notIn.length > 0 && `Without ${listed(notIn)}, which ${notIn.length === 1 ? "doesn't" : "don't"} say what ${notIn.length === 1 ? "it takes" : "they take"}.`}
+      text={said && notIn.length > 0 && `The newest numbers are without ${listed(notIn)}, which ${notIn.length === 1 ? "hasn't said what it takes" : "haven't said what they take"} in the last 24 hours.`}
     >
       {data && error && <Notice>Could not refresh it: {error.message} Showing the last good data.</Notice>}
       {said ? (
@@ -42,10 +43,11 @@ function listed(names: readonly string[]): string {
 
 /** One line above the other, since a GB and a percent have no scale in common. The pointer or the arrow keys pick a time in both. */
 function Lines({ data }: { data: Hardware }) {
-  const [picked, setPicked] = useState<number | null>(null)
+  // Two times, so that the pointer leaves behind what the keys picked
+  const [pointed, setPointed] = useState<number | null>(null)
+  const [keyed, setKeyed] = useState<number | null>(null)
   const { slices } = data
-  // Another window can have fewer slices than the one picked in the last
-  const active = picked !== null && picked < slices.length ? picked : null
+  const active = sliceAt(data, pointed ?? keyed)
   const shown = active ?? newest(slices)
 
   function onKeyDown(event: KeyboardEvent) {
@@ -53,12 +55,13 @@ function Lines({ data }: { data: Hardware }) {
     const next = roveIndex(event.key, shown, slices.length)
     if (next == null) return
     event.preventDefault() // the arrows, Home and End would scroll the page
-    setPicked(next)
+    setPointed(null)
+    setKeyed(timeOf(data, next))
   }
 
   function onPointer(event: PointerEvent) {
     const { left, width } = event.currentTarget.getBoundingClientRect()
-    setPicked(Math.max(0, Math.min(slices.length - 1, Math.floor(((event.clientX - left) / width) * slices.length))))
+    setPointed(timeOf(data, Math.max(0, Math.min(slices.length - 1, Math.floor(((event.clientX - left) / width) * slices.length)))))
   }
 
   return (
@@ -69,10 +72,10 @@ function Lines({ data }: { data: Hardware }) {
         tabIndex={0}
         aria-label="Memory and processor of all services together, oldest first. Arrow keys move through the time."
         onKeyDown={onKeyDown}
-        onBlur={() => setPicked(null)}
+        onBlur={() => setKeyed(null)}
       >
         {MEASURES.map((measure) => (
-          <Line key={measure.key} measure={measure} slices={slices} shown={shown} active={active} onPointer={onPointer} onLeave={() => setPicked(null)} />
+          <Line key={measure.key} measure={measure} slices={slices} shown={shown} active={active} onPointer={onPointer} onLeave={() => setPointed(null)} />
         ))}
         <div className={h.times} aria-hidden>
           {timeTicks(data).map(({ at, label }) => (
