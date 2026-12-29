@@ -456,8 +456,9 @@ def _injury(row: Row) -> dict[str, Optional[str]]:
 
 def week_reports(rosters: Iterable[Row], injuries: Iterable[Row], charts: Mapping[Key, int], games: Iterable[Row],
                  lines: Lines, slate: Slate, ids: Ids, weeks: Iterable[Row] = ()) -> list[dict]:
-    """What was known of a player before a week's games. One on a practice squad or let go has a row only when something
-    else is known of him, and a team's week off has none. `weeks` is what they did (`player_weeks`): the team he played for
+    """What was known of a player before a week's games. One let go has a row only when something else is known of him, and
+    a team's week off has none. One on a practice squad has his: ESPN lists him with the team, and nobody could tell him
+    from its own players without it. `weeks` is what they did (`player_weeks`): the team he played for
     is the one his row carries, on a week he was moved between two."""
     played_for = {(w["player_id"], w["season"], w["week"]): w["team"] for w in weeks}
     out: dict[Key, dict] = {}
@@ -497,5 +498,5 @@ def week_reports(rosters: Iterable[Row], injuries: Iterable[Row], charts: Mappin
         if mine["position"] == "QB" and (mine["team"], key[1], key[2]) in has_named:
             mine["starter"] = key in named
     return [mine for key, mine in out.items()
-            if mine["roster_status"] not in ("DEV", "CUT") or key in played_for or mine["starter"] or mine["espn_line"]
+            if mine["roster_status"] != "CUT" or key in played_for or mine["starter"] or mine["espn_line"]
             or mine["depth_rank"] is not None or mine["report_status"] or mine["practice"]]

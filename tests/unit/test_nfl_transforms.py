@@ -146,11 +146,15 @@ class TestWhatWasKnown:
         assert (row["espn_line"], row["starter"], rows[MAHOMES, 15]["starter"]) == ({"rush_yds": 80.5}, None, True)
         assert (MAHOMES, 16) not in rows                            # his team has that week off
 
-    def test_a_practice_squad_only_when_something_else_is_known(self):
-        rosters = [roster("00-B", "ATL", "RB", "DEV"), roster("00-K", "KC", "TE", "DEV")]
+    def test_a_player_let_go_only_when_something_else_is_known(self):
+        rosters = [roster("00-B", "ATL", "RB", "CUT"), roster("00-K", "KC", "TE", "CUT")]
         assert self.reports(rosters) == {}
         rows = self.reports(rosters, lines={(BIJAN, 2026, 15): ("ATL", "RB", {"rush_yds": 9}), (KELCE, 2026, 15): ("KC", "TE", {})})
         assert set(rows) == {(BIJAN, 15)}
+
+    def test_a_practice_squad_is_said_to_be_one(self):
+        rows = self.reports([roster("00-B", "ATL", "RB", "DEV")], lines={(BIJAN, 2026, 15): ("ATL", "RB", {})})
+        assert (rows[BIJAN, 15]["roster_status"], rows[BIJAN, 15]["espn_line"]) == ("DEV", {})
 
     def test_a_player_moved_in_the_week_goes_with_the_team_he_played_for(self):
         rosters = [roster("00-B", "KC", "RB", "RES"), roster("00-B", "ATL", "RB", "ACT")]
