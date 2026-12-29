@@ -19,7 +19,8 @@ from contextlib import asynccontextmanager
 
 import metrics_client
 from fastapi import FastAPI
-from metrics_client.asgi import Timed
+from metrics_client import hardware
+from metrics_client.asgi import QUIET, Timed, when_asked
 
 from core.middleware import setup_middleware
 from core.db_middleware import DatabaseMiddleware
@@ -30,6 +31,7 @@ from core.settings import settings
 from core.telemetry import init_sentry
 from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
+from services import database_hardware
 from services.cut_runs import close_cut_runs
 from api.v1 import pipelines, dashboard, latency, metrics, projections, quality, cron, availability, ai_spend, model_scores, night_prices, live_plays, flows, engine, website
 
@@ -86,7 +88,7 @@ app = FastAPI(
 app.add_middleware(RequestContextMiddleware)  # correlation id + one http_request log line
 app.add_middleware(DatabaseMiddleware)        # per-request connection on the loop thread
 setup_middleware(app)                         # exception handlers + CORS
-app.add_middleware(Timed)                     # how long each request took, all of the above included
+app.add_middleware(Timed, quiet={*QUIET, "/hardware/database"})       # how long each request took, all of the above included
 
 # Routes
 app.include_router(pipelines.router, prefix="/v1/internal")
@@ -121,3 +123,8 @@ async def ping():
 @app.get("/health")
 async def health():
     return await health_response()
+
+
+# How much memory and processor this service's container takes, and Postgres's: gofer's clock says when to look
+app.add_route("/hardware", when_asked(hardware.look), methods=["POST"])
+app.add_route("/hardware/database", when_asked(database_hardware.look), methods=["POST"])

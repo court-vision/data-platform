@@ -497,6 +497,7 @@ A game night's rows in `nba.games` that are not final are reported by two checks
 | `GET` | `/` | Service info |
 | `GET` | `/ping` | Liveness only; never touches the database. On the public port it answers for both processes (503 when the private one refuses, or answers with an error), and is Railway's health check |
 | `GET` | `/health` | Readiness: `200 {"status":"ok",...}` or `503 {"status":"degraded",...}` with `service`, `version`, `environment`, `uptime_s` and `checks` (`database` gates; `calendar` is informational; the public port adds `private_server`, which also gates). What gates is also the metric `health`, which alerts after two failures in a row (see [Alerting](#alerting)). The watcher goes by the status code; CI asserts `.status == "ok"` |
+| `POST` | `/hardware`, `/hardware/database` | A reading of how much memory and processor this service's container takes, and Postgres's, sent to the metrics proxy. gofer's clock asks every five minutes, with `METRICS_TOKEN` as a bearer. On the private port only; answers 204 |
 
 ## Pipeline Architecture
 
@@ -644,7 +645,7 @@ A metric or a check is declared at the top of the module it is about, with its r
 | `espn_id.clash` | Whether every ESPN id went to the player it was matched to. One that another row of `nba.players` holds is left there, and his line is stored without it | Warning, one |
 | `board.prices` | A board stored in the morning has enough players (`services/price_checks.py`) | Warning, one |
 | `night.prices` | Every team still to play tonight has at least 10 players with a price, and at most 10 of those asked about have none | Warning, two in a row |
-| `database.memory`, `database.cpu` | What Postgres's container takes, which the database reads from its own files for us: memory in MB, processor in percent of one core. Once in five minutes, after a `GET /health` has answered (`services/database_hardware.py`) | None |
+| `database.memory`, `database.cpu` | What Postgres's container takes, which the database reads from its own files for us: memory in MB, processor in percent of one core. One each time gofer's clock asks for it, at `POST /hardware/database` (`services/database_hardware.py`) | None |
 
 All but the last three rows and `quality.check` are in `services/ops_checks.py`.
 

@@ -2,24 +2,21 @@
 How much memory and processor Postgres's container takes: `database.memory` and `database.cpu`.
 
 Every service reads that of its own container (`metrics_client.hardware`). Nothing of ours runs in the database's, so this
-service asks the database for the same files, and pushes what they say as it pushes everything else. /health asks for it
-each time and has already answered by then (core/health.py): a look counts for five minutes, and any other call does nothing.
+service asks the database for the same files, and pushes what they say as it pushes everything else. gofer's clock says when,
+at `POST /hardware/database` (main.py), beside the one for this service's own container.
 
-Only a superuser may read a file of the server, which the user in this service's DATABASE_URL is. Declared in a module that
-both processes import, for the reason that services/price_checks.py gives.
+Only a superuser may read a file of the server, which the user in this service's DATABASE_URL is. Both processes import this
+module, though only the private one is asked, for the reason that services/price_checks.py gives.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
-from cv_core.logging import get_logger
 from metrics_client import metric
-from metrics_client.container import Container
+from metrics_client.hardware import Container
 
 from db.base import db
-
-log = get_logger("database_hardware")
 
 MEMORY = metric("database.memory", "The memory that Postgres's container takes, with the files that are kept in it", unit="MB")
 CPU = metric("database.cpu", "How much of a processor's core Postgres's container took since the last look", unit="% of a core")
@@ -35,13 +32,9 @@ _postgres = Container(_file)
 
 
 def look() -> None:
-    try:
-        if (seen := _postgres.look()) is None:
-            return
-        once = f"postgres {seen.slot}"      # both processes look
-        if seen.memory is not None:
-            MEMORY.ok(value=seen.memory, at=seen.at, once=once)
-        if seen.cpu is not None:
-            CPU.ok(value=seen.cpu, at=seen.at, once=once)
-    except Exception:
-        log.exception("database_hardware_not_measured")
+    """Raises when the database can't be asked, which the clock then hears."""
+    seen = _postgres.look()
+    if seen.memory is not None:
+        MEMORY.ok(value=seen.memory, at=seen.at)
+    if seen.cpu is not None:
+        CPU.ok(value=seen.cpu, at=seen.at)
