@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
+from circuitbreaker import CircuitBreakerMonitor
 
 from cv_core.resilience import ClientError, NetworkError, ServerError
 from pipelines.extractors import espn
@@ -34,6 +35,13 @@ class Espn(BaseHTTPRequestHandler):
         pass
 
 
+@pytest.fixture(autouse=True)
+def circuit():
+    """Closed again after each test: the failures here are nobody else's."""
+    yield
+    CircuitBreakerMonitor.get("espn_api")._CircuitBreaker__call_succeeded()
+
+
 @pytest.fixture
 def server(monkeypatch):
     with ThreadingHTTPServer(("127.0.0.1", 0), Espn) as server:
@@ -60,6 +68,7 @@ def test_one_connection_serves_them_all_and_no_sign_in_goes_with_the_next(server
     assert paths[:2] == ("/2027/555?view=mTeam&view=mMatchup&scoringPeriodId=67", "/2027/555?view=mTeam")
     assert sign_ins == ("espn_s2=mine; SWID={1}", "espn_s2=yours; SWID={2}", "espn_s2=expired; SWID={3}", "espn_s2=; SWID=")
     assert len(set(connections)) == 1
+    assert not [*espn._leagues.cookies.jar]         # none is kept, for whichever of ESPN's hosts
 
 
 def answers(monkeypatch, handler) -> None:
