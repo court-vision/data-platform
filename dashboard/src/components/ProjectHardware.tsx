@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent, type PointerEvent } from "react"
 
-import { Block, Choice } from "@/components/blocks"
+import { Block, Choice, Notice } from "@/components/blocks"
 import { useHardware } from "@/hooks/useMetrics"
 import { describeSlice, linePath, MEASURES, newest, place, roundTop, timeTicks, WINDOWS, type Hardware, type HardwareWindow, type Measure } from "@/lib/hardware"
 import { roveIndex, ticks } from "@/lib/runs"
@@ -26,6 +26,7 @@ export function ProjectHardware({ window, onWindow, notIn }: Props) {
       right={<Choice label="Over" options={WINDOWS} value={window} onChange={onWindow} />}
       text={said && notIn.length > 0 && `Without ${listed(notIn)}, which ${notIn.length === 1 ? "doesn't" : "don't"} say what ${notIn.length === 1 ? "it takes" : "they take"}.`}
     >
+      {data && error && <Notice>Could not refresh it: {error.message} Showing the last good data.</Notice>}
       {said ? (
         <Lines data={data} />
       ) : (

@@ -94,9 +94,11 @@ interface Shown {
   search?: string
   routes?: LatencyOverview
   hardware?: Hardware
+  /** Why the chart's newest read failed. */
+  staleHardware?: Error
 }
 
-function render({ lately = now(), stale, month = days(), search = "", routes, hardware }: Shown = {}): string {
+function render({ lately = now(), stale, month = days(), search = "", routes, hardware, staleHardware }: Shown = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
   if (lately instanceof Error) client.getQueryCache().build(client, { queryKey: metricsNowQuery.queryKey }).setState({ status: "error", error: lately })
   else client.setQueryData(metricsNowQuery.queryKey, lately)
@@ -104,6 +106,7 @@ function render({ lately = now(), stale, month = days(), search = "", routes, ha
   client.setQueryData(metricsQuery("30d").queryKey, month)
   client.setQueryData(["dashboard", "services"], { services: [{ key: "data_platform", name: "Data Platform", ok: true, version: "3f1c2ab", uptime_s: 18_540 }], fetched_at: UNTIL })
   if (hardware) client.setQueryData(hardwareQuery(hardware.window).queryKey, hardware)
+  if (staleHardware) client.getQueryCache().find({ queryKey: hardwareQuery("24h").queryKey })!.setState({ status: "error", error: staleHardware })
   if (routes) client.setQueryData(latencyQuery("24h", "backend").queryKey, routes)
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -260,6 +263,13 @@ describe("all services together", () => {
     const none = taken({ slices: taken().slices.slice(0, 1) })
     expect(block(render({ hardware: none }))).toContain("No service said what it takes in this time.")
     expect(block(render())).toContain("Adding them up")
+  })
+
+  test("a read that fails says so, and the last good lines stay", () => {
+    const said = block(render({ hardware: taken(), staleHardware: new Error("It took over 5 seconds.") }))!
+    expect(said).toContain("Could not refresh it: It took over 5 seconds. Showing the last good data.")
+    expect(said).toContain("9 services added up")
+    expect(block(render({ hardware: taken() }))).not.toContain("Could not refresh")
   })
 
   test("the window is its own, and a service that is picked takes its place", () => {
