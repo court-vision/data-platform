@@ -17,8 +17,8 @@ the box scores is brought forward by it). And when one of the night's pipelines 
 schedule, what is timed by it is told (services/schedule_change.py). An answer can be lost, so each look
 tells what no answer has yet, the one that closes the night and any after it included.
 
-Until the event bus goes, the post-game route (api/v1/pipelines.py) does all this for a `slate.final`
-event, and still is what a forced run or a backfill is.
+A run by hand and a backfill are the post-game route's (api/v1/pipelines.py), which has no part in this: a look
+finds in the database what one of them did.
 """
 
 from __future__ import annotations
