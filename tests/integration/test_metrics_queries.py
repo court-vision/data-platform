@@ -258,15 +258,17 @@ def test_what_all_services_took_counts_each_once_however_often_it_spoke(metric_t
     takes(3, 700, 20, service="data-platform", kind="database")     # Postgres, which data-platform speaks for
     takes(16, 90, service="features")                               # the quarter before: only one, and no word of its processor
     lately(3, "api.request", value=9999)
+    lately(50, "service.cpu", value=7)                              # its memory couldn't be read
     takes(24 * 60, 9999)                                            # just before the window
     takes(-1, 9999)                                                 # after it
 
     found = build_hardware("24h", NOW)
     assert (len(found.slices), found.slice_seconds) == (96, 900)
-    before, last = found.slices[-2:]
+    half, _, before, last = found.slices[-4:]
     assert (last.at, last.memory, last.cpu, last.services) == (NOW - timedelta(minutes=15), 500 + 100 + 360 + 700, 3 + 10 + 5 + 20, 4)
     assert (before.memory, before.cpu, before.services) == (90, None, 1)
-    assert all((s.memory, s.cpu, s.services) == (None, None, 0) for s in found.slices[:-2])
+    assert (half.memory, half.cpu, half.services) == (None, 7, 1)
+    assert all((s.memory, s.cpu, s.services) == (None, None, 0) for s in (*found.slices[:-4], found.slices[-3]))
 
 
 def test_more_than_a_day_is_added_up_from_the_daily_totals(metric_tables):

@@ -193,7 +193,7 @@ _CPU = ("service.cpu", "database.cpu")
 
 _HARDWARE_SQL = """
 SELECT slice, sum(mean) FILTER (WHERE metric = ANY(%(memory)s)), sum(mean) FILTER (WHERE metric = ANY(%(cpu)s)),
-       count(*) FILTER (WHERE metric = ANY(%(memory)s))
+       count(DISTINCT (service, split_part(metric, '.', 1)))
 FROM ({means}) AS said
 GROUP BY slice
 """

@@ -27,6 +27,7 @@ describe("the line", () => {
   test("the newest slice is the last that somebody spoke in", () => {
     expect(newest([slice("a"), slice("b"), slice("c", 0)])).toBe(1)
     expect(newest([slice("a", 0)])).toBe(-1)
+    expect(newest([slice("a"), { ...slice("b"), memory: null }])).toBe(1) // the processor alone is something too
   })
 })
 

@@ -96,7 +96,7 @@ export function timeTicks({ slices, slice_seconds }: Pick<Hardware, "slices" | "
 /** The newest slice that somebody said something in, or -1. */
 export function newest(slices: readonly HardwareSlice[]): number {
   let nth = slices.length - 1
-  while (nth >= 0 && slices[nth].memory == null) nth -= 1
+  while (nth >= 0 && slices[nth].memory == null && slices[nth].cpu == null) nth -= 1
   return nth
 }
 
