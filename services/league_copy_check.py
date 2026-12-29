@@ -34,21 +34,24 @@ SAID = 10       # differences written out in the log
 FACTS = ("fullName", "defaultPositionId", "eligibleSlots", "injured", "injuryStatus", "proTeamId")
 
 
-async def when_due(league_id: int, copied: league_copy.Copied, espn: ESPNExtractor, mark: Optional[str]) -> Optional[str]:
+async def when_due(league_id: int, copied: league_copy.Copied, espn: ESPNExtractor,
+                   mark: Optional[str]) -> tuple[Optional[str], league_copy.Copied]:
     """Compare the league if half an hour has gone by since the time in `mark`. The mark from here on, or None
-    when it stands. Never raises: whatever became of the check, the copy is as good as it was."""
+    when it stands, and what the copy was last: the check may have looked again. Never raises: whatever became of the
+    check, the copy is as good as it was."""
     now = datetime.now(timezone.utc)
     if mark is not None and now - datetime.fromisoformat(mark) < EVERY:
-        return None
+        return None, copied
     try:
-        await _compare(league_id, copied, copied.period + int(now.timestamp() // EVERY.total_seconds()) % PERIODS, espn)
+        copied = await _compare(league_id, copied, copied.period + int(now.timestamp() // EVERY.total_seconds()) % PERIODS, espn)
     except Exception as failed:
         log.warning("league_copy_not_compared", league_id=league_id, error=str(failed)[:300],
                     error_type=type(failed).__name__)
-    return now.isoformat()
+    return now.isoformat(), copied
 
 
-async def _compare(league_id: int, copied: league_copy.Copied, period: int, espn: ESPNExtractor) -> None:
+async def _compare(league_id: int, copied: league_copy.Copied, period: int,
+                   espn: ESPNExtractor) -> league_copy.Copied:
     known, member = copied.known, copied.read_as
     found: list[dict] = []
     for again in (False, True):
@@ -58,20 +61,23 @@ async def _compare(league_id: int, copied: league_copy.Copied, period: int, espn
             espn.ask_league, known.espn_id, member.espn_s2, member.swid, known.season, league_copy.FREE_AGENT_VIEWS,
             league_copy.FREE_AGENT_PERIOD, headers=league_copy.FREE_AGENTS_ALONE)
         if again:
-            await league_copy.refresh(league_id, espn)
+            copied = await league_copy.refresh(league_id, espn) or copied
+            if copied.ahead_owed:       # a move, just now: there is nothing to hold it against yet
+                return copied
         copy = await run_in_db_thread(copies.read, league_id, period)
         if copy is None:
             log.info("league_copy_not_kept", league_id=league_id, period=period)
-            return
+            return copied
         found = differences(live, copy.answer) + free_differences(
             league_copy.free_agents(listed.payload or {}), copy.free_agents or [])
         if not found:
             log.info("league_copy_compared", league_id=league_id, period=period, copy_version=copy.version,
                      teams=len(live.get("teams") or []), free_agents=len(copy.free_agents or []), settled=again)
             ops_checks.LEAGUE_COPY.ok(league=league_id)
-            return
+            return copied
     log.error("league_copy_off", league_id=league_id, period=period, count=len(found), first=found[:SAID])
     ops_checks.LEAGUE_COPY.failed(f"{len(found)} differences in period {period}", league=league_id)
+    return copied
 
 
 def differences(live: dict, copy: dict) -> list[dict[str, Any]]:
