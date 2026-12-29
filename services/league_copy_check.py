@@ -6,7 +6,8 @@ agents, read again without their fingerprint.
 
 One that differs is looked at again first, since the league may have changed between the two reads. If it still
 differs it is logged as `league_copy_off`, an error, with what differs, and the check `league.copy` fails; otherwise
-it is logged as `league_copy_compared`.
+it is logged as `league_copy_compared`. A turn that could compare nothing says that too, as an ordinary no: the check
+alerts when it hears nothing at all.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ async def when_due(league_id: int, copied: league_copy.Copied, espn: ESPNExtract
     except Exception as failed:
         log.warning("league_copy_not_compared", league_id=league_id, error=str(failed)[:300],
                     error_type=type(failed).__name__)
+        ops_checks.LEAGUE_COPY.refused("the comparison didn't come through", league=league_id)
     return now.isoformat(), copied
 
 
@@ -63,10 +65,12 @@ async def _compare(league_id: int, copied: league_copy.Copied, period: int,
         if again:
             copied = await league_copy.refresh(league_id, espn) or copied
             if copied.ahead_owed:       # a move, just now: there is nothing to hold it against yet
+                ops_checks.LEAGUE_COPY.refused("the league has just moved", league=league_id)
                 return copied
         copy = await run_in_db_thread(copies.read, league_id, period)
         if copy is None:
             log.info("league_copy_not_kept", league_id=league_id, period=period)
+            ops_checks.LEAGUE_COPY.refused("the copy has no such day", league=league_id)
             return copied
         found = differences(live, copy.answer) + free_differences(
             league_copy.free_agents(listed.payload or {}), copy.free_agents or [])
