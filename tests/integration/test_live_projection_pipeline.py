@@ -438,13 +438,12 @@ def _graded(monkeypatch, early: float, late: float):
     """The refit's samples: questionable regulars over nine dates, playing `early` of the time on the
     first six and `late` on the last three."""
     from services import status_refit
-    from services.status_chances import Sample
 
     dates = [TODAY - timedelta(days=10 - i) for i in range(9)]
-    samples = [Sample(day, "questionable", k < round(10 * (early if i < 6 else late)), True, STARTER)
+    samples = [{"player_id": STARTER, "game_date": day.isoformat(), "status": "questionable",
+                "played": k < round(10 * (early if i < 6 else late))}
                for i, day in enumerate(dates) for k in range(10)]
-    monkeypatch.setattr(status_refit, "collect_samples",
-                        lambda since, until, now, reads: ({"morning": samples}, set(dates)))
+    monkeypatch.setattr(status_refit, "collect_samples", lambda since, until, now: (samples, set(dates)))
 
 
 def test_the_morning_refits_once_a_day_and_reads_the_table_it_adopted(monkeypatch, status_chances, engine):
@@ -483,6 +482,36 @@ def test_a_refit_that_loses_to_the_hand_set_table_is_stored_and_not_read(monkeyp
     (adopted,), = db.execute_sql("SELECT adopted FROM nba.status_chances").fetchall()
     assert not adopted
     assert _rows()[STARTER].raw["version"] == f"{VERSION}+status-fixed"
+
+
+def test_the_page_shows_the_chances_prices_use(monkeypatch, status_chances, engine):
+    from services.status_chances import build
+
+    # no fit yet: every chance is the one set by hand
+    shown = build()
+    assert (shown.fitted_on, shown.passed_over, shown.brier_fitted) == (None, None, None)
+    assert [(row.status, row.hand_set, row.regulars.chance, row.others.fitted) for row in shown.statuses] == [
+        ("out", 0.0, 0.0, False), ("doubtful", 0.05, 0.05, False), ("questionable", 0.15, 0.15, False),
+        ("day_to_day", 0.5, 0.5, False), ("probable", 0.9, 0.9, False)]
+
+    _graded(monkeypatch, 0.6, 0.6)
+    assert _run().status == ApiStatus.SUCCESS
+    shown = build()
+    assert (shown.fitted_on, shown.dates, shown.passed_over) == (TODAY, 9, None)
+    assert (shown.since, shown.until) == (TODAY - timedelta(days=10), TODAY - timedelta(days=2))
+    assert shown.test_players == 30 and shown.brier_fitted < shown.brier_hand_set
+    questionable = next(row for row in shown.statuses if row.status == "questionable")
+    # a regular's comes from the fit; nobody else had the status, so theirs is the one set by hand
+    assert questionable.regulars.model_dump() == {"chance": 0.6, "fitted": True, "players": 90, "played": 54}
+    assert questionable.others.model_dump() == {"chance": 0.15, "fitted": False, "players": 0, "played": 0}
+
+    # a newer fit that did worse is told of, and the one in use stays
+    db.execute_sql("INSERT INTO nba.status_chances (fitted_on, read, chances, samples, adopted) "
+                   "VALUES (%s, 'morning', '{\"regular\": {\"questionable\": 0.1}}', '{}', false)",
+                   (TODAY + timedelta(days=1),))
+    later = build()
+    assert (later.fitted_on, later.passed_over) == (TODAY, TODAY + timedelta(days=1))
+    assert later.statuses == shown.statuses
 
 
 def test_a_refit_that_fails_leaves_the_table_in_use(monkeypatch, status_chances):

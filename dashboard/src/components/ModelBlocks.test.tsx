@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
-import { ChanceBlock, Findings, GroupsBlock, ModelTiles, NightBlock, StatsBlock } from "@/components/ModelBlocks"
-import type { ModelMeasure, ModelNight, ModelNightDetail, ModelNightPlayer, ModelScorecard, NightOrder } from "@/lib/model"
+import { ChanceBlock, Findings, GroupsBlock, ModelTiles, NightBlock, StatsBlock, StatusBlock } from "@/components/ModelBlocks"
+import type {
+  ModelMeasure,
+  ModelNight,
+  ModelNightDetail,
+  ModelNightPlayer,
+  ModelScorecard,
+  ModelStatusChances,
+  NightOrder,
+} from "@/lib/model"
 
 // No DOM and no network: the blocks render to markup from data made by hand, and are read as text.
 
@@ -77,6 +85,55 @@ describe("the misses", () => {
     expect(html).toContain("Over everyone we said 62.6% and 62.3% played; the Brier score is 0.111")
     expect(html).toContain("90 to 97% 1,183 94.0% 86.1% +7.9")
     expect(renderToStaticMarkup(<ChanceBlock data={card({ chance: null })} />)).toBe("")
+  })
+})
+
+describe("what prices use for each injury status", () => {
+  const nobody = { chance: 0.5, fitted: false, players: 0, played: 0 }
+  const chances: ModelStatusChances = {
+    fitted_on: "2026-12-28", since: "2026-10-29", until: "2026-12-27", dates: 52, test_players: 1673, brier_hand_set: 0.299,
+    brier_fitted: 0.172, passed_over: null,
+    statuses: [
+      {
+        status: "out", hand_set: 0, regulars: { chance: 0, fitted: false, players: 506, played: 54 },
+        others: { chance: 0, fitted: false, players: 1933, played: 20 },
+      },
+      {
+        status: "questionable", hand_set: 0.15, regulars: { chance: 0.5722, fitted: true, players: 194, played: 111 },
+        others: { chance: 0.0789, fitted: true, players: 190, played: 15 },
+      },
+      { status: "day_to_day", hand_set: 0.5, regulars: nobody, others: { ...nobody, players: 12, played: 1 } },
+    ],
+  }
+
+  test("the fitted number, what it rests on and the one set by hand, which stands in gray where there is no fit", () => {
+    const node = <StatusBlock data={chances} error={null} />
+    const html = render(node)
+    expect(html).toContain("fitted Dec 28 on 52 game days, Oct 29 to Dec 27")
+    expect(html).toContain("Out 0% 54 of 506 0% 20 of 1,933 0%")
+    expect(html).toContain("Questionable 57% 111 of 194 8% 15 of 190 15%")
+    expect(html).toContain("Day-to-day 50% — 50% 1 of 12 50%")
+    expect(html).toContain("On 1,673 players it had not seen, the fit&#x27;s Brier score was 0.172 and the hand-set numbers&#x27; 0.299")
+    expect(html).not.toContain("did worse")
+    const cells = renderToStaticMarkup(node)
+    expect(cells).toContain('<td class="num ">57%</td>')
+    expect(cells).toContain('<td class="num muted">50%</td>')
+  })
+
+  test("a newer fit that did worse, and no fit at all", () => {
+    expect(render(<StatusBlock data={{ ...chances, passed_over: "2026-12-29" }} error={null} />)).toContain(
+      "The fit of Dec 29 did worse than the hand-set numbers, so it isn&#x27;t used.",
+    )
+    const none = { ...chances, fitted_on: null, since: null, until: null, dates: 0, test_players: 0, brier_hand_set: null, brier_fitted: null }
+    const html = render(<StatusBlock data={none} error={null} />)
+    expect(html).toContain("set by hand: no fit is in use")
+    expect(html).not.toContain("Brier")
+  })
+
+  test("a read that failed says so, over the last good numbers when there are some", () => {
+    const error = new Error("502 Bad Gateway")
+    expect(render(<StatusBlock data={undefined} error={error} />)).toContain("Could not load the chances by injury status: 502 Bad Gateway")
+    expect(render(<StatusBlock data={chances} error={error} />)).toContain("Showing the last good data. Status at 10 AM ET")
   })
 })
 

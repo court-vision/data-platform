@@ -11,6 +11,8 @@ export type ModelChanceBin = Schemas["ModelChanceBin"]
 export type ModelNightDetail = Schemas["ModelNightDetail"]
 export type ModelNightPlayer = Schemas["ModelNightPlayer"]
 export type ModelPrice = Schemas["ModelPrice"]
+export type ModelStatusChances = Schemas["ModelStatusChances"]
+export type ModelStatusRole = Schemas["ModelStatusRole"]
 
 // ---------------------------------------------------------------- what is on screen
 
@@ -153,6 +155,25 @@ export function binLabel(bin: Pick<ModelChanceBin, "from_chance" | "to_chance">)
 }
 
 // ---------------------------------------------------------------- the chart's scale
+
+// ---------------------------------------------------------------- by injury status
+
+const STATUS_LABELS: Record<string, string> = {
+  out: "Out",
+  doubtful: "Doubtful",
+  questionable: "Questionable",
+  day_to_day: "Day-to-day",
+  probable: "Probable",
+}
+
+export function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status
+}
+
+/** "111 of 194", or "—" when nobody had the status. */
+export function formatPlayed(role: Pick<ModelStatusRole, "players" | "played">): string {
+  return role.players === 0 ? "—" : `${role.played.toLocaleString()} of ${role.players.toLocaleString()}`
+}
 
 // ---------------------------------------------------------------- one night
 

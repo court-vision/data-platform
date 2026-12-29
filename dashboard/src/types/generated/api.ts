@@ -486,94 +486,6 @@ export interface NewsClaimWord {
   status: string;
 }
 
-/** Response for GET /v1/dashboard/availability/status-chances. */
-export interface StatusChancesResponse {
-  data: StatusChances;
-  message: string;
-  status: string;
-}
-
-export interface StatusChances {
-  /** False until a covered date's games have their lines in */
-  available: boolean;
-  /** Covered game dates with graded players */
-  dates: number;
-  days: number;
-  /** The table fitted by status and role beats the fixed one on held-out dates at both reads */
-  gate_met: boolean;
-  /** (RFC 3339) */
-  generated_at: string;
-  /** How many samples of the fixed table each fitted chance starts from */
-  prior: number;
-  reads: StatusChanceRead[];
-  /** A regular played `role_games` games in the `role_days` days before the date */
-  role_days: number;
-  role_games: number;
-  /** ...averaging at least this many minutes in them */
-  role_minutes: number;
-  /** (YYYY-MM-DD) */
-  since: string;
-  /** (YYYY-MM-DD) */
-  until: string;
-}
-
-export interface StatusChanceRead {
-  check: StatusChanceCheck;
-  /** morning: the verdict at 10 AM ET; tip: at the tip */
-  read: "morning" | "tip";
-  /** The fixed table's order, then the statuses that set no cap */
-  statuses: StatusChance[];
-}
-
-/** The held-out check: fit on the earlier dates, score both tables on the later ones. */
-export interface StatusChanceCheck {
-  /** brier_role < brier_fixed */
-  beats_fixed: boolean;
-  /** The fixed table's Brier score on the later dates */
-  brier_fixed: number | null;
-  /** The table fitted by status and role, scored the same */
-  brier_role: number | null;
-  /** The table fitted by status alone, scored the same */
-  brier_status: number | null;
-  /** Capped-status samples the check's table was fitted on */
-  fit_players: number;
-  /** (YYYY-MM-DD) */
-  fit_since: string | null;
-  /** (YYYY-MM-DD) */
-  fit_until: string | null;
-  /** brier_role < brier_status */
-  role_helps: boolean;
-  /** Capped-status samples both tables were scored on */
-  test_players: number;
-  /** (YYYY-MM-DD) */
-  test_since: string | null;
-  /** (YYYY-MM-DD) */
-  test_until: string | null;
-}
-
-/** One status at one read. */
-export interface StatusChance {
-  everyone: StatusGroup;
-  /** The fixed table's cap; None for a status that sets none */
-  fixed: number | null;
-  others: StatusGroup;
-  /** Players in a regular role on the date (see `role_*`) */
-  regulars: StatusGroup;
-  status: string;
-}
-
-/** One status at one read, for one group of players. */
-export interface StatusGroup {
-  /** The share pulled toward the fixed table by `prior` samples; None for a status that sets no cap */
-  fitted: number | null;
-  /** Of those, how many played */
-  played: number;
-  /** Graded (player, game date) pairs with this status at the read */
-  players: number;
-  /** played / players; None when no player had it */
-  share: number | null;
-}
-
 /**
  * Base response model that all API responses should extend. Provides consistent structure across all
  * endpoints.
@@ -1555,6 +1467,63 @@ export interface ModelPrice {
   points: number;
 }
 
+/** Response for GET /v1/dashboard/model/status-chances. */
+export interface ModelStatusChancesResponse {
+  data: ModelStatusChances;
+  message: string;
+  status: ApiStatus;
+}
+
+/** The chance to play behind each injury status, from the newest fit that beat the hand-set chances. */
+export interface ModelStatusChances {
+  /** And how the fitted ones did */
+  brier_fitted: number | null;
+  /** How the hand-set chances did on them: 0 is perfect, 0.25 is a coin flip */
+  brier_hand_set: number | null;
+  dates: number;
+  /**
+   * The morning it was fitted. None: no fit is in use, and every chance is the one set by hand
+   * (YYYY-MM-DD)
+   */
+  fitted_on: string | null;
+  /** The newest fit, when it did worse than the hand-set chances and the one in use stayed (YYYY-MM-DD) */
+  passed_over: string | null;
+  /** The first game date it was fitted on (YYYY-MM-DD) */
+  since: string | null;
+  statuses: ModelStatusChance[];
+  /**
+   * How many players it was checked on: those of the later third of its dates, after a fit on the
+   * earlier two thirds
+   */
+  test_players: number;
+  /** (YYYY-MM-DD) */
+  until: string | null;
+}
+
+/** One injury status. */
+export interface ModelStatusChance {
+  /** The chance set by hand, which the fit has to beat */
+  hand_set: number;
+  others: ModelStatusRole;
+  regulars: ModelStatusRole;
+  status: string;
+}
+
+/** One status, for the regulars or for everybody else. */
+export interface ModelStatusRole {
+  /** The chance to play that prices use */
+  chance: number;
+  /**
+   * It comes from the fit. False: it is the one set by hand, because too few had the status, or
+   * because he is out, which is never fitted
+   */
+  fitted: boolean;
+  /** Of those, how many played */
+  played: number;
+  /** How many had the status at 10 AM ET on the days of the fit, a player once a game day */
+  players: number;
+}
+
 export interface ModelVersionsResponse {
   data: ModelVersions;
   message: string;
@@ -1850,7 +1819,7 @@ export interface EvidenceItem {
   url: string | null;
 }
 
-/** How a live season note stands today (services.live_notes.standing). */
+/** How a live season note stands today, as the pricing engine says. */
 export interface NoteStanding {
   /** Its return date, or written-off season, still applies */
   games: boolean;
@@ -2589,12 +2558,6 @@ export interface components {
     "NewsClaimFloor": NewsClaimFloor;
     "NewsClaimSource": NewsClaimSource;
     "NewsClaimWord": NewsClaimWord;
-    "StatusChancesResponse": StatusChancesResponse;
-    "StatusChances": StatusChances;
-    "StatusChanceRead": StatusChanceRead;
-    "StatusChanceCheck": StatusChanceCheck;
-    "StatusChance": StatusChance;
-    "StatusGroup": StatusGroup;
     "BaseResponse": BaseResponse;
     "ApiStatus": ApiStatus;
     "FreshnessResponse": FreshnessResponse;
@@ -2667,6 +2630,10 @@ export interface components {
     "ModelNightDetail": ModelNightDetail;
     "ModelNightPlayer": ModelNightPlayer;
     "ModelPrice": ModelPrice;
+    "ModelStatusChancesResponse": ModelStatusChancesResponse;
+    "ModelStatusChances": ModelStatusChances;
+    "ModelStatusChance": ModelStatusChance;
+    "ModelStatusRole": ModelStatusRole;
     "ModelVersionsResponse": ModelVersionsResponse;
     "ModelVersions": ModelVersions;
     "ModelVersionEntry": ModelVersionEntry;
@@ -2821,19 +2788,6 @@ export interface routes {
     };
     takes: undefined;
     answers: NewsClaimsResponse;
-  };
-  /**
-   * For each injury status, at 10 AM ET and at the tip: how many graded players had it, how many of
-   * them played, the fitted chance, and the fixed table's cap; then both tables scored on the later
-   * third of the dates after a fit on the earlier two thirds. Shadow: no price reads it.
-   */
-  "GET /v1/dashboard/availability/status-chances": {
-    query: {
-      /** Game dates to fit on, today's included. Left out, it reads as 60. */
-      days?: number;
-    };
-    takes: undefined;
-    answers: StatusChancesResponse;
   };
   "POST /v1/dashboard/engine/reprice": {
     query: undefined;
@@ -3001,6 +2955,16 @@ export interface routes {
     query: undefined;
     takes: undefined;
     answers: ModelNightResponse;
+  };
+  /**
+   * What prices give a player with each injury status: the chance to play from the newest fit in use,
+   * for regulars and for everybody else, how many it rests on, and how the fit did against the chances
+   * set by hand.
+   */
+  "GET /v1/dashboard/model/status-chances": {
+    query: undefined;
+    takes: undefined;
+    answers: ModelStatusChancesResponse;
   };
   /**
    * The model's numbers fitted again on past seasons: every refit stored, how it did against the

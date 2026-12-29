@@ -1,8 +1,8 @@
 """
-Chance by status, its reads against Postgres (services/status_chances.py): the
-report log, the slate, the stats lines and the minutes before the date in, each
-player's status at 10 AM ET and at the tip, graded and split by role, out. The
-fit and the check themselves are tested in tests/unit/test_status_chances.py.
+What the morning's refit is made from, against Postgres
+(services/status_refit.py): the report log, the slate and the stats lines in,
+each player's status at 10 AM ET and whether he played out. The fit itself is the
+engine's, tested there.
 
 Wednesday Nov 18 has Spurs-Mavericks at 8 PM ET (01:00 UTC) and Knicks-Celtics
 at 10 (03:00 UTC). It is past both tips; Spurs-Mavericks' lines are in and
@@ -22,7 +22,7 @@ from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
 from pipelines.transformers import normalize_name
-from services.status_chances import build_status_chances
+from services.status_refit import collect_samples
 
 pytestmark = pytest.mark.integration
 
@@ -69,8 +69,7 @@ def log(integration_db):
     Game.create(game_id=KNICKS_CELTICS, game_date=WEDNESDAY, season="2026-27", home_team="NYK", away_team="BOS",
                 start_time_et=time(22, 0))
 
-    # Wembanyama, Davis and Irving are regulars: three games of 30 minutes in the weeks before.
-    # The two-way guard has never played.
+    # Three games each in the weeks before, the traded guard's for Dallas. The two-way guard has never played.
     for i, earlier in enumerate((date(2026, 11, 8), date(2026, 11, 11), date(2026, 11, 14))):
         game_id = f"00226002{i:02d}"
         Game.create(game_id=game_id, game_date=earlier, season="2026-27", home_team="SAS", away_team="DAL",
@@ -103,64 +102,31 @@ def log(integration_db):
     line(TRADED, "DAL", SPURS_MAVS, WEDNESDAY)
 
 
-def counts(read, status: str) -> tuple[tuple[int, int], tuple[int, int]]:
-    row = next(r for r in read.statuses if r.status == status)
-    return (row.regulars.played, row.regulars.players), (row.others.played, row.others.players)
+def test_each_graded_player_at_ten_and_whether_he_played(log):
+    samples, dates = collect_samples(WEDNESDAY - timedelta(days=6), WEDNESDAY, NOW)
 
-
-def test_reads_each_graded_player_at_ten_and_at_the_tip(log):
-    result = build_status_chances(7, now=NOW)
-
-    # 1 AM ET Thursday is still Wednesday's game date.
-    assert (result.since, result.until, result.available, result.dates) == (
-        WEDNESDAY - timedelta(days=6), WEDNESDAY, True, 1,
-    )
-    morning, tip = result.reads
-    assert (morning.read, tip.read) == ("morning", "tip")
-
-    # At 10 AM: Wembanyama (played) and the two-way guard (sat) questionable; Davis (sat)
-    # and Irving (played, on ESPN fantasy's carried out) out. Hart's game has no lines yet.
-    assert counts(morning, "questionable") == ((1, 1), (0, 1))
-    assert counts(morning, "out") == ((1, 2), (0, 0))
-    # At the tip the box score has spoken for the three in it; the guard is still questionable.
-    assert counts(tip, "available") == ((2, 2), (0, 0))
-    # Davis alone: the two-way forward, named only by the box score, is not graded.
-    assert counts(tip, "out") == ((0, 1), (0, 0))
-    # The traded guard is graded on Dallas's game, though his profile is the Knicks'.
-    assert counts(morning, "probable") == ((1, 1), (0, 0))
-    assert counts(tip, "probable") == ((1, 1), (0, 0))
-    assert counts(tip, "questionable") == ((0, 0), (0, 1))
-
-    questionable = next(r for r in morning.statuses if r.status == "questionable")
-    assert questionable.fixed == 0.15
-    assert questionable.everyone.share == 0.5
-    # One date: nothing held out to check on.
-    assert morning.check.test_players == 0 and not result.gate_met
+    assert dates == {WEDNESDAY}
+    assert {(s["player_id"], s["status"], s["played"]) for s in samples} == {
+        (WEMBY, "questionable", True),
+        (BENCH, "questionable", False),
+        (DAVIS, "out", False),
+        # on ESPN fantasy's carried out, which it took back in the afternoon
+        (IRVING, "out", True),
+        # graded on Dallas's game, though his profile is the Knicks'
+        (TRADED, "probable", True),
+    }
+    # Hart's game has no lines yet, and the two-way forward was named only by the box score
+    assert len(samples) == 5 and {s["game_date"] for s in samples} == {WEDNESDAY.isoformat()}
 
 
 def test_nothing_graded_before_the_lines_are_in(log):
     PlayerGameStats.delete().where(PlayerGameStats.game_date == WEDNESDAY).execute()
 
-    result = build_status_chances(7, now=NOW)
-
-    assert (result.available, result.dates) == (False, 0)
-    assert all(row.everyone.players == 0 for read in result.reads for row in read.statuses)
+    assert collect_samples(WEDNESDAY - timedelta(days=6), WEDNESDAY, NOW) == ([], set())
 
 
-def test_the_role_counts_only_the_lines_the_projection_prices_him_from(log):
-    # Two regular-season games and the Cup final at 30 minutes: three games, but the live
-    # projection reads regular-season lines only, so he is fitted where he is priced, with the others
-    cup = 1642992
-    Player.create(id=cup, name="Cup Wing", name_normalized=normalize_name("Cup Wing"))
-    PlayerProfile.create(player=cup, team="SAS", to_year=None)
-    Game.create(game_id="0062600001", game_date=date(2026, 11, 15), season="2026-27", home_team="SAS",
-                away_team="NYK", start_time_et=time(20, 30))
-    for game_id, day in (("0022600200", date(2026, 11, 8)), ("0022600201", date(2026, 11, 11)),
-                         ("0062600001", date(2026, 11, 15))):
-        line(cup, "SAS", game_id, day)
-    report(cup, WEDNESDAY, "espn_injuries", "doubtful", "2026-11-18T11:00:00")
-    line(cup, "SAS", SPURS_MAVS, WEDNESDAY)
+def test_a_status_after_ten_is_not_the_mornings(log):
+    report(TRADED, WEDNESDAY, "espn_injuries", "out", "2026-11-18T15:30:00")        # 10:30 AM ET
+    samples, _ = collect_samples(WEDNESDAY, WEDNESDAY, NOW)
 
-    morning, _tip = build_status_chances(7, now=NOW).reads
-
-    assert counts(morning, "doubtful") == ((0, 0), (1, 1))
+    assert next(s["status"] for s in samples if s["player_id"] == TRADED) == "probable"

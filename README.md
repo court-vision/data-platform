@@ -54,7 +54,7 @@ data-platform/
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── metrics.py           # What our services measure about themselves (/v1/dashboard/metrics*)
 │   ├── website.py           # Visits to courtvision.dev, as our own pages count them (/v1/dashboard/website)
-│   ├── model_scores.py      # How the pricing model did, its ideas and its refits (/v1/dashboard/model*)
+│   ├── model_scores.py      # How the pricing model did, its chances by injury status, its ideas and its refits (/v1/dashboard/model*)
 │   ├── night_prices.py      # Keeps tonight's prices when the engine has priced again (/v1/internal/night-prices)
 │   └── quality.py           # Data quality check endpoints (/v1/internal/quality/*)
 │
@@ -446,6 +446,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard/model/lines` | Sign-in | Projected against actual (`services/model_lines.py`): every scored night of the season, summed over the players who played, for fantasy points, minutes and every stat; the same after each step the engine builds a line in, with the ideas behind the step; and what went live in the model between two nights |
 | `GET` | `/v1/dashboard/model/lines/nights/{game_date}` | Sign-in | The same for one night, player by player (`nba.night_lines`). 404 for a night with none |
 | `GET` | `/v1/dashboard/model/lines/players/{player_id}` | Sign-in | And for one player's nights this season. 404 for a player with none |
+| `GET` | `/v1/dashboard/model/status-chances` | Sign-in | The chance to play that prices use for each injury status, for regulars and for everybody else (`services/status_chances.py`): from the newest refit in use, or the one set by hand where too few had the status. How many it rests on, and how the refit did against the hand-set chances. Fits nothing |
 | `GET` | `/v1/dashboard/model/ideas` | Sign-in | What has been tried on the pricing model: every idea with its runs on past seasons, each held to the model that was live, on one scoreboard, and what was measured before there was one. The engine's build carries the list and the log (`POST /v1/experiments`, the features repo's `engine/experiments/`), so nothing is stored here (`services/model_ideas.py`). 503 when the engine can't be asked |
 | `GET` | `/v1/dashboard/model/versions` | Sign-in | Every refit of the pricing model's numbers (`nba.model_versions`, `services/model_versions.py`): how it did against the version in force when it was fitted, what it moved, whether it passes, and which one the engine prices from now, and how the one on trial is doing on new games. A refit counts only for the file of numbers the engine's build carries, which the engine is asked for: 503 when it can't be |
 | `POST` | `/v1/dashboard/model/versions/{id}/adopt` | Sign-in | Have the engine price from that version, and tell it to price again. 404 for one there is none of; 409 for one that does not pass, one that did harm on new games, one of an older model, and the one in force |
