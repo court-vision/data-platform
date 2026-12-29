@@ -29,8 +29,6 @@ def _empty():
 @pytest.fixture
 def sources(integration_db, monkeypatch):
     """Both sources as they stand on the Tuesday after week 15. A test changes what they say between runs."""
-    db.execute_sql("CREATE SCHEMA IF NOT EXISTS nfl")
-    db.create_tables(TABLES, safe=True)      # only where the backend's migrations haven't made them
     _empty()
 
     class Sources:

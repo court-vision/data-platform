@@ -30,7 +30,6 @@ WEMBY, ROOKIE, VETERAN, NOBODY = 1641705, 1642001, 201142, 1630000
 
 @pytest.fixture(autouse=True)
 def facts(integration_db, clean_integration_tables, monkeypatch):
-    db.create_tables([PlayerProjection], safe=True)
     db.execute_sql("TRUNCATE TABLE nba.player_projections, nba.player_profiles RESTART IDENTITY CASCADE")
     # today's flags are read for the NBA's own day; pin it
     monkeypatch.setattr(board_facts, "nba_date_et", lambda: TODAY)

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Mapping, Optional, Self, TypeVar
 
-import requests
+import requests  # noqa: TID251 the backend's client
 from typestry import Route
 from typing_extensions import ReadOnly, TypedDict
 

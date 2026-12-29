@@ -74,7 +74,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from time import sleep
+from time import sleep  # noqa: TID251 for the projection run that is going to end
 from typing import Optional
 
 import pytz

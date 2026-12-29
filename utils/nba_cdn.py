@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import requests
+import requests  # noqa: TID251 the NBA's client
 
 from cv_core.season import start_year, validate_season
 

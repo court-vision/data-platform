@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Optional, Sequence
 
-import requests
+import requests  # noqa: TID251 the client of the NBA's injury reports
 
 from cv_core.resilience import NetworkError, RateLimitError, ServerError, with_retry
 from core.settings import settings

@@ -8,7 +8,7 @@ import base64
 from datetime import datetime, timedelta
 from typing import Optional, Any
 
-import requests
+import requests  # noqa: TID251 Yahoo's client
 from pipelines.transformers.category_scores import yahoo_category_scores
 
 from core.settings import settings
