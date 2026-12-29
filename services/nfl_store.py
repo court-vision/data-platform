@@ -35,10 +35,14 @@ PLAYED = SQL("EXISTS (SELECT 1 FROM nfl.player_weeks w WHERE (w.player_id, w.sea
 
 
 def _upsert(table: Type[Model], rows: Sequence[Mapping[str, Any]], on_conflict: Mapping[str, Any]) -> int:
-    """Insert the rows, and where one is there, set these columns of it if any of them changes. How many were written."""
+    """Insert the rows, and where one is there, set these columns of it if any of them changes. How many were written.
+
+    In the order of their key: a row that is left alone is locked all the same, so two runs that came to the same rows in
+    two orders would wait for each other for ever."""
     if not rows:
         return 0
-    field = table._meta.fields
+    field, key = table._meta.fields, [k.name for k in table._meta.get_primary_keys()]
+    rows = sorted(rows, key=lambda row: [row[name] for name in key])
     changed = Expression(
         Tuple(*(field[name] for name in on_conflict)), "IS DISTINCT FROM", Tuple(*on_conflict.values()), flat=True)
     update = {field[name]: value for name, value in on_conflict.items()} | {field["updated_at"]: EXCLUDED.updated_at}

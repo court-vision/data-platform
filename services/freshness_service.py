@@ -332,7 +332,7 @@ def _row_estimates() -> dict[str, int]:
     """Planner statistics, one query for every table: cheap, approximate."""
     rows = db.execute_sql(
         "SELECT schemaname || '.' || relname, n_live_tup FROM pg_stat_user_tables "
-        "WHERE schemaname IN ('nba', 'stats_s2', 'usr')"
+        "WHERE schemaname IN ('nba', 'nfl', 'stats_s2', 'usr')"
     ).fetchall()
     return {table: int(count) for table, count in rows}
 

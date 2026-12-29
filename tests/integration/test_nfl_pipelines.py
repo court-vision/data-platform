@@ -21,12 +21,17 @@ TABLES = [Player, Game, PlayerWeek, WeekReport]
 NOW = "2026-12-22 12:00:00"
 
 
+def _empty():
+    for table in TABLES:
+        table.delete().execute()
+
+
 @pytest.fixture
 def sources(integration_db, monkeypatch):
     """Both sources as they stand on the Tuesday after week 15. A test changes what they say between runs."""
     db.execute_sql("CREATE SCHEMA IF NOT EXISTS nfl")
-    db.drop_tables(TABLES, safe=True)
-    db.create_tables(TABLES)
+    db.create_tables(TABLES, safe=True)      # only where the backend's migrations haven't made them
+    _empty()
 
     class Sources:
         week = 16
@@ -75,7 +80,7 @@ def sources(integration_db, monkeypatch):
     monkeypatch.setattr(EspnNflExtractor, "players", lambda self, season, weeks: state.players(season, weeks))
     monkeypatch.setattr(NflverseExtractor, "rows", lambda self, file, columns: state.rows(file, columns))
     yield state
-    db.drop_tables(TABLES, safe=True)
+    _empty()
 
 
 def report(player: int, week: int) -> WeekReport:
@@ -182,3 +187,16 @@ def test_a_season_to_come_has_its_schedule_and_no_more(sources):
     sources.files = {"players/players": PEOPLE, "schedules/games": [game(2, 1, "ATL", "KC")]}
     sources.run("nfl_stats")
     assert (Game.select().count(), PlayerWeek.select().count(), WeekReport.select().count()) == (1, 0, 0)
+
+
+def test_rows_are_written_in_the_order_of_their_key(sources, monkeypatch):
+    """Two runs that hold the same rows in two orders would each wait for the other's: a row left alone is locked too."""
+    sent = []
+    execute = type(db).execute
+    monkeypatch.setattr(type(db), "execute", lambda self, query, *a, **k: (sent.append(query), execute(self, query, *a, **k))[1])
+    monkeypatch.setattr(nfl_store, "BATCH", 2)
+    rows = [{"player_id": p, "season": 2026, "week": w, "team": "KC", "position": "TE", "espn_line": {"rec": 1}}
+            for p, w in ((KELCE, 16), (BIJAN, 16), (KELCE, 15), (MAHOMES, 16))]
+    assert nfl_store._upsert(WeekReport, rows, nfl_store._take("espn_line")) == 4
+    keys = [(row["player_id"], row["week"]) for query in sent if hasattr(query, "_insert") for row in query._insert]
+    assert keys == sorted(keys) and len(keys) == 4
