@@ -20,12 +20,11 @@ import time
 from typing import Any, Iterable, Optional
 
 from fastapi.responses import JSONResponse
-from starlette.background import BackgroundTask
 
 from cv_core.logging import get_logger
 from core.settings import settings
 from db.base import db
-from services import database_hardware, ops_checks
+from services import ops_checks
 from cv_core.schedule_service import get_max_week
 
 DB_TIMEOUT_S = 2.0
@@ -118,6 +117,4 @@ async def health_response(extra_checks: Optional[dict[str, dict[str, Any]]] = No
         _log_degraded(payload)
     for name in ("database", *(extra_checks or {})):
         ops_checks.healthy(name, payload["checks"][name])
-    # After the answer, so a slow look never makes the service look down. One that a deploy cuts off is a reading less
-    then = BackgroundTask(database_hardware.look) if payload["checks"]["database"]["ok"] else None
-    return JSONResponse(status_code=status_code, content=payload, headers={"Cache-Control": "no-store"}, background=then)
+    return JSONResponse(status_code=status_code, content=payload, headers={"Cache-Control": "no-store"})

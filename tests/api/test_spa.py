@@ -174,5 +174,5 @@ def test_the_public_app_leaves_that_route_out():
     import main_public
 
     settings = {app: [each.kwargs for each in app.user_middleware if each.cls is Timed] for app in (main.app, main_public.app)}
-    assert settings == {main.app: [{}], main_public.app: [{"quiet": {*QUIET, EVERY_PATH}}]}
+    assert settings == {main.app: [{"quiet": {*QUIET, "/hardware/database"}}], main_public.app: [{"quiet": {*QUIET, EVERY_PATH}}]}
     assert all(app.user_middleware[0].cls is Timed for app in settings), "the outermost one, so that it times the others too"
