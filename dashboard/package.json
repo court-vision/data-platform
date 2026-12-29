@@ -8,7 +8,7 @@
     "predev": "bun scripts/take-look.ts",
     "dev": "vite",
     "prebuild": "bun scripts/take-look.ts",
-    "build": "tsc -b && VITE_DEV_TOKEN=__cv_dev_token_sentinel__ vite build && bun scripts/check-build.ts",
+    "build": "tsc -b && vite build && bun scripts/check-build.ts",
     "preview": "vite preview",
     "pretypecheck": "bun scripts/take-look.ts",
     "typecheck": "tsc -b",

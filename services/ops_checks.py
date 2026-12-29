@@ -53,7 +53,14 @@ JOB = metric("job.run", "A run of a job that gofer started", subject="job", unit
 # These run every few minutes or seconds, and their job's own rule says when they keep failing
 POLLED = ("live_game_stats", "news_feed", "availability", "news_claims")
 
+# The night tries a failed one again after 15 minutes until its window closes, and `NIGHT` says at once if one never ran
+OF_A_NIGHT = ("player_game_stats", "player_ownership", "player_season_stats", "player_rolling_stats", "player_advanced_stats",
+              "game_schedule", "team_stats", "daily_matchup_scores", "lineup_snapshots", "move_ledger", "game_plays")
+
 PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", unit="ms", alert=[
+    in_a_row(1, subjects=OF_A_NIGHT, level="warning", title="A post-game pipeline failed",
+             do="Open the pipeline on the dashboard. If a later run went through, the night caught up by itself and there is "
+                "nothing to run: read the error, in case it comes back."),
     in_a_row(1, level="critical", title="A pipeline failed",
              do="Open the pipeline on the dashboard: the run has the error. One that isn't tried again by itself can be run "
                 "from there, before the next games tip off."),

@@ -2,7 +2,7 @@
 Pipeline API Routes
 
 Endpoints for triggering data pipelines. Uses token-based authentication
-(not Clerk), the one the ops dashboard and the other services hold.
+(not Clerk), the one our services share. The ops dashboard's buttons come through api/v1/by_hand.py.
 
 The /all endpoint uses a fire-and-forget pattern:
 - Returns immediately with a job ID

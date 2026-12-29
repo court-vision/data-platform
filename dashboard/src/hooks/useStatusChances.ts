@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
 import { STATUS_CHANCE_DAYS } from "@/lib/statusChances"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** A night's lines move it; nothing within the hour does. */
 export const STATUS_CHANCES_REFETCH_MS = 1_800_000
@@ -25,6 +25,6 @@ export function statusChancesQuery() {
 
 /** How often each injury status played, fitted and checked against the fixed table (pricing step 8a, shadow). */
 export function useStatusChances() {
-  const token = useToken()
-  return useQuery({ ...statusChancesQuery(), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...statusChancesQuery(), enabled: signedIn })
 }

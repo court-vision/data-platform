@@ -4,7 +4,7 @@ import { triggerPipeline } from "@/hooks/useTriggerPipeline"
 import type { Runnable } from "@/lib/pipelines"
 
 // No network: fetch is replaced by one that records what Run posts and answers
-// the way a trigger route does.
+// the way a run does.
 
 const realFetch = globalThis.fetch
 
@@ -25,6 +25,7 @@ function recordPosts(): string[] {
 
 function runnable(overrides: Partial<Runnable> = {}): Runnable {
   return {
+    name: "player_game_stats",
     display_name: "Player Game Stats",
     is_running: false,
     trigger_endpoint: "/v1/internal/pipelines/daily-player-stats",
@@ -37,6 +38,7 @@ function runnable(overrides: Partial<Runnable> = {}): Runnable {
 test("Run on scheduled pickups forces the tick, which its route skips when nothing is due", async () => {
   const posts = recordPosts()
   const pickups = runnable({
+    name: "scheduled_pickups",
     display_name: "Scheduled Pickups",
     trigger_endpoint: "/v1/internal/pipelines/scheduled-pickups",
     accepts_date: false,
@@ -45,17 +47,17 @@ test("Run on scheduled pickups forces the tick, which its route skips when nothi
 
   await triggerPipeline({ pipeline: pickups })
 
-  expect(posts).toEqual(["POST /v1/internal/pipelines/scheduled-pickups?force=true"])
+  expect(posts).toEqual(["POST /v1/dashboard/pipelines/scheduled_pickups/run?force=true"])
 })
 
-test("Run on any other pipeline posts its route, with the backfill date when one is given", async () => {
+test("Run on any other pipeline runs it, with the backfill date when one is given", async () => {
   const posts = recordPosts()
 
   await triggerPipeline({ pipeline: runnable() })
   await triggerPipeline({ pipeline: runnable(), date: "2026-03-04" })
 
   expect(posts).toEqual([
-    "POST /v1/internal/pipelines/daily-player-stats",
-    "POST /v1/internal/pipelines/daily-player-stats?date=2026-03-04",
+    "POST /v1/dashboard/pipelines/player_game_stats/run",
+    "POST /v1/dashboard/pipelines/player_game_stats/run?date=2026-03-04",
   ])
 })

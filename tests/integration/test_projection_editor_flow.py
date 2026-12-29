@@ -18,7 +18,6 @@ runs in the order production runs it.
 
 from __future__ import annotations
 
-import os
 from datetime import date, datetime
 
 import pytest
@@ -38,11 +37,12 @@ from cv_core.db.models.nba import (
 from cv_core.db.models.nba.players import Player
 from schemas.common import ApiStatus
 from services.projection_shapes import season_label, season_start
+from tests.dashboard_sign_in import signed_in
 from tests.features_fakes import ranked_by_minutes
 
 pytestmark = pytest.mark.integration
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 BASE = "/v1/dashboard/projections"
 SEASON = settings.nba_season
 LAST_SEASON = season_label(season_start(SEASON) - 1)

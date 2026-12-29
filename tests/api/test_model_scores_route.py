@@ -1,5 +1,5 @@
 """
-/v1/dashboard/model: token-gated, the window and the days ahead passed through
+/v1/dashboard/model: behind the sign-in, the window and the days ahead passed through
 and bounded, a night nobody scored a 404, the lines by season, night and player,
 and the ideas a 503 when the engine can't be asked, a version adopted or dropped
 with the engine told. The services are stubbed; their arithmetic is held in
@@ -7,7 +7,6 @@ tests/unit/test_model_scores.py, test_model_lines.py and test_model_ideas.py, an
 tests/integration/test_model_score_pipeline.py and test_model_versions.py.
 """
 
-import os
 from datetime import date, datetime, timezone
 
 import pytest
@@ -20,11 +19,12 @@ from schemas.model_lines import LineNightDetail, LinePlayer, LinePlayerDetail, L
 from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
 from schemas.model_versions import ModelVersions
 from services import model_ideas, model_lines, model_scores, model_versions
+from tests.dashboard_sign_in import signed_in
 from tests.unit.test_model_scores import _night
 
 pytestmark = pytest.mark.api
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 PATH = "/v1/dashboard/model"
 NIGHT = date(2026, 12, 20)
 NOW = datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc)

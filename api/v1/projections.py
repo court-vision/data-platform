@@ -3,7 +3,7 @@ Projections Editor
 
 The API behind the dashboard's /projections page: Court Vision's projection
 with the lines it was built from, and the curated adjustments on top of it.
-Everything takes the pipeline bearer token.
+Everything takes the dashboard's sign-in (core/dashboard_auth.py).
 
 Routes:
     GET    /v1/dashboard/projections                          — every projected player, four lines and ranks
@@ -48,7 +48,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Security
 from typestry import features
 
 from cv_core.logging import get_correlation_id, get_logger
-from cv_core.pipeline_auth import verify_pipeline_token
+from core.dashboard_auth import signed_in
 from core.settings import settings
 from datetime import datetime
 
@@ -87,7 +87,7 @@ from services.valuation_client import Valuation, valuation_client_from_settings
 router = APIRouter(
     prefix="/dashboard/projections",
     tags=["projections"],
-    dependencies=[Security(verify_pipeline_token)],
+    dependencies=[Security(signed_in)],
 )
 log = get_logger("projections_api")
 

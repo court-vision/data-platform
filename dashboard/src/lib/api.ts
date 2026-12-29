@@ -1,5 +1,5 @@
 import type { components } from "@/types/generated/api"
-import { clearToken, getToken } from "@/lib/token"
+import { noteSignedIn, noteSignedOut } from "@/lib/session"
 
 export type Schemas = components["schemas"]
 
@@ -19,7 +19,7 @@ export class ApiError extends Error {
   }
 }
 
-/** A query's `retry`: two more tries, but not for a rejected token, which would only repeat the 401, nor for a read that the
+/** A query's `retry`: two more tries, but not for an ended sign-in, which would only repeat the 401, nor for a read that the
  *  server cut off because it was too much (504): the database would be asked for all of it again. */
 export const retryRead = (failures: number, error: Error) =>
   !(error instanceof ApiError && error.unauthorized) && !wasCutOff(error) && failures < 2
@@ -53,36 +53,37 @@ async function readError(res: Response): Promise<ApiError> {
 }
 
 /**
- * Fetch a same-origin API path with the pipeline token attached.
+ * Fetch a path of our own API. The browser sends the sign-in along by itself.
  *
- * A rejected token is cleared here, so every caller falls back to the token
- * gate without handling 401 itself.
+ * One that no longer counts is noted here, so every caller falls back to the
+ * sign-in page without handling 401 itself.
  */
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getToken()
-  const res = await fetch(path, {
-    ...init,
-    headers: {
-      Accept: "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  })
+  const res = await fetch(path, { ...init, headers: { Accept: "application/json", ...init.headers } })
 
   if (!res.ok) {
     const error = await readError(res)
-    if (error.unauthorized) clearToken()
+    if (error.unauthorized) noteSignedOut()
     throw error
   }
   return (await res.json()) as T
 }
 
-/** Check a token before saving it: true when the API accepts it. */
-export async function tokenIsValid(token: string): Promise<boolean> {
-  const res = await fetch("/v1/dashboard/status", {
-    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+/** Trade the dashboard's key for a sign-in, which the answer leaves in the browser. False for a wrong key. */
+export async function signIn(key: string): Promise<boolean> {
+  const res = await fetch("/v1/dashboard/sign-in", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
   })
-  if (res.status === 401 || res.status === 403) return false
+  if (res.status === 401) return false
   if (!res.ok) throw await readError(res)
+  noteSignedIn()
   return true
+}
+
+/** End the sign-in in this browser. Only the API can take the cookie back, so nothing is noted until it has. */
+export async function signOut(): Promise<void> {
+  await apiFetch("/v1/dashboard/sign-out", { method: "POST" })
+  noteSignedOut()
 }

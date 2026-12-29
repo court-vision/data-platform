@@ -1,6 +1,5 @@
-"""GET /v1/dashboard/freshness: token-gated, and the payload the page reads."""
+"""GET /v1/dashboard/freshness: behind the sign-in, and the payload the page reads."""
 
-import os
 from datetime import date, datetime, timezone
 
 import pytest
@@ -9,8 +8,9 @@ from fastapi.testclient import TestClient
 
 from api.v1 import dashboard
 from schemas.dashboard import FreshnessData, TableFreshness, TableWriter
+from tests.dashboard_sign_in import signed_in
 
-_AUTH = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+_AUTH = signed_in()
 
 
 def _make_app() -> FastAPI:
