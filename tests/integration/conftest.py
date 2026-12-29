@@ -134,11 +134,13 @@ def teams(integration_db):
 @pytest.fixture(autouse=True)
 def clean_integration_tables(integration_db):
     """Reset mutable integration tables between tests."""
+    # The lineups' tables stand in `usr`, and in `league` once the backend's migration 0102 has run, with a view under the old name
+    lineups = ", ".join(f"{schema}.{name}" for schema, name in db.execute_sql(
+        "SELECT schemaname, tablename FROM pg_tables WHERE tablename IN ('lineup_snapshots', 'lineup_snapshot_players')"))
     db.execute_sql(
-        """
+        f"""
         TRUNCATE TABLE
-          usr.lineup_snapshot_players,
-          usr.lineup_snapshots,
+          {lineups},
           nba.availability_reports,
           nba.player_availability,
           nba.player_injuries,
