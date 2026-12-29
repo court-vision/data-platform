@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 import metrics_client
-from metrics_client import in_a_row, metric
+from metrics_client import in_a_row, metric, silent
 
 from cv_core.db.models.nba.players import Player
 from cv_core.logging import get_logger
@@ -354,6 +354,10 @@ QUALITY = metric(
         in_a_row(1, level="warning", title="A data check failed",
                  do="Open the newest run on the dashboard's Data page: it says which rows, and which pipelines write that "
                     "table. If the source has it right by now, run that pipeline again."),
+        # They run once a day, all year. The hour the clocks go back makes one gap of 25
+        silent(26, level="warning", title="The data checks no longer run",
+               do="Nobody looks at the stored data until they do. Look for data-quality on the scheduler's timeline, on the "
+                  "dashboard's Data page: gofer's calendar starts it every morning."),
     ])
 
 

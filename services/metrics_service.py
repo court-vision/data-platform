@@ -48,8 +48,9 @@ HOURS = 24
 # don't know: the watcher or the metrics proxy is silent, not the service.
 UP_FOR = timedelta(minutes=25)
 
+# The third word of an alert's key is its rule, whose kind is up to the colon (moxie's internal/rules)
 _ALERT = """
-    id, service, metric, subject, level, title, what_to_do, why, opened_at, last_at, failures, closed_at, closed_by, quiet,
+    id, split_part(split_part(key, ' ', 3), ':', 1) AS kind, service, metric, subject, level, title, what_to_do, why, opened_at, last_at, failures, closed_at, closed_by, quiet,
     told_open_at
 """
 

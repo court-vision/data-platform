@@ -19,7 +19,7 @@ from datetime import date, datetime
 from functools import partial
 from typing import Any, Optional
 
-from metrics_client import check, in_a_row, metric
+from metrics_client import check, in_a_row, metric, often
 
 # How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
 IN_A_ROW = {
@@ -33,7 +33,7 @@ IN_A_ROW = {
     # The durable flows' looks: one that isn't answered is tried again after 30 s, then a minute, two, four and every five
     **dict.fromkeys(("post-game", "daily-rankings", "engine-rerun", "day-turn", "data-quality", "preseason-market", "playoffs",
                      "pre-game", "news", "news-claims", "player-profiles", "schedule-sync", "late-scratch", "dime-checkins",
-                     "metrics-morning", "metrics-clean-up"), 3),
+                     "metrics-morning", "metrics-clean-up", "metrics-silence"), 3),
     "team-looks": 5,            # a look at a team, of all the teams' together: one that fails comes back like the ones above
     "came-in": 1,               # whose team it is about, asked for up to two hours before it is a failed run
     "availability": 3,          # every two minutes
@@ -61,6 +61,9 @@ PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", uni
                 "from there, before the next games tip off."),
     in_a_row(10, subjects=POLLED, level="warning", title="A pipeline that runs all day keeps failing",
              do="Open the pipeline on the dashboard: its runs have the error. Its source may be down, or have changed."),
+    often(10, of=50, subjects=POLLED, level="warning", title="A pipeline that runs all day often fails",
+          do="Open the pipeline on the dashboard: its runs have the error. What fails now and then is often its source being "
+             "slow, or one item it can't read."),
 ])
 
 WHOLE = metric("pipeline.whole", "A pipeline that ran got nearly everything it went for", subject="pipeline", unit="lost", alert=[
