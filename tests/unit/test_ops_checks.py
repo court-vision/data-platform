@@ -17,9 +17,10 @@ pytestmark = pytest.mark.unit
 NIGHT = date(2026, 12, 26)
 
 
-def rule_of(metric, subject):
-    """The rule that looks at this subject, as the proxy picks it: one that names it, or else the one that names nobody."""
-    rules = metric.said["rules"]
+def rule_of(metric, subject, kind="in_a_row"):
+    """The rule of this kind that looks at this subject, as the proxy picks it: one that names it, or else the one that names
+    nobody."""
+    rules = [rule for rule in metric.said["rules"] if rule["kind"] == kind]
     named = [rule for rule in rules if subject in rule.get("subjects", ())]
     (rule,) = named or [rule for rule in rules if "subjects" not in rule]
     return rule
@@ -27,7 +28,7 @@ def rule_of(metric, subject):
 
 @pytest.mark.parametrize("job, count", [
     ("live-stats", 9), ("live-plays", 18), ("post-game", 3), ("availability", 3), ("scheduled-pickups", 5),
-    ("metrics-morning", 3), ("a-job-nobody-listed", 2),
+    ("metrics-morning", 3), ("metrics-silence", 3), ("a-job-nobody-listed", 2),
 ])
 def test_how_many_failed_runs_of_a_job_are_an_alert(job, count):
     rule = rule_of(ops_checks.JOB, job)
@@ -45,6 +46,12 @@ def test_how_many_failed_runs_of_a_job_are_an_alert(job, count):
 def test_how_many_runs_of_a_pipeline_are(metric, subject, count, level):
     rule = rule_of(metric, subject)
     assert (rule["count"], rule["level"]) == (count, level)
+
+
+def test_one_that_runs_all_day_may_not_fail_one_time_in_five_either():
+    rule = rule_of(ops_checks.PIPELINE, "news_feed", "often")
+    assert (rule["count"], rule["of"], rule["level"]) == (10, 50, "warning")
+    assert set(rule["subjects"]) == set(ops_checks.POLLED)     # any other is an alert at its first failure
 
 
 def test_the_pipelines_with_a_rule_of_their_own_are_pipelines():
@@ -72,9 +79,16 @@ def test_what_a_night_misses_is_sent_before_it_is_closed(monkeypatch, measured, 
     """No look comes back to a closed night, so a stop between the two would be the last of it."""
     taken = []
     monkeypatch.setattr(post_game.metrics_client, "flush", lambda timeout: taken.append("sent") or True)
-    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: taken.append(row[3]))
+    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: taken.append(row[3]) or row)
     post_game.record_close(NIGHT, {"team_stats": {"status": ran}})
     assert taken == steps and len(measured("post_game.night")) == 1
+
+
+def test_a_close_that_was_not_stored_is_looked_at_again(monkeypatch, measured):
+    """`PipelineBatch.open` answers None when it can't write. Taken for a close, that would leave the night open for good."""
+    monkeypatch.setattr(post_game.PipelineBatch, "open", lambda *row, **more: None)
+    with pytest.raises(RuntimeError, match="was not stored"):
+        post_game.record_close(NIGHT, {"team_stats": {"status": "success"}})
 
 
 def test_a_finding_opens_stays_and_closes_only_once_it_has_been_quiet(measured):

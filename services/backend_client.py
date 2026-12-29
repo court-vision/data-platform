@@ -2,8 +2,7 @@
 Backend internal API client: the lineup-alerts and daily-actions pipelines' one call per team, put
 through `services.backend_door` (what each takes and answers is the backend's contract,
 `typestry.backend_jobs`).
-(Until the trigger runner's step 3 the scheduled-pickups, dime-checkins and dime-asks pipelines
-called the backend through here too; gofer's services call it for those now.)
+(What waits for a time of its own, scheduled pickups and the rest, the flows service calls the backend for.)
 
 `evaluate_lineup`: the backend owns the ESPN roster read, slot eligibility, game locks and the fill
 planner; with `apply=true` it also writes the plan to ESPN. Every business result is a 200 whose

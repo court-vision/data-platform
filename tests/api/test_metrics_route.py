@@ -22,7 +22,7 @@ MOVES = MetricSummary(service="backend", name="espn.move", about="A move we sent
 
 
 def alert(id_, closed_at=None):
-    return MetricAlert(id=id_, service="backend", metric="espn.move", level="critical", title="ESPN isn't taking our moves",
+    return MetricAlert(id=id_, kind="in_a_row", service="backend", metric="espn.move", level="critical", title="ESPN isn't taking our moves",
                        what_to_do="Check one by hand.", opened_at=AT, last_at=AT, failures=3, closed_at=closed_at)
 
 

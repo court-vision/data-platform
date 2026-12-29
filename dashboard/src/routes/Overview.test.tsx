@@ -27,7 +27,7 @@ function measured(service: string, name: string, more: Partial<MetricNow> = {}):
 }
 
 const OPEN: MetricAlert = {
-  id: 7, service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
+  id: 7, kind: "in_a_row", service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
   what_to_do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
   opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z", closed_at: null, closed_by: null,
 }
@@ -188,6 +188,19 @@ describe("the service that was picked", () => {
     expect(facts(render({ search: "?service=data-platform" }))).toEqual([
       "How it is: Nobody has said how it is yet", "Running: 3f1c2ab, up 5h 9m", "Last 24 hours: nothing measured", "Open alerts: none",
     ])
+  })
+
+  test("what its container takes is on its card and up close, and is nothing that it did", () => {
+    const takes = [measured("backend", "service.memory", { unit: "MB", ok: 288, p50: 436, longest: 612 }), measured("backend", "service.cpu", { unit: "% of a core", ok: 288, p50: 1.6, longest: 38 })]
+    const html = render({ search: "?service=backend", lately: now({ metrics: [...now().metrics, ...takes] }) })
+    expect(card(html, "backend")).toContain(">436 MB · 1.6% of a core<")
+    expect(card(html, "live wire")).not.toContain("of a core<")
+    const text = facts(html).map((fact) => fact.replace(/<[^>]*>/g, ""))
+    expect(text).toContain("Memory: 436 MB, 612 MB at most")
+    expect(text).toContain("Processor: 1.6% of a core, 38% of a core at most")
+    expect(text).toContain("Last 24 hours: 1,204 measured, 4 failed")
+    expect(html).toContain('href="/metrics/backend/service.memory"')
+    expect(tile(html, "Failed")).toBe(tile(render(), "Failed"))
   })
 
   test("only its own open alerts are there", () => {

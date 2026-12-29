@@ -1,7 +1,7 @@
 """
 A game night's post-game work, read from the database: when its window is, what each pipeline has done
 and what one look at the night decides, and what the night comes to in the end. What acts on it is
-services/night_flow.py (and, until the event bus goes, the post-game route).
+services/night_flow.py.
 
 Blocking (database and ESPN): call through `run_in_db_thread` from a route.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Callable, Iterable, Optional
+from typing import Callable, Optional
 
 import metrics_client
 import pytz
@@ -152,13 +152,9 @@ def night_period(night: date) -> Optional[int]:
 # ------------------------------- the night's box scores ------------------------------- #
 
 
-def game_logs_stored(night: date, since: Optional[datetime], in_batch: Iterable[str] = ()) -> bool:
-    """Has every game-log pipeline run for `night` (in this batch, or since the last tip)?"""
-    return all(
-        name in in_batch
-        or (since is not None and PipelineRun.was_successful_on_date(name, night, after=since))
-        for name in GAME_LOG_PIPELINES
-    )
+def game_logs_stored(night: date, since: datetime) -> bool:
+    """Has every game-log pipeline run for `night` since its last tip?"""
+    return all(PipelineRun.was_successful_on_date(name, night, after=since) for name in GAME_LOG_PIPELINES)
 
 
 def last_nights_game_logs_stored(today: date) -> bool:
@@ -210,16 +206,18 @@ def missing_of(surveyed: dict[str, dict]) -> list[str]:
 
 
 def record_close(night: date, surveyed: dict[str, dict]) -> None:
-    """The night's closing row, which `PipelineBatch.swept` reads, and the owners hear when a pipeline never ran.
+    """The night's closing row, which `PipelineBatch.closed` reads, and the owners hear when a pipeline never ran.
 
     That is the check that was missing when `daily_matchup_scores` went five days without running (PENDING_PROD_CHECKS #3):
     each poll correctly decided there was nothing to do, and nothing asked whether the night as a whole had come up empty.
 
-    No look comes back to a closed night, so what is missing is sent before the row is there, and not only queued.
+    No look comes back to a closed night, so what is missing is sent before the row is there, and not only queued. For
+    the same reason a row that couldn't be stored raises: the look fails, and the flow looks again.
     """
     missing = missing_of(surveyed)
     ops_checks.night_closed(night, missing)
     if missing and not metrics_client.flush(5):
         log.warning("post_game_night_not_sent_yet", nba_date=str(night), missing=missing)
-    PipelineBatch.open("post_game", night, WINDOW_CLOSED, "incomplete" if missing else "complete", surveyed,
-                       alerted=bool(missing))
+    if PipelineBatch.open("post_game", night, WINDOW_CLOSED, "incomplete" if missing else "complete", surveyed,
+                          alerted=bool(missing)) is None:
+        raise RuntimeError(f"the close of {night} was not stored")

@@ -2,7 +2,7 @@
 `nba.pipeline_batches` — the durable record of what a batch decided.
 
 Against a real database, because two of the properties that matter here are
-properties of the storage: that the sweep latch survives a process restart, and
+properties of the storage: that a night's end is recorded once for good, and
 that an unwritable audit table degrades to no record rather than to a failed
 pipeline.
 """
@@ -65,21 +65,21 @@ class TestRecordingDecisions:
 
 
 @pytest.mark.integration
-class TestTheSweepLatch:
-    def test_swept_is_false_until_a_window_closed_row_exists(self, integration_db):
-        assert PipelineBatch.swept("post_game", NBA_DATE) is False
+class TestTheNightsEnd:
+    def test_a_night_is_closed_once_its_closing_row_exists(self, integration_db):
+        assert PipelineBatch.closed("post_game", NBA_DATE) is False
         PipelineBatch.open("post_game", NBA_DATE, WINDOW_CLOSED, "incomplete")
-        assert PipelineBatch.swept("post_game", NBA_DATE) is True
+        assert PipelineBatch.closed("post_game", NBA_DATE) is True
 
-    def test_other_decisions_do_not_latch_it(self, integration_db):
+    def test_other_decisions_do_not_close_it(self, integration_db):
         PipelineBatch.open("post_game", NBA_DATE, DISPATCHED, "dispatched")
         PipelineBatch.open("post_game", NBA_DATE, ALL_SKIPPED, "already_complete")
-        assert PipelineBatch.swept("post_game", NBA_DATE) is False
+        assert PipelineBatch.closed("post_game", NBA_DATE) is False
 
-    def test_the_latch_is_per_date_and_per_category(self, integration_db):
+    def test_it_is_per_date_and_per_category(self, integration_db):
         PipelineBatch.open("post_game", NBA_DATE, WINDOW_CLOSED, "complete")
-        assert PipelineBatch.swept("post_game", NBA_DATE + timedelta(days=1)) is False
-        assert PipelineBatch.swept("pre_game", NBA_DATE) is False
+        assert PipelineBatch.closed("post_game", NBA_DATE + timedelta(days=1)) is False
+        assert PipelineBatch.closed("pre_game", NBA_DATE) is False
 
 
 @pytest.mark.integration
@@ -97,15 +97,14 @@ class TestAuditFailuresAreNotPipelineFailures:
         # ships the writer before the backend has applied migration 0009.
         assert PipelineBatch.open("post_game", NBA_DATE, DISPATCHED, "dispatched") is None
 
-    def test_an_unreadable_table_claims_the_sweep_already_happened(
-        self, integration_db, monkeypatch
-    ):
-        """Better a missed alert than one fired on information we do not have."""
+    def test_an_unreadable_table_fails_the_look_at_a_night_s_end(self, integration_db, monkeypatch):
+        """The look is asked again later: a guess would close the night twice, or never."""
         def boom(cls):
             raise RuntimeError("relation nba.pipeline_batches does not exist")
 
         monkeypatch.setattr(PipelineBatch, "select", classmethod(boom))
-        assert PipelineBatch.swept("post_game", NBA_DATE) is True
+        with pytest.raises(RuntimeError):
+            PipelineBatch.closed("post_game", NBA_DATE)
 
     def test_an_unreadable_table_does_not_say_whether_a_night_began(self, integration_db, monkeypatch):
         """Unknown, not begun: the look asks the scoreboard, and the next night's fallback is planned."""

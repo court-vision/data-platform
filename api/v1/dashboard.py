@@ -768,6 +768,8 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
     When CronJobRun.triggered_at is more recent than PipelineRun.started_at,
     CronJobRun data is used for last_run_at and last_status. PipelineRun data
     is still used for error_streak, records_processed, and is_running.
+    A job's success never hides a pipeline's own failure: several pipelines
+    share a job, and the run that went well may not have been this one's.
 
     Runs synchronously — caller must wrap in asyncio.to_thread.
     """
@@ -846,6 +848,7 @@ def _build_pipeline_health() -> list[PipelineHealthEntry]:
                 _naive(pipeline_run_at) is None
                 or _naive(cron_run_at) > _naive(pipeline_run_at)  # type: ignore[operator]
             )
+            and not (cron_run.result == "success" and latest_run is not None and latest_run.status == "failed")
         )
 
         if use_cron:

@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 import metrics_client
-from metrics_client import in_a_row, metric
+from metrics_client import in_a_row, metric, silent
 
 from cv_core.db.models.nba.players import Player
 from cv_core.logging import get_logger
@@ -229,8 +229,8 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 # ---------------------------------------------------------------------------
 
 # Scheduled, but with no run to expect on a given day.
-#   game_start_times   weekly (gofer's schedule-sync job, Mondays)
-#   news_claims        only when the news feed stores an item it reads (news.to_read),
+#   game_start_times   weekly (the schedule source, Mondays)
+#   news_claims        only when the news feed stores an item it reads,
 #                      and never without an OpenRouter key
 #   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (the
 #   cv_projection      calendar's preseason-market job)
@@ -368,6 +368,10 @@ QUALITY = metric(
         in_a_row(1, level="warning", title="A data check failed",
                  do="Open the newest run on the dashboard's Data page: it says which rows, and which pipelines write that "
                     "table. If the source has it right by now, run that pipeline again."),
+        # They run once a day, all year. The hour the clocks go back makes one gap of 25
+        silent(26, level="warning", title="The data checks no longer run",
+               do="Nobody looks at the stored data until they do. Look for data-quality on the scheduler's timeline, on the "
+                  "dashboard's Data page: gofer's calendar starts it every morning."),
     ])
 
 

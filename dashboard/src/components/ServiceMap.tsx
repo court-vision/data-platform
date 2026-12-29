@@ -8,6 +8,7 @@ import {
   corner,
   describeLine,
   describeState,
+  describeTakes,
   draw,
   figureOf,
   layout,
@@ -144,6 +145,7 @@ function Card({
     return value === null ? [] : [{ label: figure.label, value, bad: figure.show === "failed" && value !== "0" }]
   })
   const answer = figures.length === 0 && up?.ms != null
+  const takes = describeTakes(reading)
   return (
     <button
       type="button"
@@ -182,6 +184,11 @@ function Card({
               <span className={m.figureLabel}>to say it is up</span>
             </span>
           )}
+        </span>
+      )}
+      {takes && (
+        <span className={m.takes} title="The memory its container takes and how much of one processor core it uses: the middle reading of the last 24 hours">
+          {takes}
         </span>
       )}
       {bars && metrics.length > 0 && <Hours reading={reading} until={until} />}

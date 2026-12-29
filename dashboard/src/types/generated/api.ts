@@ -893,14 +893,17 @@ export interface MetricsOverview {
   window: "7d" | "30d" | "90d";
 }
 
-/** One problem: opened by a failure, closed by the next thing that went well. */
+/** One problem, from when a rule found it until it was over. */
 export interface MetricAlert {
   /** (RFC 3339) */
   closed_at: string | null;
   closed_by: string | null;
+  /** How many failed, or were over the limit. None for silent */
   failures: number;
   id: number;
-  /** The latest failure it counted (RFC 3339) */
+  /** The kind of the rule that found it, as a rule has it */
+  kind: string;
+  /** The latest that it counted (RFC 3339) */
   last_at: string;
   level: string;
   metric: string;
@@ -955,10 +958,18 @@ export interface MetricDay {
 export interface MetricRule {
   /** The label whose values the failures have to differ in */
   across: string | null;
+  /** How many failed or were slow. 1 for silent, which counts none */
   count: number;
   do: string;
+  /** silent: how long nothing may come */
+  hours: number | null;
+  /** in_a_row, often, over or silent. moxie's README has what each is */
   kind: string;
   level: string;
+  /** over: what the value may not be over, in the metric's unit */
+  limit: number | null;
+  /** often and over: of how many, the last ones */
+  of: number | null;
   /** Which subjects it is for. Empty: every one no other rule names */
   subjects: string[];
   title: string;

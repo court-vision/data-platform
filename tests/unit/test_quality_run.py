@@ -68,10 +68,12 @@ def test_a_point_has_the_wrong_rows_and_nobodys_name(service, measured):
 
 @pytest.mark.unit
 def test_a_checks_own_severity_says_how_loud_it_is():
-    at_once, morning = QUALITY.said["rules"]
+    at_once, morning, stopped = QUALITY.said["rules"]
     assert (at_once["level"], morning["level"]) == ("critical", "warning")
     assert set(at_once["subjects"]) == {check.name for check in CORE_SQL_CHECKS if check.severity == "critical"}
     assert "subjects" not in morning and at_once["count"] == morning["count"] == 1
+    # The checks run once a day, so a day without any is only late after more than one, 25 hours of it in the autumn
+    assert (stopped["kind"], stopped["hours"], stopped["level"], "subjects" in stopped) == ("silent", 26, "warning", False)
 
 
 @pytest.mark.unit

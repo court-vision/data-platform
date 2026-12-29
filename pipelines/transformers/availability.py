@@ -46,7 +46,7 @@ treat him as out regardless. A final box-score verdict overrides the floor.
 A player with a game and no report at all has no verdict row (he is available);
 `resolve` returns None for him. `next_row` decides what the stored verdict row
 becomes and whether its verdict *changed*, which is the only thing the
-late-scratch reactor ever hears about.
+late-scratch swap ever hears about.
 
 The rest is the vocabulary the pipeline maps each feed into: ESPN fantasy's
 `injuryStatus` (`fantasy_status`), the live box score's player list
@@ -75,7 +75,7 @@ CONFIDENCE: Mapping[str, int] = {
     "espn_fantasy": 70,
 }
 VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "questionable", "day_to_day", "probable", "available", "unknown"})
-# Verdict changes the reactor acts on (decision 8); the rest only update the row.
+# Verdict changes the late-scratch swap acts on (decision 8); the rest only update the row.
 REACTION_VERDICTS: frozenset[str] = frozenset({"out", "doubtful", "available"})
 # Read whole on every poll, so the last one seen is the source's current word.
 # The others are documents: a later-written one wins even if read first.
@@ -481,7 +481,7 @@ def next_row(
     his previous game, which is `available` when that is unknown (no row there:
     nothing listed him). A player ESPN has had out all week is not news at the
     6 AM rollover, so his new row keeps the time his verdict last moved
-    (`previous_game_changed_at`) and the reactor never hears of it.
+    (`previous_game_changed_at`) and the late-scratch swap never hears of it.
 
     `written_ahead`: `current` was written before its date began, from the
     NBA's report the evening before, and nobody has been told. The date's first
@@ -511,12 +511,6 @@ def next_row(
     if current.verdict != new.verdict:
         return {**row, "previous_verdict": current.verdict, "changed_at": now}, True
     return {**row, "previous_verdict": current.previous_verdict, "changed_at": current.changed_at}, False
-
-
-def is_reaction_event(changed: bool, verdict: str) -> bool:
-    """A verdict change the late-scratch reactor should hear about (the caller also
-    checks that the game has not tipped)."""
-    return changed and verdict in REACTION_VERDICTS
 
 
 # ------------------------------- feed vocabulary ------------------------------- #

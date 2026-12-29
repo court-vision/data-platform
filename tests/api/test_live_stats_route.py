@@ -433,7 +433,7 @@ def test_a_sheet_that_cannot_be_read_leaves_the_answer_as_it_was(client, night):
     assert body["data"]["sheet"] is None
 
 
-# ── slate.final: the night's post-game batch starts on the run that completes it ──
+# ── the night is over: what the clock's state of it starts the night's flow on ──
 
 
 def _settles_during_the_run(night):
@@ -449,56 +449,52 @@ def _settles_during_the_run(night):
 
 
 @pytest.mark.api
-def test_the_run_that_completes_the_night_records_slate_final_once(client, night, bus, monkeypatch):
+def test_the_run_that_completes_the_night_says_so_and_so_does_every_answer_after_it(client, night, monkeypatch):
     monkeypatch.setattr(live_game_stats, "stored_final_games", _settles_during_the_run(night))
 
     with freeze_time(DURING_GAMES):
-        _post(client)
-        # The next poll finds the night complete before any run: nothing more is recorded.
+        said = [_post(client)["data"]["night"]["final"]]
+        # The next poll finds the night complete before any run.
         night["state"]["stored"] = ALL_STORED
         monkeypatch.setattr(live_game_stats, "stored_final_games", lambda game_date, settle_minutes=None: ALL_STORED)
-        _post(client)
+        said.append(_post(client)["data"]["night"]["final"])
 
-    assert night["runs"] == [GAME_DATE]
-    assert bus.emitted("slate.final") == [{"dates": [GAME_DATE.isoformat()]}]
+    assert night["runs"] == [GAME_DATE] and said == [True, True]
 
 
 @pytest.mark.api
-def test_a_run_that_leaves_a_game_to_settle_records_nothing(client, night, bus):
+def test_a_run_that_leaves_a_game_to_settle_doesnt_end_the_night(client, night):
     night["state"]["stored"] = ONE_STILL_ON
 
     with freeze_time(DURING_GAMES):
-        _post(client)
+        said = _post(client)["data"]["night"]
 
-    assert night["runs"] == [GAME_DATE]
-    assert bus.emitted("slate.final") == []
+    assert night["runs"] == [GAME_DATE] and said["final"] is False
 
 
 @pytest.mark.api
-def test_while_games_are_on_the_night_is_not_asked_again_after_the_run(client, night, bus):
+def test_while_games_are_on_the_night_is_not_asked_again_after_the_run(client, night):
     """A live row before the run: the run cannot settle the night, so nothing more is read."""
     night["state"]["live_rows"] = True
 
     with freeze_time(DURING_GAMES):
-        _post(client)
+        said = _post(client)["data"]["night"]
 
-    assert night["live_row_reads"] == [GAME_DATE]
-    assert bus.emitted("slate.final") == []
+    assert night["live_row_reads"] == [GAME_DATE] and said["final"] is False
 
 
 @pytest.mark.api
-def test_a_store_that_cannot_be_read_records_nothing(client, night, bus, monkeypatch):
-    """The night may have been complete before this run; the post-game fallback look still finds it."""
+def test_a_store_that_cannot_be_read_doesnt_end_the_night(client, night, monkeypatch):
+    """It may have been complete before this run; the night's own look at the scoreboard still finds it."""
     def broken(game_date, settle_minutes=None):
         raise RuntimeError("relation nba.live_game_score_snapshots does not exist")
 
     monkeypatch.setattr(live_game_stats, "stored_final_games", broken)
 
     with freeze_time(DURING_GAMES):
-        _post(client)
+        said = _post(client)["data"]["night"]
 
-    assert night["runs"] == [GAME_DATE]
-    assert bus.emitted("slate.final") == []
+    assert night["runs"] == [GAME_DATE] and said["final"] is False
 
 
 @pytest.mark.api
