@@ -18,6 +18,7 @@ pipelines choose to write.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date
 
 import pandas as pd
@@ -28,7 +29,7 @@ from cv_core.db.models.nba.games import Game
 from pipelines.availability import WriteResult
 from pipelines.context import PipelineContext
 from pipelines import live_game_stats, player_game_stats
-from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
+from pipelines.live_game_stats import LiveGameStatsPipeline
 from pipelines.player_game_stats import PlayerGameStatsPipeline
 
 GAME_DATE = date(2026, 4, 12)
@@ -172,12 +173,10 @@ def live_rows(monkeypatch):
 
     monkeypatch.setattr(LivePlayerStats, "delete", classmethod(lambda cls: _NoRows()))
     monkeypatch.setattr(LiveGameScoreSnapshot, "delete", classmethod(lambda cls: _NoRows()))
-    # Nothing stored yet, so no game is skipped as already final.
-    monkeypatch.setattr(
-        live_game_stats,
-        "stored_final_games",
-        lambda _d, settle_minutes=None: StoredFinalGames(frozenset(), frozenset(), False),
-    )
+    # Nothing stored of the night, and the one game is not in nba.games.
+    monkeypatch.setattr(Game, "get_games_on_date", classmethod(lambda cls, _d: []))
+    monkeypatch.setattr(LiveGameScoreSnapshot, "latest_by_game", classmethod(lambda cls, _ids: {}))
+    monkeypatch.setattr(live_game_stats.db, "atomic", nullcontext)
 
     # A game's write, captured: its lines by player, and the game as they were stored under.
     states: list[dict] = []
@@ -208,15 +207,13 @@ def live_rows(monkeypatch):
         home: list[dict], away: list[dict] | None = None, game_status: int = 2, **box
     ) -> tuple[dict[int, dict], PipelineContext]:
         pipeline = LiveGameStatsPipeline()
-        pipeline.nba_extractor.get_scoreboard_games = lambda _d: [
-            {"game_id": GAME_ID, "game_status": game_status, "period": 4, "game_clock": "PT00M40.00S"}
-        ]
         pipeline.nba_extractor.get_live_box_score = lambda _id: {
+            "gameStatus": game_status, "period": 4, "gameClock": "PT00M40.00S",
             "homeTeam": {"players": home},
             "awayTeam": {"players": away or []},
             **box,
         }
-        ctx = PipelineContext("live_game_stats", nba_date=GAME_DATE)
+        ctx = PipelineContext("live_game_stats", nba_date=GAME_DATE, options={"games": [GAME_ID]})
         pipeline.execute(ctx)
         return stored, ctx
 
@@ -288,50 +285,6 @@ def test_live_still_skips_players_who_have_not_played(live_rows) -> None:
 
 
 @pytest.mark.unit
-def test_live_reads_every_game_when_the_stored_finals_cannot_be_read(live_rows, monkeypatch) -> None:
-    """Skipping settled games is a saving, never a reason to skip a live one."""
-
-    def broken(_d, settle_minutes=None):
-        raise RuntimeError("canceling statement due to statement timeout")
-
-    monkeypatch.setattr(live_game_stats, "stored_final_games", broken)
-    # Final on the scoreboard, so the stored finals are asked for (and fail).
-    stored, ctx = live_rows(
-        home=[_live_player(1628973, "Jalen Brunson", "PT25M01.00S", "PT25M", points=21)],
-        game_status=3,
-    )
-
-    assert set(stored) == {1628973}
-    assert ctx.records_skipped == 0
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(("game_status", "reads"), [(1, 0), (2, 0), (3, 1)])
-def test_live_reads_the_stored_finals_only_once_a_game_is_final(
-    live_rows, monkeypatch, game_status, reads
-) -> None:
-    """Only a game final on the scoreboard can be skipped, so until then the query is not run.
-
-    It costs about 11 ms in prod and the first hours of every night have no
-    final game.
-    """
-    calls = []
-
-    def recorded(game_date, settle_minutes=None):
-        calls.append(game_date)
-        return StoredFinalGames(frozenset(), frozenset(), False)
-
-    monkeypatch.setattr(live_game_stats, "stored_final_games", recorded)
-    stored, _ = live_rows(
-        home=[_live_player(1628973, "Jalen Brunson", "PT25M01.00S", "PT25M", points=21)],
-        game_status=game_status,
-    )
-
-    assert len(calls) == reads
-    assert set(stored) == {1628973}
-
-
-@pytest.mark.unit
 def test_live_falls_back_to_whole_minutes_when_the_clock_field_is_missing(live_rows) -> None:
     """Without `minutes` only `minutesCalculated` is left: whole minutes still count."""
     player = _live_player(1628973, "Jalen Brunson", "PT25M01.00S", "PT25M", points=21)
@@ -384,19 +337,6 @@ def test_live_hands_each_box_score_to_the_availability_log(live_rows, game_statu
     assert (game_date, game_id, was_tipped) == (GAME_DATE, GAME_ID, tipped)
     assert [p["personId"] for p in game["homeTeam"]["players"]] == [2, 1628973]
     assert 2 not in stored
-
-
-@pytest.mark.unit
-def test_a_game_the_box_score_says_has_tipped_is_handed_over_as_tipped(live_rows) -> None:
-    """The scoreboard file is up to ten minutes behind: at the tip it still says "scheduled"."""
-    live_rows(
-        home=[_live_player(1628973, "Jalen Brunson", "PT02M10.00S", "PT02M", points=4)],
-        game_status=1,
-        gameStatus=2,
-    )
-
-    ((_, ((_, _, was_tipped),)),) = live_rows.handed
-    assert was_tipped
 
 
 @pytest.mark.unit

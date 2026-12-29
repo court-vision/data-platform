@@ -8,7 +8,7 @@ An outside source as a durable flow on Restate (Backboard row `restate-flows`): 
     availability   every 2 minutes   the pricing engine; a late scratch's object; the teams Dime runs
     news           every 5 minutes   the news reader; the teams Dime runs
     profiles       daily             the pricing engine
-    schedule       weekly            the pricing engine, and all that is timed by a tip-off
+    schedule       daily             the pricing engine, and all that is timed by a tip-off
 
 **What has changed is read from the tables, not from the run.** Live stats writes verdicts from the tip on,
 so does a news claim, and so does a run somebody starts by hand; none of them tells anyone. The source's next

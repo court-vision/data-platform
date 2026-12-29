@@ -3,10 +3,10 @@ Game Start Times Pipeline
 
 Loads the NBA league schedule feed (scheduleLeagueV2_1.json) and upserts one
 nba.games row per regular-season game with start_time_et populated. This is
-the only writer of *future* games into nba.games: the pre-game, post-game and
-live gates read start_time_et from that table and return early when a date has
-no rows, so it runs weekly (gofer job "schedule-sync") and once before
-opening night.
+the only writer of *future* games into nba.games: the pre-game and post-game
+gates and the live games' list read start_time_et from that table, so it runs
+every morning (gofer job "schedule-sync"), an hour before gofer asks for the
+day's games. In the playoffs a round's games are only known days ahead.
 
 Source selection (ctx.options["source"]):
 - "cdn"    (default) fetch the live feed from cdn.nba.com; on any failure fall
@@ -102,19 +102,15 @@ class GameStartTimesPipeline(BasePipeline):
                 game_status = game.get("gameStatus", 1)
                 status = GAME_STATUS_MAP.get(game_status, "scheduled")
 
-                # Parse gameDateTimeEst - this IS already ET despite the "Z" suffix
-                dt_str = game.get("gameDateTimeEst", "")
-                if not dt_str:
-                    skipped["no_datetime"] += 1
-                    continue
-
                 try:
-                    # Format: "2025-10-22T19:30:00Z"
-                    dt = datetime.strptime(dt_str.rstrip("Z"), "%Y-%m-%dT%H:%M:%S")
+                    dt = nba_cdn.tip_et(game)
                 except ValueError:
-                    ctx.log.warning("invalid_datetime", game_id=game_id, dt_str=dt_str)
+                    ctx.log.warning("invalid_datetime", game_id=game_id, dt_str=game["gameDateTimeEst"])
                     skipped["no_datetime"] += 1
                     ctx.increment_failed(1, "invalid_datetime")
+                    continue
+                if dt is None:
+                    skipped["no_datetime"] += 1
                     continue
 
                 game_date = dt.date()

@@ -1,7 +1,12 @@
 """
-The live push: what POST /v1/internal/pipelines/live-stats answers, and the night's sheet it carries.
+The live games: which are coming (GET /v1/internal/live-games/{sport}), and what a read of some of them
+answers (POST /v1/internal/live-games/nba), with the night's sheet it carries.
 
-gofer's clock reads the answer and hands the sheet to the live wire, which streams it to the open
+gofer's clock decides when a game is read. It asks for the list once a day and when it starts, reads each
+game from a little before its own start, naming the ones it wants, and lets go of a game that is stored.
+Nothing here says when to come back: an answer says how each game stands, and the rest is the clock's.
+
+It hands the sheet to the live wire, which streams it to the open
 screens, whole when a screen connects and after that only what changed (services/live_sheet.py).
 
 These models are the only place the messages are described. `api/contract.py` writes them out as this
@@ -18,9 +23,11 @@ gofer's build has to have a new one before it can pass it on. What is going away
 
 from __future__ import annotations
 
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from cv_core.flows import Words
 
 from .common import ApiStatus
 from .flows import NbaPlayerId, NightState
@@ -31,12 +38,67 @@ from .flows import NbaPlayerId, NightState
 
 type EspnPlayerId = Annotated[int, Field(description="a player in ESPN's numbering, not the NBA's")]
 type NbaGameId = Annotated[str, Field(description="a game in the NBA's numbering (nba.games.game_id)")]
+type LiveGameId = Annotated[str, Field(description="a game in its sport's own numbering: the NBA's for basketball "
+                                                  "(nba.games.game_id)")]
+
+# ------------------------------- the games to come ------------------------------- #
+
+type LiveSport = Annotated[
+    Literal["nba"],
+    Field(description="A sport whose games are read while they are on."),
+    Words({"nba": "NBA basketball"}),
+]
+
+type GameStands = Annotated[
+    Literal["ahead", "on", "final", "stored"],
+    Field(description="How far a game is, for whoever decides when it is read."),
+    Words({
+        "ahead": "it hasn't begun",
+        "on": "it is being played",
+        "final": "it is over, and its numbers can still be corrected: it is read some minutes more",
+        "stored": "it is over and stored for good: there is nothing left to read",
+    }),
+]
 
 
 class Message(BaseModel):
     """A string under a field is its description in the contract."""
 
     model_config = ConfigDict(use_attribute_docstrings=True, use_enum_values=True)
+
+
+class LiveGame(Message):
+    """One game, by when it starts and how far it is."""
+
+    game_id: LiveGameId
+    starts_at: Optional[AwareDatetime] = None
+    """When it is to start. A read's answer says it again, so a game that was moved is waited for at its new time;
+    null there when nothing stored says (a preseason game), and what the list said stands. In the list it is
+    always given: noon in New York on its day while the league hasn't set a time."""
+    stands: GameStands
+
+
+class LiveGames(Message):
+    """The games of tonight and of the next two days."""
+
+    games: list[LiveGame]
+    night: Optional[NightState] = None
+    """Where tonight stands, once a game of it has begun: a clock that starts after the last game has nothing left
+    to read, and still tells the night's flow. Basketball only."""
+
+
+class LiveGamesResponse(Message):
+    """The envelope around the games."""
+
+    status: ApiStatus
+    message: str
+    data: LiveGames
+
+
+class LiveGamesAsk(Message):
+    """Which games to read."""
+
+    games: list[LiveGameId]
 
 
 class LiveSheetGame(Message):
@@ -111,10 +173,12 @@ class LiveStatsData(Message):
     all_games_complete: bool = False
     """every game of the night is final"""
     duration_seconds: Optional[float] = None
-    quiet: bool = False
-    """No game is on: no games today, more than 15 minutes before the first tip, or every game final and
-    stored. Nothing was read, and gofer asks every 15 s instead of every 5 until an answer isn't quiet. A
-    run that read box scores, or lost the run lock to one that is reading them, is not quiet."""
+    games: Optional[list[LiveGame]] = None
+    """How each game of tonight stands now, and any other that was asked for. One that was asked for and isn't here
+    is no game of tonight's or of a day to come: it isn't asked for again. Null when that, or the night they
+    make up, could not be read: ask again."""
+    quiet: Annotated[bool, Field(deprecated=True)] = False
+    """Nothing was read: for a clock from before it named its games, which then asks every 15 s instead of every 5."""
     sheet: Optional[LiveSheet] = None
     """the night as this run left it; null when nothing ran, or when it could not be read back"""
     plays_due: Optional[list[NbaGameId]] = None
@@ -123,8 +187,8 @@ class LiveStatsData(Message):
     the last final; the night's own run reads what is left). Only named beside a sheet. gofer asks POST /v1/internal/live-plays for them, beside this call's own
     beat, so a slow read of the plays holds up no stat line. Null when there are none."""
     night: Optional[NightState] = None
-    """where the night stands, for the flow that runs it; null before the games start, on a day without
-    any, and when it could not be read"""
+    """where the night stands, for the flow that runs it; null on a night without games in nba.games (the preseason,
+    which no flow runs), and when it could not be read"""
 
 
 class LiveStatsResponse(Message):

@@ -14,7 +14,7 @@ class PipelineCategory(str, Enum):
     """Which trigger group a pipeline belongs to.
 
     PRE_GAME  — runs before today's games (the calendar's flow, services/pre_game_flow.py)
-    LIVE      — runs every 5 s while games are on (POST /pipelines/live-stats)
+    LIVE      — reads each game every 5 s while it is on (gofer's clock, POST /live-games/nba)
     POST_GAME — runs once the night's games are final (the night's flow, services/night_flow.py)
     SCHEDULED — runs at times of its own: a source's beat, the morning, a calendar day
     """

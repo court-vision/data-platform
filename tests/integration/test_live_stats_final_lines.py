@@ -59,17 +59,13 @@ class Night:
 
     def poll(self, at: str):
         pipeline = LiveGameStatsPipeline()
-        pipeline.nba_extractor.get_scoreboard_games = lambda _d: [{
-            "game_id": SPURS_SUNS, "game_status": self.status, "period": 4, "game_clock": "",
-            "home_team": "SAS", "away_team": "PHX", "home_score": 110, "away_score": 104,
-        }]
         pipeline.nba_extractor.get_live_box_score = lambda _gid: {
             "gameStatus": self.status,
             "homeTeam": {"teamTricode": "SAS", "players": self.home},
             "awayTeam": {"teamTricode": "PHX", "players": self.away},
         }
         with freeze_time(at):
-            return pipeline._run_sync(nba_date=GAME_DATE)
+            return pipeline._run_sync(nba_date=GAME_DATE, options={"games": [SPURS_SUNS]})
 
 
 @pytest.fixture

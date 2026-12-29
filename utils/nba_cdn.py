@@ -15,6 +15,7 @@ so the game_start_times pipeline can fall back when the CDN is unreachable.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -100,3 +101,10 @@ def load_static_schedule(season: str) -> dict:
     with open(path, "r") as f:
         data = json.load(f)
     return _check_season(data, season, source=path.name)
+
+
+def tip_et(game: dict) -> datetime | None:
+    """When a game of the feed tips, in New York and without an offset: `gameDateTimeEst` is Eastern time, whatever
+    the "Z" at its end says. None when the feed gives no time; ValueError when what it gives isn't one."""
+    said = game.get("gameDateTimeEst") or ""
+    return datetime.strptime(said.rstrip("Z"), "%Y-%m-%dT%H:%M:%S") if said else None
