@@ -3826,6 +3826,32 @@ export interface routes {
     takes: undefined;
     answers: PipelineResponse;
   };
+  /**
+   * Trigger the nfl-stats pipeline. What happened in every week of a football season, and what was
+   * known before each, from nflverse's nightly files into schema nfl. With seasons named, ESPN's
+   * projections of them are read too: the backfill, some ten seconds a season.
+   */
+  "POST /v1/internal/pipelines/nfl-stats": {
+    query: {
+      /**
+       * Seasons to load, by the year they start in, e.g. `seasons=2024&seasons=2025`. Omit for the one
+       * that is on. Left out, it reads as [].
+       */
+      seasons?: number[];
+    };
+    takes: undefined;
+    answers: PipelineResponse;
+  };
+  /**
+   * Trigger the nfl-week pipeline. Football's players, how each is today, the schedule, and ESPN's
+   * projections of this week and the ones ahead, into schema nfl. A few seconds, and rows that say
+   * nothing new are left alone.
+   */
+  "POST /v1/internal/pipelines/nfl-week": {
+    query: undefined;
+    takes: undefined;
+    answers: PipelineResponse;
+  };
   /** Trigger the player advanced stats pipeline. Pass ?date=YYYY-MM-DD to backfill a specific date. */
   "POST /v1/internal/pipelines/player-advanced-stats": {
     query: {
