@@ -7,6 +7,7 @@ the alerts it opened. Read from the tables the metrics proxy writes (the repo mo
 Routes:
     GET /v1/dashboard/metrics      — every metric over a window, and the alerts that were open in it
     GET /v1/dashboard/metrics/now  — the last 24 hours: which services are up, what each measured, the open alerts
+    GET /v1/dashboard/metrics/hardware  — the memory and processor of all services together, over a window
     GET /v1/dashboard/metrics/one  — one metric: by day, by subject, why it went wrong, and its latest points
 """
 
@@ -18,8 +19,16 @@ from fastapi import APIRouter, Query, Security
 
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
-from schemas.metrics import MetricResponse, MetricsNowResponse, MetricsResponse, MetricsWindow, Outcome
-from services.metrics_service import build_metric, build_now, build_overview
+from schemas.metrics import (
+    HardwareResponse,
+    HardwareWindow,
+    MetricResponse,
+    MetricsNowResponse,
+    MetricsResponse,
+    MetricsWindow,
+    Outcome,
+)
+from services.metrics_service import build_hardware, build_metric, build_now, build_overview
 
 router = APIRouter(
     prefix="/dashboard/metrics",
@@ -61,6 +70,19 @@ async def get_metrics_now() -> MetricsNowResponse:
         up = sum(1 for service in data.up if service.state == "up")
         message = f"{up} of {len(data.up)} services up, {len(data.alerts)} open alerts"
     return MetricsNowResponse(status="success", message=message, data=data)
+
+
+@router.get("/hardware", response_model=HardwareResponse)
+async def get_hardware(
+    window: HardwareWindow = Query("24h", description="24h in quarters of an hour; 7d, 30d or 90d in UTC days with today's"),
+) -> HardwareResponse:
+    """
+    How much memory and processor all of our services took together, over the
+    window: of each slice the sum, and how many services it adds up.
+    """
+    data = await run_in_db_thread(build_hardware, window)
+    message = f"{len(data.slices)} slices of {data.slice_seconds} s" if data.available else _NONE_YET
+    return HardwareResponse(status="success", message=message, data=data)
 
 
 @router.get("/one", response_model=MetricResponse)

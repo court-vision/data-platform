@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
+import type { HardwareWindow } from "@/lib/hardware"
 import type { MetricsWindow, OutcomeChoice } from "@/lib/metrics"
 import { useToken } from "@/lib/token"
 
@@ -44,6 +45,23 @@ export const metricsNowQuery = queryOptions({
 export function useMetricsNow() {
   const token = useToken()
   return useQuery({ ...metricsNowQuery, enabled: token !== null })
+}
+
+export function hardwareQuery(window: HardwareWindow) {
+  return queryOptions({
+    queryKey: [...KEY, "hardware", window] as const,
+    queryFn: async () => (await apiFetch<Schemas["HardwareResponse"]>(`${BASE}/hardware?window=${window}`)).data,
+    refetchInterval: every(METRICS_REFETCH_MS, AFTER_CUT_OFF_MS),
+    // The last window stays on screen while another loads
+    placeholderData: (previous) => previous,
+    retry: retryRead,
+  })
+}
+
+/** The memory and processor of all services together, over the window. */
+export function useHardware(window: HardwareWindow) {
+  const token = useToken()
+  return useQuery({ ...hardwareQuery(window), enabled: token !== null })
 }
 
 export function metricQuery(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {

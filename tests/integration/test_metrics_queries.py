@@ -15,7 +15,7 @@ import pytest
 
 from db.base import db
 from tests.metric_tables import drop_metric_tables, keep
-from services.metrics_service import _CLOSED_ALERTS_SQL, build_metric, build_now, build_overview
+from services.metrics_service import _CLOSED_ALERTS_SQL, build_hardware, build_metric, build_now, build_overview
 
 pytestmark = pytest.mark.integration
 
@@ -176,6 +176,7 @@ def test_before_the_backend_has_made_the_tables(integration_db):
     drop_metric_tables()
     assert build_overview("7d", NOW).available is False
     assert build_metric("backend", "espn.move", "7d", None, NOW).available is False
+    assert build_hardware("24h", NOW).available is False
 
 
 def lately(minutes_ago, metric, outcome="ok", *, service="backend", **more):
@@ -234,3 +235,51 @@ def test_only_the_open_alerts_come_with_the_last_24_hours(metric_tables):
     alert("open since long", opened=60)
     alert("closed an hour ago", opened=1, closed=1 / 24)
     assert [a.title for a in build_now(NOW).alerts] == ["open since long"]
+
+
+def takes(minutes_ago, memory, cpu=None, *, service="backend", kind="service"):
+    lately(minutes_ago, f"{kind}.memory", service=service, value=memory)
+    if cpu is not None:
+        lately(minutes_ago, f"{kind}.cpu", service=service, value=cpu)
+
+
+def declare_hardware():
+    for service, kind in (("backend", "service"), ("features", "service"), ("data-platform", "service"), ("data-platform", "database")):
+        declare(f"{kind}.memory", service)
+        declare(f"{kind}.cpu", service)
+
+
+def test_what_all_services_took_counts_each_once_however_often_it_spoke(metric_tables):
+    declare_hardware()
+    for minutes_ago, memory, cpu in ((1, 400, 2), (6, 500, 3), (14, 600, 4)):
+        takes(minutes_ago, memory, cpu)
+    takes(3, 100, 10, service="features")
+    takes(3, 360, 5, service="data-platform")
+    takes(3, 700, 20, service="data-platform", kind="database")     # Postgres, which data-platform speaks for
+    takes(16, 90, service="features")                               # the quarter before: only one, and no word of its processor
+    lately(3, "api.request", value=9999)
+    takes(24 * 60, 9999)                                            # just before the window
+    takes(-1, 9999)                                                 # after it
+
+    found = build_hardware("24h", NOW)
+    assert (len(found.slices), found.slice_seconds) == (96, 900)
+    before, last = found.slices[-2:]
+    assert (last.at, last.memory, last.cpu, last.services) == (NOW - timedelta(minutes=15), 500 + 100 + 360 + 700, 3 + 10 + 5 + 20, 4)
+    assert (before.memory, before.cpu, before.services) == (90, None, 1)
+    assert all((s.memory, s.cpu, s.services) == (None, None, 0) for s in found.slices[:-2])
+
+
+def test_more_than_a_day_is_added_up_from_the_daily_totals(metric_tables):
+    declare_hardware()
+    takes(10, 400, 2)
+    takes(20, 600, 4)
+    takes(10, 100, service="features")
+    takes(2 * 24 * 60, 300, 1)
+    takes(8 * 24 * 60, 9999)                                        # before the week
+    db.execute_sql("DELETE FROM ops.metric_points")
+
+    found = build_hardware("7d", NOW)
+    assert (len(found.slices), found.slice_seconds) == (7, 86_400)
+    assert found.slices[-1].at == datetime(2026, 12, 25, tzinfo=timezone.utc)
+    assert [(s.memory, s.cpu, s.services) for s in found.slices[-3:]] == [(300, 1, 1), (None, None, 0), (600, 3, 2)]
+    assert len(build_hardware("90d", NOW).slices) == 90
