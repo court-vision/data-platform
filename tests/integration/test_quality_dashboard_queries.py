@@ -5,7 +5,6 @@ matrix), stepping between runs, and both page payloads end to end.
 
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -16,6 +15,7 @@ from fastapi.testclient import TestClient
 from api.v1 import dashboard
 from core.middleware import setup_middleware
 from services.data_quality_service import DataQualityService
+from tests.dashboard_sign_in import signed_in
 from tests.metric_tables import keep
 
 RANGES = "player_game_stats_stat_ranges_valid"      # structural, critical
@@ -134,7 +134,7 @@ class TestRunDetail:
         setup_middleware(app)
         app.include_router(dashboard.router, prefix="/v1")
         client = TestClient(app, raise_server_exceptions=False)
-        auth = {"Authorization": f"Bearer {os.environ.get('PIPELINE_API_TOKEN', 'test-token')}"}
+        auth = signed_in()
 
         res = client.get(f"/v1/dashboard/quality/runs/{run_id}", headers=auth)
         assert res.status_code == 404, res.text

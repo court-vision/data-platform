@@ -3,7 +3,7 @@ import { toast } from "sonner"
 
 import { apiFetch, type Schemas } from "@/lib/api"
 import type { Ahead, Window } from "@/lib/model"
-import { useToken } from "@/lib/token"
+import { useSignedIn } from "@/lib/session"
 
 /** Scored once a morning; nothing within the hour moves it. */
 export const MODEL_REFETCH_MS = 1_800_000
@@ -30,8 +30,8 @@ export function modelScorecardQuery(days: Window, ahead: Ahead) {
 
 /** How the pricing model's lines did over a stretch of nights. */
 export function useModelScorecard(days: Window, ahead: Ahead) {
-  const token = useToken()
-  return useQuery({ ...modelScorecardQuery(days, ahead), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...modelScorecardQuery(days, ahead), enabled: signedIn })
 }
 
 export function modelNightQuery(night: string) {
@@ -47,8 +47,8 @@ export function modelNightQuery(night: string) {
 
 /** One night, player by player. Nothing is asked until there is a night to ask about. */
 export function useModelNight(night: string | null) {
-  const token = useToken()
-  return useQuery({ ...modelNightQuery(night ?? ""), enabled: token !== null && night !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...modelNightQuery(night ?? ""), enabled: signedIn && night !== null })
 }
 
 export function modelIdeasQuery() {
@@ -63,8 +63,8 @@ export function modelIdeasQuery() {
 
 /** Every idea for the model, and how each did on past seasons. */
 export function useModelIdeas() {
-  const token = useToken()
-  return useQuery({ ...modelIdeasQuery(), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...modelIdeasQuery(), enabled: signedIn })
 }
 
 export function modelVersionsQuery() {
@@ -78,8 +78,8 @@ export function modelVersionsQuery() {
 
 /** The model's numbers fitted again: every refit stored, and which one the engine prices from. */
 export function useModelVersions() {
-  const token = useToken()
-  return useQuery({ ...modelVersionsQuery(), enabled: token !== null })
+  const signedIn = useSignedIn()
+  return useQuery({ ...modelVersionsQuery(), enabled: signedIn })
 }
 
 export type VersionMove = "adopt" | "drop"

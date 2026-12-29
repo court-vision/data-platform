@@ -4,13 +4,12 @@ import { useState, type FormEvent } from "react"
 import { Logo } from "@/from-frontend/components/brand/Logo"
 import { usePageContext } from "@/components/shell/pageContext"
 import { ThemePicker } from "@/desk/ThemePicker"
-import { ApiError, tokenIsValid } from "@/lib/api"
-import { setToken } from "@/lib/token"
+import { ApiError, signIn } from "@/lib/api"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./shell.module.css"
 
-/** Shown instead of the app until a pipeline token is saved. */
-export function TokenGate() {
+/** Shown instead of the app until somebody signs in with the dashboard's key. */
+export function SignIn() {
   usePageContext(null)
   const [value, setValue] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -18,21 +17,17 @@ export function TokenGate() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    const token = value.trim()
-    if (!token) return
+    const key = value.trim()
+    if (!key) return
 
     setChecking(true)
     setError(null)
     try {
-      if (await tokenIsValid(token)) {
-        setToken(token)
-      } else {
-        setError("That token was rejected. Check PIPELINE_API_TOKEN and try again.")
-      }
+      if (!(await signIn(key))) setError("That isn't the key. It is DASHBOARD_KEY on data-platform, in Railway.")
     } catch (caught) {
       setError(
         caught instanceof ApiError
-          ? `Could not check the token: ${caught.message}`
+          ? `Could not sign in: ${caught.message}`
           : "Could not reach the data platform.",
       )
     } finally {
@@ -53,20 +48,20 @@ export function TokenGate() {
         </div>
         <div className={dk.dialogBody}>
           <h1 id="gate-title" className={`${dk.dialogTitle} ${s.gateTitle}`}>
-            <KeyRound size={15} aria-hidden /> Pipeline token
+            <KeyRound size={15} aria-hidden /> Sign in
           </h1>
           <p className={dk.dialogText}>
-            The same bearer token gofer uses. It is kept in this browser&rsquo;s local storage and sent only to
-            this origin.
+            With the dashboard&rsquo;s own key: DASHBOARD_KEY on data-platform, in Railway. The sign-in lasts 90 days in
+            this browser, and the key itself isn&rsquo;t kept.
           </p>
           <input
             type="password"
             autoFocus
-            autoComplete="off"
+            autoComplete="current-password"
             spellCheck={false}
-            aria-label="Pipeline token"
+            aria-label="Dashboard key"
             aria-invalid={error !== null}
-            placeholder="PIPELINE_API_TOKEN"
+            placeholder="DASHBOARD_KEY"
             className={`${dk.input} ${s.gateInput}`}
             value={value}
             onChange={(event) => setValue(event.target.value)}
@@ -80,7 +75,7 @@ export function TokenGate() {
         <div className={dk.dialogFoot}>
           <button type="submit" className={`${dk.btn} ${dk.btnPrimary}`} disabled={checking || value.trim() === ""}>
             {checking ? <Loader2 size={13} className={dk.spin} aria-hidden /> : null}
-            {checking ? "Checking" : "Continue"}
+            {checking ? "Signing in" : "Sign in"}
           </button>
         </div>
       </form>

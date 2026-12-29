@@ -2,7 +2,7 @@
 Metrics
 
 The API behind the dashboard's Overview and a metric's own page: what every service measures about itself, how it went, and
-the alerts it opened. Read from the tables the metrics proxy writes (the repo moxie). Everything takes the pipeline bearer token.
+the alerts it opened. Read from the tables the metrics proxy writes (the repo moxie). Everything takes the dashboard's sign-in.
 
 Routes:
     GET /v1/dashboard/metrics      — every metric over a window, and the alerts that were open in it
@@ -16,7 +16,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Query, Security
 
-from cv_core.pipeline_auth import verify_pipeline_token
+from core.dashboard_auth import signed_in
 from db.base import run_in_db_thread
 from schemas.metrics import MetricResponse, MetricsNowResponse, MetricsResponse, MetricsWindow, Outcome
 from services.metrics_service import build_metric, build_now, build_overview
@@ -24,7 +24,7 @@ from services.metrics_service import build_metric, build_now, build_overview
 router = APIRouter(
     prefix="/dashboard/metrics",
     tags=["metrics"],
-    dependencies=[Security(verify_pipeline_token)],
+    dependencies=[Security(signed_in)],
 )
 
 _WINDOW = Query("30d", description="How far back: 7d, 30d or 90d, in UTC days with today's")

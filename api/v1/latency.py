@@ -4,7 +4,7 @@ Latency
 The API behind the dashboard's /latency page: every route's response times in
 each service that measures its own, and where the backend's time went (ESPN,
 Postgres, our own code, ...). Read from our own metrics, one point per request.
-Everything takes the pipeline bearer token.
+Everything takes the dashboard's sign-in (core/dashboard_auth.py).
 
 Routes:
     GET /v1/dashboard/latency           — every route over a window, slowest overall first, of one service or of all
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Security
 
-from cv_core.pipeline_auth import verify_pipeline_token
+from core.dashboard_auth import signed_in
 from db.base import run_in_db_thread
 from schemas.latency import LatencyResponse, LatencyWindow, QuestionsResponse, RouteLatencyResponse
 from services.latency_service import ALL, build_overview, build_route
@@ -25,7 +25,7 @@ from services.question_service import build_questions
 router = APIRouter(
     prefix="/dashboard/latency",
     tags=["latency"],
-    dependencies=[Security(verify_pipeline_token)],
+    dependencies=[Security(signed_in)],
 )
 
 _WINDOW = Query("24h", description="How far back: 1h, 24h, 7d or 30d")
