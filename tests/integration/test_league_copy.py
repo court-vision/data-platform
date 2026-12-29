@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from freezegun import freeze_time
+from metrics_client import recording
 
 from core.settings import settings
 from cv_core.db import league_copy as copies
@@ -353,16 +354,21 @@ def test_a_private_league_is_read_with_the_first_sign_in_espn_takes(espn):
 def test_a_league_no_member_can_read_waits(espn):
     espn.members = set()
     league = a_league(member(1, "expired"))
-    answer = look(league, open_until=NOW + timedelta(minutes=2))
+    with recording() as points:
+        answer = look(league, open_until=NOW + timedelta(minutes=2))
     assert "refused all 1 sign-ins" in answer.did and answer.due_at == NOW + timedelta(minutes=15)
     assert LeagueCopy.select().count() == 0
+    # An ordinary no, which alerts nobody, and a word all the same: the leagues are still looked at
+    assert [(p["metric"], p["outcome"]) for p in points] == [("league.copy", "refused")]
 
 
 @pytest.mark.parametrize("down", [NetworkError("ESPN request timed out"), ClientError("ESPN answered 404", status_code=404)])
 def test_espn_down_leaves_the_copy_as_it_was(league, espn, down):
     look(league)
     espn.down = down
-    answer = look(league, NOW + timedelta(minutes=1), open_until=NOW + timedelta(minutes=5))
+    with recording() as points:
+        answer = look(league, NOW + timedelta(minutes=1), open_until=NOW + timedelta(minutes=5))
+    assert [(p["metric"], p["outcome"]) for p in points] == [("league.copy", "refused")]
     assert "didn't answer" in answer.did and answer.due_at == NOW + timedelta(minutes=2)
     assert look(league, NOW + timedelta(minutes=1)).due_at == NOW + timedelta(minutes=16)
     assert (kept(league).version, kept(league).checked_at) == (1, NOW)

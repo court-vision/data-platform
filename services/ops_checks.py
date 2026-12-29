@@ -19,7 +19,7 @@ from datetime import date, datetime
 from functools import partial
 from typing import Any, Optional
 
-from metrics_client import check, in_a_row, metric, often
+from metrics_client import check, in_a_row, metric, often, silent
 
 # How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
 IN_A_ROW = {
@@ -101,10 +101,16 @@ ESPN_IDS = check("espn_id.clash", "No player's ESPN id is held by somebody else'
                  do="The point's detail has the ids. Clear espn_id on the row of nba.players that has it wrongly, and the "
                     "next run gives it to the right one.")
 
-LEAGUE_COPY = check("league.copy", "Our copy of a fantasy league says what ESPN says", subject="league", level="warning",
-                    title="Our copy of a league is off",
-                    do="Search the data platform's log for league_copy_off: it says what differs. Home reads the copy, so "
-                       "if it is lineups, set LEAGUES_IN_FLOWS to false on the flows service, and Home reads ESPN again.")
+# Refused while ESPN doesn't answer, or takes nobody's sign-in: that is no silence, and nothing of ours is broken
+LEAGUE_COPY = metric("league.copy", "Our copy of a fantasy league says what ESPN says", subject="league", alert=[
+    in_a_row(1, level="warning", title="Our copy of a league is off",
+             do="Search the data platform's log for league_copy_off: it says what differs. The desks and Dime read the copy, so "
+                "if it is lineups, set LEAGUES_IN_FLOWS to false on the flows service, and they read ESPN again."),
+    # Each league is held against ESPN every half hour, day and night
+    silent(3, level="warning", title="Nobody looks at the leagues any more",
+           do="The desks work, only slower: they read ESPN themselves. See the League objects in Restate, then the flows "
+              "service's log. If LEAGUES_IN_FLOWS is false there, or the season is over, this is as it should be."),
+])
 
 
 def job_ran(job: str, ok: bool, *, at: datetime, ms: int, status: Optional[int]) -> None:
