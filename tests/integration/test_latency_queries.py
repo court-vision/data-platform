@@ -14,7 +14,8 @@ from services import latency_service, metric_reads
 from services.latency_service import build_overview, build_route
 from services.metric_reads import TooSlowToReadError, snapshot
 from services.question_service import build_questions
-from tests.metric_tables import drop_metric_tables, keep
+from tests.metric_tables import NAMES, keep
+from tests.schema import without
 
 pytestmark = pytest.mark.integration
 
@@ -94,11 +95,10 @@ def test_route_detail_has_every_slice_and_the_slowest_requests(timings):
 
 
 def test_before_the_metrics_tables_the_page_is_told_it_is_unavailable(integration_db):
-    drop_metric_tables()
-
-    assert build_overview("24h", "backend", now=NOW).available is False
-    assert build_route("GET", MATCHUP, "1h", "backend", now=NOW).route is None
-    assert build_questions("24h", now=NOW).available is False
+    with without(*NAMES):
+        assert build_overview("24h", "backend", now=NOW).available is False
+        assert build_route("GET", MATCHUP, "1h", "backend", now=NOW).route is None
+        assert build_questions("24h", now=NOW).available is False
 
 
 def test_a_routes_phases_on_the_wire_are_averaged_over_the_requests_that_recorded_them(timings):

@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any, Mapping, Optional, Sequence
 
-import httpx
-import requests
+import httpx  # noqa: TID251 ESPN's client
+import requests  # noqa: TID251 ESPN's client
 
 from core.settings import settings
 from cv_core.espn_vocab import find_espn_team

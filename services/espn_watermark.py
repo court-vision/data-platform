@@ -70,7 +70,7 @@ def _first_espn_league():
 
 def _fetch_espn_league(league_info, views):
     """One GET against a league. Returns the parsed payload, or None on any failure."""
-    import requests
+    import requests  # noqa: TID251 ESPN's client
     from core.settings import settings
 
     endpoint = _ESPN_ENDPOINT.format(

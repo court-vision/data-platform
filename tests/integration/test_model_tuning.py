@@ -46,7 +46,6 @@ class Engine(StandIn):
 
 @pytest.fixture(autouse=True)
 def engine(clean_integration_tables, monkeypatch, told):
-    db.create_tables([ModelVersion, ModelScore, MorningInputs], safe=True)
     kept = (ModelScore, MorningInputs, PipelineRun)
     for model in kept:
         model.delete().execute()
@@ -61,7 +60,7 @@ def engine(clean_integration_tables, monkeypatch, told):
 
     stand_in.told = told
     yield stand_in
-    db.drop_tables([ModelVersion])
+    db.execute_sql("TRUNCATE nba.model_versions RESTART IDENTITY")
     for model in kept:
         model.delete().execute()
 

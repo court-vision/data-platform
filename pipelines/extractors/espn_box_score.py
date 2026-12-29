@@ -26,7 +26,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Optional
 
-import requests
+import requests  # noqa: TID251 ESPN's client
 
 from pipelines.extractors.base import BaseExtractor
 from pipelines.extractors.espn_injuries import injuries_proxies

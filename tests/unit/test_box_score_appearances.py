@@ -27,7 +27,7 @@ from cv_core.db.models.nba import LiveGameScoreSnapshot, LivePlayerStats, Player
 from cv_core.db.models.nba.games import Game
 from pipelines.availability import WriteResult
 from pipelines.context import PipelineContext
-from pipelines import live_game_stats
+from pipelines import live_game_stats, player_game_stats
 from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
 from pipelines.player_game_stats import PlayerGameStatsPipeline
 
@@ -63,6 +63,7 @@ def settled_rows(monkeypatch):
 
     monkeypatch.setattr(Game, "get_games_on_date", classmethod(lambda cls, _d: [Game(game_id=GAME_ID)]))
     monkeypatch.setattr(Player, "upsert_player", classmethod(lambda cls, **kw: None))
+    monkeypatch.setattr(player_game_stats, "first_game_night", lambda *_: None)     # no earlier night to correct
     monkeypatch.setattr(
         PlayerGameStats,
         "upsert_game_stats",

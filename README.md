@@ -334,11 +334,16 @@ The rest of `src/desk/` (frame, theme store, picker, Christmas trim) is this das
 ```bash
 source .venv/bin/activate
 pytest                        # Run all tests
-pytest tests/pipelines/       # Run pipeline tests only
+pytest -m "unit or api"       # Without a database
 pytest --cov=pipelines        # With coverage
 pyright                       # What is sent to the features service and read from it
-./run_tests.sh                # If the script exists
+ruff check .                  # What this service may not do (ruff.toml)
 ```
+
+The integration tests need a Postgres in `DATABASE_URL` and the backend's checkout beside this one: they make their tables from
+its migrations (`tests/schema.py`), so a column or a word that production refuses is refused there too. The database must be
+their own. One that an older checkout filled has tables that the migrations don't know: drop it once and make it again. CI runs
+every test on every pull request.
 
 ## API Endpoints
 
