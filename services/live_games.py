@@ -137,10 +137,13 @@ def stand(night: date, game_ids: Iterable[str]) -> Standing:
     except Exception as e:      # leaving a stored game alone is a saving, never a reason not to read a live one
         log.warning("live_stats_stored_final_check_failed", error=f"{type(e).__name__}: {e}"[:300])
         return Standing(games, over=False)
+    over = stored.holds(ids)
+    if not over and ids <= stored.settled:
+        # A line of the night is still live, of a game that is no longer in it (one moved to another day halfway). Only a
+        # read closes it, half an hour after it was written, so none of the games is let go of before that.
+        return Standing(games, over=False)
     return Standing(
-        {game_id: "stored" if game_id in stored.settled else stands for game_id, stands in games.items()},
-        over=stored.holds(ids),
-    )
+        {game_id: "stored" if game_id in stored.settled else stands for game_id, stands in games.items()}, over)
 
 
 # ------------------------------- one read ------------------------------- #
@@ -177,4 +180,4 @@ def held_to_tonight(now: datetime, game_ids: Iterable[str]) -> Asked:
 def due(now: datetime, lead: timedelta = timedelta(minutes=30)) -> list[str]:
     """Tonight's games that have begun or are about to, for a call that names none: one made by hand, and a
     clock from before it named them."""
-    return [game.game_id for game in Game.get_games_on_date(nba_date_et(now)) if _start(game.game_date, game.start_time_et) - lead <= now]
+    return [game_id for game_id, (_, at) in planned([nba_date_et(now)]).items() if at - lead <= now]

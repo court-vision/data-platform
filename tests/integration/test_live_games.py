@@ -175,7 +175,12 @@ def test_by_hand_the_games_are_those_on_or_about_to_be(slate):
     assert live_games.due(NOON) == []
     assert live_games.due(_utc(4, 23, 29)) == []
     assert live_games.due(_utc(4, 23, 30)) == [EARLY]
-    assert live_games.due(_utc(5, 2, 45)) == [EARLY, LATE]
+    assert sorted(live_games.due(_utc(5, 2, 45))) == [EARLY, LATE]
+
+
+def test_by_hand_a_preseason_game_is_found_in_the_schedule_file(integration_db, monkeypatch):
+    _file(monkeypatch, (PRESEASON, "2026-03-04T19:00:00Z", "SAS"))
+    assert live_games.due(NOON) == [] and live_games.due(_utc(5, 1)) == [PRESEASON]
 
 
 def test_the_stored_finals_are_read_only_once_a_game_is_final_and_failing_that_no_game_is_stored(slate, monkeypatch):
@@ -287,6 +292,24 @@ def test_a_postponed_game_keeps_the_night_open_and_is_waited_for_at_its_new_time
     assert nba.read == [] and said.night.final is True
     assert [(game.game_id, game.starts_at, game.stands) for game in said.games] == [
         (EARLY, _utc(5, 0), "stored"), (LATE, _utc(7, 2), "ahead")]
+
+
+def test_a_game_moved_halfway_holds_no_night_open_for_good(slate, monkeypatch):
+    """Its lines are still live, and only a read closes them, half an hour on: so the clock keeps a game to read until then."""
+    nba = Nba(monkeypatch, {EARLY: (_utc(5, 0, 10), _utc(5, 2, 30)), LATE: (_utc(5, 3, 10), _utc(5, 5, 40))})
+    _ask(_utc(5, 2, 31), EARLY)
+    assert {game.stands for game in _ask(_utc(5, 2, 47), EARLY, LATE).games} == {"stored", "ahead"}
+    _ask(_utc(5, 3, 15), LATE)
+    Game.update(game_date=date(2026, 3, 5)).where(Game.game_id == LATE).execute()
+
+    said = _ask(_utc(5, 3, 16), LATE)
+    assert {game.game_id: game.stands for game in said.games} == {EARLY: "final", LATE: "ahead"}
+    assert said.night.final is False
+
+    nba.read.clear()
+    assert _ask(_utc(5, 3, 30), EARLY).games[0].stands == "final" and [game_id for game_id, _ in nba.read] == [EARLY]
+    said = _ask(_utc(5, 3, 46), EARLY)
+    assert said.games[0].stands == "stored" and said.night.final is True
 
 
 def test_a_preseason_night_is_read_live_and_no_flow_hears_of_it(integration_db, monkeypatch):
