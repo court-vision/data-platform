@@ -183,7 +183,7 @@ class TestWhatWasKnown:
 class TestTheFiles:
     TEXT = 'a,b,c\n1,"x, y",3\n4,,6\n'.encode()
 
-    @pytest.mark.parametrize("content", [TEXT, gzip.compress(TEXT)])
+    @pytest.mark.parametrize("content", [TEXT, gzip.compress(TEXT)], ids=["plain", "packed"])
     def test_packed_or_not_the_columns_asked_for_that_are_there(self, content):
         assert list(read_rows(content, ("b", "c", "gone"))) == [{"b": "x, y", "c": "3"}, {"b": "", "c": "6"}]
 
