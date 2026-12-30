@@ -405,63 +405,6 @@ class NBAApiExtractor(BaseExtractor):
 
     @_retry
     @nba_api_circuit
-    def get_scoreboard_games(self, game_date: date) -> list[dict]:
-        """
-        Fetch today's games from the live scoreboard.
-
-        Returns a list of dicts with game ID, status, period, and clock for
-        each game on the given date. Returns an empty list if the scoreboard
-        has rolled to a different date (i.e. all games are done for that date).
-
-        Args:
-            game_date: The NBA game date to check (ET-based)
-
-        Returns:
-            List of dicts with keys: game_id, game_status, period, game_clock
-        """
-        from nba_api.live.nba.endpoints import scoreboard as live_scoreboard
-
-        date_str = game_date.isoformat()
-        self.log.debug("scoreboard_games_start", game_date=date_str)
-
-        try:
-            board = live_scoreboard.ScoreBoard()
-            data = board.get_dict()["scoreboard"]
-            scoreboard_date = data.get("gameDate", "")
-
-            if scoreboard_date != date_str:
-                self.log.info(
-                    "scoreboard_date_mismatch",
-                    expected=date_str,
-                    scoreboard=scoreboard_date,
-                )
-                return []
-
-            games = data.get("games", [])
-            result = [
-                {
-                    "game_id": g.get("gameId"),
-                    "game_status": g.get("gameStatus", 1),
-                    "period": g.get("period", 0),
-                    "game_clock": g.get("gameClock", ""),
-                    "home_team": g.get("homeTeam", {}).get("teamTricode", ""),
-                    "away_team": g.get("awayTeam", {}).get("teamTricode", ""),
-                    "home_score": g.get("homeTeam", {}).get("score"),
-                    "away_score": g.get("awayTeam", {}).get("score"),
-                }
-                for g in games
-                if g.get("gameId")
-            ]
-
-            self.log.info("scoreboard_games_complete", game_count=len(result))
-            return result
-
-        except Exception as e:
-            _raise_if_network(e, "NBA live API")
-            raise
-
-    @_retry
-    @nba_api_circuit
     def get_live_box_score(self, game_id: str) -> dict | None:
         """
         Fetch the live box score for a specific game.

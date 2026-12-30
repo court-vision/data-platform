@@ -429,13 +429,9 @@ def test_a_box_score_not_up_yet_is_skipped_and_a_dead_feed_costs_only_its_own_re
 
 def _live_poll(at: str, game: dict) -> PipelineResult:
     pipeline = LiveGameStatsPipeline()
-    pipeline.nba_extractor.get_scoreboard_games = lambda _d: [{
-        "game_id": KNICKS_CELTICS, "game_status": game["gameStatus"], "period": 1, "game_clock": "PT08M00.00S",
-        "home_team": "NYK", "away_team": "BOS", "home_score": 12, "away_score": 10,
-    }]
     pipeline.nba_extractor.get_live_box_score = lambda _game_id: game
     with freeze_time(at):
-        return pipeline._run_sync(nba_date=GAME_DAY)
+        return pipeline._run_sync(nba_date=GAME_DAY, options={"games": [KNICKS_CELTICS]})
 
 
 def test_live_stats_hands_over_its_box_scores_from_the_tip(night):
