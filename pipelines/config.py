@@ -25,8 +25,8 @@ class PipelineCategory(str, Enum):
     SCHEDULED = "scheduled"
 
 
-# The job each category's runs are reported under (nba.cron_job_runs; the names are
-# gofer's, internal/jobs/registry.go). SCHEDULED has no job of its own: those
+# The job that starts each category (the names are gofer's, internal/jobs/registry.go,
+# and its metric job.run has a point for each run). SCHEDULED has no job of its own: those
 # pipelines name theirs with `PipelineConfig.cron_job`.
 CATEGORY_CRON_JOBS: dict[PipelineCategory, str] = {
     PipelineCategory.PRE_GAME: "pre-game",

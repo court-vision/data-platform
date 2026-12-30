@@ -51,6 +51,7 @@ from pipelines.live_projection import SOURCE, LiveProjectionPipeline
 from schemas.common import ApiStatus
 from services import analyst_digest, analyst_inputs
 from services.analyst_client import Month, ReadResult
+from services.engine_client import Standings
 from services.projection_shapes import season_label, season_start
 from services.valuation_client import DailyBoards
 from tests.backend_fakes import USAGE, answered, proposal, read
@@ -617,6 +618,21 @@ def test_its_own_note_comes_due_and_is_kept_or_retired(refs):
     _read_at()
     _, backend, _ = _run()
     assert STAR not in backend.asked and BENCH not in backend.asked
+
+
+def test_with_no_word_on_how_the_notes_stand_nothing_is_read_and_the_next_tick_asks_again(refs, monkeypatch, engine):
+    ProjectionAdjustment.record(STAR, SEASON, scope=SCOPE_ANALYST, author="analyst", confidence="likely",
+                                note="yesterday's read", kind="injury_current", return_date=AHEAD[4], review_date=TODAY)
+    ask = engine.standings
+    monkeypatch.setattr(engine, "standings", lambda *_args, **_kwargs: Standings.unavailable("features_timeout"))
+
+    result, backend, _ = _run()
+    assert result.status == ApiStatus.ERROR and "how the notes stand (features_timeout)" in (result.error or "")
+    assert backend.bodies == [] and _reads() == {}
+
+    monkeypatch.setattr(engine, "standings", ask)
+    result, backend, _ = _run()
+    assert result.status == ApiStatus.SUCCESS and STAR in backend.asked
 
 
 def test_a_report_from_the_availability_log_is_a_source(refs):
@@ -1273,14 +1289,14 @@ def test_the_feed_before_and_now_and_what_counts_as_new():
 # ---- the digest -----------------------------------------------------------------------------------
 
 
-def test_the_digest_is_the_morning_as_the_editor_shows_it(refs, monkeypatch):
-    empty = analyst_digest.build(SEASON, None, _month(), TODAY)
+def test_the_digest_is_the_morning_as_the_editor_shows_it(refs, monkeypatch, engine):
+    empty = analyst_digest.build(SEASON, None, _month(), TODAY, engine)
     assert (empty.as_of, empty.days, empty.reads, empty.notes_live, empty.second_as_of) == (None, [], [], 0, None)
     assert empty.in_shadow is True and empty.spend.month_cap_usd == 40.0
 
     _run({STAR: _later(refs), BENCH: _starts(refs, minutes=45)})
 
-    digest = analyst_digest.build(SEASON, None, _month(spent=1_250_000), TODAY)
+    digest = analyst_digest.build(SEASON, None, _month(spent=1_250_000), TODAY, engine)
 
     assert (digest.season, digest.as_of, digest.days) == (SEASON, TODAY, [TODAY])
     assert digest.counts == {"note": 1, "refused": 1, "none": 1} and digest.cost_usd == pytest.approx(0.042)
@@ -1313,24 +1329,24 @@ def test_the_digest_is_the_morning_as_the_editor_shows_it(refs, monkeypatch):
     assert digest.moved[0].name == "Star" and digest.moved[2].team == "DEN"
 
     # A day asked for by name, and a day with no reads
-    assert analyst_digest.build(SEASON, TODAY, _month(), TODAY).counts == digest.counts
-    before = analyst_digest.build(SEASON, TODAY - timedelta(days=1), _month(), TODAY)
+    assert analyst_digest.build(SEASON, TODAY, _month(), TODAY, engine).counts == digest.counts
+    before = analyst_digest.build(SEASON, TODAY - timedelta(days=1), _month(), TODAY, engine)
     assert (before.as_of, before.reads, before.days) == (TODAY - timedelta(days=1), [], [TODAY])
 
     # The morning was in shadow and stays so once the analyst is live; a morning that stored
     # no second boards is read by the setting
     _go_live(monkeypatch)
-    assert analyst_digest.build(SEASON, TODAY, _month(), TODAY).in_shadow is True
-    assert analyst_digest.build(SEASON, TODAY - timedelta(days=1), _month(), TODAY).in_shadow is False
+    assert analyst_digest.build(SEASON, TODAY, _month(), TODAY, engine).in_shadow is True
+    assert analyst_digest.build(SEASON, TODAY - timedelta(days=1), _month(), TODAY, engine).in_shadow is False
 
 
-def test_the_digest_of_a_live_morning_has_the_notes_on_the_side_everybody_saw(refs, monkeypatch):
+def test_the_digest_of_a_live_morning_has_the_notes_on_the_side_everybody_saw(refs, monkeypatch, engine):
     _go_live(monkeypatch)
-    assert analyst_digest.build(SEASON, None, _month(), TODAY).in_shadow is False
+    assert analyst_digest.build(SEASON, None, _month(), TODAY, engine).in_shadow is False
 
     _run({STAR: _later(refs)}, boards=_boards(LIVE_ORDER), live_boards=_boards(SHADOW_ORDER))
 
-    digest = analyst_digest.build(SEASON, None, _month(), TODAY)
+    digest = analyst_digest.build(SEASON, None, _month(), TODAY, engine)
     assert (digest.as_of, digest.second_as_of, digest.in_shadow, digest.notes_live) == (TODAY, TODAY, False, 1)
     star = next(r for r in digest.reads if r.player_id == STAR)
     # Without its note he plays more games and leads the board; with it, as everybody now sees him, he is third
@@ -1343,10 +1359,10 @@ def test_the_digest_of_a_live_morning_has_the_notes_on_the_side_everybody_saw(re
 
     # The morning says what it was, whatever the setting is now
     monkeypatch.setattr(settings, "analyst_live", False)
-    assert analyst_digest.build(SEASON, TODAY, _month(), TODAY).in_shadow is False
+    assert analyst_digest.build(SEASON, TODAY, _month(), TODAY, engine).in_shadow is False
 
 
-def test_the_digest_says_when_a_note_has_been_replaced_or_stands_under_one_written_by_hand(refs):
+def test_the_digest_says_when_a_note_has_been_replaced_or_stands_under_one_written_by_hand(refs, engine):
     _run({STAR: _later(refs)})
     first = _notes()[STAR]
     ProjectionAdjustment.record(STAR, SEASON, scope="season", kind="injury_current", note="mine", author="james",
@@ -1354,10 +1370,10 @@ def test_the_digest_says_when_a_note_has_been_replaced_or_stands_under_one_writt
     ProjectionAdjustment.record(STAR, SEASON, scope=SCOPE_ANALYST, kind="injury_current", note="a later read",
                                 author="analyst", return_date=AHEAD[5], review_date=TODAY + timedelta(days=7))
 
-    star = next(r for r in analyst_digest.build(SEASON, TODAY, Month.unavailable("timeout"), TODAY).reads
+    star = next(r for r in analyst_digest.build(SEASON, TODAY, Month.unavailable("timeout"), TODAY, engine).reads
                 if r.player_id == STAR)
 
     assert (star.note.id, star.note.state, star.note_live, star.owner_note) == (first.id, "superseded", False, True)
     assert star.note.standing is None
-    spend = analyst_digest.build(SEASON, TODAY, Month.unavailable("timeout"), TODAY).spend
+    spend = analyst_digest.build(SEASON, TODAY, Month.unavailable("timeout"), TODAY, engine).spend
     assert (spend.available, spend.enabled, spend.month_cap_usd) == (False, False, 0.0)

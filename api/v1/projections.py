@@ -76,7 +76,6 @@ from schemas.projections import (
     ProjectionsResponse,
 )
 from services import analyst_digest
-from services import live_projection_inputs as live_inputs
 from services import projection_editor as editor
 from services import projection_notes as notes
 from services.analyst_client import analyst_client_from_settings
@@ -128,7 +127,7 @@ async def get_projections() -> ProjectionsResponse:
     `unpublished` says how many of them the published snapshot has not caught
     up with. When the engine can't be asked the answer is 503.
     """
-    state = await run_in_db_thread(editor.load_state, settings.nba_season)
+    state = await run_in_db_thread(editor.load_state, settings.nba_season, engine_client_from_settings(settings))
     correlation_id = get_correlation_id()
 
     def build():
@@ -159,7 +158,7 @@ async def preview_adjustment(req: PreviewRequest) -> PreviewResponse:
     The pricing engine works both lines out. When it can't be asked the
     answer is 503: there is no other model to try an adjustment on.
     """
-    state = await run_in_db_thread(editor.load_state, settings.nba_season)
+    state = await run_in_db_thread(editor.load_state, settings.nba_season, engine_client_from_settings(settings))
     correlation_id = get_correlation_id()
 
     def build():
@@ -255,7 +254,7 @@ async def get_adjustment_history(player_id: int = _PLAYER_ID) -> AdjustmentHisto
     """Every version of the player's adjustment this season, newest first:
     the live one, the ones it superseded, and any that were retired."""
     season = settings.nba_season
-    versions = await run_in_db_thread(editor.adjustment_history, player_id, season)
+    versions = await run_in_db_thread(editor.adjustment_history, player_id, season, engine_client_from_settings(settings))
     return AdjustmentHistoryResponse(
         status="success",
         message=f"{len(versions)} version(s)",
@@ -268,7 +267,7 @@ async def get_adjustment_history(player_id: int = _PLAYER_ID) -> AdjustmentHisto
 
 def _eastern_now() -> datetime:
     """Now, as Eastern wall-clock time: when a note saved this moment was written."""
-    return live_inputs.eastern(datetime.utcnow())
+    return notes.eastern(datetime.utcnow())
 
 
 def _tried(season: str, today: date, player_id: int, note: Optional[features.TriedNote],
@@ -420,7 +419,7 @@ async def save_note(body: NoteSave, player_id: int = _PLAYER_ID) -> NoteSavedRes
              author=body.author, review_date=str(record.review_date))
 
     saved = await _rebuild_live(player_id)
-    history = await run_in_db_thread(editor.adjustment_history, player_id, season)
+    history = await run_in_db_thread(editor.adjustment_history, player_id, season, engine_client_from_settings(settings))
     saved.note = next((entry for entry in history if entry.id == record.id), None)
     return NoteSavedResponse(
         status="success",
@@ -484,7 +483,8 @@ async def get_analyst_digest(
     """
     season = settings.nba_season
     month = await asyncio.to_thread(analyst_client_from_settings(settings).month)
-    digest = await run_in_db_thread(analyst_digest.build, season, day, month, notes.today_et())
+    digest = await run_in_db_thread(analyst_digest.build, season, day, month, notes.today_et(),
+                                    engine_client_from_settings(settings))
     reads = len(digest.reads)
     return AnalystDigestResponse(
         status="success",

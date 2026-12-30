@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 from peewee import SqliteDatabase
 
 from api.v1 import dashboard
-from db.models.nba.cron_job_run import CronJobRun
 from cv_core.db.models.pipeline_run import PipelineRun
+from schemas.dashboard import JobRun
 from tests.dashboard_sign_in import signed_in
 
 
@@ -112,7 +112,7 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
 
     monkeypatch.setattr(dashboard, "_build_pipeline_health", fake_pipeline_health)
     monkeypatch.setattr(dashboard, "_build_quality_status", fake_quality_status)
-    monkeypatch.setattr(dashboard, "_build_cron_runs", lambda: [])
+    monkeypatch.setattr(dashboard, "_build_job_runs", lambda: [])
     monkeypatch.setattr(dashboard, "get_job_manager", lambda: _FakeJobManager())
 
     client = TestClient(_make_app())
@@ -133,20 +133,14 @@ def test_dashboard_status_returns_expected_payload(monkeypatch) -> None:
 
 
 @pytest.fixture
-def run_tables():
-    """The run tables, empty, in SQLite in memory (which has no schemas)."""
-    models = [PipelineRun, CronJobRun]
-    saved = {model: model._meta.schema for model in models}
-    for model in models:
-        model._meta.schema = None
+def run_tables(monkeypatch):
+    """The pipelines' runs, empty, in SQLite in memory (which has no schemas), and no run of a job."""
+    monkeypatch.setattr(PipelineRun._meta, "schema", None)
+    monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {})
     db = SqliteDatabase(":memory:")
-    try:
-        with db.bind_ctx(models):
-            db.create_tables(models)
-            yield
-    finally:
-        for model, schema in saved.items():
-            model._meta.schema = schema
+    with db.bind_ctx([PipelineRun]):
+        db.create_tables([PipelineRun])
+        yield
 
 
 @pytest.mark.api
@@ -168,11 +162,12 @@ def test_the_overview_rows_tell_the_run_button_to_force_only_the_gated_ticks(run
     ("success", "failure", "failed"),   # the job has failed since
     ("success", "success", "success"),
 ])
-def test_a_job_that_went_well_never_hides_a_pipelines_own_failure(run_tables, own, job, shown) -> None:
+def test_a_job_that_went_well_never_hides_a_pipelines_own_failure(run_tables, monkeypatch, own, job, shown) -> None:
     ran = datetime(2026, 12, 28, 8, 20)
     PipelineRun.create(id=uuid.uuid4(), pipeline_name="analyst", started_at=ran, completed_at=ran, status=own)
-    CronJobRun.create(job_name="daily-rankings", triggered_at=ran + timedelta(minutes=5),
-                      completed_at=ran + timedelta(minutes=5), result=job, duration_ms=10)
+    next_look = JobRun(id="1", job_name="daily-rankings", triggered_at=ran + timedelta(minutes=5), result=job,
+                       duration_seconds=0.01, attempts=1)
+    monkeypatch.setattr(dashboard.job_runs, "latest", lambda jobs: {"daily-rankings": next_look})
 
     analyst = next(row for row in dashboard._build_pipeline_health() if row.name == "analyst")
 

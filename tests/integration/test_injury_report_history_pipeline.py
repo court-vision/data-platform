@@ -22,7 +22,7 @@ from pipelines import injury_report_history
 from pipelines.extractors.nba_injury_report import NbaInjuryReportExtractor
 from pipelines.injury_report_history import InjuryReportHistoryPipeline
 from schemas.common import ApiStatus
-from services.live_projection_shapes import LINE_KEYS
+from services.projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.integration
 

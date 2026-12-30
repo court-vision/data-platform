@@ -1,7 +1,7 @@
 import type { Schemas } from "@/lib/api"
 import { parseUtc } from "@/lib/time"
 
-export type CronRun = Schemas["CronJobRunEntry"]
+export type JobRun = Schemas["JobRun"]
 /** One job's runs in one column, counted on the server. */
 export type RunBucket = Schemas["SchedulerBucket"]
 
@@ -63,7 +63,7 @@ export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["live-stats", "post-ga
 export type RunTone = "success" | "failure" | "retried"
 
 /** A retried success is worth a different colour: something was wrong for a while. */
-export function runTone(run: Pick<CronRun, "result" | "attempts">): RunTone {
+export function runTone(run: Pick<JobRun, "result" | "attempts">): RunTone {
   if (run.result === "failure") return "failure"
   return run.attempts > 1 ? "retried" : "success"
 }
@@ -80,14 +80,14 @@ export function markerPosition(triggeredAt: string, now: number, windowMs = WIND
 export interface Lane {
   job: string
   /** The runs in hand: every run in the window, or with `counted` only the ones a mark can open. */
-  runs: CronRun[]
+  runs: JobRun[]
   /** The job's counted columns that reach into the window; null when every run is in hand. */
   counted: Counted | null
   /** How many runs the window holds. */
   count: number
 }
 
-export function buildLanes(runs: CronRun[], now: number, windowMs = WINDOW_MS, counted: Counted | null = null): Lane[] {
+export function buildLanes(runs: JobRun[], now: number, windowMs = WINDOW_MS, counted: Counted | null = null): Lane[] {
   const byJob = new Map<string, Lane>()
   const empty = (job: string): Lane => ({ job, runs: [], counted: counted && { ...counted, buckets: [] }, count: 0 })
   const laneFor = (job: string) => {
@@ -137,7 +137,7 @@ export const SLOTS = 96
 const TONE_RANK: Record<RunTone, number> = { success: 0, retried: 1, failure: 2 }
 
 /** The tone a group of runs is drawn in: its worst. */
-export function worstTone(runs: Pick<CronRun, "result" | "attempts">[]): RunTone {
+export function worstTone(runs: Pick<JobRun, "result" | "attempts">[]): RunTone {
   let worst: RunTone = "success"
   for (const run of runs) {
     const tone = runTone(run)
@@ -157,7 +157,7 @@ export interface Cluster {
    * that came with it: its newest, and its newest few that failed or were
    * retried.
    */
-  runs: CronRun[]
+  runs: JobRun[]
   tone: RunTone
   /** How many runs the group holds, and how many of them failed or were retried. */
   count: number
@@ -174,8 +174,8 @@ export interface Cluster {
  * among many. Runs sharing a column become one mark in the worst tone among
  * them, so a failure still shows at any range.
  */
-export function clusterRuns(runs: CronRun[], now: number, windowMs = WINDOW_MS, slots = SLOTS): Cluster[] {
-  const bySlot = new Map<number, { run: CronRun; position: number }[]>()
+export function clusterRuns(runs: JobRun[], now: number, windowMs = WINDOW_MS, slots = SLOTS): Cluster[] {
+  const bySlot = new Map<number, { run: JobRun; position: number }[]>()
   for (const run of runs) {
     const position = markerPosition(run.triggered_at, now, windowMs)
     if (position === null) continue
@@ -228,10 +228,10 @@ function columnSpan(bucket: RunBucket, now: number, windowMs: number, bucketMs: 
  * tone the counts hold, with the runs that came for it. A run alone in its
  * column keeps its own moment, as it does when every run is in hand.
  */
-export function clusterBuckets(counted: Counted, runs: CronRun[], now: number, windowMs = WINDOW_MS): Cluster[] {
+export function clusterBuckets(counted: Counted, runs: JobRun[], now: number, windowMs = WINDOW_MS): Cluster[] {
   const { buckets, bucketMs } = counted
   // Columns are cut from the epoch, on the server and here.
-  const inHand = new Map<number, { run: CronRun; at: number }[]>()
+  const inHand = new Map<number, { run: JobRun; at: number }[]>()
   for (const run of runs) {
     const at = parseUtc(run.triggered_at)?.getTime()
     if (at == null) continue

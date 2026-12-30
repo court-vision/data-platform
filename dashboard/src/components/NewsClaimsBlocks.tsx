@@ -5,6 +5,7 @@ import { formatLead, formatPercent, type Days } from "@/lib/availability"
 import {
   AGREEMENTS,
   decided,
+  formatChance,
   formatUsd,
   GRADES,
   newsSourceLabel,
@@ -17,7 +18,6 @@ import {
   type NewsClaimTally,
   type ReadingsShow,
 } from "@/lib/newsClaims"
-import { formatChance } from "@/lib/statusChances"
 import { formatDay } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 

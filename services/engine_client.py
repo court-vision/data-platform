@@ -1,8 +1,9 @@
 """
 Engine client: the questions this platform asks the pricing engine, which
 lives in the features service. What each takes and answers is in the contract
-(`typestry.features`: `MORNING`, `MORNING_TRY`, `MORNING_SCORE`, `LINES`,
-`PRESEASON`, `EXPERIMENTS`, `REFIT`), and they are asked through `services.features_client`.
+(`typestry.features`: `MORNING`, `MORNING_TRY`, `NOTES_STANDING`, `STATUS_FIT`,
+`MORNING_SCORE`, `LINES`, `PRESEASON`, `EXPERIMENTS`, `REFIT`), and they are asked through
+`services.features_client`.
 
 Every projection is the engine's, and this repository has no model of its own.
 This platform decides when a morning may be built (pipelines/live_projection.py:
@@ -19,6 +20,10 @@ the tables itself, as it does for its own state, and works every number out.
   screen and its reads' packets are made from.
 - `tried` asks for one player as he stands and as a note would leave him: the
   projections editor's preview.
+- `standings` asks which parts of some stored notes still hold on a morning
+  (the editor's page, its history, the analyst and its digest).
+- `status_fit` asks for the chance behind each injury status, fitted on what
+  players with one went on to do (services.status_refit sends and stores it).
 - `scored` asks how a morning's stored rows did on a night since (the
   model-score pipeline). Like the preseason it reads nothing: this platform
   sends the rows, the box scores and what a stat is worth in points, and gets
@@ -96,6 +101,10 @@ SAME_MINUTES = 1e-9
 MORNING_READ_TIMEOUT_SECONDS = 60.0
 # A person is waiting on the preview
 TRY_READ_TIMEOUT_SECONDS = 20.0
+# One read of when a few players last played; a person may be waiting on the page
+STANDINGS_READ_TIMEOUT_SECONDS = 10.0
+# Two months of samples: a tenth of a second of the engine's work
+STATUS_FIT_READ_TIMEOUT_SECONDS = 30.0
 # A night takes the engine a few milliseconds; the background run that asks can wait
 SCORE_READ_TIMEOUT_SECONDS = 20.0
 # With the steps of its lines the morning is built seven times over, from a whole season's tables when its
@@ -253,6 +262,34 @@ class TriedNote(Outcome):
             raise malformed("one side of the preview without the other")
         return cls(available=True, player_id=player_id, as_of=as_of, before=answer["before"], after=answer["after"],
                    standing=answer["standing"])
+
+
+@dataclass(frozen=True)
+class Standings(Outcome):
+    """How some stored notes stand on a morning, in the order they were asked about."""
+
+    standings: tuple[features.NoteStanding, ...] = ()
+
+    @classmethod
+    def from_answer(cls, answer: features.StandingAnswer, as_of: date, asked: int) -> "Standings":
+        if answer["as_of"] != as_of.isoformat():
+            raise NoAnswer("features_wrong_morning")
+        if len(answer["standings"]) != asked:
+            raise NoAnswer("features_partial_answer")
+        return cls(available=True, standings=tuple(answer["standings"]))
+
+
+@dataclass(frozen=True)
+class FittedStatuses(Outcome):
+    """The chance behind each injury status, as the engine fitted it."""
+
+    fit: Optional[features.StatusFit] = None
+
+    @classmethod
+    def from_answer(cls, answer: features.StatusFit, asked: int) -> "FittedStatuses":
+        if sum(seen["players"] for by in answer["samples"].values() for seen in by.values()) != asked:
+            raise NoAnswer("features_partial_answer")
+        return cls(available=True, fit=answer)
 
 
 def preseason_coefficients(coeffs: Coefficients) -> features.CoefficientsDoc:
@@ -556,6 +593,35 @@ class EngineClient(FeaturesClient):
             build_ms=call.answer["build_ms"] if call.answer else None,
         )
         return tried
+
+    def standings(self, season: str, as_of: date, notes: Sequence[features.AskedNote],
+                  correlation_id: Optional[str] = None) -> Standings:
+        """Which parts of each of `notes` still hold on the morning of `as_of`. With none there is
+        nothing to ask."""
+        if not notes:
+            return Standings(available=True)
+        if not self.enabled:
+            return Standings.unavailable(NOT_CONFIGURED)
+        body: features.StandingRequest = {"season": season, "as_of": as_of.isoformat(), "notes": list(notes)}
+        told, call = self._put(
+            Standings, features.NOTES_STANDING, lambda: body,
+            lambda answer: Standings.from_answer(answer, as_of, len(notes)), STANDINGS_READ_TIMEOUT_SECONDS, correlation_id,
+        )
+        self._tell("engine_notes_standing", told, call, as_of=as_of.isoformat(), notes=len(notes))
+        return told
+
+    def status_fit(self, samples: Sequence[features.StatusSample], correlation_id: Optional[str] = None) -> FittedStatuses:
+        """The chance behind each injury status, fitted on `samples`."""
+        if not self.enabled:
+            return FittedStatuses.unavailable(NOT_CONFIGURED)
+        body: features.StatusFitRequest = {"samples": list(samples)}
+        fitted, call = self._put(
+            FittedStatuses, features.STATUS_FIT, lambda: body,
+            lambda answer: FittedStatuses.from_answer(answer, len(samples)), STATUS_FIT_READ_TIMEOUT_SECONDS, correlation_id,
+        )
+        self._tell("engine_status_fit", fitted, call, samples=len(samples),
+                   adopted=fitted.fit["adopted"] if fitted.fit else None)
+        return fitted
 
     def scored(self, as_of: date, game_date: date, weights: Mapping[str, float],
                players: Sequence[features.ScoredPlayer], steps_of: Optional[str] = None,

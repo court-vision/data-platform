@@ -1,17 +1,18 @@
 import { useSearchParams } from "react-router"
 
 import { Block, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton } from "@/components/blocks"
-import { ChanceBlock, GroupsBlock, ModelTiles, NightBlock, StatsBlock } from "@/components/ModelBlocks"
+import { ChanceBlock, GroupsBlock, ModelTiles, NightBlock, StatsBlock, StatusBlock } from "@/components/ModelBlocks"
 import { usePageContext } from "@/components/shell/pageContext"
-import { MODEL_REFETCH_MS, useModelNight, useModelScorecard } from "@/hooks/useModel"
+import { MODEL_REFETCH_MS, useModelNight, useModelScorecard, useModelStatusChances } from "@/hooks/useModel"
 import { useNow } from "@/hooks/useNow"
 import { AHEADS, parseAhead, parseNight, parseNightOrder, parseWindow, WINDOWS, type Ahead, type Window } from "@/lib/model"
 import { formatCentral, formatDay } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 
 /**
- * How often players given each chance to play did, and the misses in tables: over the window, by
- * group and by stat, on lines stored that morning, a week or four weeks before, and one night
+ * The chance to play that prices use for each injury status today, which no choice on the page
+ * changes. Then how often players given each chance did, and the misses in tables: over the window,
+ * by group and by stat, on lines stored that morning, a week or four weeks before, and one night
  * player by player with every price his game had that day. Projected against actual is the Model
  * page's. The window, how old the lines were, the night and how its players are searched and
  * ordered live in the URL.
@@ -25,6 +26,7 @@ export function ModelChance() {
   const data = query.data
   const picked = parseNight(params.get("night")) ?? data?.by_night.at(-1)?.game_date ?? null
   const night = useModelNight(picked)
+  const statuses = useModelStatusChances()
   const now = useNow()
 
   function update(name: string, value: string, fallback: string | null) {
@@ -52,7 +54,7 @@ export function ModelChance() {
       <Head
         back={{ to: "/model", label: "Model" }}
         title="Chance to play"
-        sub="How often players given each chance to play did, then the misses in tables: by group, by stat, and on lines a week or four weeks old. Points are Court Vision's standard fantasy points."
+        sub="The chance to play that prices use for each injury status, and how often players given each chance did. Then the misses in tables: by group, by stat, and on lines a week or four weeks old. Points are Court Vision's standard fantasy points."
         meta={
           <>
             {data?.available && (
@@ -79,6 +81,8 @@ export function ModelChance() {
           {data && " Showing the last good data."}
         </Notice>
       )}
+
+      <StatusBlock data={statuses.data} error={statuses.error} />
 
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading the scores" />

@@ -8,6 +8,7 @@ analyst's own note is an unsaved row.
 from datetime import date, datetime
 
 import pytest
+from typestry import features
 
 from cv_core.db.models.nba import ProjectionAdjustment
 from services.analyst_inputs import Item
@@ -157,11 +158,19 @@ class TestWrite:
         assert len(found) == 3 and "44 minutes" in found[0]
 
 
+def holds(games: bool = True, role: bool = False, *reasons: str) -> features.NoteStanding:
+    """What the engine says still holds of the note it would keep."""
+    return {"state": "in_force" if games or role else "ended", "games": games, "role": role, "reasons": list(reasons)}
+
+
+PLAYED = "he played on 2026-11-14"
+
+
 class TestKeepRetireAndNone:
     def test_a_kept_note_is_itself_with_a_new_review_date_and_what_it_newly_rests_on(self):
         own = own_note()
         found = judge(proposal(decision="keep", reason="Still out.", review_date="2026-11-28", cites=["news:91"]),
-                      body(), ITEMS, TODAY, own=own, last_played={})
+                      body(), ITEMS, TODAY, own=own, holds=holds())
 
         assert found.action == KEEP and found.summary == "Still out."
         assert found.fields["return_date"] == date(2026, 12, 8) and found.fields["review_date"] == date(2026, 11, 28)
@@ -172,22 +181,21 @@ class TestKeepRetireAndNone:
 
     def test_a_note_past_its_review_date_can_be_kept(self):
         own = own_note(review_date=date(2026, 11, 14))
-        found = judge(proposal(decision="keep", cites=[]), body(), ITEMS, TODAY, own=own, last_played={})
+        found = judge(proposal(decision="keep", cites=[]), body(), ITEMS, TODAY, own=own, holds=holds())
         assert found.action == KEEP and found.fields["return_date"] == date(2026, 12, 8)
 
     def test_keeping_does_not_bring_back_a_part_that_has_ended(self):
         # He played after the note was written: its return date is spent, its minutes still hold
         own = own_note(minutes=24, until_date=date(2026, 11, 30))
-        played = {BACKUP: datetime(2026, 11, 14, 19, 0)}
-        found = judge(proposal(decision="keep", cites=[]), body(), ITEMS, TODAY, own=own, last_played=played)
+        found = judge(proposal(decision="keep", cites=[]), body(), ITEMS, TODAY, own=own,
+                      holds=holds(False, True, PLAYED))
 
         assert found.action == KEEP
         assert found.fields["return_date"] is None and found.fields["minutes"] == 24
         assert found.fields["until_date"] == date(2026, 11, 30)
 
     def test_a_note_that_has_ended_cannot_be_kept(self):
-        played = {BACKUP: datetime(2026, 11, 14, 19, 0)}
-        said = problems(proposal(decision="keep", cites=[]), own=own_note(), last_played=played)
+        said = problems(proposal(decision="keep", cites=[]), own=own_note(), holds=holds(False, False, PLAYED))
         assert said == ("the note it would keep has ended (he played on 2026-11-14)",)
 
     def test_there_must_be_a_note_to_keep(self):
@@ -195,7 +203,7 @@ class TestKeepRetireAndNone:
 
     def test_keep_is_held_to_the_review_window_and_to_what_it_was_shown(self):
         said = problems(proposal(decision="keep", review_date="2027-01-01", cites=["news:404"]),
-                        own=own_note(), last_played={})
+                        own=own_note(), holds=holds())
         assert said == ("its review date, 2027-01-01, is past the latest it may be, 2026-12-07",
                         "it cites items the read was not shown: news:404")
 

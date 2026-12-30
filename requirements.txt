@@ -62,7 +62,7 @@ six==1.17.0
 urllib3==2.7.0
 yarl==1.22.0
 # What the features service and the backend take and answer, as types generated from their own code (services/service_client.py)
-typestry @ https://github.com/court-vision/typestry/archive/d534c9d20a7063d60bbdf0167428373ec87911f8.tar.gz
+typestry @ https://github.com/court-vision/typestry/archive/a3aa06a4d7a6e582f5f2b62d23864c190b0eeda9.tar.gz
 # What we measure, sent to the metrics proxy (services/ops_checks.py, services/price_checks.py). It takes its messages from
 # typestry too, so the pin above has to be a commit that has the `metrics` contract
 metrics-client @ https://github.com/court-vision/moxie/archive/d0f2c1b80a06f6db3b97efaa47d05749551f4828.tar.gz#subdirectory=clients/python

@@ -29,16 +29,15 @@ from schemas.analyst import AnalystDigest, DigestRead, DigestSide
 from schemas.pipeline import PipelineResult
 from schemas.projections import EvidenceItem
 from services import analyst_digest
-from services import live_projection_inputs as live_inputs
 from services import projection_editor as editor
 from services import projection_notes as notes
 from services.analyst_client import Month
-from services.live_projection_shapes import BoxLine, Prior
 from services.projection_inputs import ProjectionInputs
 from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from tests import engine_standin
 from tests.dashboard_sign_in import signed_in
 from tests.features_fakes import ranked_by_minutes
+from tests.season_facts import Facts, Line, Prior
 
 pytestmark = pytest.mark.api
 
@@ -92,7 +91,7 @@ def client(monkeypatch):
         seen.runs.append((name, kwargs))
         return PipelineResult(status="success", message="ok", started_at="2026-10-01T12:00:00", records_processed=2)
 
-    monkeypatch.setattr(editor, "load_state", lambda season: seen.state)
+    monkeypatch.setattr(editor, "load_state", lambda season, engine: seen.state)
     monkeypatch.setattr(projections, "_valuation", valuation)
     monkeypatch.setattr(projections, "run_pipeline", run_pipeline)
     # The pricing engine works the lines out; its stand-in answers from the request alone
@@ -309,7 +308,7 @@ def test_retiring_nothing_is_a_404_and_runs_nothing(client, monkeypatch):
 def test_history_lists_every_version_newest_first(client, monkeypatch):
     versions = [editor.adjustment_entry(_record()),
                 editor.adjustment_entry(_record(id=70, minutes=30.0, superseded_by=77))]
-    monkeypatch.setattr(editor, "adjustment_history", lambda pid, season: versions)
+    monkeypatch.setattr(editor, "adjustment_history", lambda pid, season, engine: versions)
 
     res = client.http.get(f"{BASE}/2/adjustments", headers=_AUTH)
 
@@ -327,19 +326,17 @@ LIVE_PER_MINUTE = {k: PER_MIN[k] for k in ("pts", "reb", "ast", "stl", "blk", "t
                                            "ftm", "fta")}
 
 
-def _morning() -> live_inputs.LiveInputs:
+def _morning() -> Facts:
     """Nov 16: the star (1) and the vet (2) have played all eight of DEN's games, with eight to go."""
     lines = [
-        BoxLine(player_id=pid, team="DEN", game_id=f"g{g}", game_date=TODAY - timedelta(days=16 - 2 * g),
-                minutes=mpg, stats={k: v * mpg for k, v in LIVE_PER_MINUTE.items()})
+        Line(player_id=pid, team="DEN", game_id=f"g{g}", game_date=TODAY - timedelta(days=16 - 2 * g),
+             minutes=mpg, stats={k: v * mpg for k, v in LIVE_PER_MINUTE.items()})
         for g in range(8) for pid, mpg in ((1, 34.0), (2, 24.0))
     ]
-    priors = {pid: Prior(minutes=mpg, games=70.0, per_game={k: v * mpg for k, v in LIVE_PER_MINUTE.items()})
+    priors = {pid: Prior(minutes=mpg, per_game={k: v * mpg for k, v in LIVE_PER_MINUTE.items()})
               for pid, mpg in ((1, 34.0), (2, 24.0))}
-    return live_inputs.LiveInputs(
-        season="2026-27", as_of=TODAY, lines=lines, ahead={"DEN": AHEAD}, priors=priors, prior_source="cv",
-        prior_as_of=date(2026, 10, 20), teams={1: "DEN", 2: "DEN"},
-    )
+    return Facts(season="2026-27", as_of=TODAY, lines=lines, ahead={"DEN": AHEAD}, priors=priors, prior_source="cv",
+                 teams={1: "DEN", 2: "DEN"})
 
 
 @pytest.fixture
@@ -361,7 +358,7 @@ def season(client, monkeypatch):
     monkeypatch.setattr(editor, "player_exists", lambda pid: pid in (1, 2))
     monkeypatch.setattr(notes, "evidence_for", lambda ids: ([{"type": "news", "id": i, "headline": "out"} for i in ids], []))
     monkeypatch.setattr(editor, "adjustment_history",
-                        lambda pid, season: [editor.adjustment_entry(_record(id=91, scope="season", minutes=20.0))])
+                        lambda pid, season, engine: [editor.adjustment_entry(_record(id=91, scope="season", minutes=20.0))])
     return client
 
 
@@ -675,7 +672,7 @@ def digest(client, monkeypatch):
                          read_max_micros=300_000, model="claude-opus-5-5", prompt_version="analyst-1")
     client.built = []
 
-    def build(season, day, month, today):
+    def build(season, day, month, today, engine):
         client.built.append((season, day, month, today))
         out = AnalystDigest(season=season, as_of=day, days=[d for d in (day,) if d],
                             spend=analyst_digest.spend_of(month))

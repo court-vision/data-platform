@@ -92,13 +92,19 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import cv_rows, now_eastern, today_et
-from pipelines.live_projection import DAY_TURNS_HOUR_ET, SOURCE, LiveProjectionPipeline, publish, store, stored_on
+from pipelines.live_projection import (
+    DAY_TURNS_HOUR_ET,
+    SOURCE,
+    LiveProjectionPipeline,
+    publish,
+    season_is_on,
+    store,
+    stored_on,
+)
 from services import analyst_inputs, analyst_notes
 from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
 from services.analyst_screen import Candidate, screen
 from services.engine_client import ANALYST, HAND, BuiltMorning, Reading, engine_client_from_settings, stored_rows
-from services.live_projection_inputs import LiveInputs, load_inputs
-from services.live_projection_shapes import BoxLine
 from services.valuation_client import valuation_client_from_settings
 
 NAME = "analyst"
@@ -217,9 +223,8 @@ class AnalystPipeline(BasePipeline):
             ctx.log.info("analyst_off", as_of=str(day))
             return
 
-        inputs = load_inputs(season, day)
-        if not inputs.lines or not any(inputs.ahead.values()):
-            ctx.log.info("analyst_out_of_season", as_of=str(day), lines=len(inputs.lines))
+        if not season_is_on(season, day):
+            ctx.log.info("analyst_out_of_season", as_of=str(day))
             return
         # What the screen reads against: the morning on the notes written by hand, as the engine
         # prices it, and the engine's own reading of the season behind it (who plays how much,
@@ -229,7 +234,7 @@ class AnalystPipeline(BasePipeline):
         live = analyst_inputs.projected(built.builds[HAND]["rows"])
 
         assert built.reading is not None        # asked for: the client hands on no morning without it
-        cut_short = self._reads(ctx, inputs, built.reading, live, room=month.room)
+        cut_short = self._reads(ctx, season, day, built.reading, live, room=month.room)
 
         is_live = bool(settings.analyst_live)
         if is_live:
@@ -255,26 +260,26 @@ class AnalystPipeline(BasePipeline):
 
     # ---- the reads ---------------------------------------------------------------------------
 
-    def _reads(self, ctx: PipelineContext, inputs: LiveInputs, reading: Reading, live, *,
+    def _reads(self, ctx: PipelineContext, season: str, day: date, reading: Reading, live, *,
                room: bool) -> Optional[str]:
         """Screen, read and settle. Returns why the reads were cut short, or None."""
-        gathered = analyst_inputs.gather(inputs, utc_now())
-        candidates = screen(analyst_inputs.subjects(gathered, inputs, reading, live))
-
-        by_player: dict[int, list[BoxLine]] = {}
-        wanted = {c.player_id for c in candidates}
-        for line in inputs.lines:
-            if line.player_id in wanted:
-                by_player.setdefault(line.player_id, []).append(line)
+        gathered = analyst_inputs.gather(season, day, utc_now())
+        told = self.engine.standings(season, day, analyst_inputs.to_stand(gathered), correlation_id=get_correlation_id())
+        if not told.available:
+            ctx.increment_failed(1, f"engine:{told.reason}")
+            raise AnalystFailed(f"the engine could not say how the notes stand ({told.reason})")
+        analyst_inputs.stand(gathered, told.standings)
+        candidates = screen(analyst_inputs.subjects(gathered, reading, live))
+        games = analyst_inputs.recent_games({c.player_id for c in candidates}, season, day)
 
         limit = max(int(settings.analyst_max_reads), 0)
         planned: list[Planned] = []
         unchanged = over = 0
         for candidate in candidates:
             pid = candidate.player_id
-            body = analyst_inputs.packet(candidate, gathered, inputs, reading, live, by_player.get(pid, ()))
+            body = analyst_inputs.packet(candidate, gathered, reading, live, games.get(pid, ()))
             owner = gathered.owner_notes.get(pid)
-            own = analyst_inputs.own_state(gathered.analyst_notes.get(pid), gathered.as_of, inputs.last_played)
+            own = analyst_inputs.own_state(gathered, pid)
             seen = analyst_inputs.fingerprint(body, own, owner.id if owner is not None else None)
             if gathered.fingerprints.get(pid) == seen:
                 unchanged += 1
@@ -302,7 +307,7 @@ class AnalystPipeline(BasePipeline):
             if result is None or result.outcome in ("budget", "off"):
                 ctx.increment_skipped(1, result.outcome if result is not None else "not_asked")
                 continue
-            outcome = self._settle(ctx, plan, result, gathered, inputs)
+            outcome = self._settle(ctx, plan, result, gathered)
             counts[outcome] = counts.get(outcome, 0) + 1
             cost += result.cost_micros
         ctx.log.info("analyst_reads_done", as_of=str(gathered.as_of), cost_micros=cost, **counts)
@@ -359,7 +364,7 @@ class AnalystPipeline(BasePipeline):
         return results, (broken_off[0] if broken_off else None)
 
     def _settle(self, ctx: PipelineContext, plan: Planned, result: ReadResult,
-                gathered: analyst_inputs.Gathered, inputs: LiveInputs) -> str:
+                gathered: analyst_inputs.Gathered) -> str:
         """Log one read, and write the note it came to. Returns the read's outcome."""
         pid = plan.candidate.player_id
         own = gathered.analyst_notes.get(pid)
@@ -370,7 +375,7 @@ class AnalystPipeline(BasePipeline):
             "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
             "cost_micros": result.cost_micros, "pipeline_run_id": ctx.run_id,
         }
-        own_after = analyst_inputs.own_state(own, gathered.as_of, inputs.last_played)
+        own_after = analyst_inputs.own_state(gathered, pid)
 
         if result.outcome != "read" or result.proposal is None:
             if result.outcome == "declined":
@@ -390,16 +395,15 @@ class AnalystPipeline(BasePipeline):
             return outcome
 
         judgment = analyst_notes.judge(
-            result.proposal, plan.body, gathered.items.get(pid, ()), gathered.as_of, own, inputs.last_played,
+            result.proposal, plan.body, gathered.items.get(pid, ()), gathered.as_of, own,
+            gathered.kept.get(own.id) if own is not None else None,
         )
         with db.atomic():
             outcome, note_id = analyst_notes.settle(judgment, pid, gathered.season, own)
             if note_id is None:
                 own_after = None
             elif own is None or note_id != own.id:
-                own_after = analyst_inputs.own_state(
-                    ProjectionAdjustment.get_by_id(note_id), gathered.as_of, inputs.last_played,
-                )
+                own_after = analyst_inputs.just_written(ProjectionAdjustment.get_by_id(note_id))
             AnalystRead.create(
                 **row, outcome=outcome, summary=judgment.summary, note=note_id, disagrees=judgment.disagrees,
                 proposal=result.proposal,

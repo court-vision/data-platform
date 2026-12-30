@@ -12,26 +12,24 @@ import {
   runTone,
   WINDOW_MS,
   worstTone,
-  type CronRun,
+  type JobRun,
   type RunBucket,
   type RunTone,
 } from "@/lib/timeline"
 
 const now = Date.parse("2026-09-24T18:00:00Z")
 
-function run(overrides: Partial<CronRun> = {}): CronRun {
+function run(overrides: Partial<JobRun> = {}): JobRun {
   return {
     id: "r1",
     job_name: "post-game",
     triggered_at: "2026-09-24T15:00:00",
-    completed_at: "2026-09-24T15:04:00",
-    duration_ms: 240_000,
     duration_seconds: 240,
     result: "success",
     http_status: 200,
     attempts: 1,
-    error_message: null,
-    response_snippet: null,
+    why: null,
+    request: null,
     ...overrides,
   }
 }
@@ -55,7 +53,7 @@ describe("markerPosition", () => {
 })
 
 describe("runTone", () => {
-  const cases: Array<[{ result: string; attempts: number }, RunTone]> = [
+  const cases: Array<[Pick<JobRun, "result" | "attempts">, RunTone]> = [
     [{ result: "success", attempts: 1 }, "success"],
     [{ result: "success", attempts: 3 }, "retried"],
     [{ result: "failure", attempts: 3 }, "failure"],
@@ -121,7 +119,7 @@ describe("ranges", () => {
 })
 
 describe("clusterRuns", () => {
-  const minute = (m: number, overrides: Partial<CronRun> = {}) =>
+  const minute = (m: number, overrides: Partial<JobRun> = {}) =>
     run({ id: `m${m}`, triggered_at: `2026-09-24T17:${String(m).padStart(2, "0")}:00`, ...overrides })
 
   test("a lone run keeps its own moment", () => {

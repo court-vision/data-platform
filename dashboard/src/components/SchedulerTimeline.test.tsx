@@ -2,24 +2,22 @@ import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import { ClusterDetail, clusterSummary, SchedulerTimeline } from "@/components/SchedulerTimeline"
-import { clusterBuckets, clusterRuns, parseRange, rangeMs, RANGES, type CronRun, type RunBucket } from "@/lib/timeline"
+import { clusterBuckets, clusterRuns, parseRange, rangeMs, RANGES, type JobRun, type RunBucket } from "@/lib/timeline"
 import { pressed } from "@/test-helpers"
 
 const now = Date.parse("2026-09-24T18:00:00Z")
 
-function run(overrides: Partial<CronRun> = {}): CronRun {
+function run(overrides: Partial<JobRun> = {}): JobRun {
   return {
     id: "r1",
     job_name: "live-stats",
     triggered_at: "2026-09-24T15:00:00",
-    completed_at: "2026-09-24T15:00:02",
-    duration_ms: 2000,
     duration_seconds: 2,
     result: "success",
     http_status: 200,
     attempts: 1,
-    error_message: null,
-    response_snippet: null,
+    why: null,
+    request: null,
     ...overrides,
   }
 }
@@ -80,12 +78,10 @@ describe("SchedulerTimeline", () => {
 })
 
 describe("a group's popover", () => {
-  const BODY = '{"status": "skipped", "message": "No games scheduled"}'
-
-  test("opens onto its newest run as a lone dot would: duration, HTTP status and response body", () => {
+  test("opens onto its newest run as a lone dot would: duration, HTTP status, why it failed and the request's id", () => {
     // At 6h every 5-second poll shares a column, so no live-stats run is a dot of its own.
     const polls = [0, 1, 2].map((m) =>
-      run({ id: `m${m}`, triggered_at: `2026-09-24T17:0${m}:00`, duration_seconds: 0.2 + m / 10, response_snippet: m === 2 ? BODY : "older" }),
+      run({ id: `m${m}`, triggered_at: `2026-09-24T17:0${m}:00`, duration_seconds: 0.2 + m / 10, request: m === 2 ? "3f1c" : "older" }),
     )
     const [mark] = clusterRuns(polls, now)
     const html = renderToStaticMarkup(<ClusterDetail job="live-stats" cluster={mark} />)
@@ -93,8 +89,12 @@ describe("a group's popover", () => {
     expect(latest).toContain("Sep 24, 12:02:00 PM CT")
     expect(latest).toContain(">400ms<")
     expect(latest).toMatch(/HTTP<\/dt><dd[^>]*>200</)
-    expect(latest).toContain("No games scheduled")
+    expect(latest).toMatch(/Request<\/dt><dd[^>]*>3f1c</)
+    expect(latest).not.toContain("Why")
     expect(html).not.toContain("older")
+
+    const [failed] = clusterRuns([...polls, run({ id: "m3", triggered_at: "2026-09-24T17:03:00", result: "failure", http_status: 503, why: "answered 503" })], now)
+    expect(renderToStaticMarkup(<ClusterDetail job="live-stats" cluster={failed} />)).toMatch(/Why<\/dt><dd[^>]*>answered 503</)
   })
 
   test("says how long each troubled run took and what status came back", () => {
@@ -137,7 +137,7 @@ describe("a window counted on the server", () => {
   const carried = [
     run({ id: "latest", triggered_at: "2026-09-22T03:59:30", duration_seconds: 0.4 }),
     ...[3, 4, 5, 6, 7].map((i) =>
-      run({ id: `f${i}`, triggered_at: `2026-09-22T03:0${i}:00`, result: "failure", http_status: 503, attempts: 3, duration_seconds: 31, error_message: "endpoint returned status 503" }),
+      run({ id: `f${i}`, triggered_at: `2026-09-22T03:0${i}:00`, result: "failure", http_status: 503, attempts: 3, duration_seconds: 31, why: "answered 503" }),
     ),
     run({ id: "bracket", job_name: "playoffs", triggered_at: "2026-09-22T03:00:00" }),
   ]
