@@ -54,7 +54,7 @@ data-platform/
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── metrics.py           # What our services measure about themselves (/v1/dashboard/metrics*)
 │   ├── website.py           # Visits to courtvision.dev, as our own pages count them (/v1/dashboard/website)
-│   ├── model_scores.py      # How the pricing model did, its ideas and its refits (/v1/dashboard/model*)
+│   ├── model_scores.py      # How the pricing model did, its chances by injury status, its ideas and its refits (/v1/dashboard/model*)
 │   ├── night_prices.py      # Keeps tonight's prices when the engine has priced again (/v1/internal/night-prices)
 │   └── quality.py           # Data quality check endpoints (/v1/internal/quality/*)
 │
@@ -97,7 +97,7 @@ data-platform/
 ├── db/
 │   ├── base.py              # The connection pool, plugged into cv-core's tables; init_db(), close_db()
 │   └── models/              # Only the tables the backend never touches; the rest are cv_core.db.models
-│       └── nba/             # PipelineBatch (every batch *decision*), CronJobRun, PlayoffSeries,
+│       └── nba/             # PipelineBatch (every batch *decision*), PlayoffSeries,
 │                            # ModelScore, NightLine, NightPrice, MorningInputs, InjuryReport
 │
 ├── schemas/                 # Pydantic response models (pipeline, dashboard, quality)
@@ -132,9 +132,11 @@ data-platform/
 
 Every projection Court Vision stores or shows is worked out by the pricing engine in the features
 service (Rust): the live projection each morning, the analyst's pair and its reading of the season,
-a note tried in the editor, the preseason projection. Its numbers are fitted there too. `services/` holds
-only what the facts are carried in (`live_projection_shapes.py`, `projection_shapes.py`) and the reads
-this platform decides something on (`live_projection_inputs.py`, `projection_inputs.py`).
+a note tried in the editor, which notes still hold, the chance behind an injury status, the preseason
+projection. Its numbers are fitted there too. The engine reads the season it prices off the database by
+itself, and this platform reads none of it a second time: `services/` holds what the preseason question
+carries with it (`projection_inputs.py`, `projection_shapes.py`), and the live-projection pipeline asks
+the tables only what it waits on, whether last night's box scores are in.
 
 One fitted file is still kept here, `static/cv_projection_coefficients.json`, because the question for the
 preseason projection carries its coefficients with it. It is fitted again once a year, by the engine:
@@ -312,7 +314,7 @@ Response models the dashboard consumes extend `schemas.common.ApiModel`, so fiel
 | Route | Endpoint | What it shows |
 |---|---|---|
 | `/` Overview | `/metrics/now` (15 s), `/metrics?window=` and `/metrics/hardware?window=` (60 s) | All of Court Vision as it is now, from what every service sends through [moxie](https://github.com/court-vision/moxie). A map of the services (`src/lib/services.ts` says where each stands and what each line is): whether it is up, its own figures over the last 24 hours and an hour a bar, and on the lines between them how much one asks another and how fast. A line moves while its metric had a point in the last two minutes. Under it, what all services take together: the memory and the processor added up over time (`?hardware=7d\|30d\|90d`, 24 hours without it), and who the sum is without. Then the alerts open now with what to do about each (above it while one is critical), those that closed in the window, and a row for each metric with how its points ended by day. Picking a service (`?service=`) shows how it is, its open alerts, its five slowest routes, its own metrics and, for the two that `/services` asks, the version it runs; `?window=7d\|90d` is in the URL (30 days without it). `/metrics` leads to the alerts. Whether a service is up is what `watcher` says of it (`service.up`); while the numbers can't be read, the page shows what each service's `/health` says (`/services`) |
-| `/data` Data | `/status` (30 s), `/freshness` (60 s), `/quality?limit=` (60 s), `/scheduler?hours=` (only past 6 h) | The data from the outside in. The pipelines by category with a Run button, each with the tables it writes (`PipelineConfig.target_table`) and the date they run through: a category is one line until it is opened (`?open=`), and what failed or is behind shows either way. Nightly tables are judged against the schedule's game days (post-game tables through the last settled night, pre-game tables through the last day whose first tip-off has passed); live, scheduled and conditional writers are shown, not judged. The scheduler timeline looks back 6 h, 24 h, 3 d or 7 d (`?scheduler=24h\|3d\|7d`); runs that land in the same column are drawn as one mark in the worst colour among them, so a night of 5-second polls stays readable and a failure still shows; such a mark opens onto its newest run (duration, HTTP status, and at 6 h the response body) and the runs in it that failed or were retried. Past 6 hours the columns are counted on the server. Then the checks on the data: what the latest run found, and a checks × runs matrix that tells a failure new tonight from one a week old; a check's name opens what it asserts, the table and pipelines it guards, and its SQL (`?runs=50\|100`). `/quality` leads to them |
+| `/data` Data | `/status` (30 s), `/freshness` (60 s), `/quality?limit=` (60 s), `/scheduler?hours=` (only past 6 h) | The data from the outside in. The pipelines by category with a Run button, each with the tables it writes (`PipelineConfig.target_table`) and the date they run through: a category is one line until it is opened (`?open=`), and what failed or is behind shows either way. Nightly tables are judged against the schedule's game days (post-game tables through the last settled night, pre-game tables through the last day whose first tip-off has passed); live, scheduled and conditional writers are shown, not judged. The scheduler timeline looks back 6 h, 24 h, 3 d or 7 d (`?scheduler=24h\|3d\|7d`); runs that land in the same column are drawn as one mark in the worst colour among them, so a night of 5-second polls stays readable and a failure still shows; such a mark opens onto its newest run (duration, HTTP status, why it failed, the request id) and the runs in it that failed or were retried. Past 6 hours the columns are counted on the server. Then the checks on the data: what the latest run found, and a checks × runs matrix that tells a failure new tonight from one a week old; a check's name opens what it asserts, the table and pipelines it guards, and its SQL (`?runs=50\|100`). `/quality` leads to them |
 | `/projections` Projections | `/projections` (on open, after a write, on Refresh) | Court Vision's projection: every player's published line with our rank beside ESPN's, in points or 9-cat. A row opens onto the four lines it is built from, the versions of its adjustment, and the editor. An edit must be previewed (the line and the rank move) before it can be saved; a save republishes. Format, filter, sort, search and the open player are in the URL. Its second view (`?view=analyst`, reading `/projections/analyst` on open and on Refresh) is the analyst's morning, in shadow: each read with why the screen picked the player, what it came to, the note it left with the items it rests on and what it says against a note written by hand; the player on the live projection beside the second one; the widest moves between the two points boards; the morning's cost and the month against its cap. `?day=` picks an older morning and `?reads=changed\|trouble` narrows the reads; a name opens the player's row on his season note |
 | `/model` Model | `/model/lines` (30 min), `/model/lines/nights/{date}`, `/model/lines/players/{id}` | What the pricing model projected each morning against what happened that night, in one view: pick a stat, a night or a player and the rest follows, and the address keeps the pick. The season's chart (projected, actual, a flag where the model changed, how much closer than the usual lines alone it has been over four weeks), who made the night's miss, and why a line says what it says: the steps it was built in, each with the adopted ideas behind it. Above it, what has been wrong with the model for weeks |
 | `/model/chance` | `/model?days=&ahead=` (30 min), `/model/nights/{date}` | The chance to play, against how often those players played, and the tables: misses and leans by stat and by group, on lines told the same morning, a week or four weeks ahead, and one night's players with each price they had |
@@ -391,7 +393,7 @@ All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query par
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/internal/pipelines/deploy` | Nightly production deploy: GitHub `repository_dispatch` (`nightly-deploy`) to the backend and data-platform repos. `?service=backend\|data_platform` limits it to one; `?source=manual` (dashboard) self-records the run in `nba.cron_job_runs`. Answers **502** `{"status":"error","error_code":"DEPLOY_DISPATCH_FAILED","data":{...}}` when any dispatch fails (so gofer would record a failure) |
+| `POST` | `/v1/internal/pipelines/deploy` | Nightly production deploy: GitHub `repository_dispatch` (`nightly-deploy`) to the backend and data-platform repos. `?service=backend\|data_platform` limits it to one. Nothing calls it today. Answers **502** `{"status":"error","error_code":"DEPLOY_DISPATCH_FAILED","data":{...}}` when any dispatch fails |
 
 ### Durable flows
 
@@ -407,13 +409,6 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `POST` | `/v1/internal/flows/news-reader/look` | One run of the news-claims reader, and its next look while it left work (`services/news_reader_flow.py`) |
 | `POST` | `/v1/internal/flows/timers` | Every time that is set, read from the database: the flows service asks when it starts and sets the ones it doesn't hold (`services/flow_timers.py`) |
 | `POST` | `/v1/internal/engine/reprice` | Have the pricing engine price again, for a change made by hand in the database: the Model page's Reprice now |
-
-### Cron Job Runs
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/v1/internal/cron/job-runs` | Ingest one gofer execution report: a row, and a point of `job.run` (see [Alerting](#alerting)) |
-| `GET` | `/v1/internal/cron/job-runs` | Recent runs for the dashboard timeline (`?limit`, `?job_name`) |
 
 ### Background Job Status
 
@@ -452,6 +447,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard/model/lines` | Sign-in | Projected against actual (`services/model_lines.py`): every scored night of the season, summed over the players who played, for fantasy points, minutes and every stat; the same after each step the engine builds a line in, with the ideas behind the step; and what went live in the model between two nights |
 | `GET` | `/v1/dashboard/model/lines/nights/{game_date}` | Sign-in | The same for one night, player by player (`nba.night_lines`). 404 for a night with none |
 | `GET` | `/v1/dashboard/model/lines/players/{player_id}` | Sign-in | And for one player's nights this season. 404 for a player with none |
+| `GET` | `/v1/dashboard/model/status-chances` | Sign-in | The chance to play that prices use for each injury status, for regulars and for everybody else (`services/status_chances.py`): from the newest refit in use, or the one set by hand where too few had the status. How many it rests on, and how the refit did against the hand-set chances. Fits nothing |
 | `GET` | `/v1/dashboard/model/ideas` | Sign-in | What has been tried on the pricing model: every idea with its runs on past seasons, each held to the model that was live, on one scoreboard, and what was measured before there was one. The engine's build carries the list and the log (`POST /v1/experiments`, the features repo's `engine/experiments/`), so nothing is stored here (`services/model_ideas.py`). 503 when the engine can't be asked |
 | `GET` | `/v1/dashboard/model/versions` | Sign-in | Every refit of the pricing model's numbers (`nba.model_versions`, `services/model_versions.py`): how it did against the version in force when it was fitted, what it moved, whether it passes, and which one the engine prices from now, and how the one on trial is doing on new games. A refit counts only for the file of numbers the engine's build carries, which the engine is asked for: 503 when it can't be |
 | `POST` | `/v1/dashboard/model/versions/{id}/adopt` | Sign-in | Have the engine price from that version, and tell it to price again. 404 for one there is none of; 409 for one that does not pass, one that did harm on new games, one of an older model, and the one in force |
@@ -465,7 +461,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard/metrics/one` | Sign-in | One metric of `?service=` and `?name=` over the `?window=`: the same by day and by subject, why points went wrong, and its newest 100 points, all or only those of one `?outcome=` |
 | `GET` | `/v1/dashboard/website` | Sign-in | Visits to the website over the `?window=` (`7d`, `30d`, `90d`; default 30), from what the backend measures (`services/website_service.py`). Read from moxie's daily totals, which are kept for good; countries and speeds come from the points and so reach back 30 days at most |
 | `GET` | `/v1/dashboard/pipelines/{name}/runs` | Sign-in | One pipeline's registry config and its newest runs (`?limit=`, 1–200, default 50) with a summary over that window; only `last_success_at` is all-time. A row left `running` past the two-hour cutoff of `PipelineRun.is_running` has the status `stuck`. 404 for a name not in the registry |
-| `GET` | `/v1/dashboard/scheduler` | Sign-in | gofer job runs over the last `?hours=` (1–168, default 24), newest first, without response bodies. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Data page's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer reports about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours with bodies |
+| `GET` | `/v1/dashboard/scheduler` | Sign-in | gofer job runs over the last `?hours=` (1–168, default 24), newest first, from the points of its metric `job.run` (`services/job_runs.py`): how long a run took, what it was answered, why it failed in a few fixed words, and the request id its call has in the logs. Up to 6 hours: every run, at most 8,000, with `truncated` saying the window held more. Past 6 hours (the Data page's 24 hours, 3 and 7 days) the runs are counted, not carried (gofer has about 10,000 on a game night: live-stats every 5 s while a game is on): `buckets` holds each job's count per timeline column (the window in 96, `bucket_seconds` wide), and `runs` only each column's newest run and its newest 5 that failed or were retried, so a week is about 90 KB. The status payload keeps carrying the last 6 hours |
 | `GET` | `/v1/dashboard/quality` | Sign-in | The check catalogue (`name`, `severity`, `group`, `table`, `against`, `pipelines`, `failure_message`, `sql`) with each check's result in the newest runs (`?limit=`, 1–100, default 20), aligned with `runs` |
 | `GET` | `/v1/dashboard/quality/runs/{run_id}` | Sign-in | One run's outcomes, errors and failures first, each with its definition (`null` once the check is gone from the code), and the ids of the runs before and after. 404 for an unknown or malformed id |
 
@@ -655,7 +651,6 @@ A metric or a check is declared at the top of the module it is about, with its r
 
 | Metric | One point of it | An alert after |
 |---|---|---|
-| `job.run` | A run that gofer reported, by job | Critical. Two failures in a row, or the job's own number in `IN_A_ROW`: nine of `live-stats` (45 s), five of the list it goes by (`live-games`), three of a durable flow's look |
 | `pipeline.run` | A run of a pipeline. One that found its source not there yet (`DataNotReady`) is a normal no, which no rule counts | Critical, one failure. Warning after ten in a row for the four that run all day (`live_game_stats`, `news_feed`, `availability`, `news_claims`), whose job has its own rule, and when 10 of the last 50 runs of one failed |
 | `pipeline.whole` | Whether a run that went through got nearly all it went for: not when nothing succeeded, or more than 20 % was lost | Warning, one. Three in a row for `news_feed` and `availability`, 24 for `live_game_stats` |
 | `post_game.night` | A night whose post-game window closed: whether every pipeline ran. Once a night, latched on a `window_closed` row in `nba.pipeline_batches` | Critical, one. So a post-game pipeline's own failure is only a warning: the night tries it again after 15 minutes, and this says if none went through |
@@ -684,31 +679,6 @@ All but the last three rows and `quality.check` are in `services/ops_checks.py`.
 | `game_start_times` | a game with an unparseable `gameDateTimeEst`; the CDN → static-file fallback counts as one failed fetch | preseason / placeholder / non-NBA games |
 | `live_game_stats` | a tipped-off game with no live box score | games not started yet |
 
-### Trying it in production
-
-The whole way from a failed run to the owner's phone, without breaking anything: report a job that doesn't exist. The route is on the private process only, so it runs from inside the container (`railway ssh --service data-platform --environment production`, then `python3`, since the image has no `curl`). A job nobody listed alerts after two.
-
-```bash
-cat > /tmp/report.py <<'PY'
-import json, os, sys, urllib.request
-from datetime import datetime, timezone
-for result in sys.argv[1:]:
-    now = datetime.now(timezone.utc).isoformat()
-    body = {"job_name": "alert-test", "triggered_at": now, "completed_at": now, "duration_ms": 0, "result": result,
-            "http_status": 200 if result == "success" else 502, "attempts": 1,
-            "error_message": None if result == "success" else "alert drill"}
-    req = urllib.request.Request("http://[::1]:8001/v1/internal/cron/job-runs", data=json.dumps(body).encode(), method="POST",
-        headers={"Authorization": f"Bearer {os.environ['PIPELINE_API_TOKEN']}", "Content-Type": "application/json"})
-    print(result, urllib.request.urlopen(req).status)
-PY
-python3 /tmp/report.py failure failure failure   # -> one push: "A job of gofer's keeps failing"
-python3 /tmp/report.py success                   # once that push is there -> "Recovered: A job of gofer's keeps failing"
-```
-
-Wait for the first push before the success: the two in one batch are a job that failed and is over, which nobody needs to hear of.
-
-The four `alert-test` rows show up in the dashboard timeline; remove them with `DELETE FROM nba.cron_job_runs WHERE job_name = 'alert-test'` when done.
-
 ## Database Schema Overview
 
 All models use Peewee ORM. The schema itself belongs to `backend/migrations` — the backend applies the chain at startup and this service never creates or alters a table; `init_db()` refuses to start against a database with no migration state. A new table therefore ships in two steps: the backend's migration first, then the code here that writes it.
@@ -733,7 +703,7 @@ Key tables written by this service:
 | `nba.night_prices` | No pipeline: `POST /v1/internal/night-prices` (`services/night_prices.py`), which gofer calls after the pricing engine has priced again |
 | `nba.player_history` | SeasonHistoryPipeline |
 | `nba.injury_reports`, `nba.injury_report_lines` | InjuryReportHistoryPipeline |
-| `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (`services/live_notes.py` says when one is still in force). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
+| `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (which parts of one still hold is the pricing engine's to say: `POST /v1/notes/standing`). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
 | `nba.team_stats` | TeamStatsPipeline |
 | `nba.games` | GameSchedulePipeline, GameStartTimesPipeline |
 | `nba.live_player_stats` | LiveGameStatsPipeline |

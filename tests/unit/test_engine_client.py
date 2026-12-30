@@ -31,7 +31,9 @@ from services.engine_client import (
     HAND,
     BuiltMorning,
     EngineClient,
+    FittedStatuses,
     Reading,
+    Standings,
     TriedNote,
     engine_client_from_settings,
     stored_rows,
@@ -42,6 +44,7 @@ pytestmark = pytest.mark.unit
 FEATURES = "http://features.railway.internal:8080"
 TOKEN = "features-secret-token"
 MORNING, TRY = FEATURES + features.MORNING.path, FEATURES + features.MORNING_TRY.path
+STANDING, FIT = FEATURES + features.NOTES_STANDING.path, FEATURES + features.STATUS_FIT.path
 SEASON = "2026-27"
 TODAY = date(2026, 12, 21)
 WEMBY, CASTLE = 1641705, 1642264
@@ -598,6 +601,66 @@ def test_an_answer_about_someone_else_or_half_an_answer_is_no_preview(spoil, rea
     spoil(answer)
     responses.add(responses.POST, TRY, json=answer, status=200)
     assert _client().tried(SEASON, TODAY, WEMBY, None, analyst_notes=True) == TriedNote.unavailable(reason)
+
+
+# ---- how stored notes stand, and the chance behind a status -----------------------------------------
+
+
+HOLDS = {"state": "in_force", "games": True, "role": False, "reasons": []}
+SPENT = {"state": "ended", "games": False, "role": False, "reasons": ["he played on 2026-12-20"]}
+ASKED: list[features.AskedNote] = [
+    {"player_id": pid, "note": {"written": "2026-12-19T09:30:00", "review_date": "2027-01-04",
+                                "return_date": "2026-12-29"}} for pid in (WEMBY, CASTLE)]
+
+
+@responses.activate
+def test_notes_are_told_how_they_stand_in_the_order_they_were_asked_about():
+    responses.add(responses.POST, STANDING, json={"as_of": TODAY.isoformat(), "standings": [HOLDS, SPENT]}, status=200)
+
+    told = _client().standings(SEASON, TODAY, ASKED, correlation_id="corr-3")
+
+    (call,) = responses.calls
+    assert call.request.headers["X-Correlation-ID"] == "corr-3"
+    assert json.loads(call.request.body) == {"season": SEASON, "as_of": "2026-12-21", "notes": ASKED}
+    assert told.available and told.standings == (HOLDS, SPENT)
+
+
+@responses.activate
+@pytest.mark.parametrize("answer, reason", [
+    ({"as_of": "2026-12-20", "standings": [HOLDS, SPENT]}, "features_wrong_morning"),
+    ({"as_of": "2026-12-21", "standings": [HOLDS]}, "features_partial_answer"),
+    ({"as_of": "2026-12-21", "standings": [HOLDS, {**SPENT, "games": None}]}, "features_malformed_response"),
+], ids=["another day", "one note short", "a note half told"])
+def test_an_answer_that_is_not_about_every_note_asked_is_none(answer, reason):
+    responses.add(responses.POST, STANDING, json=answer, status=200)
+    assert _client().standings(SEASON, TODAY, ASKED) == Standings.unavailable(reason)
+
+
+@responses.activate
+def test_with_no_note_there_is_nothing_to_ask():
+    assert _client().standings(SEASON, TODAY, []) == Standings(available=True) and not responses.calls
+
+
+SAMPLES: list[features.StatusSample] = [
+    {"player_id": pid, "game_date": "2026-12-20", "status": "questionable", "played": played}
+    for pid, played in ((WEMBY, True), (CASTLE, False))]
+FITTED = {"chances": {"regular": {}, "other": {}},
+          "samples": {"regular": {"questionable": {"players": 2, "played": 1}}, "other": {}},
+          "test_players": 0, "brier_fixed": None, "brier_fitted": None, "adopted": False}
+
+
+@responses.activate
+def test_the_chance_behind_a_status_is_fitted_on_the_samples_sent():
+    responses.add(responses.POST, FIT, json=FITTED, status=200)
+    fitted = _client().status_fit(SAMPLES)
+    assert json.loads(responses.calls[0].request.body) == {"samples": SAMPLES}
+    assert fitted.available and fitted.fit == FITTED
+
+
+@responses.activate
+def test_a_fit_on_other_samples_than_the_ones_sent_is_none():
+    responses.add(responses.POST, FIT, json=FITTED, status=200)
+    assert _client().status_fit(SAMPLES[:1]) == FittedStatuses.unavailable("features_partial_answer")
 
 
 # ---- what is logged, and the settings ---------------------------------------------------------

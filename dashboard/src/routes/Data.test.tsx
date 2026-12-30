@@ -73,7 +73,7 @@ const STATUS: DashboardStatus = {
     pipeline("rankings"),
     pipeline("matchup_scores", { category: "pre_game", last_status: "failed", error_streak: 2, last_success_at: "2026-12-23T09:00:00" }),
   ],
-  cron_job_runs: [], recent_jobs: [], recent_quality_runs: [], quality_latest: null, quality_failed_checks: [],
+  job_runs: [], recent_jobs: [], recent_quality_runs: [], quality_latest: null, quality_failed_checks: [],
 }
 const FRESHNESS: FreshnessData = {
   season: "2026-27", phase: "regular", settled_through: "2026-12-24", post_game_due: "2026-12-24", pre_game_due: "2026-12-24", next_game_date: "2026-12-25",

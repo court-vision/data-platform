@@ -51,6 +51,21 @@ export function useModelNight(night: string | null) {
   return useQuery({ ...modelNightQuery(night ?? ""), enabled: signedIn && night !== null })
 }
 
+export function modelStatusChancesQuery() {
+  return queryOptions({
+    queryKey: [...MODEL_KEY, "status-chances"] as const,
+    queryFn: async () => (await apiFetch<Schemas["ModelStatusChancesResponse"]>("/v1/dashboard/model/status-chances")).data,
+    refetchInterval: MODEL_REFETCH_MS,
+    retry: (failures, error) => giveUpOn(error, failures),
+  })
+}
+
+/** The chance to play that prices use for each injury status. */
+export function useModelStatusChances() {
+  const signedIn = useSignedIn()
+  return useQuery({ ...modelStatusChancesQuery(), enabled: signedIn })
+}
+
 export function modelIdeasQuery() {
   return queryOptions({
     queryKey: [...MODEL_KEY, "ideas"] as const,

@@ -5,8 +5,10 @@ step 3).
 
 In season the board is priced on the live projection (source `cv_live`,
 pipelines/live_projection.py), and what a person adds to it is a season note
-(services.live_notes): a return date, or minutes and a share of the offense
-with an end. This module is the editor's side of that:
+(a live `scope='season'` row of nba.projection_adjustments): a return date, or
+minutes and a share of the offense, each with its own end. Which parts of one
+still hold is the pricing engine's to say (features, `engine/src/notes.rs`).
+This module is the editor's side of that:
 
 - `load_notes` and `load_live` read what the page shows beside the preseason
   lines: each player's live note with how it stands today, and his line in
@@ -30,10 +32,11 @@ so the Draft lab reads the note at once. The day's stored boards
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Sequence
 
 from typestry import features
 
+from cv_core.logging import get_correlation_id
 from cv_core.nba_calendar import EASTERN
 from cv_core.db.models.nba import NewsItem, NewsItemPlayer, Player, PlayerProjection, ProjectionAdjustment
 from cv_core.db.models.nba.projection_adjustments import CONFIDENCES, SCOPE_SEASON
@@ -48,10 +51,8 @@ from schemas.projections import (
     NoteStanding,
     ProjectionLine,
 )
-from services import live_projection_inputs as live_inputs
-from services.engine_client import TriedNote
-from services.live_notes import Standing, standing
-from services.live_projection_shapes import LINE_KEYS
+from services.engine_client import EngineClient, TriedNote
+from services.projection_shapes import LINE_KEYS
 from services.stretches import stretches
 
 LIVE_SOURCE = "cv_live"
@@ -67,17 +68,46 @@ def today_et(now: Optional[datetime] = None) -> date:
     return (now.astimezone(EASTERN) if now is not None else datetime.now(EASTERN)).date()
 
 
+def eastern(utc_naive: datetime) -> datetime:
+    """A stored UTC timestamp as Eastern wall-clock time."""
+    return utc_naive.replace(tzinfo=timezone.utc).astimezone(EASTERN).replace(tzinfo=None)
+
+
+# ---- how a stored note stands ------------------------------------------------------------
+
+
+def asked_note(record: ProjectionAdjustment, review_date: Optional[date] = None) -> features.AskedNote:
+    """A stored note as the engine is asked how it stands; `review_date`: in place of its own."""
+    return {
+        "player_id": record.player_id,
+        "note": {
+            "written": eastern(record.created_at).isoformat(),
+            "review_date": (review_date or record.review_date).isoformat(),
+            "minutes": float(record.minutes) if record.minutes is not None else None,
+            "usage": float(record.usage) if record.usage is not None else None,
+            "out_for_season": record.games is not None and int(record.games) == 0,
+            "return_date": record.return_date.isoformat() if record.return_date else None,
+            "until_date": record.until_date.isoformat() if record.until_date else None,
+            "depends_on": record.depends_on_player_id,
+        },
+    }
+
+
+def standings_of(records: Sequence[ProjectionAdjustment], season: str, today: date,
+                 engine: EngineClient) -> dict[int, features.NoteStanding]:
+    """How each of `records`, live season notes, stands today, by its id. Empty when the engine can't be
+    asked: the page then shows the notes without it."""
+    told = engine.standings(season, today, [asked_note(r) for r in records], correlation_id=get_correlation_id())
+    return {r.id: standing for r, standing in zip(records, told.standings)}
+
+
 # ---- what the page reads -----------------------------------------------------------------
-
-
-def _standing(found: Standing) -> NoteStanding:
-    return NoteStanding(state=found.state, games=found.games, role=found.role, reasons=list(found.reasons))
 
 
 def note_entry(
     record: ProjectionAdjustment,
     *,
-    standing: Optional[Standing] = None,
+    standing: Optional[features.NoteStanding] = None,
     names: Optional[Mapping[int, str]] = None,
 ) -> AdjustmentEntry:
     """One stored row, of either scope, as the page shows it."""
@@ -107,7 +137,7 @@ def note_entry(
         evidence=[EvidenceItem(**item) for item in (record.evidence or []) if isinstance(item, dict)],
         confidence=record.confidence,
         review_date=record.review_date,
-        standing=_standing(standing) if standing is not None else None,
+        standing=NoteStanding(**standing) if standing is not None else None,
     )
 
 
@@ -118,18 +148,14 @@ def player_names(player_ids) -> dict[int, str]:
     return dict(Player.select(Player.id, Player.name).where(Player.id.in_(wanted)).tuples())
 
 
-def load_notes(season: str, today: date) -> dict[int, AdjustmentEntry]:
+def load_notes(season: str, today: date, engine: EngineClient) -> dict[int, AdjustmentEntry]:
     """Every player's live season note, with how it stands on `today`."""
     records = ProjectionAdjustment.active_for(season, SCOPE_SEASON)
     if not records:
         return {}
-    involved = {r.player_id for r in records} | {r.depends_on_player_id for r in records if r.depends_on_player_id}
-    tips = live_inputs.tips_through(involved, season, today)
+    stands = standings_of(records, season, today, engine)
     names = player_names(r.depends_on_player_id for r in records)
-    return {
-        r.player_id: note_entry(r, standing=standing(live_inputs.note_of(r), today, tips), names=names)
-        for r in records
-    }
+    return {r.player_id: note_entry(r, standing=stands.get(r.id), names=names) for r in records}
 
 
 def stored_line(record: PlayerProjection) -> ProjectionLine:
@@ -154,20 +180,13 @@ def load_live(season: str) -> tuple[Optional[date], dict[int, ProjectionLine]]:
     return max(r.as_of_date for r in rows), {r.player_id: stored_line(r) for r in rows}
 
 
-def note_history_entries(records: list[ProjectionAdjustment], season: str, today: date) -> list[AdjustmentEntry]:
+def note_history_entries(records: list[ProjectionAdjustment], season: str, today: date,
+                         engine: EngineClient) -> list[AdjustmentEntry]:
     """Every version of a player's rows as entries; the live season note carries its standing."""
     names = player_names(r.depends_on_player_id for r in records)
     live = [r for r in records if r.scope == SCOPE_SEASON and r.superseded_by_id is None and r.retired_at is None]
-    tips = live_inputs.tips_through(
-        {r.player_id for r in live} | {r.depends_on_player_id for r in live if r.depends_on_player_id}, season, today
-    )
-    return [
-        note_entry(
-            r, names=names,
-            standing=standing(live_inputs.note_of(r), today, tips) if r in live else None,
-        )
-        for r in records
-    ]
+    stands = standings_of(live, season, today, engine)
+    return [note_entry(r, names=names, standing=stands.get(r.id)) for r in records]
 
 
 # ---- what a save writes --------------------------------------------------------------------

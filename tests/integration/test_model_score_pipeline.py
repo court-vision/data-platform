@@ -23,14 +23,13 @@ from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import model_score
+from pipelines.live_projection import LIVE_STATS_PIPELINE
 from pipelines.model_score import ModelScorePipeline
 from schemas.common import ApiStatus
 from services import model_lines, model_scores
 from services.engine_client import FIGURES
 from services.features_client import NoAnswer
-from services.live_projection_inputs import LIVE_STATS_PIPELINE
-from services.live_projection_shapes import LINE_KEYS
-from services.projection_shapes import season_label, season_start
+from services.projection_shapes import LINE_KEYS, season_label, season_start
 from tests.features_fakes import StandIn
 from tests.schema import without
 

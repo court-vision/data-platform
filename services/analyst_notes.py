@@ -27,10 +27,11 @@ note for the player and never a note written by hand.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Mapping, Optional, Sequence
 
+from typestry import features
 from typestry.backend_jobs import AnalystProposal
 
 from cv_core.db.models.nba import ProjectionAdjustment
@@ -43,8 +44,6 @@ from cv_core.db.models.nba.analyst_reads import (
 )
 from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
 from services.analyst_inputs import Item
-from services.live_notes import Standing, standing
-from services.live_projection_inputs import note_of
 
 AUTHOR = "analyst"
 DEFAULT_REVIEW_DAYS = 14
@@ -189,24 +188,22 @@ def judge_write(proposal: AnalystProposal, body: Mapping, items: Sequence[Item],
 
 
 def judge_keep(proposal: AnalystProposal, body: Mapping, items: Sequence[Item], as_of: date,
-               own: Optional[ProjectionAdjustment], last_played: Mapping[int, datetime],
+               own: Optional[ProjectionAdjustment], holds: Optional[features.NoteStanding],
                disagrees: Optional[str]) -> Judgment:
-    """Its own note, read again: the parts of it that still hold, with a new review date.
+    """Its own note, read again: the parts of it that still hold (`holds`, how it stands were its
+    review date not the thing in question), with a new review date.
 
     A part that has ended is not brought back by keeping the note: a return
     date spent by his playing stays spent, and a role that ran out stays out.
     """
-    if own is None:
+    if own is None or holds is None:
         return _refused(["there is no note of its own to keep"], disagrees)
     limits = body.get("bounds") or {}
     review_by = _day(limits.get("review_by")) or as_of + timedelta(days=DEFAULT_REVIEW_DAYS)
     problems: list[str] = []
 
-    # How it stands this morning were its review date not the thing in question
-    note = note_of(own)
-    holds: Standing = standing(replace(note, review_date=max(note.review_date, as_of)), as_of, last_played)
-    if not holds.games and not holds.role:
-        problems.append(f"the note it would keep has ended ({'; '.join(holds.reasons) or 'nothing of it applies'})")
+    if not holds["games"] and not holds["role"]:
+        problems.append(f"the note it would keep has ended ({'; '.join(holds['reasons']) or 'nothing of it applies'})")
 
     review = _review(proposal, as_of, review_by, problems)
     cited, unknown = _cites(proposal, items)
@@ -222,14 +219,14 @@ def judge_keep(proposal: AnalystProposal, body: Mapping, items: Sequence[Item], 
     return Judgment(KEEP, reason, disagrees=disagrees, fields={
         "scope": SCOPE_ANALYST,
         "kind": own.kind,
-        "minutes": own.minutes if holds.role else None,
-        "usage": own.usage if holds.role else None,
-        "games": own.games if holds.games else None,
-        "return_date": own.return_date if holds.games else None,
-        "return_earliest": own.return_earliest if holds.games else None,
-        "return_latest": own.return_latest if holds.games else None,
-        "until_date": own.until_date if holds.role else None,
-        "depends_on_player": own.depends_on_player_id if holds.role else None,
+        "minutes": own.minutes if holds["role"] else None,
+        "usage": own.usage if holds["role"] else None,
+        "games": own.games if holds["games"] else None,
+        "return_date": own.return_date if holds["games"] else None,
+        "return_earliest": own.return_earliest if holds["games"] else None,
+        "return_latest": own.return_latest if holds["games"] else None,
+        "until_date": own.until_date if holds["role"] else None,
+        "depends_on_player": own.depends_on_player_id if holds["role"] else None,
         "evidence": evidence or None,
         "confidence": own.confidence,
         "review_date": review,
@@ -245,13 +242,13 @@ def judge(
     items: Sequence[Item],
     as_of: date,
     own: Optional[ProjectionAdjustment] = None,
-    last_played: Optional[Mapping[int, datetime]] = None,
+    holds: Optional[features.NoteStanding] = None,
 ) -> Judgment:
     """A read's proposal, checked against what the read was shown.
 
     `body` is the packet the read was sent, `items` the items in it, `own`
-    the analyst's live note for the player and `last_played` each player's
-    last tip (to say which parts of that note still hold).
+    the analyst's live note for the player and `holds` which parts of it still
+    hold (`Gathered.kept`).
     """
     against = (proposal["against_owner_note"] or "").strip()
     disagrees = against[:NOTE_CHARS] if body.get("owner_note") and against else None
@@ -261,7 +258,7 @@ def judge(
     if decision == WRITE:
         return judge_write(proposal, body, items, as_of, disagrees)
     if decision == KEEP:
-        return judge_keep(proposal, body, items, as_of, own, last_played or {}, disagrees)
+        return judge_keep(proposal, body, items, as_of, own, holds, disagrees)
     if decision == RETIRE:
         if own is None:
             return Judgment(NOTHING, reason or "Nothing to retire.", disagrees=disagrees)

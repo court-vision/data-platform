@@ -10,6 +10,7 @@ import {
   describePrice,
   formatLean,
   formatNumber,
+  formatPlayed,
   formatSigned,
   groupSections,
   keptPrices,
@@ -23,11 +24,14 @@ import {
   orderedStats,
   priceLabel,
   statLabel,
+  statusLabel,
   type ModelChanceBin,
   type ModelMeasure,
   type ModelNightDetail,
   type ModelNightPlayer,
   type ModelScorecard,
+  type ModelStatusChances,
+  type ModelStatusRole,
   type NightOrder,
 } from "@/lib/model"
 import { formatCentral, formatDay } from "@/lib/time"
@@ -88,6 +92,82 @@ export function ModelTiles({ data }: { data: ModelScorecard }) {
       : { label: "Against season average", value: "—", note: chance ? "nobody with five games yet" : undefined },
   ]
   return <Tiles tiles={tiles} />
+}
+
+/** What prices use for each injury status today: the newest fit in use, and the number set by hand where it has none. */
+export function StatusBlock({ data, error }: { data: ModelStatusChances | undefined; error: Error | null }) {
+  if (!data) {
+    return (
+      <Block title="By injury status">
+        {error ? (
+          <Notice>Could not load the chances by injury status: {error.message}</Notice>
+        ) : (
+          <SheetSkeleton label="Loading the chances by injury status" tiles={false} rows={3} />
+        )}
+      </Block>
+    )
+  }
+  return (
+    <Block title="By injury status" note={fitNote(data)} text={<StatusText data={data} />}>
+      {error && <Notice>Could not refresh the chances by injury status: {error.message} Showing the last good data.</Notice>}
+      <div className={s.bleed}>
+        <table className={s.table} style={{ minWidth: "40rem" }}>
+          <thead>
+            <tr>
+              <th scope="col">Status at 10 AM ET</th>
+              <th scope="col" className={s.num}>Regulars</th>
+              <th scope="col" className={s.num}>Played</th>
+              <th scope="col" className={s.num}>Everybody else</th>
+              <th scope="col" className={s.num}>Played</th>
+              <th scope="col" className={s.num}>Set by hand</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.statuses.map((row) => (
+              <tr key={row.status}>
+                <th scope="row">{statusLabel(row.status)}</th>
+                <RoleCells role={row.regulars} />
+                <RoleCells role={row.others} />
+                <td className={`${s.num} ${s.muted}`}>{formatPercent(row.hand_set)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Block>
+  )
+}
+
+function fitNote(data: ModelStatusChances): string {
+  return data.fitted_on
+    ? `fitted ${formatDay(data.fitted_on)} on ${data.dates} game days, ${formatDay(data.since)} to ${formatDay(data.until)}`
+    : "set by hand: no fit is in use"
+}
+
+function StatusText({ data }: { data: ModelStatusChances }) {
+  return (
+    <>
+      The chance to play that prices use for each status, fitted again every morning from how many players with it went on to
+      play. A number in gray is the one set by hand: too few had the status, or he is out, which always counts as a miss.
+      {data.brier_fitted != null && data.brier_hand_set != null && (
+        <>
+          {" "}
+          On {data.test_players.toLocaleString()} players it had not seen, the fit's Brier score was {data.brier_fitted.toFixed(3)} and
+          the hand-set numbers' {data.brier_hand_set.toFixed(3)} (0 is perfect, 0.25 is a coin flip).
+        </>
+      )}
+      {data.passed_over && <> The newest fit, of {formatDay(data.passed_over)}, was not adopted.</>}
+    </>
+  )
+}
+
+function RoleCells({ role }: { role: ModelStatusRole }) {
+  return (
+    <>
+      <td className={`${s.num} ${role.fitted ? "" : s.muted}`}>{formatPercent(role.chance)}</td>
+      <td className={`${s.num} ${s.muted}`}>{formatPlayed(role)}</td>
+    </>
+  )
 }
 
 export function ChanceBlock({ data }: { data: ModelScorecard }) {

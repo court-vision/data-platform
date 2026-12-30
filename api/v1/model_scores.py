@@ -4,8 +4,9 @@ Model scores
 The API behind the dashboard's /model page: how the pricing model's stored
 lines did against what happened, from nba.model_scores (written each morning
 by pipelines/model_score.py, read by services/model_scores.py), every line whole
-beside what happened (nba.night_lines: services/model_lines.py), and what has
-been tried on it (/model/ideas, which the engine keeps: services/model_ideas.py)
+beside what happened (nba.night_lines: services/model_lines.py), the
+chance it gives each injury status (services/status_chances.py), what has been
+tried on it (/model/ideas, which the engine keeps: services/model_ideas.py)
 and its refits (/model/versions, from nba.model_versions: services/model_versions.py).
 Takes the dashboard's sign-in (core/dashboard_auth.py).
 
@@ -15,6 +16,7 @@ Routes:
     GET /v1/dashboard/model/lines                 — projected against actual, night by night, and the steps between
     GET /v1/dashboard/model/lines/nights/{game_date}     — the same for one night's players
     GET /v1/dashboard/model/lines/players/{player_id}    — and for one player's nights
+    GET /v1/dashboard/model/status-chances        — the chance to play behind each injury status, as prices use it
     GET /v1/dashboard/model/ideas                 — every idea for the model, and how each did on past seasons
     GET /v1/dashboard/model/versions              — its numbers fitted again: each refit, and which one is priced from
     POST /v1/dashboard/model/versions/{id}/adopt  — have the engine price from a version
@@ -34,8 +36,9 @@ from db.base import run_in_db_thread
 from schemas.model_ideas import ModelIdeasResponse
 from schemas.model_lines import LineNightResponse, LinePlayerResponse, LineSeasonResponse
 from schemas.model_scores import ModelNightResponse, ModelScorecardResponse
+from schemas.model_status import ModelStatusChancesResponse
 from schemas.model_versions import ModelVersions, ModelVersionsResponse
-from services import model_ideas, model_lines, model_scores, model_versions
+from services import model_ideas, model_lines, model_scores, model_versions, status_chances
 from services.flows_client import poke_engine
 
 Got = TypeVar("Got")
@@ -112,6 +115,18 @@ async def get_model_lines_player(player_id: int) -> LinePlayerResponse:
     if data is None:
         raise HTTPException(404, f"Player {player_id} has no line this season")
     return LinePlayerResponse(status="success", message=f"{len(data.nights)} nights", data=data)
+
+
+@router.get("/status-chances", response_model=ModelStatusChancesResponse)
+async def get_model_status_chances() -> ModelStatusChancesResponse:
+    """
+    What prices give a player with each injury status: the chance to play from
+    the newest fit in use, for regulars and for everybody else, how many it
+    rests on, and how the fit did against the chances set by hand.
+    """
+    data = await run_in_db_thread(status_chances.build)
+    message = f"Fitted {data.fitted_on}" if data.fitted_on else "No fit is in use: the chances are the ones set by hand"
+    return ModelStatusChancesResponse(status="success", message=message, data=data)
 
 
 @router.get("/ideas", response_model=ModelIdeasResponse)

@@ -1,7 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, retryRead, type Schemas } from "@/lib/api"
-import { type Counted, type CronRun, type TimelineRange } from "@/lib/timeline"
+import { type Counted, type JobRun, type TimelineRange } from "@/lib/timeline"
 import { useSignedIn } from "@/lib/session"
 
 export type SchedulerRuns = Schemas["SchedulerRunsData"]
@@ -25,7 +25,7 @@ export function schedulerRunsQuery(hours: number) {
 }
 
 /**
- * Cron runs over a window of their own. Not `wanted` at the default range: the
+ * Job runs over a window of their own. Not `wanted` at the default range: the
  * status payload brought those six hours, unless it couldn't be read.
  */
 export function useSchedulerRuns(hours: number, wanted: boolean) {
@@ -35,7 +35,7 @@ export function useSchedulerRuns(hours: number, wanted: boolean) {
 
 /** What the timeline is handed for a range past the default. */
 export interface SchedulerWindow {
-  runs: CronRun[]
+  runs: JobRun[]
   counted: Counted | null
   loading: boolean
   truncated: boolean
