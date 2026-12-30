@@ -1,6 +1,5 @@
 """The `nba` tables only the data platform has a use for. The ones the backend reads or writes too are in cv_core.db.models.nba."""
 
-from db.models.nba.cron_job_run import CronJobRun
 from db.models.nba.injury_reports import InjuryReport, InjuryReportLine
 from db.models.nba.model_scores import ModelScore
 from db.models.nba.model_versions import ModelVersion
@@ -22,7 +21,6 @@ __all__ = [
     "InjuryReport",
     "InjuryReportLine",
     # Gofer audit
-    "CronJobRun",
     # Batch decision audit
     "PipelineBatch",
     # Playoff bracket

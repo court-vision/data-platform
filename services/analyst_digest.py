@@ -32,10 +32,9 @@ from cv_core.db.models.nba import AnalystRead, DailyRanking, PlayerProjection, P
 from cv_core.db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS, SOURCE_CV
 from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
 from schemas.analyst import AnalystDigest, DigestMove, DigestRead, DigestReason, DigestSide, DigestSpend
-from services import live_projection_inputs as live_inputs
 from services.analyst_client import Month
-from services.live_notes import standing
-from services.projection_notes import note_entry, player_names
+from services.engine_client import EngineClient
+from services.projection_notes import note_entry, player_names, standings_of
 
 LIVE_SOURCE = "cv_live"
 SECOND_SOURCE = "cv_live_shadow"            # the projection nobody is shown, whichever that is that morning
@@ -95,7 +94,7 @@ def _side(pid: int, lines: Mapping[int, PlayerProjection], points: Mapping[int, 
     )
 
 
-def build(season: str, day: Optional[date], month: Month, today: date) -> AnalystDigest:
+def build(season: str, day: Optional[date], month: Month, today: date, engine: EngineClient) -> AnalystDigest:
     """The digest of `day`'s reads (the newest morning with any when None)."""
     days = read_days(season)
     as_of = day or (days[0] if days else None)
@@ -149,8 +148,7 @@ def build(season: str, day: Optional[date], month: Month, today: date) -> Analys
     note_ids = {r.note_id for r in reads if r.note_id is not None}
     notes = {n.id: n for n in ProjectionAdjustment.select().where(ProjectionAdjustment.id.in_(note_ids))} if note_ids else {}
     live_notes = [n for n in notes.values() if n.superseded_by_id is None and n.retired_at is None]
-    involved = {n.player_id for n in live_notes} | {n.depends_on_player_id for n in live_notes if n.depends_on_player_id}
-    tips = live_inputs.tips_through(involved, season, today)
+    stands = standings_of(live_notes, season, today, engine)
     read_players = {r.player_id for r in reads}
     names = player_names(read_players | {pid for _gap, pid in moves}
                          | {n.depends_on_player_id for n in notes.values() if n.depends_on_player_id})
@@ -170,9 +168,7 @@ def build(season: str, day: Optional[date], month: Month, today: date) -> Analys
             reasons=[DigestReason(rule=str(r.get("rule", "")), text=str(r.get("text", "")))
                      for r in (read.reasons or []) if isinstance(r, dict)],
             outcome=read.outcome, summary=read.summary, disagrees=read.disagrees,
-            note=note_entry(note, names=names,
-                            standing=standing(live_inputs.note_of(note), today, tips) if is_live else None)
-            if note is not None else None,
+            note=note_entry(note, names=names, standing=stands.get(note.id)) if note is not None else None,
             note_live=is_live, owner_note=pid in owners, plain=plain, noted=noted,
             cost_usd=_usd(read.cost_micros),
         ))

@@ -12,11 +12,11 @@ from cv_core.db.models.nba import PlayerProjection, ProjectionAdjustment
 from schemas.projections import NoteChange, NoteSave
 from services import projection_notes as notes
 from services.engine_client import TriedNote
-from services.live_notes import ENDED, IN_FORCE, Note, Standing, standing
-from services.live_projection_inputs import LiveInputs, eastern, note_of, noted_inputs, with_notes
-from services.live_projection_shapes import LINE_KEYS, Availability, BoxLine, Prior
+from services.projection_notes import eastern
+from services.projection_shapes import LINE_KEYS
 from tests import engine_standin
 from tests.features_fakes import answered
+from tests.season_facts import Facts, Line, Note, Prior
 
 pytestmark = pytest.mark.unit
 
@@ -34,17 +34,16 @@ def _record(**fields) -> ProjectionAdjustment:
     return ProjectionAdjustment(**(base | fields))
 
 
-def _morning(**over) -> LiveInputs:
+def _morning(**over) -> Facts:
     lines = [
-        BoxLine(player_id=pid, team="DEN", game_id=f"g{g}", game_date=TODAY - timedelta(days=16 - 2 * g),
-                minutes=mpg, stats={k: v * mpg for k, v in PER_MINUTE.items()})
+        Line(player_id=pid, team="DEN", game_id=f"g{g}", game_date=TODAY - timedelta(days=16 - 2 * g),
+             minutes=mpg, stats={k: v * mpg for k, v in PER_MINUTE.items()})
         for g in range(8) for pid, mpg in ((STAR, 34.0), (VET, 24.0))
     ]
-    priors = {pid: Prior(minutes=mpg, games=70.0, per_game={k: v * mpg for k, v in PER_MINUTE.items()})
+    priors = {pid: Prior(minutes=mpg, per_game={k: v * mpg for k, v in PER_MINUTE.items()})
               for pid, mpg in ((STAR, 34.0), (VET, 24.0))}
-    base = dict(season="2026-27", as_of=TODAY, lines=lines, ahead={"DEN": AHEAD}, priors=priors,
-                prior_source="cv", prior_as_of=date(2026, 10, 20), teams={STAR: "DEN", VET: "DEN"})
-    return LiveInputs(**(base | over))
+    return Facts(season="2026-27", as_of=TODAY, lines=lines, ahead={"DEN": AHEAD}, priors=priors, prior_source="cv",
+                 teams={STAR: "DEN", VET: "DEN"}, **over)
 
 
 # ---- what a save writes ------------------------------------------------------------------
@@ -69,15 +68,37 @@ def test_a_save_is_a_season_row_read_again_in_two_weeks_unless_it_says_when():
     assert (gone["games"], gone["review_date"], gone["evidence"]) == (0, date(2027, 1, 15), None)
 
 
-def test_the_stored_note_is_read_in_eastern_time():
+def test_a_stored_note_is_asked_about_in_eastern_time():
     record = _record(minutes=30, usage=1.1, until_date=AHEAD[3], depends_on_player=STAR,
                      created_at=datetime(2026, 11, 17, 3, 30))          # 10:30 PM on the 16th, Eastern
-    note = note_of(record)
-    assert note == Note(id=91, player_id=VET, kind="role", written=datetime(2026, 11, 16, 22, 30),
-                        review_date=TODAY + timedelta(days=14), minutes=30.0, usage=1.1, until_date=AHEAD[3],
-                        depends_on=STAR)
+    asked = {"player_id": VET, "note": {
+        "written": "2026-11-16T22:30:00", "review_date": (TODAY + timedelta(days=14)).isoformat(), "minutes": 30.0,
+        "usage": 1.1, "out_for_season": False, "return_date": None, "until_date": AHEAD[3].isoformat(),
+        "depends_on": STAR}}
+    assert notes.asked_note(record) == asked
+    assert notes.asked_note(record, AHEAD[7])["note"] == {**asked["note"], "review_date": AHEAD[7].isoformat()}
+    # A season written off is the table's games = 0
+    gone = notes.asked_note(_record(games=0))["note"]
+    assert (gone["out_for_season"], gone["minutes"], gone["usage"]) == (True, None, None)
     # In July the same clock is four hours behind
     assert eastern(datetime(2026, 7, 1, 3, 30)) == datetime(2026, 6, 30, 23, 30)
+
+
+def test_how_the_notes_stand_is_the_engines_to_say_and_the_page_does_without_when_it_is_away():
+    engine = engine_standin.PlainEngine()
+    engine.morning_for = lambda body: _morning()
+    records = [_record(minutes=30, depends_on_player=STAR, created_at=datetime(2026, 11, 10, 14, 0)),
+               _record(id=92, minutes=20, review_date=TODAY - timedelta(days=1))]
+
+    found = notes.standings_of(records, "2026-27", TODAY, engine)
+    assert {key: s["state"] for key, s in found.items()} == {91: "ended", 92: "review_due"}
+    assert found[91]["reasons"] == ["the teammate it depended on played on 2026-11-14"]
+    (asked,) = engine.notes_asked()
+    assert asked == {"season": "2026-27", "as_of": TODAY.isoformat(), "notes": [notes.asked_note(r) for r in records]}
+
+    assert notes.standings_of([], "2026-27", TODAY, engine) == {} and len(engine.notes_asked()) == 1
+    engine.down = "features_http_503"
+    assert notes.standings_of(records, "2026-27", TODAY, engine) == {}
 
 
 # ---- what the page shows -----------------------------------------------------------------
@@ -89,7 +110,8 @@ def test_an_entry_carries_the_notes_own_fields_and_how_it_stands():
         evidence=[{"type": "news", "id": 5, "source": "rotowire_rss", "kind": "lineup", "headline": "Vet to start",
                    "url": "https://example.com/5", "published_at": "2026-11-15T22:05:00+00:00"}, "not an item"],
     )
-    found = Standing(ENDED, False, False, ("the teammate it depended on played on 2026-11-18",))
+    found: features.NoteStanding = {"state": "ended", "games": False, "role": False,
+                                    "reasons": ["the teammate it depended on played on 2026-11-18"]}
 
     entry = notes.note_entry(record, standing=found, names={STAR: "Star"})
 
@@ -123,28 +145,6 @@ def test_a_stored_live_row_is_a_line_over_its_unrounded_games():
 # ---- a note tried on ---------------------------------------------------------------------
 
 
-def test_the_notes_are_laid_over_what_the_feed_knows():
-    feed = {STAR: Availability(out_next=True, return_date=AHEAD[1])}
-    stored = {STAR: Note(id=3, player_id=STAR, kind="injury_current", written=WRITTEN,
-                         review_date=TODAY + timedelta(days=14), return_date=AHEAD[4]),
-              VET: Note(id=4, player_id=VET, kind="role", written=WRITTEN, review_date=TODAY + timedelta(days=14),
-                        minutes=32.0, depends_on=STAR)}
-
-    out = noted_inputs(feed, stored, TODAY, {})
-
-    # The note's date over the feed's, and the feed still rules him out of the next game
-    assert out["known"] == {STAR: Availability(out_next=True, return_date=AHEAD[4], out_now=True)}
-    assert {pid: s.state for pid, s in out["standings"].items()} == {STAR: IN_FORCE, VET: IN_FORCE}
-    assert [out["standings"][pid].role for pid in (STAR, VET)] == [False, True]
-    assert feed[STAR].return_date == AHEAD[1]                 # what the feed said is not written over
-
-    # A season written off has no date, and a note with no games part leaves the feed's reading alone
-    gone = Note(id=5, player_id=STAR, kind="injury_current", written=WRITTEN, review_date=AHEAD[7], games=0)
-    assert with_notes(feed, {STAR: gone}, {STAR: standing(gone, TODAY, {})})[STAR] == Availability(
-        out_next=True, out_for_season=True, out_now=True)
-    assert with_notes(feed, {VET: stored[VET]}, {VET: standing(stored[VET], TODAY, {})}) == feed
-
-
 def test_a_note_tried_is_asked_of_the_engine_as_a_save_would_store_it():
     asked = notes.tried_note(NoteChange(minutes=32, usage=1.1, depends_on_player_id=STAR), WRITTEN, AHEAD[7], TODAY)
     assert asked == {
@@ -167,7 +167,7 @@ def test_a_note_tried_is_asked_of_the_engine_as_a_save_would_store_it():
     assert (gone["out_for_season"], gone["written"], gone["return_date"]) == (True, "2026-11-16T09:00:00", None)
 
 
-def _answered(morning: LiveInputs, player_id: int, note: dict | None) -> TriedNote:
+def _answered(morning: Facts, player_id: int, note: dict | None) -> TriedNote:
     """The engine's answer about a note tried on `morning`, as its client reads it off the
     wire."""
     body = {"season": morning.season, "as_of": TODAY.isoformat(), "analyst_notes": False,
@@ -177,9 +177,8 @@ def _answered(morning: LiveInputs, player_id: int, note: dict | None) -> TriedNo
 
 
 def test_a_preview_is_the_engines_answer_as_the_page_shows_it():
-    have = Note(id=3, player_id=STAR, kind="injury_current", written=WRITTEN,
-                review_date=TODAY + timedelta(days=14), return_date=AHEAD[4])
-    morning = _morning(known_before_notes={}, **noted_inputs({}, {STAR: have}, TODAY, {}))
+    have = Note(id=3, player_id=STAR, written=TODAY, review_date=TODAY + timedelta(days=14), return_date=AHEAD[4])
+    morning = _morning(notes={STAR: have})
 
     change = NoteChange(minutes=32, usage=1.1, depends_on_player_id=STAR)
     out = notes.preview(_answered(morning, VET, notes.tried_note(change, WRITTEN, None, TODAY)))

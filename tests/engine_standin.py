@@ -9,7 +9,7 @@ are about this platform's side: when a morning may be built, what is asked, how 
 stored, and what a run does when the engine can't answer.
 
 Those tests still read real rows off a real database, so the stand-in answers from the same facts
-(`load_inputs`). What it does with them is deliberately plain, and is no model of anything: it is
+(`tests.season_facts`, a plain reading of them). What it does with them is deliberately plain, and is no model of anything: it is
 here to be read at a glance and to move when a fact it was given moves. Never copy a rule of the
 engine's into it; a test that needs one belongs in features.
 
@@ -18,6 +18,7 @@ engine's into it; a test that needs one belongs in features.
   own while its role part holds: through its date, or for as long as the teammate it depends on is
   known to be out.
 - **His line**: what he does a minute, times those minutes. No teammate's absence moves anybody.
+- **The chance behind a status**: the share of its games that were played, whoever they were.
 - **The preseason projection**: his last season as it was, halfway to ESPN's line by the share the
   request gives it, and his adjustment over that. It is answered from the request alone, which
   carries every fact with it.
@@ -29,24 +30,29 @@ wants the engine away sets `down`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date
 from itertools import groupby
 from typing import Callable, Iterable, Mapping, NamedTuple, Optional, Sequence
 
 from typestry import Route, features
 
-from cv_core.db.models.nba import ProjectionAdjustment
-from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST
 from db.base import db
 from services.engine_client import ANALYST, RECENT_GAMES
-from services.live_notes import Note
-from services.live_projection_inputs import LiveInputs, note_of, noted_inputs, teams_now
-from services.live_projection_inputs import load_inputs
-from services.live_projection_shapes import LINE_KEYS, Availability
-from services.projection_shapes import RATE_KEYS
-from services.status_table import table_exists
+from services.projection_shapes import LINE_KEYS, RATE_KEYS
+from services.status_refit import table_exists
 from tests.features_fakes import StandIn
+from tests.season_facts import (
+    IN_FORCE,
+    Absence,
+    Facts,
+    Note,
+    Standing,
+    analyst_notes,
+    load_facts,
+    sent_note,
+    stands,
+)
 
 VERSION = "standin-1"
 CHANCE = 0.9                    # that he plays a game nothing is known to keep him out of
@@ -54,10 +60,6 @@ REGULAR_MINUTES = 20.0          # who is listed as one of his team's regulars
 # What a note's usage, or an adjustment's, multiplies: the stats a bigger part in the offense adds to
 OFFENSE = frozenset({"pts", "ast", "tov", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta"})
 SEASON_GAMES = 82.0
-
-
-def _day(value: Optional[str]) -> Optional[date]:
-    return date.fromisoformat(value) if value else None
 
 
 def _iso(value: Optional[date]) -> Optional[str]:
@@ -92,10 +94,9 @@ class Game(NamedTuple):
     usage: float
 
 
-def seasons(inputs: LiveInputs) -> dict[int, Season]:
+def seasons(inputs: Facts) -> dict[int, Season]:
     """Everybody the morning projects: whoever has played, then whoever was projected and has not."""
-    teams = teams_now(inputs.lines, inputs.teams)
-    lines = sorted(inputs.lines, key=lambda line: (line.game_date, line.game_id))
+    teams, lines = inputs.teams, inputs.lines
     out: dict[int, Season] = {}
     for pid in dict.fromkeys([line.player_id for line in lines] + list(inputs.priors)):
         if pid not in teams:
@@ -114,13 +115,13 @@ def seasons(inputs: LiveInputs) -> dict[int, Season]:
     return out
 
 
-def _out(known: Optional[Availability], day: date, first: bool) -> bool:
+def _out(known: Optional[Absence], day: date, first: bool) -> bool:
     return known is not None and (
         known.out_for_season or (known.out_next and first)
         or (known.return_date is not None and day < known.return_date))
 
 
-def games_of(pid: int, league: Mapping[int, Season], inputs: LiveInputs) -> list[tuple[date, Game]]:
+def games_of(pid: int, league: Mapping[int, Season], inputs: Facts) -> list[tuple[date, Game]]:
     """Each game his team has left, as he is projected to play it."""
     days = inputs.ahead.get(league[pid].team, [])
     note = _role_note(pid, inputs)
@@ -137,7 +138,7 @@ def games_of(pid: int, league: Mapping[int, Season], inputs: LiveInputs) -> list
     return games
 
 
-def _role_note(pid: int, inputs: LiveInputs) -> Optional[Note]:
+def _role_note(pid: int, inputs: Facts) -> Optional[Note]:
     note = inputs.notes.get(pid)
     return note if note is not None and inputs.standings[pid].role else None
 
@@ -160,7 +161,7 @@ def expand(runs: Iterable[Sequence], days: Sequence[date]) -> list[Game]:
     ]
 
 
-def _side(pid: int, league: Mapping[int, Season], inputs: LiveInputs) -> Optional[dict]:
+def _side(pid: int, league: Mapping[int, Season], inputs: Facts) -> Optional[dict]:
     """One player's projection: his line in a game he plays, the games he is expected to play, and the
     runs of the ones ahead. None for a player nobody projects."""
     if pid not in league:
@@ -175,7 +176,7 @@ def _side(pid: int, league: Mapping[int, Season], inputs: LiveInputs) -> Optiona
     return {"line": {**line, "min": round(minutes, 2)}, "games": playing, "timeline": timeline(ahead)}
 
 
-def _parts(pid: int, league: Mapping[int, Season], inputs: LiveInputs) -> dict:
+def _parts(pid: int, league: Mapping[int, Season], inputs: Facts) -> dict:
     """What the stored row keeps for the reasons shown later: the facts, and the notes it was read from."""
     his, ahead = league[pid], games_of(pid, league, inputs)
     known, note, role = inputs.known.get(pid), inputs.notes.get(pid), _role_note(pid, inputs)
@@ -201,7 +202,7 @@ def _parts(pid: int, league: Mapping[int, Season], inputs: LiveInputs) -> dict:
     return parts
 
 
-def _build(inputs: LiveInputs, analyst: int, version: str) -> dict:
+def _build(inputs: Facts, analyst: int, version: str) -> dict:
     """One build of the morning, on the notes `inputs` carries."""
     league = seasons(inputs)
     rows = []
@@ -218,23 +219,17 @@ def _build(inputs: LiveInputs, analyst: int, version: str) -> dict:
         })
     return {
         "rows": rows, "notes": len(inputs.notes),
-        "notes_in_force": sum(1 for found in inputs.standings.values() if found.in_force),
+        "notes_in_force": sum(1 for found in inputs.standings.values() if found.state == IN_FORCE),
         "analyst_notes": analyst, "known_absences": len(inputs.known),
     }
 
 
-def with_analyst_notes(inputs: LiveInputs) -> tuple[LiveInputs, int]:
+def with_analyst_notes(inputs: Facts) -> tuple[Facts, int]:
     """`inputs` with the analyst's live notes under the ones written by hand, and how many are read: the
     analyst's says nothing of a player whose own note is in force."""
-    owned = {pid for pid, found in inputs.standings.items() if found.in_force}
-    analyst = {record.player_id: note_of(record)
-               for record in ProjectionAdjustment.active_for(inputs.season, SCOPE_ANALYST)
-               if record.player_id not in owned}
-    return _with_notes(inputs, {**inputs.notes, **analyst}), len(analyst)
-
-
-def _with_notes(inputs: LiveInputs, notes: Mapping[int, Note]) -> LiveInputs:
-    return replace(inputs, **noted_inputs(inputs.known_before_notes, notes, inputs.as_of, inputs.last_played))
+    owned = {pid for pid, found in inputs.standings.items() if found.state == IN_FORCE}
+    analyst = {pid: note for pid, note in analyst_notes(inputs.season).items() if pid not in owned}
+    return inputs.on({**inputs.notes, **analyst}), len(analyst)
 
 
 def _status_table() -> Optional[int]:
@@ -245,7 +240,7 @@ def _status_table() -> Optional[int]:
     return row[0] if row else None
 
 
-def _reading(inputs: LiveInputs) -> dict:
+def _reading(inputs: Facts) -> dict:
     """The season as it is read, before any note: what the analyst's screen is made from."""
     league = seasons(inputs)
     regulars: dict[str, list[dict]] = {}
@@ -266,7 +261,7 @@ def _reading(inputs: LiveInputs) -> dict:
     }
 
 
-def _inputs(inputs: LiveInputs) -> dict:
+def _inputs(inputs: Facts) -> dict:
     """What the builds read, as the engine hands it over to be stored. The document is the
     engine's own and nothing here reads inside it, so a few of its fields stand for it all."""
     return {
@@ -278,12 +273,12 @@ def _inputs(inputs: LiveInputs) -> dict:
 
 def morning_answer(body: dict) -> dict:
     """`POST /v1/morning`."""
-    inputs, table = load_inputs(body["season"], date.fromisoformat(body["as_of"])), _status_table()
+    inputs, table = load_facts(body["season"], date.fromisoformat(body["as_of"])), _status_table()
     version = f"{VERSION}+status-{'fixed' if table is None else table}"
     answer = {
         "season": inputs.season, "as_of": inputs.as_of.isoformat(), "version": version, "coefficients": VERSION,
         "read": {
-            "lines": len(inputs.lines), "newest_line": _iso(inputs.newest_line), "projected": len(inputs.priors),
+            "lines": len(inputs.lines), "newest_line": _iso(inputs.lines[-1].game_date) if inputs.lines else None, "projected": len(inputs.priors),
             "prior": inputs.prior_source, "statuses": 0, "status_table": table,
             "teams_ahead": sum(1 for days in inputs.ahead.values() if days),
         },
@@ -301,32 +296,52 @@ def morning_answer(body: dict) -> dict:
     return answer
 
 
-def try_answer(body: dict, inputs: Optional[LiveInputs] = None) -> dict:
+def try_answer(body: dict, inputs: Optional[Facts] = None) -> dict:
     """`POST /v1/morning/try`: on the morning the tables hold, or on `inputs` for a test that has no
     tables."""
     as_of, player_id, sent = date.fromisoformat(body["as_of"]), body["player_id"], body.get("note")
     if inputs is None:
-        inputs = load_inputs(body["season"], as_of)
+        inputs = load_facts(body["season"], as_of)
         if body.get("analyst_notes"):
             inputs, _read = with_analyst_notes(inputs)
     notes = {pid: note for pid, note in inputs.notes.items() if pid != player_id}
     if sent is not None:
-        notes[player_id] = Note(
-            id=0, player_id=player_id, kind="other", written=datetime.fromisoformat(sent["written"]),
-            review_date=date.fromisoformat(sent["review_date"]), minutes=sent.get("minutes"),
-            usage=sent.get("usage"), games=0 if sent.get("out_for_season") else None,
-            return_date=_day(sent.get("return_date")), until_date=_day(sent.get("until_date")),
-            depends_on=sent.get("depends_on"),
-        )
-    tried = _with_notes(inputs, notes)
+        notes[player_id] = sent_note(player_id, sent)
+    tried = inputs.on(notes)
     league = seasons(inputs)
     found = tried.standings.get(player_id)
     return {
         "player_id": player_id, "as_of": as_of.isoformat(),
         "before": _side(player_id, league, inputs), "after": _side(player_id, league, tried),
-        "standing": {"state": found.state, "games": found.games, "role": found.role, "reasons": list(found.reasons)}
-        if found is not None else None,
+        "standing": _said(found) if found is not None else None,
         "read_ms": 0.0, "build_ms": 0.0,
+    }
+
+
+def _said(found: Standing) -> dict:
+    return {"state": found.state, "games": found.games, "role": found.role, "reasons": list(found.reasons)}
+
+
+def standing_answer(body: dict, inputs: Optional[Facts] = None) -> dict:
+    """`POST /v1/notes/standing`: how each note sent stands, in the order they were sent."""
+    as_of = date.fromisoformat(body["as_of"])
+    played = (inputs or load_facts(body["season"], as_of)).last_played
+    return {"as_of": as_of.isoformat(), "standings": [
+        _said(stands(sent_note(asked["player_id"], asked["note"]), as_of, played)) for asked in body["notes"]]}
+
+
+def status_fit_answer(body: dict) -> dict:
+    """`POST /v1/status/fit`: of each status, the share who played. Everybody is a regular, and the fit is
+    always the better of the two: a test that wants one the held-out check refuses sets `edit`."""
+    seen: dict[str, list[bool]] = {}
+    for sample in body["samples"]:
+        seen.setdefault(sample["status"], []).append(sample["played"])
+    return {
+        "chances": {"regular": {status: round(sum(played) / len(played), 4) for status, played in seen.items()},
+                    "other": {}},
+        "samples": {"regular": {status: {"players": len(played), "played": sum(played)}
+                                for status, played in seen.items()}, "other": {}},
+        "test_players": len(body["samples"]) // 3, "brier_fixed": 0.3, "brier_fitted": 0.2, "adopted": bool(seen),
     }
 
 
@@ -406,13 +421,17 @@ class PlainEngine(StandIn):
         # a test's change to each answer before it is sent (and whatever else it does meanwhile)
         self.edit: Optional[Callable[[dict], dict]] = None
         # for a test with no tables: the morning a note is tried on, given the question
-        self.morning_for: Optional[Callable[[dict], LiveInputs]] = None
+        self.morning_for: Optional[Callable[[dict], Facts]] = None
 
     def answer(self, route: Route, body: dict) -> dict:
         if route is features.MORNING:
             answer = morning_answer(body)
         elif route is features.PRESEASON:
             answer = preseason_answer(body)
+        elif route is features.NOTES_STANDING:
+            answer = standing_answer(body, self.morning_for(body) if self.morning_for else None)
+        elif route is features.STATUS_FIT:
+            answer = status_fit_answer(body)
         else:
             assert route is features.MORNING_TRY, route.name
             answer = try_answer(body, self.morning_for(body) if self.morning_for else None)
@@ -432,6 +451,14 @@ class PlainEngine(StandIn):
     def tries(self) -> list[dict]:
         """Each `try` question asked, in order."""
         return self._bodies(features.MORNING_TRY)
+
+    def notes_asked(self) -> list[dict]:
+        """Each question of how some notes stand, in order."""
+        return self._bodies(features.NOTES_STANDING)
+
+    def fits_asked(self) -> list[dict]:
+        """Each question of a fit of the chance behind a status, in order."""
+        return self._bodies(features.STATUS_FIT)
 
     def preseasons(self) -> list[dict]:
         """Each preseason question asked, in order."""
