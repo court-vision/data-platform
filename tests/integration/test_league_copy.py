@@ -17,7 +17,7 @@ from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
 from cv_core.resilience import ClientError, NetworkError
 from db.base import db
-from schemas.flows import Look
+from schemas.flows import LeagueAt, Look
 from services import league_copy, league_copy_check, league_flow
 from tests.espn_league import EspnLeague
 
@@ -119,8 +119,10 @@ def test_it_reads_back_as_espn_answers_it(league, espn):
         read, live = copies.read(league, period).answer, espn.answer(league_copy.VIEWS, period)
         for team in live["teams"]:
             del team["watchList"]       # one manager's own
+            del team["roster"]["appliedStatTotal"]      # the day isn't over
             for entry in team["roster"]["entries"]:
                 del entry["playerPoolEntry"]["player"]["lastNewsDate"]      # nobody's
+                del entry["playerPoolEntry"]["appliedStatTotal"]
         assert read["teams"] == live["teams"] and read["scoringPeriodId"] == live["scoringPeriodId"]
         assert (read["status"], read["settings"]) == (live["status"], live["settings"])
     assert copies.read(league, 90) is None and copies.read(league, 0) is None and copies.read(league + 1) is None
@@ -301,6 +303,41 @@ def test_a_note_on_a_player_is_no_change(league, espn):
     espn.noted += 1
     look(league, NOW + timedelta(seconds=10))
     assert kept(league).version == 1 and set(versions(league).values()) == {1}
+
+
+def test_the_points_of_a_game_under_way_are_no_change(league, espn):
+    """Every version is pushed to the pages that show the league, and these move with nearly every look."""
+    look(league)
+    for at in range(1, 4):
+        espn.scored[66] = 20.0 * at
+        look(league, NOW + timedelta(seconds=10 * at))
+    assert kept(league).version == 1 and set(versions(league).values()) == {1}
+    assert kept(league).answer["schedule"][0]["home"]["pointsByScoringPeriod"] == {"65": 180.0}
+
+
+def test_the_points_of_a_day_that_is_over_are_kept(league, espn):
+    look(league)
+    espn.scored[66] = 45.0
+    espn.turn()
+    look(league, NOW + timedelta(hours=16))
+    assert kept(league).answer["schedule"][0]["home"]["pointsByScoringPeriod"] == {"65": 180.0, "66": 135.0}
+    ended, today = (copies.read(league, period).answer["teams"][0]["roster"] for period in (66, 67))
+    assert (ended["appliedStatTotal"], ended["entries"][0]["playerPoolEntry"]["appliedStatTotal"]) == (135.0, 45.0)
+    assert "appliedStatTotal" not in today and "appliedStatTotal" not in today["entries"][0]["playerPoolEntry"]
+
+
+def test_every_look_says_which_version_the_league_is_at(league, espn):
+    assert look(league).league == LeagueAt(league_id=league, version=1)
+    assert look(league, NOW + timedelta(seconds=10)).league.version == 1        # as it was, and said again
+    espn.words[1] = "OUT"
+    assert look(league, NOW + timedelta(seconds=20)).league.version == 2
+
+
+def test_a_look_that_learned_nothing_names_no_version(league, espn):
+    espn.down = NetworkError("ESPN is down")
+    assert look(league).league is None
+    League.update(season=2026).where(League.id == league).execute()
+    assert look(league, NOW + timedelta(minutes=1)).league is None
 
 
 def test_the_free_agents_are_kept_with_what_is_said_of_them_now(league, espn):

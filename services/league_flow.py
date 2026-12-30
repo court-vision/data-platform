@@ -6,9 +6,12 @@ the league, which holds when ESPN is next asked whether it has changed.
     backend  ->  League/{league}/refresh    a page is about to draw it, and waits: asked about now
     flows    ->  here, a look               services/league_copy.py asks, and stores what has changed
 
-After a move the periods ahead are owed a read, a moment later (`OWED`). Home and the Week desk read
-the copy (the backend's services/league_reader.py). While the other desks still read ESPN themselves, the two are
-held against each other (services/league_copy_check.py).
+After a move the periods ahead are owed a read, a moment later (`OWED`). The desks and Dime read the copy (the
+backend's services/league_reader.py). Whatever checks or sends a move still reads ESPN itself, so the two are held
+against each other (services/league_copy_check.py).
+
+Every answer says which version the copy is at (`LeagueAt`). The flows hand a new one to the live wire, and each open
+page that shows the league reads it again.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from typing import Optional
 from cv_core.logging import get_logger
 from cv_core.resilience import CircuitBreakerError, ClientError, RetryableError
 from pipelines.extractors.espn import ESPNExtractor
-from schemas.flows import Look, LookAnswer, Timer
+from schemas.flows import LeagueAt, Look, LookAnswer, Timer
 from services import league_copy, league_copy_check, ops_checks
 
 log = get_logger("league_flow")
@@ -57,15 +60,17 @@ async def look(league_id: int, req: Look) -> LookAnswer:
     if not copied.ahead_owed and not req.asked_at:
         checked, copied = await league_copy_check.when_due(league_id, copied, _espn, req.mark)
     if copied.ahead_owed:
-        return _answer(f"{did}; the periods ahead are next", datetime.now(timezone.utc) + OWED, checked)
+        return _answer(f"{did}; the periods ahead are next", datetime.now(timezone.utc) + OWED, checked, copied)
     over = copied.last_period is not None and copied.period > copied.last_period
     if over and not is_open:
-        return _answer(f"{did}; the season is over", None, checked)
-    return _answer(did, now + (OPEN_EVERY if is_open else EVERY), checked)
+        return _answer(f"{did}; the season is over", None, checked, copied)
+    return _answer(did, now + (OPEN_EVERY if is_open else EVERY), checked, copied)
 
 
-def _answer(did: str, due_at: Optional[datetime], mark: Optional[str] = None) -> LookAnswer:
-    return LookAnswer(did=did, due_at=due_at, timed=[], mark=mark)
+def _answer(did: str, due_at: Optional[datetime], mark: Optional[str] = None,
+            copied: Optional[league_copy.Copied] = None) -> LookAnswer:
+    at = LeagueAt(league_id=copied.known.league_id, version=copied.version) if copied is not None else None
+    return LookAnswer(did=did, due_at=due_at, timed=[], mark=mark, league=at)
 
 
 def timers(now: datetime) -> list[Timer]:

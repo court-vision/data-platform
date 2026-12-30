@@ -200,6 +200,16 @@ class Look(Message):
     nothing is if it has been since; none: the look is the beat's own"""
 
 
+class LeagueAt(Message):
+    """Where our copy of a league stands: its version goes up with every change to what we keep of the league.
+
+    The live wire passes it on to the open pages, which read the league again. Anybody can listen to the wire, so
+    it never says more about a league than this."""
+
+    league_id: LeagueId
+    version: int
+
+
 class LookAnswer(Message):
     """What one look did, and what follows from it. A look does one thing (runs one pipeline, say) and
     answers now as its next time while there is more, so each thing is a step of its own in the flow.
@@ -224,6 +234,9 @@ class LookAnswer(Message):
     """the verdict changes teams may want a swap for, oldest first: each goes to its LateScratch object"""
     heard: list[Heard] = []
     """what Dime hears, by team: each goes to its Team object"""
+    league: Optional[LeagueAt] = None
+    """a League's: where our copy of it stands now, whether or not this look changed it, so that a version that
+    didn't get through to the open pages goes with the next look; none: there is no copy, or ESPN didn't answer"""
 
 
 class LookStepResp(BaseResponse):
