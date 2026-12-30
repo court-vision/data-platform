@@ -61,6 +61,11 @@ describe("pipelineGroups", () => {
     ])
   })
 
+  test("one whose source isn't in yet needs no look: it tries again", () => {
+    const [group] = pipelineGroups([pipeline("odds", { last_status: "not_ready" })], [])
+    expect(group.rows.map((row) => [row.state, row.trouble])).toEqual([["not_ready", false]])
+  })
+
   test("a group last ran when the newest of its own did", () => {
     expect(groups.at(-1)!.lastRunAt).toBe("2026-12-25T10:00:00")
     expect(pipelineGroups([pipeline("new", { last_run_at: null, last_status: null })], [])[0].lastRunAt).toBeNull()

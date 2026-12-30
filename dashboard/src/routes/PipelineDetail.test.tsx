@@ -24,7 +24,7 @@ function run(overrides: Partial<PipelineRun> = {}): PipelineRun {
     status: "success",
     duration_seconds: 12,
     records_processed: 240,
-    error_message: null,
+    why: null,
     ...overrides,
   }
 }
@@ -54,8 +54,7 @@ function payload(runs: PipelineRun[], pipeline: Partial<PipelineInfo> = {}, summ
       total: runs.length,
       succeeded: 1,
       failed: 0,
-      running: 0,
-      stuck: 0,
+      not_ready: 0,
       success_rate: 1,
       median_duration_seconds: 12,
       max_duration_seconds: 12,
@@ -91,22 +90,33 @@ function runsTable(html: string): string {
 }
 
 describe("PipelineDetail", () => {
-  test("a stuck run wears the Overview's Stuck badge, with no duration still to come", () => {
-    const stuck = run({ id: "hung", status: "stuck", started_at: "2026-03-02T12:00:00", completed_at: null, duration_seconds: null })
-    const html = render(loaded(payload([run({ id: "ok" }), stuck], {}, { stuck: 1 })))
+  test("a failed run says what kind of error it was, and where the whole of it is", () => {
+    const failed = run({ id: "8f2c", status: "failed", started_at: "2026-03-02T12:00:00", records_processed: null, why: "HTTPError" })
+    const html = render(loaded(payload([run({ id: "ok" }), failed], {}, { failed: 1 })))
     const row = runsTable(html).split("<tr").find((cells) => cells.includes("Mar 2,"))!
-    expect(row).toContain(">Stuck</span>")
-    expect(row).toContain('data-tone="down"') // the loss chip, not the pulsing one of a live run
-    expect(row).not.toContain('data-tone="live"')
-    expect(row).not.toContain("…")
-    expect(html).toContain("0 failed · 1 stuck")
+    expect(row).toContain("HTTPError")
+    expect(row).toContain("run_id%3A8f2c")
+    expect(row).toContain("Open in Sentry")
   })
 
-  test("a live run keeps the running badge and the ellipsis", () => {
-    const live = run({ id: "live", status: "running", completed_at: null, duration_seconds: null })
-    const row = runsTable(render(loaded(payload([live])))).split("<tr").at(-1)!
-    expect(row).toContain('data-tone="live"')
-    expect(row).toContain("…")
+  test("a run that a deploy cut off failed, and Sentry has nothing of it", () => {
+    const cut = run({ id: "cut", status: "failed", started_at: "2026-03-02T12:00:00", duration_seconds: null, records_processed: null, why: "it was cut off" })
+    const html = render(loaded(payload([run({ id: "ok" }), cut], {}, { failed: 1 })))
+    const row = runsTable(html).split("<tr").find((cells) => cells.includes("Mar 2,"))!
+    expect(row).toContain("it was cut off")
+    expect(row).toContain('data-tone="down"')
+    expect(row).not.toContain("Sentry")
+  })
+
+  test("a run whose source wasn't in says so, in no failure's colour and with nothing to open", () => {
+    const early = run({ id: "early", status: "not_ready", started_at: "2026-03-02T12:00:00", records_processed: null, why: "its source isn't in yet" })
+    const html = render(loaded(payload([run({ id: "ok" }), early], {}, { not_ready: 1 })))
+    const row = runsTable(html).split("<tr").find((cells) => cells.includes("Mar 2,"))!
+    expect(row).toContain("not ready</span>")
+    expect(row).not.toContain('data-tone="down"')
+    expect(row).toContain("its source isn&#x27;t in yet")
+    expect(row).not.toContain("Sentry")
+    expect(html).toContain("0 failed · 1 not ready")
   })
 
   test("the pre-game window is the one the API sends, and none is made up", () => {

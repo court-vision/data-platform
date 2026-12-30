@@ -67,11 +67,10 @@ async def lifespan(app: FastAPI):
     except FileNotFoundError as e:
         log.warning("calendar_unavailable", season=settings.nba_season, error=str(e))
 
-    close_cut_runs()
-
     # Each of the two processes sends its own points to the metrics proxy
     metrics_client.start("data-platform", url=settings.metrics_url,
                          token=settings.metrics_token.get_secret_value() if settings.metrics_token else None)
+    close_cut_runs()
     yield
 
     await asyncio.to_thread(metrics_client.stop, 5)  # what is still queued goes out now

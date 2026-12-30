@@ -2,9 +2,9 @@
 Reading the metrics' points (ops.metric_points, which the metrics proxy writes: the repo moxie) without slowing down everybody
 else: on 2026-12-28 one page that read a month of them left the api without a database for half a minute.
 
-What our services measured is moxie's to say, and the dashboard asks it (api/v1/measured.py). Two things are still read from
-its tables here: gofer's job runs (services/job_runs.py) and the runs of our own checks (services/data_quality_service.py).
-Nothing new should be.
+What our services measured is moxie's to say, and the dashboard asks it (api/v1/measured.py). Three things are still read from
+its tables here: gofer's job runs (services/job_runs.py), the pipelines' runs (services/pipeline_runs.py) and the runs of our own
+checks (services/data_quality_service.py). Nothing new should be.
 """
 
 from __future__ import annotations

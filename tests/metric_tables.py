@@ -4,8 +4,9 @@ The metrics proxy's tables, for tests that read them. Only the proxy writes them
 
 import json
 import math
+import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 
 from db.base import db
 
@@ -46,3 +47,11 @@ def _add_to_day(key: tuple, outcome: str, value) -> None:
         f"UPDATE ops.metric_days SET points = points + 1, {outcome} = {outcome} + 1, \"values\" = \"values\" + %s, total = total + %s, "
         f"longest = greatest(longest, %s), buckets = %s {where}",
         (int(value is not None), value or 0, value, json.dumps(buckets), *key))
+
+
+def ran(pipeline: str, at: datetime, outcome: str = "ok", *, seconds: float = 9, why: str | None = None, **detail) -> str:
+    """The point of a pipeline's run that ended at this moment (naive: in UTC). Answers its id."""
+    id_ = str(uuid.uuid4())
+    keep([{"id": id_, "at": (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).isoformat(), "metric": "pipeline.run",
+           "subject": pipeline, "outcome": outcome, "value": seconds * 1000, "why": why, "detail": detail or None}])
+    return id_

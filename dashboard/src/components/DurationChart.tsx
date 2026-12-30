@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react"
 
 import { useBarFocus } from "@/hooks/useBarFocus"
-import { chartGeometry, columnPath, roveIndex, tickLabel, ticks, type Bar, type PipelineRun } from "@/lib/runs"
+import { chartGeometry, columnPath, roveIndex, statusWord, tickLabel, ticks, type Bar, type PipelineRun } from "@/lib/runs"
 import { formatCentralLong, formatDuration } from "@/lib/time"
 import s from "./sheet.module.css"
 import c from "./chart.module.css"
@@ -11,20 +11,17 @@ const PLOT_HEIGHT = 120
 const PLOT_TOP = 8 // room for the top tick's label
 const HEIGHT = PLOT_TOP + PLOT_HEIGHT + 4
 
-/** A run with no end yet, or none it will ever have: drawn dashed and hollow. */
-const UNFINISHED = new Set(["running", "stuck"])
-
 /**
  * Seconds per run, oldest on the left. Status is the colour, so a key names
  * each colour and the hover line and the table carry the same facts in text.
  */
-export function DurationChart({ runs, now }: { runs: PipelineRun[]; now: number }) {
+export function DurationChart({ runs }: { runs: PipelineRun[] }) {
   const { hovered, setHovered, cursor, attach } = useBarFocus("run")
-  const geometry = chartGeometry(runs, now, PLOT_WIDTH, PLOT_HEIGHT)
+  const geometry = chartGeometry(runs, PLOT_WIDTH, PLOT_HEIGHT)
   const gridlines = ticks(geometry.top)
 
   if (runs.length === 0) {
-    return <p className={s.empty}>No runs recorded.</p>
+    return <p className={s.empty}>No runs in the last 30 days.</p>
   }
 
   const { bars } = geometry
@@ -70,35 +67,26 @@ export function DurationChart({ runs, now }: { runs: PipelineRun[]; now: number 
             return <line key={value} x1={0} x2={PLOT_WIDTH} y1={y} y2={y} className={c.gridline} strokeWidth={1} vectorEffect="non-scaling-stroke" />
           })}
           <g transform={`translate(0 ${PLOT_TOP})`} onKeyDown={onKeyDown}>
-            {bars.map((bar, index) => {
-              const unfinished = UNFINISHED.has(bar.run.status)
-              return (
-                <g
-                  key={bar.run.id}
-                  data-run={bar.run.id}
-                  data-status={bar.run.status}
-                  data-active={hovered === bar.run.id ? "true" : undefined}
-                  role="img"
-                  tabIndex={index === tabStop ? 0 : -1}
-                  aria-label={describe(bar)}
-                  className={c.bar}
-                  onMouseEnter={() => setHovered(bar.run.id)}
-                >
-                  {/* The hit target is the whole slot, wider than the bar; focusable so the
-                      keyboard can walk the runs and read each one in the caption. */}
-                  <rect x={bar.x - 1} y={0} width={bar.width + 2} height={PLOT_HEIGHT} fill="transparent" />
-                  <path
-                    d={columnPath(bar.x, bar.y, bar.width, bar.height, PLOT_HEIGHT)}
-                    className={c.column}
-                    strokeDasharray={unfinished ? "3 2" : undefined}
-                    strokeWidth={unfinished ? 1.5 : 0}
-                    fillOpacity={unfinished ? 0.35 : 1}
-                  />
-                  {/* A finished run past the axis: a break in the bar says it goes on. */}
-                  {bar.over && !unfinished && <rect x={bar.x - 1} y={5} width={bar.width + 2} height={2.5} className={c.break} />}
-                </g>
-              )
-            })}
+            {bars.map((bar, index) => (
+              <g
+                key={bar.run.id}
+                data-run={bar.run.id}
+                data-status={bar.run.status}
+                data-active={hovered === bar.run.id ? "true" : undefined}
+                role="img"
+                tabIndex={index === tabStop ? 0 : -1}
+                aria-label={describe(bar)}
+                className={c.bar}
+                onMouseEnter={() => setHovered(bar.run.id)}
+              >
+                {/* The hit target is the whole slot, wider than the bar; focusable so the
+                    keyboard can walk the runs and read each one in the caption. */}
+                <rect x={bar.x - 1} y={0} width={bar.width + 2} height={PLOT_HEIGHT} fill="transparent" />
+                <path d={columnPath(bar.x, bar.y, bar.width, bar.height, PLOT_HEIGHT)} className={c.column} />
+                {/* A run past the axis: a break in the bar says it goes on. */}
+                {bar.over && <rect x={bar.x - 1} y={5} width={bar.width + 2} height={2.5} className={c.break} />}
+              </g>
+            ))}
           </g>
         </svg>
       </div>
@@ -108,8 +96,7 @@ export function DurationChart({ runs, now }: { runs: PipelineRun[]; now: number 
         <span className={s.legend} aria-label="Key">
           <Key status="success" label="success" />
           <Key status="failed" label="failed" />
-          <Key status="running" label="running (so far)" />
-          {bars.some((bar) => bar.run.status === "stuck") && <Key status="stuck" label="stuck" />}
+          {bars.some((bar) => bar.run.status === "not_ready") && <Key status="not_ready" label={statusWord("not_ready")} />}
         </span>
       </figcaption>
     </figure>
@@ -123,12 +110,10 @@ function gridlineY(value: number, top: number): number {
 function describe(bar: Bar): string {
   const { run } = bar
   const started = formatCentralLong(run.started_at)
-  const error = run.error_message ? ` · ${run.error_message.slice(0, 60)}` : ""
-  // No duration to give: the bar is a marker, not a measure.
-  if (run.status === "stuck") return `${started} · stuck · never finished${error}`
-  const records = run.status === "success" ? ` · ${run.records_processed.toLocaleString()} records` : ""
+  const records = run.records_processed == null ? "" : ` · ${run.records_processed.toLocaleString()} records`
   const scale = bar.over ? " (off the scale)" : ""
-  return `${started} · ${run.status} · ${formatDuration(bar.seconds)}${scale}${records}${error}`
+  const why = run.why ? ` · ${run.why}` : ""
+  return `${started} · ${statusWord(run.status)} · ${formatDuration(run.duration_seconds)}${scale}${records}${why}`
 }
 
 function Key({ status, label }: { status: string; label: string }) {

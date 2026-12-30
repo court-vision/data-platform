@@ -19,6 +19,7 @@ import asyncio
 import statistics
 import textwrap
 import uuid
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
@@ -29,11 +30,11 @@ from fastapi.responses import RedirectResponse
 from api.v1.pipelines import router as pipelines_router
 from core.health import service_info
 from core.job_manager import get_job_manager
+from core.locks import held
 from cv_core.logging import get_logger
 from core.dashboard_auth import signed_in
 from core.settings import settings
-from db.base import db, run_in_db_thread
-from cv_core.db.models.pipeline_run import RUNNING_MAX_AGE_MINUTES, PipelineRun
+from db.base import run_in_db_thread
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
 from schemas.dashboard import (
     DashboardStatusData,
@@ -62,19 +63,13 @@ from schemas.dashboard import (
     ServicesResponse,
 )
 from schemas.pipeline import PipelineJobInfo
-from services import job_runs
+from services import job_runs, pipeline_runs
 from services.data_quality_service import DataQualityService, SQLQualityCheck
 from services.freshness_service import build_freshness
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 log = get_logger("dashboard_api")
 
-
-def _naive(dt: datetime | None) -> datetime | None:
-    """Strip timezone info for safe naive-UTC comparisons."""
-    if dt is None:
-        return None
-    return dt.replace(tzinfo=None) if dt.tzinfo else dt
 
 # Where main.py mounts api.v1.pipelines.router. A pipeline's own trigger route is
 # this plus its config.trigger_slug; the dashboard's Run gets there through api/v1/by_hand.py.
@@ -311,46 +306,27 @@ def pipeline_info(name: str, *, is_running: bool = False) -> PipelineInfo:
     )
 
 
-def _utc(dt: datetime) -> datetime:
-    """Aware, reading a naive value as UTC. The migrated table's timestamps are
-    timestamptz and come back aware; one created from the model (tests) is naive."""
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
-def run_status(status: str, started_at: datetime, stale_before: datetime) -> str:
-    """
-    A row's status as the page shows it. `stuck` is a row still marked running
-    after PipelineRun.is_running stopped counting it as live: the run hung or
-    was cut off, and nothing rewrites the row until the service restarts.
-    """
-    if status == "running" and _utc(started_at) < _utc(stale_before):
-        return "stuck"
-    return status
-
-
 def summarize_runs(runs: list[PipelineRunEntry], *, last_success_at: Optional[datetime] = None) -> RunsSummary:
     """
     Counts and durations over the window. Pure: tested without a database.
 
-    Durations are those of the runs that worked. A failed run's is how long it
-    took to fail, and one that was cut off (services/cut_runs.py) ends when it
-    was noticed, maybe hours after the work stopped.
+    Durations are those of the runs that worked: a failed run's is how long it
+    took to fail.
 
     `last_success_at` is the caller's, from all time: a window of nothing but
     failures does not mean the pipeline has never succeeded.
     """
-    finished = [r for r in runs if r.status in ("success", "failed")]
-    succeeded = [r for r in finished if r.status == "success"]
-    durations = [r.duration_seconds for r in succeeded if r.duration_seconds is not None]
+    count = Counter(r.status for r in runs)
+    durations = [r.duration_seconds for r in runs if r.status == "success" and r.duration_seconds is not None]
+    judged = count["success"] + count["failed"]
     return RunsSummary(
         total=len(runs),
-        succeeded=len(succeeded),
-        failed=len(finished) - len(succeeded),
-        running=sum(1 for r in runs if r.status == "running"),
-        stuck=sum(1 for r in runs if r.status == "stuck"),
-        success_rate=(len(succeeded) / len(finished)) if finished else None,
+        succeeded=count["success"],
+        failed=count["failed"],
+        not_ready=count["not_ready"],
+        success_rate=count["success"] / judged if judged else None,
         median_duration_seconds=statistics.median(durations) if durations else None,
-        max_duration_seconds=max(durations) if durations else None,
+        max_duration_seconds=max(durations, default=None),
         last_success_at=last_success_at,
         oldest_started_at=min((r.started_at for r in runs), default=None),
     )
@@ -358,36 +334,15 @@ def summarize_runs(runs: list[PipelineRunEntry], *, last_success_at: Optional[da
 
 def _build_runs(name: str, limit: int) -> PipelineRunsData:
     """Runs synchronously — caller must wrap in run_in_db_thread."""
-    # Rows are keyed by config.name, which can differ from the registry key.
+    # A run goes by config.name, which can differ from the registry key.
     db_name = PIPELINE_REGISTRY[name].config.name
-    rows = (
-        PipelineRun.select()
-        .where(PipelineRun.pipeline_name == db_name)
-        .order_by(PipelineRun.started_at.desc())
-        .limit(limit)
-    )
-    # The cutoff PipelineRun.is_running applies, so a row is `running` here
-    # exactly when it would hold the pipeline's is_running true.
-    stale_before = datetime.now(timezone.utc) - timedelta(minutes=RUNNING_MAX_AGE_MINUTES)
-    runs = [
-        PipelineRunEntry(
-            id=str(r.id),
-            started_at=r.started_at,
-            completed_at=r.completed_at,
-            status=run_status(r.status, r.started_at, stale_before),
-            duration_seconds=r.duration_seconds,
-            records_processed=r.records_processed or 0,
-            error_message=r.error_message,
-        )
-        for r in rows
-    ]
-    # All time, as the Data page's row reads it: not only the rows above.
-    latest_success = PipelineRun.get_latest_successful(db_name)
-    last_success_at = (latest_success.completed_at or latest_success.started_at) if latest_success else None
+    runs = pipeline_runs.newest(db_name, limit)
+    # All time, as the Data page's row reads it: not only the runs above.
+    standing = pipeline_runs.latest([db_name]).get(db_name)
     return PipelineRunsData(
-        pipeline=pipeline_info(name, is_running=PipelineRun.is_running(db_name)),
+        pipeline=pipeline_info(name, is_running=bool(held([db_name]))),
         runs=runs,
-        summary=summarize_runs(runs, last_success_at=last_success_at),
+        summary=summarize_runs(runs, last_success_at=standing.last_success_at if standing else None),
         limit=limit,
         fetched_at=datetime.now(timezone.utc),
     )
@@ -616,112 +571,48 @@ def _build_job_runs() -> list[JobRun]:
 
 def _build_pipeline_health() -> list[PipelineHealthEntry]:
     """
-    Query pipeline_run table for each registered pipeline, supplemented by
-    the last run of its gofer job when PipelineRun data is missing or stale.
+    How each registered pipeline stands: its newest run (services/pipeline_runs.py), or the newest run of its gofer job
+    (services/job_runs.py) where that is more recent. A job can be asked and find nothing for the pipeline to do. The
+    record count and the failures in a row are always the pipeline's own, and a job's success never hides that its last run
+    failed or found its source not ready: several pipelines share a job, and the run that went well may not have been this one's.
 
-    PipelineRun is the authoritative source (records actual execution results
-    including record counts and error messages). gofer measures each of its
-    runs (services/job_runs.py), which reflects recency accurately even
-    when PipelineRun records stop being written (e.g. after a restart
-    that cut one off).
-
-    When the job's run is more recent than PipelineRun.started_at, it is used
-    for last_run_at and last_status. PipelineRun data
-    is still used for error_streak, records_processed, and is_running.
-    A job's success never hides a pipeline's own failure: several pipelines
-    share a job, and the run that went well may not have been this one's.
-
-    Runs synchronously — caller must wrap in asyncio.to_thread.
+    Runs synchronously — caller must wrap in run_in_db_thread.
     """
+    configs = {name: cls.config for name, cls in PIPELINE_REGISTRY.items()}
     # Category-triggered pipelines share a job: gofer fires one endpoint
     # that runs every pipeline in the group.
-    job_latest = job_runs.latest({cls.config.cron_job_name for cls in PIPELINE_REGISTRY.values()} - {None})
+    job_latest = job_runs.latest({config.cron_job_name for config in configs.values()} - {None})
+    # A run goes by config.name, which can differ from the registry key.
+    names = {config.name for config in configs.values()}
+    standing, running = pipeline_runs.latest(names), held(names)
 
     entries: list[PipelineHealthEntry] = []
-
-    all_pipelines = PIPELINE_REGISTRY
-    for name, cls in all_pipelines.items():
-        config = cls.config
-        # PipelineRun records are written using config.name (set in BasePipeline._run_sync),
-        # which may differ from the registry key (e.g. "advanced_stats" vs "player_advanced_stats").
-        db_name = config.name
-
-        # Most-recent run (any status)
-        latest_run = (
-            PipelineRun.select()
-            .where(PipelineRun.pipeline_name == db_name)
-            .order_by(PipelineRun.started_at.desc())
-            .first()
-        )
-
-        # Most-recent successful run
-        latest_success = (
-            PipelineRun.select()
-            .where(
-                (PipelineRun.pipeline_name == db_name)
-                & (PipelineRun.status == "success")
-            )
-            .order_by(PipelineRun.completed_at.desc())
-            .first()
-        )
-
-        # Consecutive failure streak (look at last 10 runs in order)
-        recent_runs = list(
-            PipelineRun.select(PipelineRun.status)
-            .where(PipelineRun.pipeline_name == db_name)
-            .order_by(PipelineRun.started_at.desc())
-            .limit(10)
-        )
-        error_streak = 0
-        for run in recent_runs:
-            if run.status == "failed":
-                error_streak += 1
-            else:
-                break
-
-        is_running = PipelineRun.is_running(db_name)
-
-        # The job's run, where it is newer than the pipeline's own record. Both are naive UTC.
-        job_run = job_latest.get(config.cron_job_name) if config.cron_job_name else None
-        pipeline_run_at: datetime | None = _naive(latest_run.started_at) if latest_run else None
-
-        if (
-            job_run is not None
-            and (pipeline_run_at is None or job_run.triggered_at > pipeline_run_at)
-            and not (job_run.result == "success" and latest_run is not None and latest_run.status == "failed")
-        ):
-            last_run_at = job_run.triggered_at
-            # A finished run is always "success" or "failed" (never None); is_running is reported separately.
-            last_status = "success" if job_run.result == "success" else "failed"
-            last_duration_seconds = job_run.duration_seconds
-            # Record counts are only available from PipelineRun; show whatever we have.
-            last_records_processed = latest_run.records_processed if latest_run else None
-            if job_run.result == "success":
-                last_success_at = job_run.triggered_at + timedelta(seconds=job_run.duration_seconds)
-            else:
-                last_success_at = latest_success.completed_at if latest_success else None
-        else:
-            last_run_at = pipeline_run_at
-            last_status = latest_run.status if latest_run and not is_running else None
-            last_duration_seconds = latest_run.duration_seconds if latest_run else None
-            last_records_processed = latest_run.records_processed if latest_run else None
-            last_success_at = latest_success.completed_at if latest_success else None
-
+    for name, config in configs.items():
+        own = standing.get(config.name)
         entry = PipelineHealthEntry(
             name=name,
             display_name=config.display_name,
             category=config.category.value,
             trigger_endpoint=trigger_endpoint(config),
-            last_run_at=last_run_at,
-            last_status=last_status,
-            last_duration_seconds=last_duration_seconds,
-            last_records_processed=last_records_processed,
-            last_success_at=last_success_at,
-            is_running=is_running,
-            error_streak=error_streak,
+            is_running=config.name in running,
             accepts_date=trigger_accepts_date(config),
             force_on_run=config.force_on_run,
         )
+        if own is not None:
+            entry.last_run_at = own.newest.started_at
+            entry.last_status = own.newest.status
+            entry.last_duration_seconds = own.newest.duration_seconds
+            entry.last_records_processed = own.newest.records_processed
+            entry.last_success_at = own.last_success_at
+            entry.error_streak = own.error_streak
+        job_run = job_latest.get(config.cron_job_name) if config.cron_job_name else None
+        newer = job_run is not None and (entry.last_run_at is None or job_run.triggered_at > entry.last_run_at)
+        if newer and not (job_run.result == "success" and entry.last_status in ("failed", "not_ready")):
+            entry.last_run_at = job_run.triggered_at
+            entry.last_status = "success" if job_run.result == "success" else "failed"
+            entry.last_duration_seconds = job_run.duration_seconds
+            if job_run.result == "success":
+                entry.last_success_at = job_run.triggered_at + timedelta(seconds=job_run.duration_seconds)
         entries.append(entry)
 
     return entries
