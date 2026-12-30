@@ -39,6 +39,11 @@ describe("where the time went", () => {
     expect(splitOf(four).wire).toEqual({ postgres: 10, espn: 2 })
   })
 
+  test("a request that recorded no time on the wire isn't one that took none", () => {
+    const half = { ...four, maps: { ...four.maps, wire: { points: 2, sums: { postgres: 10, espn: 8 } } } }
+    expect(splitOf(half).wire).toEqual({ postgres: 5, espn: 4 })
+  })
+
   test("is empty for a service that says only how long it took", () => {
     const { network_requests, wire_requests, ...maps } = splitOf(total({ ok: 90 }))
     expect([network_requests, wire_requests]).toEqual([0, 0])

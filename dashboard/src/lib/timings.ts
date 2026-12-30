@@ -36,7 +36,7 @@ export interface Split {
   new_connections: Numbers
   /** What opening one connection cost: Connect and TLS over the connections that were opened. */
   open_ms: Numbers
-  /** On our own network: a share of the bucket's part, never added to it. */
+  /** On our own network, a mean over the requests that recorded it: a share of the bucket's part, never added to it. */
   wire: Numbers
   wire_requests: number
 }
@@ -239,6 +239,7 @@ export function splitOf(total: Total): Split {
   const opened = of("new_connections")?.sums
   const recorded = network?.points ?? 0
   const parts = per(of("parts")?.sums, requests)
+  const wire = of("wire") // of the requests that recorded it: before December 22, 2026 none did
   return {
     parts,
     calls: per(of("calls")?.sums, requests),
@@ -246,8 +247,8 @@ export function splitOf(total: Total): Split {
     network: nested(per(network?.sums, recorded)),
     new_connections: per(opened, recorded),
     open_ms: opening(network?.sums ?? {}, opened ?? {}),
-    wire: within(per(of("wire")?.sums, requests), parts),
-    wire_requests: of("wire")?.points ?? 0,
+    wire: within(per(wire?.sums, wire?.points ?? 0), parts),
+    wire_requests: wire?.points ?? 0,
   }
 }
 
