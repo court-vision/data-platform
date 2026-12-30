@@ -1,9 +1,11 @@
 import { useState } from "react"
 import { Link } from "react-router"
+import type { Measured } from "typestry/metrics"
 
 import { Block, Choice, Tag } from "@/components/blocks"
 import { DayStrip } from "@/components/MetricBlocks"
-import { formatValue, metricHref, pointsOf, WINDOWS, type MetricsOverview, type MetricSummary, type MetricsWindow } from "@/lib/metrics"
+import { formatValue, metricHref, WINDOWS, type MetricsOverview, type MetricsWindow } from "@/lib/metrics"
+import { pointsOf } from "@/lib/moxie"
 import { homeOf, labelOf } from "@/lib/services"
 import { formatDay } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
@@ -49,7 +51,7 @@ export function MetricsTable({ data, window, onWindow, service }: Props) {
   )
 }
 
-function Rows({ metrics, window }: { metrics: readonly MetricSummary[]; window: MetricsWindow }) {
+function Rows({ metrics, window }: { metrics: readonly Measured[]; window: MetricsWindow }) {
   return (
     <div className={s.bleed}>
       <table className={s.table} style={{ minWidth: "58rem" }}>

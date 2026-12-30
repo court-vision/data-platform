@@ -1,14 +1,5 @@
-import type { Schemas } from "@/lib/api"
+import type { RouteLatency } from "@/lib/timings"
 import { formatClockCentral, formatDay, formatDayClockCentral } from "@/lib/time"
-
-export type LatencyOverview = Schemas["LatencyOverview"]
-export type RouteLatency = Schemas["RouteLatency"]
-export type RouteLatencyDetail = Schemas["RouteLatencyDetail"]
-export type LatencyBin = Schemas["LatencyBin"]
-export type SlowRequest = Schemas["SlowRequest"]
-export type LatencyStats = Schemas["LatencyStats"]
-export type ServiceLatency = Schemas["ServiceLatency"]
-export type TimedMetric = Schemas["TimedMetric"]
 
 export type LatencyWindow = "1h" | "24h" | "7d" | "30d"
 

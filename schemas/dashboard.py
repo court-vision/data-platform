@@ -13,6 +13,10 @@ from schemas.common import ApiModel
 from schemas.pipeline import PipelineJobInfo
 
 
+# `not_ready`: the run found that its source hadn't come out yet, and a later one tries again
+RunStatus = Literal["success", "failed", "not_ready"]
+
+
 class PipelineHealthEntry(ApiModel):
     """Health status for a single registered pipeline."""
 
@@ -21,7 +25,7 @@ class PipelineHealthEntry(ApiModel):
     category: str  # "pre_game" | "live" | "post_game" | "scheduled"
     trigger_endpoint: str  # relative path to POST to trigger, e.g. "/v1/internal/pipelines/daily-player-stats"
     last_run_at: Optional[datetime] = None
-    last_status: Optional[str] = None  # "success" | "failed" | None
+    last_status: Optional[RunStatus] = None
     last_duration_seconds: Optional[float] = None
     last_records_processed: Optional[int] = None
     last_success_at: Optional[datetime] = None
@@ -188,17 +192,15 @@ class PipelineInfo(ApiModel):
 
 
 class PipelineRunEntry(ApiModel):
-    """One row of nba.pipeline_runs."""
+    """One run that ended (services/pipeline_runs.py)."""
 
     id: str
     started_at: datetime
-    completed_at: Optional[datetime] = None
-    # running | stuck | success | failed. `stuck` is not a stored status: it is a
-    # row left `running` longer than PipelineRun.is_running counts as live.
-    status: str
+    completed_at: datetime
+    status: RunStatus
     duration_seconds: Optional[float] = None
-    records_processed: int = 0
-    error_message: Optional[str] = None
+    records_processed: Optional[int] = None   # of a run that worked
+    why: Optional[str] = None                 # why it didn't, in a few fixed words: the kind of error it was
 
 
 class RunsSummary(ApiModel):
@@ -207,9 +209,8 @@ class RunsSummary(ApiModel):
     total: int
     succeeded: int
     failed: int
-    running: int                                  # live runs only
-    stuck: int                                    # left `running` past the cutoff: see PipelineRunEntry.status
-    success_rate: Optional[float] = None          # succeeded / finished; None with nothing finished
+    not_ready: int
+    success_rate: Optional[float] = None          # succeeded / (succeeded + failed); None with neither
     median_duration_seconds: Optional[float] = None   # of the successful runs
     max_duration_seconds: Optional[float] = None      # of the successful runs
     last_success_at: Optional[datetime] = None    # all time: a window of failures is not "never"

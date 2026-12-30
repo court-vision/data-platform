@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from metrics_client import check, in_a_row, metric, often, silent
@@ -32,8 +32,8 @@ PIPELINE = metric("pipeline.run", "A run of a pipeline", subject="pipeline", uni
              do="Open the pipeline on the dashboard. If a later run went through, the night caught up by itself and there is "
                 "nothing to run: read the error, in case it comes back."),
     in_a_row(1, level="critical", title="A pipeline failed",
-             do="Open the pipeline on the dashboard: the run has the error. One that isn't tried again by itself can be run "
-                "from there, before the next games tip off."),
+             do="Open the pipeline on the dashboard: the run says what kind of error it was and links to it in Sentry. One "
+                "that isn't tried again by itself can be run from there, before the next games tip off."),
     in_a_row(10, subjects=POLLED, level="warning", title="A pipeline that runs all day keeps failing",
              do="Open the pipeline on the dashboard: its runs have the error. Its source may be down, or have changed."),
     often(10, of=50, subjects=POLLED, level="warning", title="A pipeline that runs all day often fails",
@@ -93,7 +93,7 @@ LEAGUE_COPY = metric("league.copy", "Our copy of a fantasy league says what ESPN
 def pipeline_ran(pipeline: str, run_id: object, seconds: float, *, processed: int = 0, lost: int = 0,
                  reasons: Mapping[str, int] = {}) -> None:
     """A run that went through, and whether it got what it went for."""
-    PIPELINE.ok(pipeline=pipeline, value=seconds * 1000)
+    PIPELINE.ok(pipeline=pipeline, value=seconds * 1000, detail={"run": str(run_id), "records": processed})
     of = processed + lost
     if lost == 0 or (processed > 0 and lost / of <= MOST_LOST):
         WHOLE.ok(pipeline=pipeline, value=lost)
@@ -108,6 +108,17 @@ def pipeline_failed(pipeline: str, run_id: object, seconds: float, error: Except
     record = PIPELINE.refused if waiting else PIPELINE.failed
     record("its source isn't in yet" if waiting else type(error).__name__, pipeline=pipeline, value=seconds * 1000,
            detail={"run": str(run_id)})
+
+
+CUT_OFF = "it was cut off"
+
+
+def pipeline_cut_off(pipeline: str, run_id: object, began: datetime) -> None:
+    """A run that a deploy or a crash ended, said by whoever finds its row: it could say nothing itself. No rule counts it,
+    since what started it asks again. Nobody knows when it ended, so the point is of when it began: one that has gone well
+    since still comes after it. (A naive time is in UTC.)"""
+    began = began if began.tzinfo else began.replace(tzinfo=timezone.utc)
+    PIPELINE.refused(CUT_OFF, pipeline=pipeline, at=began, once=f"cut {run_id}", detail={"run": str(run_id)})
 
 
 def night_closed(night: date, missing: Iterable[str]) -> None:

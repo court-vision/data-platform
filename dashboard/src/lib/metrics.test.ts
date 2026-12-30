@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import type { Rule } from "typestry/metrics"
 
-import { countTop, describeCount, describeDay, describeRule, describeRules, formatValue, metricHref, parseOutcome, parseWindow, type MetricRule } from "./metrics"
+import { countTop, describeCount, describeDay, describeRule, describeRules, formatValue, metricHref, parseOutcome, parseWindow } from "./metrics"
 
-const RULE: MetricRule = { kind: "in_a_row", count: 3, of: null, limit: null, hours: null, across: null, subjects: [], level: "warning", title: "Moves don't show", do: "Look." }
+const RULE: Rule = { kind: "in_a_row", count: 3, level: "warning", title: "Moves don't show", do: "Look." }
 
 describe("the URL", () => {
   test("a window or a filter nobody knows reads as the default", () => {
@@ -58,8 +59,8 @@ describe("a rule", () => {
   })
 
   test("about often, slow or silent says how much of what", () => {
-    const often = { ...RULE, kind: "often", count: 10, of: 50 }
-    const over = { ...RULE, kind: "over", count: 5, of: 10, limit: 2000 }
+    const often: Rule = { ...RULE, kind: "often", count: 10, of: 50 }
+    const over: Rule = { ...RULE, kind: "over", count: 5, of: 10, limit: 2000 }
     expect(describeRule(often, "route")).toBe("A warning when 10 of the last 50 failed for one route")
     expect(describeRule(over, "source", false, "ms")).toBe("A warning when 5 of the last 10 were over 2.00 s for one source")
     expect(describeRule({ ...RULE, kind: "silent", count: 1, hours: 26 }, "check")).toBe("A warning after 26 hours of nothing")
@@ -71,7 +72,7 @@ describe("a rule", () => {
   })
 
   test("of a kind this page doesn't know yet is still named", () => {
-    expect(describeRule({ ...RULE, kind: "share_failed" }, "")).toBe("A warning, by the rule share_failed")
+    expect(describeRule({ ...RULE, kind: "share_failed" as Rule["kind"] }, "")).toBe("A warning, by the rule share_failed")
   })
 })
 

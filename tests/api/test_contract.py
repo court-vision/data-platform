@@ -48,12 +48,12 @@ def test_the_sheets_fields_are_always_there(doc):
 
 @pytest.mark.api
 def test_a_look_answers_what_the_flows_service_goes_by(doc):
-    """What the flows' objects read of an answer is always in it, but for the times, the memory and the changes a
-    look may have nothing to say about."""
+    """What the flows' objects read of an answer is always in it, but for the times, the memory, the changes
+    and the version a look may have nothing to say about."""
     answer = doc["components"]["schemas"]["LookAnswer"]
     assert set(answer["required"]) == {"did", "timed"}
     assert set(answer["properties"]) == {"did", "due_at", "reprice", "timed", "night", "mark", "late_scratches", "heard",
-                                         "came_in"}
+                                         "came_in", "league"}
     assert answer["properties"]["heard"]["deprecated"]          # whose players they are is the backend's to say
     steps = {path for path in doc["paths"] if path.startswith("/v1/internal/flows/")}
     assert steps == {f"/v1/internal/flows/{step}" for step in

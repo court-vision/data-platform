@@ -43,7 +43,7 @@
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.3",
     "typescript": "^5",
-    "typestry": "https://github.com/court-vision/typestry/archive/38ac9c9a18e5a76732ea47d6cd15b5accab31704.tar.gz",
+    "typestry": "https://github.com/court-vision/typestry/archive/9649abf8f9e6e43913d54ad7376765740c81ea73.tar.gz",
     "vite": "^7.1.0"
   }
 }

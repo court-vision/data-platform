@@ -1,7 +1,8 @@
 import { useParams } from "react-router"
+import type { Kept, Measured } from "typestry/metrics"
 
 import { Block, Choice, Head, Lost, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tag, Tiles } from "@/components/blocks"
-import { Alerts, NoneYet, OutcomeChip } from "@/components/MetricBlocks"
+import { Alerts, OutcomeChip } from "@/components/MetricBlocks"
 import { StackedDays } from "@/components/StackedDays"
 import { usePageContext } from "@/components/shell/pageContext"
 import { METRICS_REFETCH_MS, useMetric } from "@/hooks/useMetrics"
@@ -16,14 +17,12 @@ import {
   OUTCOMES,
   parseOutcome,
   parseWindow,
-  pointsOf,
   stacked,
   WINDOWS,
   type MetricDetail,
-  type MetricPoint,
-  type MetricSummary,
   type OutcomeChoice,
 } from "@/lib/metrics"
+import { pointsOf } from "@/lib/moxie"
 import { formatCentral, formatCentralLong, formatDay, relativeTime } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 import m from "@/components/metrics.module.css"
@@ -41,7 +40,7 @@ export function Metric() {
   const metric = data?.metric
   const back = { to: window === "30d" ? "/" : `/?window=${window}`, label: "Overview" }
 
-  if (data?.available && !metric) return <Lost title={`No metric ${name} from ${service}`} back={{ ...back, label: "Back to the overview" }} />
+  if (data && !metric) return <Lost title={`No metric ${name} from ${service}`} back={{ ...back, label: "Back to the overview" }} />
 
   return (
     <Page>
@@ -55,7 +54,7 @@ export function Metric() {
             <>
               <span>{service}</span>
               <Sep />
-              <span>{describeRules(metric.rules, metric.subject, metric.unit)}</span>
+              <span>{describeRules(metric.rules ?? [], metric.subject ?? "", metric.unit)}</span>
             </>
           )
         }
@@ -69,14 +68,12 @@ export function Metric() {
         </Notice>
       )}
 
-      {!data ? (
+      {!data || !metric ? (
         query.error ? null : <SheetSkeleton label="Loading the metric" />
-      ) : !metric ? (
-        <NoneYet />
       ) : (
         <>
           <Totals metric={metric} window={data.window} />
-          {data.alerts.length > 0 && <Alerts alerts={data.alerts} closedInAll={data.closed_alerts} now={now} window={data.window} named={false} />}
+          {data.alerts.length > 0 && <Alerts alerts={data.alerts} closedInAll={data.closed} now={now} window={data.window} named={false} />}
           <Block
             title="By day"
             note="days in UTC"
@@ -113,7 +110,7 @@ export function Metric() {
   )
 }
 
-function Totals({ metric, window }: { metric: MetricSummary; window: string }) {
+function Totals({ metric, window }: { metric: Measured; window: string }) {
   const points = pointsOf(metric)
   const share = (count: number) => (points > 0 ? `${((count / points) * 100).toFixed(1)}% of them` : undefined)
   return (
@@ -132,7 +129,7 @@ function Totals({ metric, window }: { metric: MetricSummary; window: string }) {
   )
 }
 
-function Subjects({ data, metric }: { data: MetricDetail; metric: MetricSummary }) {
+function Subjects({ data, metric }: { data: MetricDetail; metric: Measured }) {
   return (
     <Block title={`By ${metric.subject}`} count={data.subjects.length} note={`over the last ${data.window}`}>
       <div className={s.bleed}>
@@ -192,8 +189,8 @@ function Reasons({ data, now }: { data: MetricDetail; now: number }) {
                 <td>
                   <OutcomeChip outcome={reason.outcome} />
                 </td>
-                <td className={s.num}>{reason.points.toLocaleString("en-US")}</td>
-                <td className={s.num} title={formatCentral(reason.last_at)}>{relativeTime(reason.last_at, now)}</td>
+                <td className={s.num}>{reason.times.toLocaleString("en-US")}</td>
+                <td className={s.num} title={formatCentral(reason.last)}>{relativeTime(reason.last, now)}</td>
               </tr>
             ))}
           </tbody>
@@ -211,10 +208,10 @@ export function Points({
   loading,
   onOutcome,
 }: {
-  points: MetricPoint[]
+  points: Kept[]
   /** What there is to say about how far back they were looked for. */
   note?: string
-  metric: MetricSummary
+  metric: Measured
   outcome: OutcomeChoice
   /** `points` are the last window's or filter's, there until this one's answer comes. */
   loading: boolean
@@ -253,7 +250,7 @@ export function Points({
                   </td>
                   <td className={s.num}>{formatValue(point.value, metric.unit)}</td>
                   <td className={`${s.mono} ${s.nowrap}`}>
-                    {Object.entries(point.labels)
+                    {Object.entries(point.labels ?? {})
                       .map(([label, value]) => `${label} ${value}`)
                       .join(" · ") || "—"}
                   </td>

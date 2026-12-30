@@ -28,6 +28,14 @@
   background: var(--v-1);
 }
 
+/* A site under the word that stands for it */
+.viz tbody th.site {
+  padding-left: calc(var(--gutter) + 16px);
+  font-weight: 400;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
 .about {
   display: block;
   margin-top: 2px;

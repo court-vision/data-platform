@@ -1,8 +1,10 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
+import { every, retryRead } from "@/lib/api"
 import type { LatencyWindow } from "@/lib/latency"
+import { askQuestions } from "@/lib/questions"
 import { useSignedIn } from "@/lib/session"
+import { askLatency, askRoute } from "@/lib/timings"
 
 /** A minute is fresh enough for a page read by eye. A week or a month changes less. */
 export function latencyRefetchMs(window: LatencyWindow): number {
@@ -10,12 +12,11 @@ export function latencyRefetchMs(window: LatencyWindow): number {
 }
 
 const KEY = ["dashboard", "latency"] as const
-const BASE = "/v1/dashboard/latency"
 
 export function latencyQuery(window: LatencyWindow, service: string) {
   return queryOptions({
     queryKey: [...KEY, "routes", service, window] as const,
-    queryFn: async () => (await apiFetch<Schemas["LatencyResponse"]>(`${BASE}?${new URLSearchParams({ window, service }).toString()}`)).data,
+    queryFn: () => askLatency(window, service),
     refetchInterval: every(latencyRefetchMs(window)),
     // What was on screen stays while another window or service loads, so the
     // buttons (and the focus on them) do not drop out under a skeleton.
@@ -33,10 +34,7 @@ export function useLatency(window: LatencyWindow, service: string) {
 export function routeLatencyQuery(method: string, route: string, window: LatencyWindow, service: string) {
   return queryOptions({
     queryKey: [...KEY, "route", service, method, route, window] as const,
-    queryFn: async () => {
-      const params = new URLSearchParams({ method, route, window, service })
-      return (await apiFetch<Schemas["RouteLatencyResponse"]>(`${BASE}/route?${params.toString()}`)).data
-    },
+    queryFn: () => askRoute(method, route, window, service),
     refetchInterval: every(latencyRefetchMs(window)),
     // Only the same route's other window stands in while a window loads.
     placeholderData: (previous, previousQuery) =>
@@ -54,7 +52,7 @@ export function useRouteLatency(method: string, route: string, window: LatencyWi
 export function questionsQuery(window: LatencyWindow) {
   return queryOptions({
     queryKey: [...KEY, "questions", window] as const,
-    queryFn: async () => (await apiFetch<Schemas["QuestionsResponse"]>(`${BASE}/questions?window=${window}`)).data,
+    queryFn: () => askQuestions(window),
     refetchInterval: every(latencyRefetchMs(window)),
     placeholderData: (previous) => previous,
     retry: retryRead,

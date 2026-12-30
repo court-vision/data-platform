@@ -32,9 +32,11 @@ moment later (TRAILS): ESPN's answers can trail a move by that, and one that did
 
 **The version goes up when something kept has changed**, not whenever ESPN says so. What isn't kept: the
 matchups' own roster lists, whose order ESPN shuffles and which nothing reads; when a player was last in the news,
-which moves all day and nothing reads either; and what ESPN shows only the manager it belongs to (a waiver claim
+which moves all day and nothing reads either; the points of a day that isn't over, which move with every look during
+games (every page takes them from the box scores); and what ESPN shows only the manager it belongs to (a waiver claim
 that hasn't run, a watch list, a member's own settings), because everyone in the league reads one copy. The log says
-which fields moved (`moved`), so that one more of the kind is seen.
+which fields moved (`moved`), so that one more of the kind is seen. It matters: each version is pushed to every page
+that shows the league (services/league_flow.py), and the page reads it again.
 
 Everything here blocks: the database half (`_load`, `store`) and ESPN's (`_ask`) each run in a thread, and no
 connection to the database is held while ESPN is asked.
@@ -47,7 +49,7 @@ import json
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Iterable, Optional
+from typing import Container, Iterable, Optional
 
 from peewee import JOIN, fn
 
@@ -105,6 +107,8 @@ OF_A_FREE_AGENT = ("id", "onTeamId", "status", "waiverProcessDate")
 FACTS_OF_A_FREE_AGENT = ("id", "fullName", "defaultPositionId", "eligibleSlots", "proTeamId", "injured", "injuryStatus")
 # ESPN moves it with every note on a player
 NEWS = "lastNewsDate"
+# What a player, and his team, have scored on the day: kept once the day is over
+SCORED = "appliedStatTotal"
 MOVED = 20                  # fields that moved, named in the log
 
 
@@ -283,12 +287,14 @@ def _last_period(payload: dict) -> Optional[int]:
 
 
 def without_rosters(payload: dict) -> dict:
-    """ESPN's answer as the copy keeps it: everything but the rosters, and what isn't everyone's to see."""
+    """ESPN's answer as the copy keeps it: everything but the rosters, today's points so far, and what isn't
+    everyone's to see."""
+    today = str(_period(payload))
     kept = {
         **{k: v for k, v in payload.items() if k != "members"},
         "teams": [{k: v for k, v in team.items() if k != "roster" and k not in NOT_EVERYONES}
                   for team in payload.get("teams") or []],
-        "schedule": [{**matchup, **{side: _without_its_rosters(matchup[side]) for side in SIDES if matchup.get(side)}}
+        "schedule": [{**matchup, **{side: _side(matchup[side], today) for side in SIDES if matchup.get(side)}}
                      for matchup in payload.get("schedule") or []],
     }
     if "transactions" in payload:
@@ -297,21 +303,29 @@ def without_rosters(payload: dict) -> dict:
     return kept
 
 
-def _without_its_rosters(side: dict) -> dict:
-    return {k: v for k, v in side.items() if k not in ROSTERS_OF_A_MATCHUP}
+def _side(side: dict, today: str) -> dict:
+    kept = {k: v for k, v in side.items() if k not in ROSTERS_OF_A_MATCHUP}
+    if "pointsByScoringPeriod" in kept:
+        kept["pointsByScoringPeriod"] = _but(kept["pointsByScoringPeriod"] or {}, {today})
+    return kept
 
 
-def rosters(payload: dict) -> list[dict]:
-    """Every team's roster in the answer, in the order of the teams. One not drafted yet is empty."""
-    return [{"id": team["id"], "roster": {**(team.get("roster") or {}), "entries": [
-        _entry(entry) for entry in (team.get("roster") or {}).get("entries") or []]}}
+def rosters(payload: dict, *, over: bool = False) -> list[dict]:
+    """Every team's roster in the answer, in the order of the teams. One not drafted yet is empty. `over`: the day it
+    is for has ended, so what was scored on it stands."""
+    left_out = frozenset() if over else frozenset({SCORED})
+    return [{"id": team["id"], "roster": {**_but(team.get("roster") or {}, left_out), "entries": [
+        _entry(entry, left_out) for entry in (team.get("roster") or {}).get("entries") or []]}}
         for team in payload.get("teams") or []]
 
 
-def _entry(entry: dict) -> dict:
-    pool = entry["playerPoolEntry"]
-    player = {k: v for k, v in pool["player"].items() if k != NEWS}
-    return {**entry, "pendingTransactionIds": None, "playerPoolEntry": {**pool, "player": player}}
+def _entry(entry: dict, left_out: frozenset[str]) -> dict:
+    pool = _but(entry["playerPoolEntry"], left_out)
+    return {**entry, "pendingTransactionIds": None, "playerPoolEntry": {**pool, "player": _but(pool["player"], {NEWS})}}
+
+
+def _but(said: dict, left_out: Container[str]) -> dict:
+    return {k: v for k, v in said.items() if k not in left_out}
 
 
 def free_agents(payload: dict) -> list[dict]:
@@ -343,7 +357,8 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
     """Store what has changed, as one version. None when another look stored one since `known` was loaded: what
     was read may be older than that. Blocking DB."""
     league, period = reading.league.payload, reading.period
-    found = {p: rosters(answer.payload) for p, answer in reading.periods.items() if answer.payload is not None}
+    found = {p: rosters(answer.payload, over=p < period) for p, answer in reading.periods.items()
+             if answer.payload is not None}
     if league is not None:
         found[period] = rosters(league)
     answer = without_rosters(league) if league is not None else None
