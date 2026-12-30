@@ -1,10 +1,10 @@
 """
 Reading the metrics' points (ops.metric_points, which the metrics proxy writes: the repo moxie) without slowing down everybody
-else. A month of them is hundreds of megabytes, on the database that the app answers from: on 2026-12-28 one page that read them
-all left the api without a database for half a minute.
+else: on 2026-12-28 one page that read a month of them left the api without a database for half a minute.
 
-So a window of days reads the daily totals (ops.metric_days) wherever they can say it, asks the totals how many points it would
-have to read where they can't, and goes without above READ_AT_MOST. What is still too slow is cut off here.
+What our services measured is moxie's to say, and the dashboard asks it (api/v1/measured.py). Three things are still read from
+its tables here: gofer's job runs (services/job_runs.py), the pipelines' runs (services/pipeline_runs.py) and the runs of our own
+checks (services/data_quality_service.py). Nothing new should be.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from psycopg2.errors import QueryCanceled
 from cv_core.errors import AppError
 from db.base import db
 
-READ_AT_MOST = 10_000       # points
 CUT_OFF_MS = 5_000          # for each query
 
 

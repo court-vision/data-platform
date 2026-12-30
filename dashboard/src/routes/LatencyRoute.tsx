@@ -22,13 +22,11 @@ import {
   parseWindow,
   PHASES,
   WINDOWS,
-  type LatencyBin,
   type LatencyWindow,
-  type RouteLatency,
-  type SlowRequest,
 } from "@/lib/latency"
 import { labelOf } from "@/lib/services"
 import { formatCentral, formatCentralLong, relativeTime } from "@/lib/time"
+import type { LatencyBin, RouteLatency, SlowRequest } from "@/lib/timings"
 import { RouteTagChip, StatsTiles } from "@/routes/Latency"
 import s from "@/components/sheet.module.css"
 import l from "@/components/latency.module.css"
@@ -92,10 +90,10 @@ export function LatencyRoute() {
 
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading the route" />
-      ) : !data.available || !data.route ? (
+      ) : !data.route ? (
         <Block title="Response time" right={windowChoice}>
           <p className={s.empty}>
-            {data.available ? `No ${method} requests to this route in the last ${data.window}.` : "No request timings yet."}
+            No {method} requests to this route in the last {data.window}.
           </p>
         </Block>
       ) : (
@@ -115,7 +113,7 @@ export function LatencyRoute() {
 
               <BucketsTable route={data.route} window={data.window} />
 
-              <OursTable route={data.route} window={data.window} tripsLeftOut={data.trips_left_out} />
+              <OursTable route={data.route} window={data.window} />
 
               <NetworkTable route={data.route} window={data.window} />
             </>
@@ -195,7 +193,7 @@ function BucketsTable({ route, window }: { route: RouteLatency; window: LatencyW
  * a timing for), and the api's hops to Postgres, Redis and our services
  * (Postgres and Redis estimated from a measured round trip).
  */
-function OursTable({ route, window, tripsLeftOut }: { route: RouteLatency; window: LatencyWindow; tripsLeftOut: boolean }) {
+function OursTable({ route, window }: { route: RouteLatency; window: LatencyWindow }) {
   const rows = oursRows(route.wire, route.browser)
   const timed = route.browser_requests
   const empty =
@@ -208,7 +206,7 @@ function OursTable({ route, window, tripsLeftOut }: { route: RouteLatency; windo
       note={
         timed > 0 && timed < route.requests
           ? `per request · the browser's rows over the ${timed.toLocaleString()} of ${route.requests.toLocaleString()} requests a page timed`
-          : `per request, over the last ${window}${tripsLeftOut ? " · without the trip to the browser, which 24h has" : ""}`
+          : `per request, over the last ${window}`
       }
       text={
         <>
@@ -351,7 +349,7 @@ function NetworkTable({ route, window }: { route: RouteLatency; window: LatencyW
 }
 
 function SlowestTable({ slowest, split, now }: { slowest: SlowRequest[]; split: boolean; now: number }) {
-  const drawn = slowest.map((request) => drawnParts(request.parts, request.wire, request.browser))
+  const drawn = slowest.map((request) => drawnParts(request.parts, request.wire))
   const scale = Math.max(0, ...drawn.map((parts) => Object.values(parts).reduce((sum, ms) => sum + ms, 0)))
   return (
     <Block
@@ -382,7 +380,7 @@ function SlowestTable({ slowest, split, now }: { slowest: SlowRequest[]; split: 
                     <span className={s.under}>{relativeTime(request.started_at, now)}</span>
                   </td>
                   <td className={s.num}>{formatMs(request.duration_ms)}</td>
-                  <td className={`${s.num} ${request.status_code >= 500 ? l.bad : ""}`}>{request.status_code}</td>
+                  <td className={`${s.num} ${Number(request.status) >= 500 ? l.bad : ""}`}>{request.status}</td>
                   {split && (
                     <td className={l.anatomyCell}>
                       <AnatomyBar

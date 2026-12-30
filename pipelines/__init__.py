@@ -43,6 +43,8 @@ from pipelines.model_refit import ModelRefitPipeline
 from pipelines.model_score import ModelScorePipeline
 from pipelines.model_trial import ModelTrialPipeline
 from pipelines.analyst import AnalystPipeline
+from pipelines.nfl_stats import NflStatsPipeline
+from pipelines.nfl_week import NflWeekPipeline
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
 
@@ -110,6 +112,10 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     # boards again with its notes applied, and a second pair without them (run by
     # the morning's flow once the day's boards are stored).
     "analyst": AnalystPipeline,
+    # Football (schema `nfl`): the players, the schedule and ESPN's projections, then what happened. Nothing
+    # schedules them yet: gofer gets their two clocks when a league of football can be added.
+    "nfl_week": NflWeekPipeline,
+    "nfl_stats": NflStatsPipeline,
 }
 
 
@@ -235,6 +241,8 @@ __all__ = [
     "PlayoffBracketPipeline",
     "PreseasonMarketPipeline",
     "SeasonHistoryPipeline",
+    "NflWeekPipeline",
+    "NflStatsPipeline",
     "InjuryReportHistoryPipeline",
     "CVProjectionPipeline",
     "LiveProjectionPipeline",

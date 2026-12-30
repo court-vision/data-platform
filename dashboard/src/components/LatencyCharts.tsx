@@ -1,8 +1,9 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { describeParts } from "@/components/Anatomy"
-import { formatMs, formatSlice, msTick, niceMs, segments, type LatencyBin } from "@/lib/latency"
+import { formatMs, formatSlice, msTick, niceMs, segments } from "@/lib/latency"
 import { roveIndex } from "@/lib/runs"
+import type { LatencyBin } from "@/lib/timings"
 import s from "./sheet.module.css"
 import c from "./chart.module.css"
 import l from "./latency.module.css"

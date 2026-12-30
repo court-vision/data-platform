@@ -1,8 +1,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
-import type { HardwareWindow } from "@/lib/hardware"
-import type { MetricsWindow, OutcomeChoice } from "@/lib/metrics"
+import { every, retryRead } from "@/lib/api"
+import { askHardware, type HardwareWindow } from "@/lib/hardware"
+import { askMetric, askOverview, type MetricsWindow, type OutcomeChoice } from "@/lib/metrics"
+import { askNow } from "@/lib/services"
 import { useSignedIn } from "@/lib/session"
 
 /** A service sends what it measured a few seconds after it happened; a failure at once. */
@@ -12,12 +13,11 @@ export const METRICS_REFETCH_MS = 60_000
 const AFTER_CUT_OFF_MS = 5 * 60_000
 
 const KEY = ["dashboard", "metrics"] as const
-const BASE = "/v1/dashboard/metrics"
 
 export function metricsQuery(window: MetricsWindow) {
   return queryOptions({
     queryKey: [...KEY, window] as const,
-    queryFn: async () => (await apiFetch<Schemas["MetricsResponse"]>(`${BASE}?window=${window}`)).data,
+    queryFn: () => askOverview(window),
     refetchInterval: every(METRICS_REFETCH_MS, AFTER_CUT_OFF_MS),
     // The last window stays on screen while another loads
     placeholderData: (previous) => previous,
@@ -36,7 +36,7 @@ export const NOW_REFETCH_MS = 15_000
 
 export const metricsNowQuery = queryOptions({
   queryKey: [...KEY, "now"] as const,
-  queryFn: async () => (await apiFetch<Schemas["MetricsNowResponse"]>(`${BASE}/now`)).data,
+  queryFn: askNow,
   refetchInterval: every(NOW_REFETCH_MS, AFTER_CUT_OFF_MS),
   retry: retryRead,
 })
@@ -50,7 +50,7 @@ export function useMetricsNow() {
 export function hardwareQuery(window: HardwareWindow) {
   return queryOptions({
     queryKey: [...KEY, "hardware", window] as const,
-    queryFn: async () => (await apiFetch<Schemas["HardwareResponse"]>(`${BASE}/hardware?window=${window}`)).data,
+    queryFn: () => askHardware(window),
     refetchInterval: every(METRICS_REFETCH_MS, AFTER_CUT_OFF_MS),
     // The last window stays on screen while another loads
     placeholderData: (previous) => previous,
@@ -67,11 +67,7 @@ export function useHardware(window: HardwareWindow) {
 export function metricQuery(service: string, name: string, window: MetricsWindow, outcome: OutcomeChoice) {
   return queryOptions({
     queryKey: [...KEY, "one", service, name, window, outcome] as const,
-    queryFn: async () => {
-      const params = new URLSearchParams({ service, name, window })
-      if (outcome !== "all") params.set("outcome", outcome)
-      return (await apiFetch<Schemas["MetricResponse"]>(`${BASE}/one?${params.toString()}`)).data
-    },
+    queryFn: () => askMetric(service, name, window, outcome),
     refetchInterval: every(METRICS_REFETCH_MS),
     // Only the same metric's other window or filter stands in while one loads
     placeholderData: (previous, before) => (before?.queryKey[3] === service && before?.queryKey[4] === name ? previous : undefined),

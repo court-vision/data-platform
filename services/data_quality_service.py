@@ -221,8 +221,8 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 #       cron job.
 #   nothing                         a pipeline no cron job runs (season_history and
 #       injury_report_history: by hand, once a year; model_refit and model_trial: when
-#       the scored nights call for one, services/model_tuning.py), and the ones in
-#       NO_DAILY_RUN.
+#       the scored nights call for one, services/model_tuning.py; nfl_week and nfl_stats:
+#       until gofer has jobs for them), and the ones in NO_DAILY_RUN.
 #
 # WARNING severity: a late or missing run is something to look at, and the
 # tables it would have written are judged by their own checks.
@@ -302,7 +302,8 @@ def _build_timing_checks() -> tuple[SQLQualityCheck, ...]:
                         LEFT JOIN usr.notification_preferences a ON a.user_id = t.user_id
                         LEFT JOIN usr.notification_team_preferences o ON o.user_id = t.user_id AND o.team_id = t.team_id
                         WHERE CASE WHEN t.league_info IS JSON OBJECT
-                                   THEN coalesce(t.league_info::json ->> 'provider', 'espn') = 'espn' END
+                                   THEN coalesce(t.league_info::json ->> 'provider', 'espn') = 'espn'
+                                        AND coalesce(t.league_info::json ->> 'sport', 'nba') = 'nba' END
                           AND {_SWITCHED_ON[name]}
                     ) THEN 0""" if name in _SWITCHED_ON else ""
             sql = f"""
