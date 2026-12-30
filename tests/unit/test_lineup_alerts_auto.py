@@ -84,7 +84,8 @@ def sqlite_models():
     db = SqliteDatabase(":memory:")
     try:
         with db.bind_ctx(MODELS):
-            # A team only names its league here, and SQLite has no index for that table's JSON columns
+            # SQLite has no index for a league's JSON columns, so its table is made without any
+            League._schema.create_table()
             db.create_tables([model for model in MODELS if model is not League])
             yield db
     finally:

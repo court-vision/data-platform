@@ -97,11 +97,11 @@ def late_scratches(integration_db):
 class Teams:
     """The accounts' teams: what is switched on for each."""
 
-    def add(self, team_id: int, *, account: dict | None = None, provider: str = "espn", **own) -> int:
+    def add(self, team_id: int, *, account: dict | None = None, provider: str = "espn", sport: str = "nba", **own) -> int:
         """A team with an account of its own. `account` and `own` are the notification settings of the two."""
         User.insert(user_id=team_id, email=f"{team_id}@example.com").execute()
         Team.insert(team_id=team_id, user_id=team_id, team_identifier=str(team_id),
-                    league_info=json.dumps({"provider": provider})).execute()
+                    league_info=json.dumps({"provider": provider, "sport": sport})).execute()
         NotificationPreference.create(user=team_id, **{"lineup_alerts_enabled": False, **(account or {})})
         if own:
             NotificationTeamPreference.create(user=team_id, team_id=team_id, **own)

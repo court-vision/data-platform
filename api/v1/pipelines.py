@@ -62,6 +62,7 @@ from schemas.common import ApiStatus
 from schemas.live_stats import LiveStatsResponse
 from services import live_games, model_tuning, post_game
 from services.flows_client import engine_told, poke_engine
+from services.nfl_facts import SEASONS_FROM as FOOTBALL_FROM
 from cv_core.schedule_service import get_season_phase
 
 # Every pipeline can be run by hand here, from the ops dashboard's buttons or with curl. What runs them by
@@ -1209,6 +1210,39 @@ async def trigger_season_history(
         if not _SEASON_RE.match(season):
             raise HTTPException(status_code=422, detail=f"season must look like 2025-26, got {season!r}")
     result = await run_pipeline("season_history", options={"seasons": seasons} if seasons else None)
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+@router.post("/nfl-week", response_model=PipelineResponse)
+async def trigger_nfl_week(_: str = Security(verify_pipeline_token)) -> PipelineResponse:
+    """
+    Trigger the nfl-week pipeline.
+
+    Football's players, how each is today, the schedule, and ESPN's projections of this week and the ones ahead, into
+    schema nfl. A few seconds, and rows that say nothing new are left alone.
+    """
+    result = await run_pipeline("nfl_week")
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+@router.post("/nfl-stats", response_model=PipelineResponse)
+async def trigger_nfl_stats(
+    _: str = Security(verify_pipeline_token),
+    seasons: list[int] = Query(
+        default=[],
+        description="Seasons to load, by the year they start in, e.g. `seasons=2024&seasons=2025`. Omit for the one that is on.",
+    ),
+) -> PipelineResponse:
+    """
+    Trigger the nfl-stats pipeline.
+
+    What happened in every week of a football season, and what was known before each, from nflverse's nightly files into
+    schema nfl. With seasons named, ESPN's projections of them are read too: the backfill, some ten seconds a season.
+    """
+    for season in seasons:
+        if season < FOOTBALL_FROM:
+            raise HTTPException(status_code=422, detail=f"football's seasons are read from {FOOTBALL_FROM} on, got {season}")
+    result = await run_pipeline("nfl_stats", options={"seasons": seasons} if seasons else None)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 
