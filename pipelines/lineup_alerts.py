@@ -44,6 +44,8 @@ from cv_core.logging import get_correlation_id
 from core.settings import settings
 from cv_core.db.models.users import User
 from cv_core.db.models.teams import Team
+from cv_core.db.saved_teams import plays
+from cv_core.sports import NBA
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.notifications import NotificationPreference, NotificationLog, NotificationTeamPreference
 from pipelines.base import BasePipeline
@@ -156,7 +158,7 @@ class LineupAlertsPipeline(BasePipeline):
         for user, prefs in users_with_prefs:
             if owners is not None and int(user.user_id) not in owners:
                 continue
-            query = Team.select().where(Team.user_id == user.user_id)
+            query = Team.select().where((Team.user_id == user.user_id) & plays(NBA))
             if named is not None:
                 query = query.where(Team.team_id.in_(sorted(named)))
             teams = list(query)

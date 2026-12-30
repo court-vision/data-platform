@@ -150,8 +150,10 @@ def load_teams() -> dict[int, TeamPreGame]:
     """The ESPN teams with daily actions at act or lineup alerts on."""
     from cv_core.db.models.notifications import NotificationPreference, NotificationTeamPreference
     from cv_core.db.models.teams import Team
+    from cv_core.db.saved_teams import plays
+    from cv_core.sports import NBA
 
-    teams = list(Team.select(Team.team_id, Team.user_id, Team.league_info))
+    teams = list(Team.select(Team.team_id, Team.user_id, Team.league_info).where(plays(NBA)))
     if not teams:
         return {}
     user_ids = sorted({int(t.user_id_id) for t in teams})
