@@ -8,7 +8,9 @@ themselves.
                 sheet, and the browser reads what the wire streams.
                 The same answer names the games whose plays are due, gofer asks for those (live-plays),
                 and what changed goes the same way;
-                the steps of the durable flows that run game nights; and what follows a reprice
+                the steps of the durable flows that run game nights, and the look at a fantasy league, whose
+                answer says where our copy of it stands: the live wire tells the browser that too;
+                and what follows a reprice
     webhooks    what an object of the flows service is told from outside, named {object}/{handler} as
                 Restate addresses them
 

@@ -2,7 +2,7 @@
 
 It keeps what the copy has to get right. A lineup set for a period carries on into the ones after it. A player's
 injury word is on every period at once. Only the period the league is in has locks. `mMatchup` has the rosters
-without stat lines and `mRoster` has them with. The moves made come with no period asked for, later ones included.
+without stat lines and `mRoster` has them with, but what a player has scored on the day is in both. The moves made come with no period asked for, later ones included.
 The player pool (`kona_player_info`) lists whoever is on no team now, the most owned first.
 """
 
@@ -28,7 +28,8 @@ class EspnLeague:
         self.noted = 0                      # when each player was last in the news
         self.waivers: dict[int, int] = {}   # {player: when his waivers clear}, of who was dropped lately
         self.moves: list[dict] = []
-        self.points = 100.0
+        self.points = 100.0                 # of the matchup, settled overnight
+        self.scored = {period - 1: 60.0}    # {period: what each player scored on it}: today's moves all through games
         self.shuffled = False
         self.members: set[str] | None = None    # the sign-ins it takes; None: a public league
         self.down: Exception | None = None
@@ -65,7 +66,7 @@ class EspnLeague:
         return {"playerId": player, "lineupSlotId": slot, "injuryStatus": "NORMAL",
                 "pendingTransactionIds": ["mine"] if self.members else None,
                 "playerPoolEntry": {"id": player, "lineupLocked": period == self.period and player in self.locked,
-                                    "player": facts}}
+                                    "appliedStatTotal": self.scored.get(period, 0.0), "player": facts}}
 
     def answer(self, views, period: int | None = None, headers=None) -> dict:
         if "kona_player_info" in views:
@@ -78,7 +79,7 @@ class EspnLeague:
             teams = [{**t, "name": f"Team {t['id']}", "owners": [f"{{{t['id']}}}"], "watchList": [7]} for t in teams]
             said["members"] = [{"id": f"{{{t['id']}}}", "firstName": "Pat", "notificationSettings": []} for t in teams]
         if views & {"mRoster", "mMatchup"}:
-            teams = [{**t, "roster": {"entries": [self._entry(player, slot, at, "mRoster" in views) for player, slot
+            teams = [{**t, "roster": {"appliedStatTotal": 3 * self.scored.get(at, 0.0), "entries": [self._entry(player, slot, at, "mRoster" in views) for player, slot
                                                   in self._lineup(at)[t["id"]].items()]}} for t in teams]
         said["teams"] = teams
         if "mMatchup" in views:
@@ -86,7 +87,8 @@ class EspnLeague:
             order = [2, 1] if self.shuffled else [1, 2]
             said["schedule"] = [] if asked else [
                 {"id": 1, "matchupPeriodId": 10, "away": None,
-                 "home": {"teamId": 1, "totalPoints": self.points, "rosterForMatchupPeriod": {"entries": order}}}]
+                 "home": {"teamId": 1, "totalPoints": self.points, "rosterForMatchupPeriod": {"entries": order},
+                          "pointsByScoringPeriod": {str(p): 3 * scored for p, scored in self.scored.items()}}}]
         if "mSettings" in views:
             said["settings"] = {"name": "Made up"}
         if "mTransactions2" in views and self.moves:
