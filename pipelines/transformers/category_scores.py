@@ -1,7 +1,7 @@
 """
 Per-category matchup totals for head-to-head category leagues.
 
-Produces the `category_scores` JSONB snapshot written to stats_s2.daily_matchup_scores:
+Produces the `category_scores` JSONB snapshot written to league.daily_matchup_scores:
     {"scoring_format": "categories",
      "you": {canonical stat -> total, rates as 0-1 fractions, plus raw makes/attempts},
      "opp": {...},

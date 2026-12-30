@@ -35,7 +35,7 @@ from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
 from services import database_hardware
 from services.cut_runs import close_cut_runs
-from api.v1 import engine, flows, live_plays, night_prices, pipelines, quality
+from api.v1 import engine, flows, live_games, live_plays, night_prices, pipelines, quality
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -98,6 +98,7 @@ app.add_middleware(Timed, quiet={*QUIET, "/hardware/database"})       # how long
 app.include_router(pipelines.router, prefix="/v1/internal")
 app.include_router(quality.router, prefix="/v1/internal")
 app.include_router(night_prices.router, prefix="/v1/internal")
+app.include_router(live_games.router, prefix="/v1/internal")
 app.include_router(live_plays.router, prefix="/v1/internal")
 app.include_router(flows.router, prefix="/v1/internal")
 app.include_router(engine.router, prefix="/v1/internal")

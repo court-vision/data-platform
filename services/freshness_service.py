@@ -78,7 +78,7 @@ CONDITIONAL_WRITERS = frozenset({"lineup_alerts", "move_ledger", "news_feed", "d
 # already satisfy it and a missed night would read fresh. A run forced before
 # midnight writes D and reads stale until the gated one lands: the safe
 # direction for a monitor.
-RUN_DATE_LAG = {"stats_s2.daily_matchup_scores": timedelta(days=1)}
+RUN_DATE_LAG = {"league.daily_matchup_scores": timedelta(days=1)}
 
 # Tables whose business date only counts on some rows, as a SQL condition.
 # nba.games holds the whole season ahead (game_start_times writes it, and the
@@ -332,7 +332,7 @@ def _row_estimates() -> dict[str, int]:
     """Planner statistics, one query for every table: cheap, approximate."""
     rows = db.execute_sql(
         "SELECT schemaname || '.' || relname, n_live_tup FROM pg_stat_user_tables "
-        "WHERE schemaname IN ('nba', 'stats_s2', 'usr')"
+        "WHERE schemaname IN ('nba', 'league', 'usr')"
     ).fetchall()
     return {table: int(count) for table, count in rows}
 

@@ -42,7 +42,7 @@ A line's game can be missing as well as its numbers. A line is stored without a
 game when nba.games does not hold the game yet (the column is a foreign key),
 and the per-date read links it once the game is there. The Cup final gets no
 per-date read: it is played on a night with no other game, three days after
-its teams are known, and the schedule is read weekly, so on 2026-12-11 nothing
+its teams are known, and the schedule was read weekly then, so on 2026-12-11 nothing
 ran for it and its 22 lines arrived here on the next game night with no game to
 hang on. They then read as regular-season games to everything that tells the two
 apart by the game id: the check of the games' ids, and the box score

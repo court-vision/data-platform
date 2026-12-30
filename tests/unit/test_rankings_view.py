@@ -43,7 +43,7 @@ def test_refresh_uses_the_concurrent_form(fake_db):
     log = _Log()
 
     assert rankings_view.refresh_rankings(log) is True
-    assert "REFRESH MATERIALIZED VIEW CONCURRENTLY nba.rankings" in fake_db.statements
+    assert "SELECT nba.refresh_rankings(true)" in fake_db.statements
     assert [(e, kw.get("mode")) for lvl, e, kw in log.events] == [("rankings_refreshed", "concurrent")]
 
 
@@ -54,7 +54,7 @@ def test_a_plain_view_is_skipped_rather_than_failed(fake_db):
     log = _Log()
 
     assert rankings_view.refresh_rankings(log) is False
-    assert not any("REFRESH" in s for s in fake_db.statements)
+    assert not any("refresh_rankings" in s for s in fake_db.statements)
     assert log.events[0][1] == "rankings_refresh_skipped"
 
 
@@ -63,16 +63,16 @@ def test_a_missing_relation_is_skipped_too(fake_db):
     fake_db.relkind = None
 
     assert rankings_view.refresh_rankings(_Log()) is False
-    assert not any("REFRESH" in s for s in fake_db.statements)
+    assert not any("refresh_rankings" in s for s in fake_db.statements)
 
 
 @pytest.mark.unit
 def test_a_failed_concurrent_refresh_falls_back_to_the_blocking_form(fake_db):
-    fake_db.fail = ("CONCURRENTLY",)
+    fake_db.fail = ("refresh_rankings(true)",)
     log = _Log()
 
     assert rankings_view.refresh_rankings(log) is True
-    assert fake_db.statements[-1] == "REFRESH MATERIALIZED VIEW nba.rankings"
+    assert fake_db.statements[-1] == "SELECT nba.refresh_rankings(false)"
     levels = [(lvl, e) for lvl, e, _ in log.events]
     assert levels == [("warning", "rankings_refresh_concurrent_failed"), ("info", "rankings_refreshed")]
     assert log.events[-1][2]["mode"] == "blocking"

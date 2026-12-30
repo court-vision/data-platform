@@ -1,31 +1,29 @@
 """
 Live Game Stats Pipeline
 
-Reads the NBA's live scoreboard and the live box score of each game still in
-play, and writes the players' current lines to nba.live_player_stats and one
-score snapshot a game to nba.live_game_score_snapshots. gofer triggers it
-every 5 seconds while a game is on (every 15 from 2026-11-11, every 30 before),
-and every 15 around the games, where the endpoint answers quiet without a run.
+Reads the live box score of the games it is told to, and writes the players'
+current lines to nba.live_player_stats and one score snapshot a game to
+nba.live_game_score_snapshots. gofer decides when: every 5 seconds for each
+game from a little before its tip until it is stored.
 
-A game's clock, period, status and score are its box score's, read in the same
-run. They used to be the scoreboard's, and that one file moves about once in
-ten minutes (the median gap between changes was 600 s in every game of
-2026-11-09, and a live sample on 2026-11-11 saw it change once in 12 minutes
-while the box scores changed on nearly every 10 s read): the stat lines were
-30 s old and the clock beside them up to ten minutes. The scoreboard now says
-which games there are, and stands in for a box score that cannot be read.
+A game's clock, period, status and score are its box score's. The NBA's
+scoreboard file isn't read: it moves about once in ten minutes (the median gap
+between changes was 600 s in every game of 2026-11-09, while the box scores
+changed on nearly every 10 s read), and the box score says first that a game has
+tipped and that it is final. A game's box score file appears 25 to 30 minutes
+before its tip.
 
 The box scores are read together and each game is written in three statements
 (its snapshot, a read of its players, its lines). One after another, with three
 statements a player, a run took about 8 s on an 8-game night.
 
-Does no time-window gating itself — gating is handled by the trigger
-endpoint (POST /v1/internal/pipelines/live-stats).
+Which games there are, how each one stands and when to read it are not its
+business: see services/live_games.py and gofer's clock.
 """
 
 import contextvars
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from datetime import date, datetime, timezone
@@ -35,6 +33,7 @@ from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
 from cv_core.db.models.nba.games import Game, season_for, season_type_for
+from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot
 from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
@@ -74,12 +73,10 @@ from pipelines.transformers.minutes import seconds_played
 # snapshots it had at 15 s: that test's five-game night costs 4,976 at 5 s,
 # 1,673 at 15 s and 847 at 30, so a fifteen-game night is some 15,000.)
 #
-# `seen` is every game the scoreboard has listed for the date on a run (each
-# run records a snapshot of each game it does not skip), so "every game of the
-# night" needs no scoreboard call. It knows only what the runs' scoreboards
-# listed, though, so the endpoint's check (stored_final_night) adds the slate it
-# gated on: a game on tonight's schedule that no run has listed keeps the night
-# open. `open_rows` is any row of the date not yet final, whichever game it is for.
+# `open_rows` is any row of the date not yet final, whichever game it is for. Which
+# games make the night isn't known here: one that no run has read has no rows, and one
+# that was moved to another day keeps the snapshots it had. Whoever asks whether the
+# night is over says its games (`StoredFinalGames.holds`).
 STORED_FINAL_GAMES_SQL = """
     WITH snaps AS (
         SELECT game_id, game_status, captured_at, pipeline_run_id
@@ -133,14 +130,12 @@ STORED_FINAL_GAMES_SQL = """
 class StoredFinalGames(NamedTuple):
     """The night as `nba.live_player_stats` has it; see STORED_FINAL_GAMES_SQL."""
 
-    seen: frozenset[str]
     settled: frozenset[str]
     open_rows: bool
 
-    @property
-    def complete(self) -> bool:
-        """Every game seen is settled and no row is still live."""
-        return bool(self.seen) and self.seen <= self.settled and not self.open_rows
+    def holds(self, games: Collection[str]) -> bool:
+        """Every one of these games, the night's, is settled and no row of the date is still live."""
+        return bool(games) and self.settled.issuperset(games) and not self.open_rows
 
 
 def stored_final_games(
@@ -154,70 +149,33 @@ def stored_final_games(
         {"game_date": game_date, "settle_minutes": settle_minutes},
     ).fetchall()
     return StoredFinalGames(
-        seen=frozenset(game_id for game_id, _, _ in rows),
         settled=frozenset(game_id for game_id, settled, _ in rows if settled),
         open_rows=any(open_rows for _, _, open_rows in rows),
     )
 
 
-def live_rows_open(game_date: date) -> bool:
-    """Whether any of `game_date`'s rows is not yet final. Blocking DB.
+def stored_state(teams: tuple[str, str] | None, latest: LatestSnapshot | None) -> dict:
+    """A game as the tables have it, in a snapshot's shape: its newest snapshot, or 0-0 and scheduled without one."""
+    home_team, away_team = teams or ("", "")
+    state = {"home_team": home_team, "away_team": away_team,
+             "home_score": 0, "away_score": 0, "period": None, "game_clock": None, "game_status": 1}
+    if latest is not None:
+        state.update(game_status=latest.game_status, period=latest.period, game_clock=latest.game_clock,
+                     home_score=latest.home_score, away_score=latest.away_score)
+    return state
 
-    The table only ever holds one night's rows (the pipeline deletes older
-    dates first), so this is a read of a few hundred rows at most.
+
+def game_state(stored: Mapping, box: Mapping) -> dict:
+    """A game as this poll has it, in a snapshot's shape (LiveGameScoreSnapshot.record_snapshot).
+
+    The box score's word wherever it has one, what is stored for the rest. Each
+    field is taken on its own presence, bar the two scores, which only go
+    together: one team's points from each would be a margin neither of them had.
+    The status can go back: a final taken back after a review is in play again.
     """
-    return (
-        LivePlayerStats.select()
-        .where(
-            (LivePlayerStats.game_date == game_date)
-            & (LivePlayerStats.game_status != 3)
-        )
-        .exists()
-    )
-
-
-def stored_final_night(game_date: date, slate: Iterable[str]) -> StoredFinalGames | None:
-    """`stored_final_games` for the endpoint's is-the-night-over check. Blocking DB.
-
-    `slate` is the night's games as the endpoint gated on them (nba.games for
-    the date, or the scoreboard when that has none), and they count as seen.
-    The store knows only the games a run has snapshotted, so without them a
-    game on tonight's schedule that no run has listed would leave every game
-    the store knows settled: the endpoint would call the night complete and
-    skip the run, and since only a run snapshots a game, so would every later
-    poll. The game would never be read.
-
-    None while a row of the date is still live: the night cannot be complete
-    then, and the endpoint asks this on every poll, so the polls while games
-    are on answer it with `live_rows_open` and never run STORED_FINAL_GAMES_SQL
-    here. (The pipeline runs it once a poll, and only once a game is final.)
-    """
-    if live_rows_open(game_date):
-        return None
-    stored = stored_final_games(game_date)
-    return stored._replace(seen=stored.seen | frozenset(slate))
-
-
-def game_state(listed: Mapping, box: Mapping | None) -> dict:
-    """A game as this poll has it, in the scoreboard's shape (NBAApiExtractor.get_scoreboard_games).
-
-    The box score's word wherever it has one, the scoreboard's for the rest
-    (and for all of it without a box score). Each field is taken on its own
-    presence, bar the two scores, which only go together: one team's points
-    from each file would be a margin neither of them had.
-
-    The status is the later of the two. The box score is the fresher file by
-    minutes, so it is first to say a game has tipped or ended; the scoreboard
-    still counts for a game whose box score never says final (the endpoint's
-    finalize helpers exist for the same case), so nothing is called live for
-    longer than it was before.
-    """
-    state = dict(listed)
-    if not box:
-        return state
-    listed_status = listed.get("game_status") or 1
-    status = box.get("gameStatus")
-    state["game_status"] = max(status, listed_status) if status in (1, 2, 3) else listed_status
+    state = dict(stored)
+    if box.get("gameStatus") in (1, 2, 3):
+        state["game_status"] = box["gameStatus"]
     if isinstance(box.get("period"), int):
         state["period"] = box["period"]
     if isinstance(box.get("gameClock"), str):
@@ -463,16 +421,15 @@ class LiveGameStatsPipeline(BasePipeline):
     Fetch in-progress game box scores from NBA API live endpoints.
 
     This pipeline:
-    1. Fetches the live scoreboard to get the game IDs for today
-    2. Fetches the live BoxScore of every game not yet settled, together
-    3. For each game, appends a score snapshot and upserts the line of each
+    1. Fetches the live BoxScore of each game it is asked for, together
+       (`options["games"]`, game ids; without it, tonight's that aren't stored)
+    2. For each game, appends a score snapshot and upserts the line of each
        player who has played into nba.live_player_stats
-    4. For a final game, writes its lines into the game log too
+    3. For a final game, writes its lines into the game log too
        (`store_final_lines`)
 
     Records are continuously overwritten on each poll — this table is a
-    snapshot of current game state, not a historical record. A game whose
-    final box score is already stored (`stored_final_games`) is skipped.
+    snapshot of current game state, not a historical record.
     """
 
     config = PipelineConfig(
@@ -490,11 +447,16 @@ class LiveGameStatsPipeline(BasePipeline):
 
     def execute(self, ctx: PipelineContext) -> None:
         """Execute the live game stats pipeline."""
-        # The date the trigger endpoint gated on, so the rows this writes carry
+        # The night the trigger endpoint read, so the rows this writes carry
         # the same date the API asks for when it reads them back.
         game_date = ctx.game_date()
+        slate = {game.game_id: (game.home_team_id, game.away_team_id) for game in Game.get_games_on_date(game_date)}
+        games = ctx.options.get("games")
+        if games is None:
+            stored = stored_final_games(game_date).settled
+            games = [game_id for game_id in slate if game_id not in stored]
 
-        ctx.log.info("live_stats_start", game_date=str(game_date))
+        ctx.log.info("live_stats_start", game_date=str(game_date), games=games)
 
         # Clean up stale records from previous game days.
         # Without this, old final-game records persist and get picked up by
@@ -519,62 +481,17 @@ class LiveGameStatsPipeline(BasePipeline):
             & (LiveGameScoreSnapshot.game_status == 1)
         ).execute()
 
-        # Get all games on the scoreboard for today
-        started = time.monotonic()
-        scoreboard_games = self.nba_extractor.get_scoreboard_games(game_date)
-        scoreboard_seconds = time.monotonic() - started
-
-        if not scoreboard_games:
-            ctx.log.info("live_stats_no_games", game_date=str(game_date))
-            return
-
-        # Games whose final box score is already stored. Re-reading them is
-        # all this pipeline did from the night's last final until the cron
-        # window closes at 4 AM ET: about 138 identical row rewrites every 30 s,
-        # half of all DB execution time in prod (2026-10-13 audit). Only a
-        # saving: if it cannot be read, every game is read as before.
-        #
-        # Only a game the scoreboard calls final can be skipped, so until one
-        # is (the first hours of every night) the query is not run at all. The
-        # box score says final first, by up to ten minutes, and a game can
-        # settle on its word alone; it is still read until the scoreboard
-        # agrees, since that is the only word there is on a game not read.
-        settled: frozenset[str] = frozenset()
-        if any(game["game_status"] == 3 for game in scoreboard_games):
-            try:
-                settled = stored_final_games(game_date).settled
-            except Exception as e:
-                ctx.log.warning("live_stats_stored_final_check_failed", error=str(e))
-
-        ctx.log.info(
-            "live_stats_games_found",
-            game_count=len(scoreboard_games),
-            settled_count=len(settled),
-            game_date=str(game_date),
-        )
-
-        # The games to read, as the scoreboard lists them.
-        listed: dict[str, dict] = {}
-        for game in scoreboard_games:
-            # No snapshot either: the score of a settled game no longer moves,
-            # and the last snapshot taken is already the final one.
-            if game["game_id"] in settled and game["game_status"] == 3:
-                ctx.increment_skipped(1, "final_stored")
-                continue
-            listed[game["game_id"]] = game
+        # Each game as the tables have it before this run.
+        latest = LiveGameScoreSnapshot.latest_by_game({*slate, *games})
 
         # Every box score read, with whether its game has tipped, for the
         # availability log (see _record_availability).
         read: dict[str, tuple[dict, bool]] = {}
-        # The newest stored snapshot of each game, loaded if a box score is missing.
-        latest: dict | None = None
         first_error: Exception | None = None
 
         started = time.monotonic()
-        with closing(self._read_box_scores(list(listed))) as box_scores:
+        with closing(self._read_box_scores(games)) as box_scores:
             for game_id, box, error in box_scores:
-                game = listed[game_id]
-
                 if error is not None:
                     # One game's read has failed for good (the extractor has
                     # already retried it). The others are still stored; the run
@@ -587,13 +504,16 @@ class LiveGameStatsPipeline(BasePipeline):
                     first_error = first_error or error
                     continue
 
+                stored = stored_state(slate.get(game_id), latest.get(game_id))
                 if not box:
-                    if latest is None:
-                        latest = LiveGameScoreSnapshot.latest_by_game(listed)
-                    self._store_without_box_score(ctx, game_date, game, latest.get(game_id))
+                    if stored["game_status"] == 1:      # the file isn't up yet
+                        ctx.increment_skipped(1, "not_started")
+                    else:
+                        ctx.increment_failed(1, "live_box_score_unavailable")
+                        ctx.log.warning("live_box_score_skip", game_id=game_id, game_status=stored["game_status"])
                     continue
 
-                state = game_state(game, box)
+                state = game_state(stored, box)
                 lines = box_score_lines(box)
                 written = store_game(game_id, game_date, state, lines, ctx.run_id)
                 ctx.increment_records(written)
@@ -610,10 +530,12 @@ class LiveGameStatsPipeline(BasePipeline):
                         if final:
                             ctx.log.info("live_final_lines_stored", game_id=game_id, lines=final)
         games_seconds = time.monotonic() - started
+        self._open_night(ctx, game_date, {
+            game_id: teams for game_id, teams in slate.items() if game_id not in latest and game_id not in read})
 
-        # In the scoreboard's order, whichever read came back first.
+        # In the order asked, whichever read came back first.
         self._record_availability(
-            ctx, game_date, [(game_id, *read[game_id]) for game_id in listed if game_id in read]
+            ctx, game_date, [(game_id, *read[game_id]) for game_id in games if game_id in read]
         )
 
         ctx.log.info(
@@ -621,7 +543,6 @@ class LiveGameStatsPipeline(BasePipeline):
             game_date=str(game_date),
             records_processed=ctx.records_processed,
             box_scores_read=len(read),
-            scoreboard_seconds=round(scoreboard_seconds, 3),
             games_seconds=round(games_seconds, 3),
         )
 
@@ -668,33 +589,15 @@ class LiveGameStatsPipeline(BasePipeline):
             readers.shutdown(wait=False, cancel_futures=True)
 
     @staticmethod
-    def _store_without_box_score(ctx: PipelineContext, game_date: date, game: dict, latest) -> None:
-        """A game whose box score could not be had this poll: its snapshot from the scoreboard, and the count.
-
-        Before the tip there is no box score to have (the file appears about
-        half an hour ahead), and the scoreboard's 0-0 is the snapshot, as it
-        always was. Once box scores have been stored the scoreboard is the
-        older word, by up to ten minutes: its snapshot would put a point on
-        the margin line behind the ones already there, and one that says "in
-        play" after a final would start the settle margin again. So a
-        snapshot that is behind the newest one stored is not written.
-        """
-        game_id = game["game_id"]
-        status = game["game_status"]
-        if latest is not None and latest.ahead_of(game):
-            status = max(status, latest.game_status)
-        else:
-            LiveGameScoreSnapshot.record_snapshot(
-                game_id=game_id,
-                game_date=game_date,
-                game_meta=game,
-                pipeline_run_id=ctx.run_id,
-            )
-        ctx.log.warning("live_box_score_skip", game_id=game_id, game_status=status)
-        if status == 1:  # not tipped off yet: nothing to fetch
-            ctx.increment_skipped(1, "not_started")
-        else:
-            ctx.increment_failed(1, "live_box_score_unavailable")
+    def _open_night(ctx: PipelineContext, game_date: date, unseen: Mapping[str, tuple[str, str]]) -> None:
+        """Give each of the night's games that has no snapshot its first one, 0-0: from the night's first run on,
+        the sheet and the screens have every game of it, also those nobody reads for hours yet."""
+        with db.atomic():
+            for game_id, teams in unseen.items():
+                LiveGameScoreSnapshot.record_snapshot(
+                    game_id=game_id, game_date=game_date, game_meta=stored_state(teams, None),
+                    pipeline_run_id=ctx.run_id,
+                )
 
     @staticmethod
     def _record_availability(ctx: PipelineContext, game_date: date, boxes: list[tuple[str, dict, bool]]) -> None:

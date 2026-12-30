@@ -138,14 +138,14 @@ class TestJudge:
         # daily_matchup_scores dates its rows by the run, and the batch for
         # Mar 4 runs after midnight: it writes Mar 5. A newest row of Mar 4 is
         # what the Mar 3 batch left, so last night's never landed.
-        matchups = TARGETS["stats_s2.daily_matchup_scores"]
+        matchups = TARGETS["league.daily_matchup_scores"]
         assert _judge(matchups, MAR_4) == ("stale", MAR_5)
         assert _judge(matchups, MAR_5) == ("fresh", MAR_5)
         # The game-dated table beside it, after the same missed night.
         assert _judge(_target(), MAR_3) == ("stale", MAR_4)
 
     def test_the_run_date_lag_does_not_make_something_due(self):
-        matchups = TARGETS["stats_s2.daily_matchup_scores"]
+        matchups = TARGETS["league.daily_matchup_scores"]
         assert _judge(matchups, date(2025, 4, 14), due=NOTHING_DUE) == ("idle", None)
         assert _judge(matchups, None, written=None) == ("empty", None)
 
@@ -271,7 +271,7 @@ class TestTargets:
 
     def test_daily_matchup_scores_names_the_real_table(self):
         # The config said `stats_s2.daily_matchup_score` (singular) until this page.
-        assert "stats_s2.daily_matchup_scores" in TARGETS
+        assert "league.daily_matchup_scores" in TARGETS
 
     def test_the_breakout_table_is_no_longer_watched(self):
         # Its pipeline was retired 2026-12 (the Breakouts list is read off the pricing engine).

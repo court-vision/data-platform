@@ -4,7 +4,7 @@ Lineup Snapshots Pipeline — every ESPN team's lineup for each finished scoring
 ESPN keeps a per-day history of every roster: `?scoringPeriodId=N` with the
 `mRoster` view answers with each team's membership and lineup slots AS OF day
 N, for the whole league in one read. This pipeline materializes that into
-usr.lineup_snapshots once the day is over, so a past day of a matchup can show
+league.lineup_snapshots once the day is over, so a past day of a matchup can show
 the rosters that actually counted (bench told apart from starters) instead of
 today's — for the user's own team and for the opponent, who has no usr.teams
 row of his own.
@@ -356,7 +356,7 @@ class LineupSnapshotsPipeline(BasePipeline):
         name="lineup_snapshots",
         display_name="Lineup Snapshots",
         description="Every ESPN team's lineup for each finished scoring period",
-        target_table="usr.lineup_snapshots",
+        target_table="league.lineup_snapshots",
         category=PipelineCategory.POST_GAME,
         trigger_slug="lineup-snapshots",
         # daily_matchup_scores' ESPN gate is what waits for ESPN's nightly flip;

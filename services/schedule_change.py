@@ -2,7 +2,7 @@
 A change to the NBA's schedule (a game added, dropped or moved to another day or time), however it was stored,
 and what follows from one: the pricing engine is poked, and what is timed by a tip-off is looked at again.
 
-nba.games has no column that says when a game moved, and three things write it: the weekly read of the whole
+nba.games has no column that says when a game moved, and three things write it: the daily read of the whole
 schedule (the schedule source), a night's own game-schedule run, and the postseason's box scores. So each
 keeps a mark, "<day> <digest>": how every game from that day on read when it was last looked at. The same
 days read again say whether any of them has moved since, whatever day it is by then.

@@ -90,7 +90,7 @@ describe("describeSeason", () => {
 
 describe("splitTable", () => {
   test("schema and name", () => {
-    expect(splitTable("stats_s2.daily_matchup_scores")).toEqual({ schema: "stats_s2", name: "daily_matchup_scores" })
+    expect(splitTable("league.daily_matchup_scores")).toEqual({ schema: "league", name: "daily_matchup_scores" })
     expect(splitTable("bare")).toEqual({ schema: "", name: "bare" })
   })
 })

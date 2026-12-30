@@ -53,7 +53,7 @@ export function rangeMs(range: TimelineRange): number {
 /** gofer's jobs in display order. The batch three always get a lane;
  * the rest appear when they have fired inside the window. */
 export const LANES = [
-  "pre-game", "live-stats", "post-game", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
+  "pre-game", "live-stats", "post-game", "live-games", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
   "availability", "late-scratch", "news", "news-claims", "scheduled-pickups", "stream-lanes", "dime-checkins", "dime-asks",
   "player-profiles", "schedule-sync", "playoffs", "preseason-market", "metrics-morning", "metrics-clean-up",
 ] as const
