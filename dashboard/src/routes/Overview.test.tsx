@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
 
 import { latencyQuery } from "@/hooks/useLatency"
-import { metricsNowQuery, metricsQuery } from "@/hooks/useMetrics"
+import { hardwareQuery, metricsNowQuery, metricsQuery } from "@/hooks/useMetrics"
+import type { Hardware } from "@/lib/hardware"
 import type { LatencyOverview, RouteLatency } from "@/lib/latency"
 import type { MetricAlert, MetricsOverview, MetricSummary } from "@/lib/metrics"
 import type { MetricNow, MetricsNow } from "@/lib/services"
@@ -92,15 +93,22 @@ interface Shown {
   month?: MetricsOverview
   search?: string
   routes?: LatencyOverview
+  hardware?: Hardware
+  /** The window that is still loading, while `hardware` stands in for it. */
+  loading?: Hardware["window"]
+  /** Why the chart's newest read failed. */
+  staleHardware?: Error
 }
 
-function render({ lately = now(), stale, month = days(), search = "", routes }: Shown = {}): string {
+function render({ lately = now(), stale, month = days(), search = "", routes, hardware, loading, staleHardware }: Shown = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
   if (lately instanceof Error) client.getQueryCache().build(client, { queryKey: metricsNowQuery.queryKey }).setState({ status: "error", error: lately })
   else client.setQueryData(metricsNowQuery.queryKey, lately)
   if (stale) client.getQueryCache().find({ queryKey: metricsNowQuery.queryKey })!.setState({ status: "error", error: stale })
   client.setQueryData(metricsQuery("30d").queryKey, month)
   client.setQueryData(["dashboard", "services"], { services: [{ key: "data_platform", name: "Data Platform", ok: true, version: "3f1c2ab", uptime_s: 18_540 }], fetched_at: UNTIL })
+  if (hardware) client.setQueryData(hardwareQuery(loading ?? hardware.window).queryKey, hardware)
+  if (staleHardware) client.getQueryCache().find({ queryKey: hardwareQuery("24h").queryKey })!.setState({ status: "error", error: staleHardware })
   if (routes) client.setQueryData(latencyQuery("24h", "backend").queryKey, routes)
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -224,6 +232,60 @@ describe("the service that was picked", () => {
     const html = render({ search: "?service=backend", routes: routesOf("features", [route("/lineups/week", 90)]) })
     expect(html).toContain("Loading its routes")
     expect(html).not.toContain("/lineups/week")
+  })
+})
+
+describe("all services together", () => {
+  const taken = (more: Partial<Hardware> = {}): Hardware => ({
+    window: "24h", available: true, slice_seconds: 900,
+    slices: [
+      { at: "2026-12-25T17:15:00Z", memory: null, cpu: null, services: 0 },
+      { at: "2026-12-25T17:30:00Z", memory: 1580, cpu: 31, services: 8 },
+      { at: "2026-12-25T17:45:00Z", memory: 1640, cpu: 24.4, services: 9 },
+    ],
+    ...more,
+  })
+  const block = (html: string) => html.split('<section class="block" aria-label="All services together">')[1]?.split("</section>")[0]
+
+  test("the newest numbers stand beside the lines, with how many services they add up", () => {
+    const said = block(render({ hardware: taken() }))!
+    expect([...said.matchAll(/class="value">([^<]*)</g)].map(([, value]) => value)).toEqual(["1.64 GB", "24% of a core"])
+    expect(said).toContain("The last 15 minutes · 9 services added up")
+    expect(said).toMatch(pressed("24h"))
+  })
+
+  test("it says who the sum is without: not the website, nor one asleep", () => {
+    const lately = now({ metrics: ["backend", "features"].map((service) => measured(service, "service.memory", { unit: "MB" })) })
+    const said = block(render({ lately, hardware: taken() }))!
+    expect(said).toMatch(/are without data platform, clock, .* and backboard, which haven&#x27;t said what they take in the last 24 hours\./)
+    for (const name of ["website", "sqlmate", "backend", "features"]) expect(said.split("which")[0]).not.toContain(name)
+    const one = now({ metrics: ["service.memory", "service.cpu"].map((metric) => measured("clock", metric)) })
+    expect(block(render({ lately: { ...one, metrics: one.metrics.slice(1) }, hardware: taken() }))!.split("which")[0]).not.toContain("clock") // its processor alone counts too
+  })
+
+  test("before anybody said anything there is no line to draw", () => {
+    const none = taken({ slices: taken().slices.slice(0, 1) })
+    expect(block(render({ hardware: none }))).toContain("No service said what it takes in this time.")
+    expect(block(render())).toContain("Adding them up")
+  })
+
+  test("a read that fails says so, and the last good lines stay", () => {
+    const said = block(render({ hardware: taken(), staleHardware: new Error("It took over 5 seconds.") }))!
+    expect(said).toContain("Could not refresh it: It took over 5 seconds. Showing the last good data.")
+    expect(said).toContain("9 services added up")
+    expect(block(render({ hardware: taken() }))).not.toContain("Could not refresh")
+  })
+
+  test("while another window loads, the lines on screen keep the name of theirs", () => {
+    const said = block(render({ search: "?hardware=7d", loading: "7d", hardware: taken() }))!
+    expect(said).toContain("the last 24h, while 7d loads")
+    expect(said).toMatch(pressed("7d"))
+    expect(block(render({ hardware: taken() }))).not.toContain("loads")
+  })
+
+  test("the window is its own, and a service that is picked takes its place", () => {
+    expect(block(render({ search: "?hardware=7d", hardware: taken({ window: "7d", slice_seconds: 86_400 }) }))).toMatch(pressed("7d"))
+    expect(block(render({ search: "?service=backend", hardware: taken() }))).toBeUndefined()
   })
 })
 

@@ -3,6 +3,7 @@ import os
 from typing import Any, Callable, TypeVar
 
 from cv_core.db import BaseModel, use_database  # noqa: F401 (this service's own tables sit on BaseModel)
+from cv_core.service_role import as_role
 from playhouse.db_url import parse
 from playhouse.pool import PooledPostgresqlExtDatabase
 
@@ -22,6 +23,8 @@ db = PooledPostgresqlExtDatabase(
     stale_timeout=settings.db_pool_stale_timeout_seconds,
     # psycopg2 connect_timeout: a dead/unreachable host fails fast (503) instead of hanging a worker
     connect_timeout=10,
+    # It may write `nba` and `league`, and no other schema: Postgres refuses the rest (the backend's migration 0102)
+    options=as_role("data_platform"),
     **parsed_url
 )
 

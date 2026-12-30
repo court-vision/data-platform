@@ -21,6 +21,9 @@ from typing import Any, Iterable, Mapping, Optional
 
 from db.base import db
 from schemas.metrics import (
+    Hardware,
+    HardwareSlice,
+    HardwareWindow,
     MetricAlert,
     MetricDay,
     MetricDetail,
@@ -44,6 +47,7 @@ LATEST_POINTS = 100
 REASONS = 20
 CLOSED_ALERTS = 100
 HOURS = 24
+SLICE = timedelta(minutes=15)       # a service says what it takes every five minutes: long enough that none is missing by chance
 # gofer's watcher says how each service is every ten minutes, and at once when that changes. After two that didn't come we
 # don't know: the watcher or the metrics proxy is silent, not the service.
 UP_FOR = timedelta(minutes=25)
@@ -183,6 +187,34 @@ WHERE {_LATELY} AND ((service = 'watcher' AND metric = 'service.up')
 ORDER BY service, subject, at DESC
 """
 
+# What every container takes, a service's own word for itself and data-platform's for Postgres. Each service counts once in a
+# slice or a day, with the mean of what it said: added up as they are, one that spoke three times would count for three.
+_MEMORY = ("service.memory", "database.memory")
+_CPU = ("service.cpu", "database.cpu")
+
+_HARDWARE_SQL = """
+SELECT slice, sum(mean) FILTER (WHERE metric = ANY(%(memory)s)), sum(mean) FILTER (WHERE metric = ANY(%(cpu)s)),
+       count(DISTINCT (service, split_part(metric, '.', 1)))
+FROM ({means}) AS said
+GROUP BY slice
+"""
+# By service and by metric, as the points' index has them, so that nobody else's are read.
+_HARDWARE_LATELY_SQL = _HARDWARE_SQL.format(means=f"""
+    SELECT ceil(extract(epoch FROM p.at - %(since)s) / %(seconds)s)::int - 1 AS slice, p.service, p.metric, avg(p.value) AS mean
+    FROM ops.metrics AS m
+    CROSS JOIN LATERAL (
+        SELECT * FROM ops.metric_points WHERE service = m.service AND metric = m.name AND {_LATELY} AND value IS NOT NULL
+    ) AS p
+    WHERE m.name = ANY(%(memory)s || %(cpu)s)
+    GROUP BY 1, 2, 3
+""")
+_HARDWARE_DAYS_SQL = _HARDWARE_SQL.format(means="""
+    SELECT day AS slice, service, metric, sum(total) / sum("values") AS mean
+    FROM ops.metric_days
+    WHERE day >= %(since)s AND day <= %(until)s AND metric = ANY(%(memory)s || %(cpu)s) AND "values" > 0
+    GROUP BY 1, 2, 3
+""")
+
 _UNITS_SQL = "SELECT service, name, unit FROM ops.metrics WHERE gone_at IS NULL ORDER BY service, name"
 
 
@@ -289,6 +321,30 @@ def build_now(now: Optional[datetime] = None) -> MetricsNow:
             found.up = _up(bounds, until)
             found.metrics = _lately(bounds, units)
             found.alerts = _open_alerts()
+    return found
+
+
+def build_hardware(window: HardwareWindow, now: Optional[datetime] = None) -> Hardware:
+    """What every service took together: of the last 24 hours a quarter of an hour at a time, from the points, and of more
+    than that a day at a time, from the daily totals."""
+    until = now or datetime.now(timezone.utc)
+    asked: dict[str, Any] = {"memory": list(_MEMORY), "cpu": list(_CPU)}
+    starts: dict[Any, datetime]
+    if window == "24h":
+        length, since = SLICE, until - timedelta(hours=HOURS)
+        starts = {nth: since + nth * SLICE for nth in range(timedelta(hours=HOURS) // SLICE)}
+        sql, asked = _HARDWARE_LATELY_SQL, {**asked, "since": since, "until": until, "seconds": SLICE.total_seconds()}
+    else:
+        length, days = timedelta(days=1), window_days(window, until)
+        starts = {day: datetime.combine(day, time.min, timezone.utc) for day in days}
+        sql, asked = _HARDWARE_DAYS_SQL, {**asked, "since": days[0], "until": days[-1]}
+    found = Hardware(window=window, available=metrics_available(), slice_seconds=int(length.total_seconds()))
+    if found.available:
+        with snapshot():
+            said = {slice_: rest for slice_, *rest in db.execute_sql(sql, asked)}
+        for slice_, at in starts.items():
+            memory, cpu, services = said.get(slice_, (None, None, 0))
+            found.slices.append(HardwareSlice(at=at, memory=memory, cpu=cpu, services=services))
     return found
 
 

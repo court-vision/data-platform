@@ -2,7 +2,8 @@
 The pipeline routes keep their blocking work off the event loop.
 
 post-game, live-stats, availability and daily-rankings are `async def`, so they run
-on the private process's one event loop, next to /health and cron-run ingestion. Until 2026-10 live-stats called the NBA scoreboard (a sync
+on the private process's one event loop, next to /health and cron-run ingestion. So does the live loop's own read
+(api/v1/live_games.py). Until 2026-10 live-stats called the NBA scoreboard (a sync
 retry that sleeps 2-30 s between attempts) and Peewee inline, and the post-game
 gate did the same plus an ESPN request: on game nights the loop stalled 0.3-8 s
 per call, which was about 21 false /health 503s and slow pickup ticks in a week.
@@ -28,19 +29,21 @@ from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from freezegun import freeze_time
 
-from api.v1 import pipelines as pipelines_api
+from api.v1 import live_games as live_games_api, pipelines as pipelines_api
 from db.base import db
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.pipeline_batch import PipelineBatch
 from cv_core.db.models.pipeline_run import PipelineRun
-from pipelines import live_game_stats
 from pipelines.availability import Slate
 from pipelines.extractors.nba_api import NBAApiExtractor
-from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames
+from pipelines.live_game_stats import LiveGameStatsPipeline
 from schemas.common import ApiStatus
 from schemas.flows import NightState
+from schemas.live_stats import LiveGames
 from schemas.pipeline import PipelineResult
+from services import live_games
+from services.live_games import Asked, Standing
 
 GAME_DATE = date(2026, 3, 4)
 # The real batch runner; the fixture swaps the module's copy for a no-op.
@@ -97,6 +100,7 @@ def blocking(monkeypatch):
         return await asyncio.to_thread(fn, *args, **kwargs)
 
     monkeypatch.setattr(pipelines_api, "run_in_db_thread", thread_hop)
+    monkeypatch.setattr(live_games_api, "run_in_db_thread", thread_hop)
 
     def tripwire(name):
         def call(*args, **kwargs):
@@ -115,8 +119,6 @@ def blocking(monkeypatch):
         return None
 
     monkeypatch.setattr(pipelines_api, "_run_pipelines_background", no_background)
-    # Where the night stands, on every live-stats answer once the games start
-    calls.fake(pipelines_api, "night_state", lambda night, final: NightState(night=night, final=final))
     return calls
 
 
@@ -124,17 +126,22 @@ def blocking(monkeypatch):
 def client():
     app = FastAPI()
     app.include_router(pipelines_api.router, prefix="/v1/internal")
+    app.include_router(live_games_api.router, prefix="/v1/internal")
     # Build the routes' dependants before freeze_time swaps `date` for FakeDate
     # (see tests/api/test_post_game_batch.py).
     list(iter_route_contexts(app.routes))
     return TestClient(app)
 
 
-def _post(client, slug: str):
+def _call(client, method: str, path: str, **sent):
     token = os.environ.get("PIPELINE_API_TOKEN", "test-token")
-    res = client.post(f"/v1/internal/pipelines/{slug}", headers={"Authorization": f"Bearer {token}"})
+    res = client.request(method, f"/v1/internal/{path}", headers={"Authorization": f"Bearer {token}"}, **sent)
     assert res.status_code == 200, res.text
     return res.json()
+
+
+def _post(client, slug: str):
+    return _call(client, "POST", f"pipelines/{slug}")
 
 
 def _assert_off_the_loop(blocking: Blocking, expected: set[str]) -> None:
@@ -177,33 +184,18 @@ def test_the_dispatched_batch_checks_dependencies_off_the_loop(blocking, monkeyp
     _assert_off_the_loop(blocking, {"PipelineRun.was_successful_on_date"})
 
 
-def _live_stats_fakes(blocking: Blocking, *, db_games: bool, stored: StoredFinalGames):
-    if db_games:
-        blocking.fake(
-            Game, "get_games_on_date", [Game(game_id="a"), Game(game_id="b")], kind="classmethod"
-        )
-        blocking.fake(Game, "get_earliest_game_time_on_date", time(19, 0), kind="classmethod")
-    else:
-        blocking.fake(Game, "get_games_on_date", [], kind="classmethod")
-        blocking.fake(
-            NBAApiExtractor,
-            "get_scoreboard_games",
-            [{"game_id": "0042500101", "game_status": 2}],
-            kind="method",
-        )
-    # No live row, so the endpoint goes on to read the stored finals too.
-    blocking.fake(live_game_stats, "live_rows_open", False)
-    blocking.fake(live_game_stats, "stored_final_games", stored)
-    blocking.fake(NBAApiExtractor, "check_all_games_final", True, kind="method")
+@pytest.mark.api
+@pytest.mark.parametrize("path", ["pipelines/live-stats", "live-games/nba"])
+def test_a_live_read_leaves_the_loop_free(client, blocking, path):
+    """It is called every few seconds for hours. The pipeline's own run hops to a thread inside
+    BasePipeline.run; its stand-in only counts that it was started."""
+    blocking.fake(live_games, "due", ["a"])
+    blocking.fake(live_games, "held_to_tonight", Asked(GAME_DATE, {"a": None}, ["a"], frozenset({"a"}), True))
+    blocking.fake(live_games, "stand", Standing({"a": "on"}, over=False))
     blocking.fake(LivePlayerStats, "finalize_stale_by_time", 0, kind="classmethod")
-    blocking.fake(LivePlayerStats, "finalize_stale_games", 0, kind="classmethod")
-    # The night as the run left it, read back for the live wire (services/live_sheet.py).
-    blocking.fake(
-        pipelines_api, "live_sheet", {"game_date": "2026-03-04", "written_at": None, "games": [], "lines": []}
-    )
-
-    # The pipeline's own run hops to a thread inside BasePipeline.run; this
-    # stand-in only counts that it was started.
+    blocking.fake(live_games_api, "live_sheet", {"game_date": "2026-03-04", "written_at": None, "games": [], "lines": []})
+    blocking.fake(live_games_api, "plays_due", [])
+    blocking.fake(live_games_api, "night_state", NightState(night=GAME_DATE, final=False))
     runs: list[date] = []
 
     async def run(self, date_override=None, options=None, nba_date=None):
@@ -213,58 +205,32 @@ def _live_stats_fakes(blocking: Blocking, *, db_games: bool, stored: StoredFinal
         )
 
     blocking.monkeypatch.setattr(LiveGameStatsPipeline, "run", run)
-    return runs
+    with freeze_time("2026-03-05T01:00:00Z"):
+        body = _call(client, "POST", path, json={"games": ["a"]})
 
-
-NOT_SETTLED = StoredFinalGames(frozenset({"a", "b"}), frozenset({"a"}), False)
+    assert runs == [GAME_DATE] and body["data"]["games"][0]["stands"] == "on"
+    _assert_off_the_loop(blocking, {
+        *(["services.live_games.due"] if path == "pipelines/live-stats" else []),
+        "services.live_games.held_to_tonight",
+        "services.live_games.stand",
+        "LivePlayerStats.finalize_stale_by_time",
+        "api.v1.live_games.live_sheet",
+        "api.v1.live_games.plays_due",
+        "api.v1.live_games.night_state",
+    })
 
 
 @pytest.mark.api
-def test_live_stats_reads_the_schedule_scoreboard_and_finalizes_off_the_loop(client, blocking):
-    runs = _live_stats_fakes(blocking, db_games=True, stored=NOT_SETTLED)
+def test_the_list_of_games_is_read_off_the_loop(client, blocking):
+    """It may read the NBA's schedule file, which takes seconds."""
+    def coming(_now):
+        blocking.record("the list")
+        return LiveGames(games=[])
 
-    # 20:00 ET, after a 19:00 ET first tip.
-    with freeze_time("2026-03-05T01:00:00Z"):
-        body = _post(client, "live-stats")
+    blocking.monkeypatch.setitem(live_games_api.COMING, "nba", coming)
 
-    assert runs == [GAME_DATE]
-    assert body["data"]["all_games_complete"] is True
-    _assert_off_the_loop(
-        blocking,
-        {
-            "Game.get_games_on_date",
-            "Game.get_earliest_game_time_on_date",
-            "pipelines.live_game_stats.live_rows_open",
-            "pipelines.live_game_stats.stored_final_games",
-            "NBAApiExtractor.check_all_games_final",
-            "LivePlayerStats.finalize_stale_by_time",
-            "LivePlayerStats.finalize_stale_games",
-            "api.v1.pipelines.live_sheet",
-        },
-    )
-
-
-@pytest.mark.api
-def test_live_stats_scoreboard_fallback_runs_off_the_loop(client, blocking):
-    """No games in nba.games (an unscheduled playoff round): the scoreboard is asked instead."""
-    runs = _live_stats_fakes(blocking, db_games=False, stored=NOT_SETTLED)
-
-    with freeze_time("2026-03-05T01:00:00Z"):
-        _post(client, "live-stats")
-
-    assert runs == [GAME_DATE]
-
-    _assert_off_the_loop(
-        blocking,
-        {
-            "Game.get_games_on_date",
-            "NBAApiExtractor.get_scoreboard_games",
-            "pipelines.live_game_stats.live_rows_open",
-            "pipelines.live_game_stats.stored_final_games",
-            "NBAApiExtractor.check_all_games_final",
-            "api.v1.pipelines.live_sheet",
-        },
-    )
+    assert _call(client, "GET", "live-games/nba")["data"]["games"] == []
+    _assert_off_the_loop(blocking, {"the list"})
 
 
 @pytest.mark.api

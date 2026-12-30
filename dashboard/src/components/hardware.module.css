@@ -1,0 +1,120 @@
+/*
+ * The memory and processor of all services together: two lines, one above the
+ * other, each on its own scale from zero, over one time axis and one cursor.
+ * The plots are drawn 100 by 100 and stretched, so what must keep its shape
+ * (the dot, every word) is HTML over them.
+ */
+
+.figure {
+  --axis: 52px;
+}
+
+.chart {
+  display: grid;
+  gap: 14px;
+  outline-offset: 6px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 8px var(--axis);
+}
+
+.label {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.value {
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.row {
+  display: flex;
+  height: 92px;
+}
+
+.axis {
+  position: relative;
+  width: var(--axis);
+  flex-shrink: 0;
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.tick {
+  position: absolute;
+  right: 8px;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+.plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  touch-action: pan-y;
+}
+
+.plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--text-3);
+}
+
+.dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.times {
+  position: relative;
+  height: 12px;
+  margin: -6px 0 0 var(--axis);
+  font-family: var(--desk-mono), ui-monospace, monospace;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.time {
+  position: absolute;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.caption {
+  margin: 0 0 0 var(--axis);
+}

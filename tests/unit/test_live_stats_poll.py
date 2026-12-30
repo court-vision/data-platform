@@ -2,11 +2,9 @@
 One live-stats poll, without a database: what it takes as each game's state,
 how it reads the night's box scores, and what one bad read costs.
 
-The scoreboard file moves about once in ten minutes and the box scores every
-few seconds (pipelines/live_game_stats.py), so a game's clock, period, status
-and score are its box score's; the scoreboard fills in what a box score does
-not carry. The box scores are read together, and each game is stored as its
-read comes back.
+A game's clock, period, status and score are its box score's; what is stored
+fills in what a box score does not carry. The box scores are read together, and
+each game is stored as its read comes back.
 
 The writers are captured rather than run. The same polls against Postgres are
 tests/integration/test_live_stats_box_score_state.py.
@@ -15,17 +13,25 @@ tests/integration/test_live_stats_box_score_state.py.
 from __future__ import annotations
 
 import threading
+from contextlib import nullcontext
 from datetime import date, datetime
 
 import pytest
 
 from core.settings import settings
 from cv_core.db.models.nba import LiveGameScoreSnapshot, LivePlayerStats
+from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot, clock_seconds
 from pipelines import live_game_stats
 from pipelines.availability import WriteResult
 from pipelines.context import PipelineContext
-from pipelines.live_game_stats import LiveGameStatsPipeline, StoredFinalGames, box_score_teams, game_state
+from pipelines.live_game_stats import (
+    LiveGameStatsPipeline,
+    StoredFinalGames,
+    box_score_teams,
+    game_state,
+    stored_state,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -33,10 +39,10 @@ GAME_DATE = date(2026, 3, 4)
 KNICKS, LAKERS, SUNS = "0022500901", "0022500902", "0022500903"
 
 
-def _listed(game_id: str = KNICKS, status: int = 2, period: int = 1, clock: str = "PT00M00.00S",
-            home: int = 28, away: int = 25) -> dict:
+def _state(status: int = 2, period: int = 1, clock: str = "PT00M00.00S", home: int = 28, away: int = 25) -> dict:
+    """A game as the tables have it (`stored_state`)."""
     return {
-        "game_id": game_id, "game_status": status, "period": period, "game_clock": clock,
+        "game_status": status, "period": period, "game_clock": clock,
         "home_team": "NYK", "away_team": "BOS", "home_score": home, "away_score": away,
     }
 
@@ -58,70 +64,61 @@ def _player(person_id: int, points: int = 10) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# game_state: the box score's word, the scoreboard's for the rest
+# game_state: the box score's word, what is stored for the rest
 # ---------------------------------------------------------------------------
 
 
 def test_the_box_score_is_the_games_clock_period_status_and_score() -> None:
-    state = game_state(_listed(), _box())
-
-    assert state == {
-        "game_id": KNICKS, "game_status": 2, "period": 2, "game_clock": "PT04M41.00S",
+    assert game_state(_state(), _box()) == {
+        "game_status": 2, "period": 2, "game_clock": "PT04M41.00S",
         "home_team": "NYK", "away_team": "BOS", "home_score": 49, "away_score": 51,
     }
 
 
-def test_without_a_box_score_the_scoreboard_is_the_game() -> None:
-    listed = _listed()
-    assert game_state(listed, None) == listed
-    assert game_state(listed, {}) == listed
-    assert game_state(listed, None) is not listed
-
-
 @pytest.mark.parametrize(
-    ("listed", "box", "status"),
+    ("stored", "box", "status"),
     [
-        (1, 2, 2),   # tipped: the scoreboard says "scheduled" for minutes yet
+        (1, 2, 2),   # tipped
         (2, 3, 3),   # the buzzer
-        (3, 2, 3),   # a box score that has not said final yet
+        (3, 2, 2),   # taken back after a review
         (1, 1, 1),
         (2, None, 2),
         (3, "Final", 3),
     ],
 )
-def test_the_status_is_the_later_of_the_two(listed, box, status) -> None:
-    assert game_state(_listed(status=listed), {**_box(), "gameStatus": box})["game_status"] == status
+def test_the_status_is_the_box_scores_wherever_it_says_one(stored, box, status) -> None:
+    assert game_state(_state(status=stored), {**_box(), "gameStatus": box})["game_status"] == status
 
 
 def test_the_final_box_score_clears_the_clock() -> None:
-    state = game_state(_listed(status=2, period=4, clock="PT05M00.00S"), _box(3, 4, "", 110, 106))
+    state = game_state(_state(status=2, period=4, clock="PT05M00.00S"), _box(3, 4, "", 110, 106))
     assert (state["game_status"], state["game_clock"], state["home_score"], state["away_score"]) == (3, "", 110, 106)
 
 
-def test_a_field_the_box_score_lacks_stays_the_scoreboards() -> None:
-    """Each on its own presence, bar the two scores: one team's points from each file is no margin at all."""
+def test_a_field_the_box_score_lacks_stays_as_stored() -> None:
+    """Each on its own presence, bar the two scores: one team's points from each is no margin at all."""
     box = {"homeTeam": {"score": 74, "players": []}, "awayTeam": {"players": []}}
-    state = game_state(_listed(period=3, clock="PT07M00.00S", home=70, away=66), box)
+    state = game_state(_state(period=3, clock="PT07M00.00S", home=70, away=66), box)
 
     assert (state["game_status"], state["period"], state["game_clock"]) == (2, 3, "PT07M00.00S")
     assert (state["home_score"], state["away_score"]) == (70, 66)
     assert (state["home_team"], state["away_team"]) == ("NYK", "BOS")
 
 
+def test_what_is_stored_of_a_game_is_its_newest_snapshot_or_nothing_yet() -> None:
+    assert stored_state(("SAS", "DAL"), None) == {
+        "home_team": "SAS", "away_team": "DAL", "home_score": 0, "away_score": 0,
+        "period": None, "game_clock": None, "game_status": 1,
+    }
+    state = stored_state(("SAS", "DAL"), LatestSnapshot(2, 3, "PT07M00.00S", 70, 66, datetime(2026, 3, 5, 2, 0)))
+    assert (state["home_team"], state["game_status"], state["period"], state["game_clock"]) == ("SAS", 2, 3, "PT07M00.00S")
+    assert (state["home_score"], state["away_score"]) == (70, 66)
+    assert stored_state(None, None)["home_team"] == ""      # a preseason game: its box score names the teams
+
+
 def _stored(status: int, period: int, score: int, clock: str | None = None) -> LatestSnapshot:
     """A stored snapshot with `score` points on the board, all of them the home team's: only the sum counts here."""
     return LatestSnapshot(status, period, clock, score, 0, datetime(2026, 3, 5, 1, 0))
-
-
-def test_a_snapshot_is_ahead_of_an_older_word_on_the_game() -> None:
-    stored = _stored(2, 2, 100)
-    assert stored.ahead_of(_listed(status=1, period=2, home=50, away=50))
-    assert stored.ahead_of(_listed(status=2, period=1, home=50, away=50))
-    assert stored.ahead_of(_listed(status=2, period=2, home=49, away=50))
-    assert not stored.ahead_of(_listed(status=2, period=2, home=50, away=50))
-    assert not stored.ahead_of(_listed(status=3, period=4, home=110, away=106))
-    # Before the tip the scoreboard has no period and no score.
-    assert not _stored(1, 0, 0).ahead_of({"game_status": 1, "period": 0, "home_score": None})
 
 
 @pytest.mark.parametrize(
@@ -131,22 +128,6 @@ def test_a_snapshot_is_ahead_of_an_older_word_on_the_game() -> None:
 )
 def test_a_game_clock_is_the_seconds_left_in_its_period(clock, seconds) -> None:
     assert clock_seconds(clock) == seconds
-
-
-def test_level_in_play_the_clock_says_which_word_is_the_older() -> None:
-    """A stretch with no score: the scoreboard can match the stored period and points and still be minutes behind."""
-    stored = _stored(2, 3, 150, "PT06M30.00S")
-    level = {"status": 2, "period": 3, "home": 76, "away": 74}
-
-    assert stored.ahead_of(_listed(clock="PT08M00.00S", **level))
-    assert not stored.ahead_of(_listed(clock="PT06M30.00S", **level))
-    assert not stored.ahead_of(_listed(clock="PT05M10.00S", **level))
-    # A clock that cannot be read settles nothing, whichever side lacks it.
-    assert not stored.ahead_of(_listed(clock="", **level))
-    assert not _stored(2, 3, 150).ahead_of(_listed(clock="PT08M00.00S", **level))
-    # Nor does a final's: its snapshots have to keep coming for the game to settle.
-    final = _stored(3, 4, 216, "PT00M00.00S")
-    assert not final.ahead_of(_listed(status=3, period=4, clock="PT00M01.20S", home=110, away=106))
 
 
 # ---------------------------------------------------------------------------
@@ -168,27 +149,26 @@ class Poll:
     """LiveGameStatsPipeline.execute over a faked NBA, its writes captured."""
 
     def __init__(self, monkeypatch):
-        self.scoreboard: list[dict] = []
+        self.slate: dict[str, tuple[str, str]] = {}               # nba.games for the night: game id -> its teams
         self.boxes: dict = {}
         self.read: list[str] = []
         self.stored: dict[str, tuple[dict, list[dict]]] = {}      # game id -> (state, lines)
-        self.scoreboard_snapshots: list[dict] = []
+        self.first_snapshots: list[dict] = []
         self.handed: list[list] = []
         self.latest: dict[str, LatestSnapshot] = {}
-        self.latest_reads = 0
         self.final_lines: dict[str, tuple[list[dict], dict[int, str]]] = {}   # game id -> (lines, teams)
 
         monkeypatch.setattr(LivePlayerStats, "delete", classmethod(lambda cls: _NoRows()))
         monkeypatch.setattr(LiveGameScoreSnapshot, "delete", classmethod(lambda cls: _NoRows()))
-        monkeypatch.setattr(
-            live_game_stats, "stored_final_games",
-            lambda _d, settle_minutes=None: StoredFinalGames(frozenset(), frozenset(), False),
-        )
+        monkeypatch.setattr(Game, "get_games_on_date", classmethod(
+            lambda cls, _d: [Game(game_id=game_id, home_team=home, away_team=away)
+                             for game_id, (home, away) in self.slate.items()]))
+        monkeypatch.setattr(live_game_stats.db, "atomic", nullcontext)
         monkeypatch.setattr(live_game_stats, "store_game", self._store_game)
         monkeypatch.setattr(live_game_stats, "store_final_lines", self._store_final_lines)
         monkeypatch.setattr(
             LiveGameScoreSnapshot, "record_snapshot",
-            classmethod(lambda cls, game_meta, **kw: self.scoreboard_snapshots.append(game_meta)),
+            classmethod(lambda cls, game_meta, **kw: self.first_snapshots.append(game_meta)),
         )
         monkeypatch.setattr(LiveGameScoreSnapshot, "latest_by_game", classmethod(self._latest_by_game))
         monkeypatch.setattr(
@@ -205,7 +185,6 @@ class Poll:
         return len(lines)
 
     def _latest_by_game(self, _cls, game_ids):
-        self.latest_reads += 1
         return {game_id: self.latest[game_id] for game_id in game_ids if game_id in self.latest}
 
     def box_score(self, game_id):
@@ -215,11 +194,12 @@ class Poll:
             raise box
         return box
 
-    def run(self) -> PipelineContext:
+    def run(self, named: bool = True) -> PipelineContext:
+        """One poll, asked for every game there is a box score of (or for none in particular)."""
         pipeline = LiveGameStatsPipeline()
-        pipeline.nba_extractor.get_scoreboard_games = lambda _d: [dict(game) for game in self.scoreboard]
         pipeline.nba_extractor.get_live_box_score = self.box_score
-        ctx = PipelineContext("live_game_stats", nba_date=GAME_DATE)
+        ctx = PipelineContext("live_game_stats", nba_date=GAME_DATE,
+                              options={"games": list(self.boxes)} if named else {})
         pipeline.execute(ctx)
         return ctx
 
@@ -230,7 +210,6 @@ def poll(monkeypatch) -> Poll:
 
 
 def _three_games(poll: Poll) -> None:
-    poll.scoreboard = [_listed(game_id) for game_id in (KNICKS, LAKERS, SUNS)]
     poll.boxes = {
         KNICKS: _box(2, 2, "PT04M41.00S", 49, 51, [_player(1)]),
         LAKERS: _box(2, 3, "PT11M02.00S", 60, 58, [_player(2)]),
@@ -249,8 +228,6 @@ def test_each_game_is_stored_under_its_own_box_scores_state(poll) -> None:
         KNICKS: (2, 2, "PT04M41.00S"), LAKERS: (2, 3, "PT11M02.00S"), SUNS: (3, 4, ""),
     }
     assert [line["player_id"] for _, lines in poll.stored.values() for line in lines].count(1) == 1
-    # No snapshot of the scoreboard's, and no look at the stored ones, while every box score is in.
-    assert poll.scoreboard_snapshots == [] and poll.latest_reads == 0
 
 
 def test_a_final_game_goes_to_the_game_log_with_its_teams_and_a_live_one_does_not(poll) -> None:
@@ -284,7 +261,7 @@ def test_the_nights_box_scores_are_read_together(poll) -> None:
             on_the_wire.wait()  # every read is out before any comes back
             return boxes[game_id]
 
-    poll.boxes = Held()
+    poll.boxes = Held(boxes)
 
     assert poll.run().records_processed == 3
     assert sorted(poll.read) == [KNICKS, LAKERS, SUNS]
@@ -318,7 +295,7 @@ def test_one_worker_reads_them_in_turn_on_the_polls_thread(poll, monkeypatch) ->
             readers.add(threading.current_thread())
             return boxes[game_id]
 
-    poll.boxes = Watched()
+    poll.boxes = Watched(boxes)
 
     assert poll.run().records_processed == 3
     assert poll.read == [KNICKS, LAKERS, SUNS]
@@ -326,9 +303,8 @@ def test_one_worker_reads_them_in_turn_on_the_polls_thread(poll, monkeypatch) ->
 
 
 def test_a_slow_box_score_holds_up_no_other_games_write(poll, monkeypatch) -> None:
-    """Each game is stored as its read comes back; they are handed on in the scoreboard's order all the same."""
+    """Each game is stored as its read comes back; they are handed on in the order asked all the same."""
     _three_games(poll)
-    poll.scoreboard = [_listed(game_id, status=1) for game_id in (KNICKS, LAKERS, SUNS)]
     poll.boxes[LAKERS] = _box(1, 0, "", 0, 0, [])       # the file is up before the tip
     boxes = dict(poll.boxes)
     others_stored = threading.Event()
@@ -348,7 +324,7 @@ def test_a_slow_box_score_holds_up_no_other_games_write(poll, monkeypatch) -> No
                 assert others_stored.wait(5), "the other two games waited for this read"
             return boxes[game_id]
 
-    poll.boxes = SlowKnicks()
+    poll.boxes = SlowKnicks(boxes)
     poll.run()
 
     assert list(poll.stored) == [LAKERS, SUNS, KNICKS] or list(poll.stored) == [SUNS, LAKERS, KNICKS]
@@ -373,35 +349,34 @@ def test_one_games_failed_read_still_stores_the_others_then_fails_the_run(poll, 
     assert [game_id for game_id, _, _ in handed] == [LAKERS, SUNS]
 
 
-def test_before_the_tip_a_game_with_no_box_score_keeps_its_scoreboard_snapshot(poll) -> None:
-    poll.scoreboard = [_listed(KNICKS, 1, 0, "", 0, 0), _listed(LAKERS, 1, 0, "", 0, 0)]
-    poll.latest = {KNICKS: _stored(1, 0, 0)}     # LAKERS has never been seen
+def test_the_nights_first_poll_gives_every_game_of_it_a_snapshot(poll) -> None:
+    """The whole night is on the sheet from the first game's first read: LAKERS and SUNS are hours off."""
+    poll.slate = {KNICKS: ("NYK", "BOS"), LAKERS: ("LAL", "POR"), SUNS: ("PHX", "SAS")}
+    poll.latest = {SUNS: _stored(1, 0, 0)}      # it has one
+    poll.boxes = {KNICKS: _box(1, 0, "", 0, 0, [])}
+
+    poll.run()
+
+    assert poll.read == [KNICKS]
+    assert [(meta["home_team"], meta["game_status"], meta["home_score"]) for meta in poll.first_snapshots] == [
+        ("LAL", 1, 0)], "KNICKS has its box score's"
+
+
+def test_a_box_score_that_is_not_up_yet_is_no_failure_and_one_of_a_tipped_game_is(poll) -> None:
+    poll.boxes = {KNICKS: None, LAKERS: None}
+    poll.latest = {LAKERS: _stored(2, 1, 10)}
 
     ctx = poll.run()
 
-    assert [snapshot["game_id"] for snapshot in poll.scoreboard_snapshots] == [KNICKS, LAKERS]
-    assert (ctx.skip_reasons, ctx.records_failed) == ({"not_started": 2}, 0)
-    assert poll.latest_reads == 1, "one read of the stored snapshots a poll, however many games lack a box score"
-    assert poll.handed == []
+    assert ctx.skip_reasons == {"not_started": 1} and ctx.failure_reasons == {"live_box_score_unavailable": 1}
+    assert poll.stored == {} and poll.handed == [], "nothing of what is stored changes without a box score"
 
 
-def test_a_missed_box_score_never_puts_a_game_back_where_the_scoreboard_has_it(poll) -> None:
-    """Its snapshot would run the margin line backward, or restart the settle margin after a final."""
-    poll.scoreboard = [_listed(KNICKS, 2, 1, "PT00M00.00S", 28, 25), _listed(LAKERS, 1, 0, "", 0, 0)]
-    poll.latest = {KNICKS: _stored(2, 2, 100), LAKERS: _stored(2, 1, 10)}
+def test_a_run_that_names_no_games_reads_tonights_that_are_not_stored(poll, monkeypatch) -> None:
+    poll.slate = {KNICKS: ("NYK", "BOS"), LAKERS: ("LAL", "POR")}
+    monkeypatch.setattr(live_game_stats, "stored_final_games",
+                        lambda _d: StoredFinalGames(frozenset({KNICKS}), False))
 
-    ctx = poll.run()
+    poll.run(named=False)
 
-    assert poll.scoreboard_snapshots == []
-    # Both have tipped by the store's account, so both are failed reads, not games yet to start.
-    assert ctx.failure_reasons == {"live_box_score_unavailable": 2} and ctx.records_skipped == 0
-
-
-def test_a_missed_box_score_takes_the_scoreboards_snapshot_once_it_has_caught_up(poll) -> None:
-    poll.scoreboard = [_listed(KNICKS, 2, 2, "PT02M00.00S", 55, 53)]
-    poll.latest = {KNICKS: _stored(2, 2, 100)}
-
-    ctx = poll.run()
-
-    assert [snapshot["home_score"] for snapshot in poll.scoreboard_snapshots] == [55]
-    assert ctx.failure_reasons == {"live_box_score_unavailable": 1}
+    assert poll.read == [LAKERS]

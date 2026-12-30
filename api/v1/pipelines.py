@@ -19,6 +19,7 @@ import httpx  # noqa: TID251 GitHub's client, for a deploy by hand
 from fastapi import APIRouter, Security, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from api.v1.live_games import read as read_live_games
 from core.job_manager import (
     get_job_manager,
     PipelineJobResult as JobResultInternal,
@@ -58,27 +59,21 @@ from schemas.pipeline import (
     PipelineJobResult,
 )
 from schemas.common import ApiStatus
-from schemas.flows import NightState
-from schemas.live_stats import LiveSheet, LiveStatsData, LiveStatsResponse
-from services import model_tuning, post_game
+from schemas.live_stats import LiveStatsResponse
+from services import live_games, model_tuning, post_game
 from services.flows_client import engine_told, poke_engine
-from services.game_plays import plays_due
-from services.live_sheet import live_sheet
-from services.night_state import night_state
 from cv_core.schedule_service import get_season_phase
 
 # Every pipeline can be run by hand here, from the ops dashboard's buttons or with curl. What runs them by
-# themselves is the durable flows (api/v1/flows.py); live-stats is the one route here that gofer's clock calls.
+# themselves is the durable flows (api/v1/flows.py), and for live-stats gofer's clock (api/v1/live_games.py).
 #
 # The routes that ask before they run (live-stats, availability) are `async def`, so
 # they run on the private process's one event loop, which they share with
 # /health, the flows' looks and cron-run ingestion. Every blocking
-# call in them goes to a worker thread: run_in_db_thread for Peewee,
-# asyncio.to_thread for the NBA scoreboard, whose sync tenacity retry sleeps
-# 2-30 s between attempts. Run inline, the live-stats gate stalled the loop
-# 0.3-8 s per call on game nights: about 21 false /health 503s and slow pickup
-# ticks in the week to 2026-10-13. tests/api/test_gate_routes_off_loop.py fails
-# a blocking call made on the loop.
+# call in them goes to a worker thread (run_in_db_thread). Run inline, the
+# live-stats route stalled the loop 0.3-8 s per call on game nights: about 21
+# false /health 503s and slow pickup ticks in the week to 2026-10-13.
+# tests/api/test_gate_routes_off_loop.py fails a blocking call made on the loop.
 router = APIRouter(prefix="/pipelines", tags=["pipelines"])
 log = get_logger("pipeline_api")
 
@@ -190,7 +185,7 @@ async def trigger_lineup_snapshots(
     Trigger the lineup snapshots pipeline.
 
     Captures every ESPN team's lineup for each finished scoring period
-    (usr.lineup_snapshots). Production reaches it through the post-game batch,
+    (league.lineup_snapshots). Production reaches it through the post-game batch,
     where it waits for daily_matchup_scores (whose ESPN gate is what waits for
     ESPN's nightly flip); this direct trigger skips that dependency.
     Pass ?date=YYYY-MM-DD to re-capture one day — the stored rows are replaced
@@ -211,7 +206,7 @@ async def trigger_move_ledger(
     """
     Trigger the move ledger pipeline.
 
-    Asks the backend to rebuild the move ledger (usr.move_outcomes) of every
+    Asks the backend to rebuild the move ledger (league.move_outcomes) of every
     league with a recent lineup snapshot: each add and drop, who made it, and
     what it earned. Production reaches it through the post-game batch, after
     lineup_snapshots and player_game_stats; this direct trigger skips those
@@ -365,8 +360,8 @@ async def trigger_game_start_times(
     Trigger the game start times pipeline.
 
     Loads the NBA schedule feed for settings.nba_season and upserts every
-    regular-season game's tip-off time to nba.games. Used by the pre-game,
-    post-game and live gates. The schedule source reads it weekly by itself, as
+    regular-season game's tip-off time to nba.games. Used by the pre-game
+    and post-game gates and the live games' list. The schedule source reads it daily by itself, as
     ?source=cdn does (services/source_flow.py).
     """
     result = await run_pipeline(
@@ -592,266 +587,15 @@ async def _availability_due(force: bool) -> AvailabilityDue:
 
 
 @router.post("/live-stats", response_model=LiveStatsResponse)
-async def trigger_live_stats(
-    _: str = Security(verify_pipeline_token),
-) -> LiveStatsResponse:
+async def trigger_live_stats(_: str = Security(verify_pipeline_token)) -> LiveStatsResponse:
     """
-    Read the live box scores into nba.live_player_stats, and answer with the
-    night as the run left it.
+    Read tonight's NBA games that have begun or are about to: a read by hand.
 
-    Called every 5 seconds by gofer's live-stats job while a game is on.
-    Self-gates against the game schedule: returns at once, without a run, if no
-    games are scheduled today, if it is more than 15 minutes before tip-off, or
-    once every game is final and stored. Those answers say `quiet`, and gofer
-    then asks every 15 seconds until one isn't.
-
-    After a run the answer carries the night's `sheet` (services/live_sheet.py),
-    which gofer hands to the live wire for the open screens, and names the games
-    whose plays are due (`plays_due`), which gofer then asks for on their own. It
-    also says where the night stands (`night`), once the games start and until the
-    next day: gofer hands that to the night's durable flow, whose post-game work
-    starts when every game is final and stored. The answer is part of this service's contract (schemas/live_stats.py).
+    The live loop is gofer's clock, which names its games (api/v1/live_games.py).
+    A clock from before it did calls this one, every 5 seconds and every 15 after
+    an answer that says `quiet`.
     """
-    import time
-    from datetime import datetime, timedelta
-
-    import pytz
-
-    from cv_core.db.models.nba.games import Game
-    from cv_core.db.models.nba.live_player_stats import LivePlayerStats
-    from pipelines.extractors.nba_api import NBAApiExtractor
-    from pipelines.live_game_stats import LiveGameStatsPipeline, stored_final_night
-
-    start_time = time.monotonic()
-    eastern = pytz.timezone("US/Eastern")
-    now_et = datetime.now(eastern)
-    game_date = nba_date_et(now_et)
-
-    # Check if there are any games today (DB path, covers regular season + known playoff dates).
-    # Off the event loop, this and every call below: see the note above `router`.
-    games_today = await run_in_db_thread(Game.get_games_on_date, game_date)
-    scoreboard_fallback = False
-
-    if not games_today:
-        # DB has no games for this date — may be a playoff round whose dates weren't
-        # in the static schedule file (rounds 2+ are unscheduled until bracket finalizes).
-        # Fall back to the live NBA scoreboard to check for actual games.
-        fallback_extractor = NBAApiExtractor()
-        try:
-            scoreboard_games = await asyncio.to_thread(
-                fallback_extractor.get_scoreboard_games, game_date
-            )
-        except Exception as e:
-            log.warning("live_stats_scoreboard_fallback_failed", error=str(e), game_date=str(game_date))
-            scoreboard_games = []
-
-        if not scoreboard_games:
-            log.info("live_stats_no_games", game_date=str(game_date))
-            return LiveStatsResponse(
-                status=ApiStatus.SUCCESS,
-                message=f"No games scheduled for {game_date}",
-                data=LiveStatsData(
-                    pipeline_name="live_game_stats",
-                    status="skipped",
-                    quiet=True,
-                    games_total=0,
-                    all_games_complete=True,
-                    duration_seconds=round(time.monotonic() - start_time, 3),
-                ),
-            )
-
-        # Scoreboard has games not in DB — use status to gate pre-tip-off.
-        # game_status: 1=scheduled, 2=in-progress, 3=final
-        games_count = len(scoreboard_games)
-        slate = frozenset(g["game_id"] for g in scoreboard_games)
-        if all(g["game_status"] == 1 for g in scoreboard_games):
-            log.info("live_stats_pregame_scoreboard_fallback", game_date=str(game_date), games=games_count)
-            return LiveStatsResponse(
-                status=ApiStatus.SUCCESS,
-                message=f"Games haven't started yet (scoreboard fallback).",
-                data=LiveStatsData(
-                    pipeline_name="live_game_stats",
-                    status="skipped",
-                    quiet=True,
-                    games_total=games_count,
-                    all_games_complete=False,
-                    duration_seconds=round(time.monotonic() - start_time, 3),
-                ),
-            )
-
-        scoreboard_fallback = True
-        log.info("live_stats_scoreboard_fallback", game_date=str(game_date), games=games_count)
-    else:
-        games_count = len(games_today)
-        slate = frozenset(game.game_id for game in games_today)
-
-        # Pre-tip-off gate: don't run until 15 min before first game
-        earliest_start = await run_in_db_thread(Game.get_earliest_game_time_on_date, game_date)
-        if earliest_start:
-            now_et_naive = now_et.replace(tzinfo=None)
-            earliest_dt = datetime.combine(game_date, earliest_start)
-            gate_dt = earliest_dt - timedelta(minutes=15)
-
-            if now_et_naive < gate_dt:
-                log.info(
-                    "live_stats_pregame",
-                    game_date=str(game_date),
-                    earliest_start=str(earliest_start),
-                    gate_time=str(gate_dt),
-                    current_time=str(now_et_naive),
-                )
-                return LiveStatsResponse(
-                    status=ApiStatus.SUCCESS,
-                    message=f"Games haven't started yet. First tip-off at {earliest_start} ET.",
-                    data=LiveStatsData(
-                        pipeline_name="live_game_stats",
-                        status="skipped",
-                        quiet=True,
-                        games_total=games_count,
-                        all_games_complete=False,
-                        duration_seconds=round(time.monotonic() - start_time, 3),
-                    ),
-                )
-
-    # Every game of the night is final and its final box score is stored (see
-    # stored_final_games): a run now would re-read the same box scores and
-    # rewrite the same rows, and the scoreboard check after it would say the
-    # night is over. So say that without the work. Until now every poll from
-    # the last final until the cron window closes at 4 AM ET did all of it:
-    # 531 runs after the last final of 2026-10-12, each fetching every box
-    # score and rewriting every row. No row is still live, so the finalize
-    # calls below would have nothing to do either. While a row is live the
-    # night cannot be over, and stored_final_night says so from that alone.
-    #
-    # "Every game" includes the slate gated on above. The store knows only the
-    # games a run has snapshotted, so a game on tonight's schedule that no run
-    # has listed would otherwise never be read: this answer skips the run that
-    # would list it, so every later poll would give the same answer.
-    try:
-        stored = await run_in_db_thread(stored_final_night, game_date, slate)
-    except Exception as e:
-        # A shortcut only: if it cannot be read, the full run below is still right.
-        log.warning("live_stats_stored_final_check_failed", error=str(e))
-        stored = None
-    if stored is not None and stored.complete:
-        log.info(
-            "live_stats_all_final_stored",
-            game_date=str(game_date),
-            games=len(stored.seen),
-        )
-        return LiveStatsResponse(
-            status=ApiStatus.SUCCESS,
-            message=f"All {len(stored.seen)} games final and stored for {game_date}",
-            data=LiveStatsData(
-                pipeline_name="live_game_stats",
-                status="skipped",
-                quiet=True,
-                # The games the message names: the slate and any game a run's
-                # scoreboard listed that nba.games does not have.
-                games_total=len(stored.seen),
-                all_games_complete=True,
-                duration_seconds=round(time.monotonic() - start_time, 3),
-                night=await _night_state(game_date, final=True),
-            ),
-        )
-
-    # Run the pipeline
-    # The pipeline is handed the date this endpoint gated on, rather than
-    # deriving its own. It used to compute a *Central* 6 AM cutoff while every
-    # reader of nba.live_player_stats — and this endpoint's own finalize calls
-    # below — used an Eastern one, so for one hour a day the rows were written
-    # under a date nothing would ask for.
-    pipeline = LiveGameStatsPipeline()
-    result = await pipeline.run(nba_date=game_date)
-
-    # Check if all games are final, for the full finalize below and the answer
-    nba_extractor = NBAApiExtractor()
-    try:
-        all_complete = await asyncio.to_thread(nba_extractor.check_all_games_final, game_date)
-    except Exception as e:
-        log.warning("live_stats_final_check_failed", error=str(e))
-        all_complete = False
-
-    # Time-based finalize: force any game_status=2 records with stale last_updated.
-    # Runs on EVERY trigger as a safety net, not gated on check_all_games_final.
-    time_finalized = await run_in_db_thread(
-        LivePlayerStats.finalize_stale_by_time, game_date, stale_minutes=30
-    )
-    if time_finalized:
-        log.info("live_stats_time_finalized", game_date=str(game_date), records=time_finalized)
-
-    # Full finalize when scoreboard confirms all games are done
-    if all_complete:
-        finalized = await run_in_db_thread(LivePlayerStats.finalize_stale_games, game_date)
-        if finalized:
-            log.info("live_stats_finalized_stale", game_date=str(game_date), records=finalized)
-
-    log.info(
-        "live_stats_triggered",
-        game_date=str(game_date),
-        records_processed=result.records_processed or 0,
-        all_games_complete=all_complete,
-    )
-
-    # Whether this run left every game of the night final and stored, which its answer's
-    # `night` says: the night's post-game work starts on it. Asked only when the check
-    # above found no live row (`stored` is None while one is open, and a run
-    # cannot close a game and settle it at once: a game settles minutes after its
-    # final is stored), so the polls while games are on read nothing more. Not
-    # when the check could not be read either: the next answer has it.
-    now_stored = None
-    if stored is not None:
-        try:
-            now_stored = await run_in_db_thread(stored_final_night, game_date, slate)
-        except Exception as e:
-            log.warning("live_stats_stored_final_check_failed", error=str(e))
-        if now_stored is not None and now_stored.complete:
-            log.info("live_stats_slate_final", game_date=str(game_date), games=len(now_stored.seen))
-
-    # The night as this run and the finalize steps above left it, for the live
-    # wire: gofer hands it on, and the wire streams what changed to the
-    # open screens (services/live_sheet.py). The answer is the push, so no one
-    # watches the tables. A sheet that can't be read, or doesn't hold together as
-    # one (a row that fails validation), leaves the run's answer as it was: the
-    # screens' own reads still find the rows.
-    try:
-        sheet = LiveSheet.model_validate(await run_in_db_thread(live_sheet, game_date, slate))
-    except Exception as e:
-        log.warning("live_sheet_failed", game_date=str(game_date), error=str(e))
-        sheet = None
-
-    # Whose plays gofer is to ask for next, beside this beat (POST /v1/internal/live-plays).
-    try:
-        due = await run_in_db_thread(plays_due, sheet.games) if sheet else []
-    except Exception as e:
-        log.warning("plays_due_failed", game_date=str(game_date), error=str(e))
-        due = []
-
-    return LiveStatsResponse(
-        status=result.status,
-        message=result.message,
-        data=LiveStatsData(
-            pipeline_name="live_game_stats",
-            status=result.status,
-            records_processed=result.records_processed or 0,
-            games_total=games_count,
-            all_games_complete=all_complete,
-            duration_seconds=result.duration_seconds,
-            sheet=sheet,
-            plays_due=due or None,
-            night=await _night_state(game_date, final=now_stored is not None and now_stored.complete),
-        ),
-    )
-
-
-async def _night_state(night: date, final: bool) -> Optional[NightState]:
-    """Where the night stands, for the durable flow that runs it; None when it can't be read (the next answer
-    has it)."""
-    try:
-        return await run_in_db_thread(night_state, night, final)
-    except Exception as e:
-        log.warning("night_state_failed", game_date=str(night), error=str(e)[:300])
-        return None
+    return await read_live_games(await run_in_db_thread(live_games.due, datetime.now(timezone.utc)))
 
 
 async def _run_all(job_id: str, date_override: Optional[date], pipeline_names: list[str]) -> None:

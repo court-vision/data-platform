@@ -490,7 +490,7 @@ def build_consistency_checks(
                 "play-in, playoff or Cup games on a night that is already due are"
                 " not final with a score: the nightly schedule pipeline fetches"
                 " regular-season results only, so the app shows them as scheduled"
-                " until the weekly schedule sync"
+                " until the next morning's schedule sync"
             ),
         ),
         _check(

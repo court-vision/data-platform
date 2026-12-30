@@ -643,7 +643,7 @@ class TestDailyTimingChecks:
 
     @pytest.mark.parametrize("pipeline", ["season_history", "game_start_times"])
     def test_a_pipeline_with_no_run_to_expect_has_no_check(self, pipeline):
-        """season_history is run by hand once a year, game_start_times weekly: a daily check failed them."""
+        """season_history is run by hand once a year, and game_start_times in the check's own hour: a daily check failed them."""
         assert not [check for check in DataQualityService().checks() if check.pipeline == pipeline]
 
 
