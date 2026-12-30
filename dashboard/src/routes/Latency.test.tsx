@@ -6,10 +6,11 @@ import { MemoryRouter } from "react-router"
 
 import { QuestionBlocks } from "@/components/QuestionBlocks"
 import { latencyQuery as routesQuery, questionsQuery, routeLatencyQuery as routeQuery } from "@/hooks/useLatency"
-import type { LatencyBin, LatencyOverview, LatencyWindow, RouteLatency, RouteLatencyDetail } from "@/lib/latency"
+import type { LatencyWindow } from "@/lib/latency"
+import type { Question, QuestionsOverview } from "@/lib/questions"
+import { startOf, type LatencyBin, type LatencyOverview, type RouteLatency, type RouteLatencyDetail } from "@/lib/timings"
 import { Latency } from "@/routes/Latency"
 import { LatencyRoute } from "@/routes/LatencyRoute"
-import type { Question, QuestionsOverview } from "@/lib/questions"
 import { pressed } from "@/test-helpers"
 
 const latencyQuery = (window: LatencyWindow, service = "backend") => routesQuery(window, service)
@@ -35,7 +36,7 @@ const RANKINGS: RouteLatency = {
 
 function overview(overrides: Partial<LatencyOverview> = {}): LatencyOverview {
   return {
-    service: "backend", services: ["backend"], window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true, by_day: false,
+    service: "backend", services: ["backend"], window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", by_day: false,
     totals: { requests: 1240, errors: 2, p50_ms: 9, p95_ms: 400, p99_ms: 1100, mean_ms: 18, max_ms: 1500 },
     by_service: [], timed: [], routes: [MATCHUP, RANKINGS],
     ...overrides,
@@ -130,13 +131,6 @@ describe("Latency", () => {
     expect(html).toMatch(pressed("30d"))
   })
 
-  test("before the backend writes any timings, the page says so", () => {
-    const html = render(<Latency />, "/latency?service=backend", (client) =>
-      client.setQueryData(latencyQuery("24h").queryKey, overview({ available: false, routes: [] })),
-    )
-    expect(html).toContain("No request timings yet.")
-    expect(routeNames(html)).toEqual([])
-  })
 })
 
 describe("Latency's services", () => {
@@ -272,13 +266,13 @@ function asked(question: string, overrides: Partial<Question> = {}): Question {
 
 function questions(overrides: Partial<QuestionsOverview> = {}): QuestionsOverview {
   return {
-    window: "24h", since: "2026-10-19T18:00:00Z", until: "2026-10-20T18:00:00Z", available: true,
+    window: "24h", since: startOf("24h"),
     questions: [
       asked("stream_plan", { answered: 1240, trip: { p50_ms: 60, p95_ms: 120 }, service: { p50_ms: 41, p95_ms: 95 } }),
       asked("trades_find", { answered: 9, failed: 1, not_asked: 2, trip: { p50_ms: 900, p95_ms: 2400 } }),
     ],
     failures: [
-      { at: "2026-10-20T16:10:00Z", question: "trades_find", why: "ReadTimeout", ms: 8000, detail: { league_id: 1234, team_id: 7, caller: "desk" } },
+      { at: "2026-10-20T16:10:00Z", id: "f1", service: "backend", metric: "features.answer", subject: "trades_find", outcome: "failed", stands_for: 1, why: "ReadTimeout", value: 8000, detail: { league_id: 1234, team_id: 7, caller: "desk" } },
     ],
     ...overrides,
   }
@@ -313,6 +307,13 @@ describe("Latency's questions to features", () => {
     expect(failure).toContain("league 1234 · team 7 · caller desk")
   })
 
+  test("questions that were too many to read say since when they are", () => {
+    const at = new Date(Date.parse(startOf("30d")) + 20 * 86_400_000).toISOString()
+    const html = page(questions({ window: "30d", since: at }), "30d")
+    expect(html).toContain(" (more is too much to read at once)")
+    expect(page(questions({ window: "30d", since: startOf("30d") }), "30d")).toContain("1,249 answered in the last 30d")
+  })
+
   test("a quiet window says so, and has no block of failures", () => {
     const html = page(questions({ window: "1h", questions: [], failures: [] }), "1h")
     expect(html).toContain("Nothing was asked in the last 1h.")
@@ -320,8 +321,7 @@ describe("Latency's questions to features", () => {
     expect(html).not.toContain("0 failed")
   })
 
-  test("before there are metrics, while they load, and when a refresh fails", () => {
-    expect(page(questions({ available: false, questions: [], failures: [] }))).toContain("Nothing is measured yet.")
+  test("while they load, and when a refresh fails", () => {
     expect(page(null)).toContain("Loading the questions")
     const failed = render(<QuestionBlocks data={questions()} error={new Error("Bad gateway.")} right={null} now={0} />, "/latency", () => {})
     expect(failed).toContain("Could not refresh the questions: Bad gateway.")
@@ -341,7 +341,7 @@ function bin(at: string, overrides: Partial<LatencyBin> = {}): LatencyBin {
 
 function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = {}): RouteLatencyDetail {
   return {
-    service: "backend", window, since: "2026-10-20T15:00:00Z", until: "2026-10-20T18:00:00Z", available: true, by_day: false, trips_left_out: false,
+    service: "backend", window, since: "2026-10-20T15:00:00Z", until: "2026-10-20T18:00:00Z", by_day: false,
     bin_seconds: 3600, route: MATCHUP,
     series: [
       bin("2026-10-20T15:00:00Z", { requests: 10, p50_ms: 150, p95_ms: 600, parts: { espn: 150, app: 30 } }),
@@ -350,9 +350,9 @@ function detail(window: LatencyWindow, overrides: Partial<RouteLatencyDetail> = 
     ],
     slowest: [
       {
-        started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status_code: 502,
-        parts: { espn: 1400, app: 100 }, calls: { espn: 1 }, network: { espn: { connect: 300, tls: 600, reply: 500 } },
-        new_connections: { espn: 1 }, wire: {}, browser: {}, trace_id: "0af7651916cd43dd8448eb211c80319c",
+        started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status: "502",
+        parts: { espn: 1400, app: 100 }, network: { espn: { connect: 300, tls: 600, reply: 500 } },
+        new_connections: { espn: 1 }, wire: {}, trace_id: "0af7651916cd43dd8448eb211c80319c",
         version: "abc1234def",
       },
     ],
@@ -395,15 +395,6 @@ describe("LatencyRoute", () => {
     expect(html).toContain("Pick 24h to see its slowest requests and where the time went.")
     expect(html).not.toContain("No requests.")
     expect(html.match(/class="line p(50|95)"/g)).toHaveLength(2)
-  })
-
-  test("a window with too many of the browser's timings says that it goes without them", () => {
-    const html = (trips_left_out: boolean) =>
-      render(<LatencyRoute />, `${PATH}&window=30d`, (client) =>
-        client.setQueryData(routeLatencyQuery("GET", MATCHUP.route, "30d").queryKey,
-          detail("30d", { trips_left_out, route: { ...MATCHUP, wire: { postgres: 2.5 }, wire_requests: 40 } })))
-    expect(html(true)).toContain("per request, over the last 30d · without the trip to the browser, which 24h has")
-    expect(html(false)).not.toContain("without the trip to the browser")
   })
 
   test("splits the route's outside calls into their phases on the wire", () => {
@@ -505,8 +496,8 @@ describe("LatencyRoute", () => {
         routeLatencyQuery("POST", "/query", "24h", "sqlmate").queryKey,
         detail("24h", {
           service: "sqlmate", route: plain,
-          slowest: [{ started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status_code: 503, parts: {}, calls: {}, network: {},
-                      new_connections: {}, wire: {}, browser: {}, trace_id: null, version: null }],
+          slowest: [{ started_at: "2026-10-20T17:12:00Z", duration_ms: 1500, status: "503", parts: {}, network: {},
+                      new_connections: {}, wire: {}, trace_id: null, version: null }],
         }),
       ),
     )

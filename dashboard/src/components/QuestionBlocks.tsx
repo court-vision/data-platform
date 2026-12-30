@@ -1,15 +1,20 @@
 import type { ReactNode } from "react"
+import type { Kept } from "typestry/metrics"
 
 import { Block, Notice, SheetSkeleton } from "@/components/blocks"
 import { formatMs, type LatencyWindow } from "@/lib/latency"
-import { askedFor, questionLabel, questionTotals, type FailedQuestion, type QuestionsOverview } from "@/lib/questions"
-import { formatCentralLong, relativeTime } from "@/lib/time"
+import { askedFor, questionLabel, questionTotals, type QuestionsOverview } from "@/lib/questions"
+import { startOf } from "@/lib/timings"
+import { formatCentral, formatCentralLong, relativeTime } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 import l from "@/components/latency.module.css"
 
 const TITLE = "Questions to features"
 const TEXT =
   "Every price, lineup, stream, trade and draft board is worked out by the features service, and the backend asks it for them. The times are as the backend saw them, the way there and back included, and under them the service's own part. A question that isn't asked is one that came in the minute after a timeout, when the backend leaves the service alone."
+
+/** Whether they are of the newest part of the window only. */
+const cutShort = ({ since, window }: QuestionsOverview) => Date.parse(since) - Date.parse(startOf(window)) > 60 * 60_000
 
 /** What the backend asks the features service, a row per question, and the newest that failed when there are any. */
 export function QuestionBlocks({
@@ -37,13 +42,13 @@ export function QuestionBlocks({
         title={TITLE}
         count={totals.failed > 0 ? `${totals.failed.toLocaleString()} failed` : undefined}
         countTone="down"
-        note={`${totals.answered.toLocaleString()} answered in the last ${data.window}`}
+        note={`${totals.answered.toLocaleString()} answered ${cutShort(data) ? `since ${formatCentral(data.since)} (more is too much to read at once)` : `in the last ${data.window}`}`}
         right={right}
         text={TEXT}
       >
         {error && <Notice>Could not refresh the questions: {error.message} Showing the last good data.</Notice>}
         {data.questions.length === 0 ? (
-          <p className={s.empty}>{data.available ? `Nothing was asked in the last ${data.window}.` : "Nothing is measured yet."}</p>
+          <p className={s.empty}>Nothing was asked in the last {data.window}.</p>
         ) : (
           <div className={s.bleed}>
             <table className={s.table} style={{ minWidth: "48rem" }}>
@@ -89,7 +94,7 @@ function Time({ trip, own }: { trip: number | null; own: number | null }) {
   )
 }
 
-function FailuresBlock({ failures, window, now }: { failures: FailedQuestion[]; window: LatencyWindow; now: number }) {
+function FailuresBlock({ failures, window, now }: { failures: Kept[]; window: LatencyWindow; now: number }) {
   return (
     <Block
       title="Questions that failed"
@@ -115,9 +120,9 @@ function FailuresBlock({ failures, window, now }: { failures: FailedQuestion[]; 
                   {formatCentralLong(failure.at)}
                   <span className={s.under}>{relativeTime(failure.at, now)}</span>
                 </td>
-                <td className={s.nowrap}>{questionLabel(failure.question)}</td>
-                <td>{failure.why}</td>
-                <td className={s.num}>{formatMs(failure.ms)}</td>
+                <td className={s.nowrap}>{questionLabel(failure.subject)}</td>
+                <td>{failure.why ?? "—"}</td>
+                <td className={s.num}>{formatMs(failure.value)}</td>
                 <td className={s.mono}>{askedFor(failure.detail)}</td>
               </tr>
             ))}

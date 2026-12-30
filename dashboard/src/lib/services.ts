@@ -1,11 +1,49 @@
-import type { Schemas } from "@/lib/api"
+import type { Kept, Lately, Now } from "typestry/metrics"
+
 import { formatMs } from "@/lib/latency"
-import { formatValue, pointsOf } from "@/lib/metrics"
+import { formatValue } from "@/lib/metrics"
+import { hoursAgo, pointsOf, readNow, readPoints } from "@/lib/moxie"
 import { relativeTime } from "@/lib/time"
 
-export type MetricsNow = Schemas["MetricsNow"]
-export type MetricNow = Schemas["MetricNow"]
-export type ServiceUp = Schemas["ServiceUp"]
+/** The last answer of one service to whoever asks it whether it is up. */
+export interface ServiceUp {
+  /** As the watcher names it. */
+  service: string
+  /** unknown: nobody has said for a while, so it is the asking that stopped. */
+  state: "up" | "down" | "unknown"
+  at: string
+  /** How long the answer took. */
+  ms?: number
+  why?: string
+}
+
+export interface MetricsNow extends Now {
+  up: ServiceUp[]
+}
+
+// gofer's watcher says how each service is every ten minutes, and at once when that changes. After two that didn't come we
+// don't know: the watcher or moxie is silent, not the service.
+const UP_FOR_MS = 25 * 60_000
+
+/** From the newest point of each subject: gofer's watcher's of every service, and our own of the database. */
+export function whoIsUp(points: readonly Kept[], until: string): ServiceUp[] {
+  const said = points.flatMap(({ service, metric, subject, at, outcome, value: ms, why }): ServiceUp[] => {
+    const about = service === "watcher" ? subject : service === "data-platform" && metric === "health" && subject === "database" ? "postgres" : null
+    if (about === null) return []
+    const silent = Date.parse(until) - Date.parse(at) > UP_FOR_MS
+    return [{ service: about, state: silent ? "unknown" : outcome === "ok" ? "up" : "down", at, ms, why }]
+  })
+  return said.sort((a, b) => a.service.localeCompare(b.service))
+}
+
+/** The last 24 hours of every service: whether it is up, what it measured, and what is wrong now. */
+export async function askNow(): Promise<MetricsNow> {
+  const [now, last] = await Promise.all([
+    readNow(),
+    readPoints({ metrics: ["service.up", "health"], each: true, since: hoursAgo(24), limit: 1000 }),
+  ])
+  return { ...now, up: whoIsUp(last.points, now.until) }
+}
 
 /** Whether a service answers, as far as we know. `asleep`: one that sleeps when idle, so nobody asks it. */
 export type State = ServiceUp["state"] | "asleep"
@@ -85,8 +123,8 @@ export function labelOf(key: string): string {
 }
 
 /** What a service's container takes. Every service says it every five minutes, whether it has work or not, so neither counts as something it did. */
-const MEMORY = ["service.memory", "database.memory"]
-const CPU = ["service.cpu", "database.cpu"]
+export const MEMORY = ["service.memory", "database.memory"]
+export const CPU = ["service.cpu", "database.cpu"]
 
 export const isWork = ({ name }: { name: string }): boolean => !MEMORY.includes(name) && !CPU.includes(name)
 
@@ -94,10 +132,10 @@ export interface Reading {
   service: Service
   state: State
   up: ServiceUp | null
-  memory: MetricNow | null
-  cpu: MetricNow | null
+  memory: Lately | null
+  cpu: Lately | null
   /** What it did: all of its metrics but the two above. */
-  metrics: MetricNow[]
+  metrics: Lately[]
   /** Every point of those, hour by hour, oldest first. */
   hours: number[]
   failedHours: number[]
@@ -170,7 +208,7 @@ export function short(n: number): string {
 }
 
 /** A figure of a card, or null when its metric had nothing in the last 24 hours. */
-export function figureOf(metrics: readonly MetricNow[], { metric: name, show }: Figure): string | null {
+export function figureOf(metrics: readonly Lately[], { metric: name, show }: Figure): string | null {
   const metric = metrics.find((one) => one.name === name)
   if (!metric) return null
   if (show === "count") return short(pointsOf(metric))
@@ -222,17 +260,17 @@ export const LINES: readonly Line[] = [
   { from: "backend", to: "sqlmate", what: "Queries from the desks", metric: { of: "sqlmate", name: "api.request", show: "p50" } },
 ]
 
-export function metricOf(now: MetricsNow, { metric }: Line): MetricNow | null {
+export function metricOf(now: MetricsNow, { metric }: Line): Lately | null {
   return (metric && now.metrics.find((one) => homeOf(one) === metric.of && one.name === metric.name)) || null
 }
 
-export function lineLabel(metric: MetricNow | null, line: Line): string | null {
+export function lineLabel(metric: Lately | null, line: Line): string | null {
   if (!metric || !line.metric) return null
   const said = figureOf([metric], { label: "", metric: metric.name, show: line.metric.show })
   return said && line.metric.unit ? `${said} ${line.metric.unit}` : said
 }
 
-export function describeLine(metric: MetricNow | null, line: Line): string {
+export function describeLine(metric: Lately | null, line: Line): string {
   const said = [`${labelOf(line.from)} to ${labelOf(line.to)}`, line.what]
   if (metric) {
     const failed = metric.failed > 0 ? `, ${metric.failed.toLocaleString("en-US")} failed` : ""
@@ -245,7 +283,7 @@ export function describeLine(metric: MetricNow | null, line: Line): string {
 /** A line moves while its metric had a point in the last two minutes, by the server's clock. */
 const MOVING_MS = 2 * 60_000
 
-export function moving(metric: MetricNow | null, now: MetricsNow): boolean {
+export function moving(metric: Lately | null, now: MetricsNow): boolean {
   return metric !== null && Date.parse(now.until) - Date.parse(metric.last_at) < MOVING_MS
 }
 

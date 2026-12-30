@@ -30,15 +30,13 @@ import {
   totalTime,
   WINDOWS,
   type Direction,
-  type LatencyOverview,
-  type LatencyStats,
   type LatencyWindow,
-  type ServiceLatency,
   type Sort,
 } from "@/lib/latency"
 import { metricHref } from "@/lib/metrics"
 import { homeOf, labelOf } from "@/lib/services"
 import { formatCentral } from "@/lib/time"
+import type { LatencyOverview, LatencyStats, ServiceLatency } from "@/lib/timings"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
 import l from "@/components/latency.module.css"
@@ -114,10 +112,10 @@ export function Latency() {
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading latency" />
       ) : (
-        data.available && <TotalsTiles totals={data.totals} window={data.window} />
+        <TotalsTiles totals={data.totals} window={data.window} />
       )}
 
-      {data?.available && data.service === ALL && (
+      {data?.service === ALL && (
         <ServicesBlock services={data.by_service} window={window} right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />} />
       )}
 
@@ -139,24 +137,19 @@ export function Latency() {
         </Block>
       )}
 
-      {data &&
-        (data.available ? (
-          <>
-            <RoutesBlock
-              data={data}
-              window={window}
-              sort={sort}
-              direction={direction}
-              onWindow={(value) => update("window", value, "24h")}
-              onSort={orderBy}
-            />
-            {data.timed.length > 0 && <TimedBlock data={data} />}
-          </>
-        ) : (
-          <Block title="Routes" right={<WindowChoice window={window} onChange={(value) => update("window", value, "24h")} />}>
-            <p className={s.empty}>No request timings yet. They start once the backend has made the metrics tables.</p>
-          </Block>
-        ))}
+      {data && (
+        <>
+          <RoutesBlock
+            data={data}
+            window={window}
+            sort={sort}
+            direction={direction}
+            onWindow={(value) => update("window", value, "24h")}
+            onSort={orderBy}
+          />
+          {data.timed.length > 0 && <TimedBlock data={data} />}
+        </>
+      )}
     </Page>
   )
 }

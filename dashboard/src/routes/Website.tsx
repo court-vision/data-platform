@@ -1,5 +1,4 @@
 import { Block, Chip, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles } from "@/components/blocks"
-import { NoneYet } from "@/components/MetricBlocks"
 import { StackedDays } from "@/components/StackedDays"
 import { usePageContext } from "@/components/shell/pageContext"
 import { useNow } from "@/hooks/useNow"
@@ -71,8 +70,6 @@ export function Website() {
 
       {!data ? (
         query.error ? null : <SheetSkeleton label="Loading the visits" />
-      ) : !data.available ? (
-        <NoneYet />
       ) : (
         <div className={w.viz}>
           <Totals data={data} />

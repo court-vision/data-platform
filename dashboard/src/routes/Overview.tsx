@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react"
 
 import { Block, Head, Notice, Page, RefreshNote, SheetSkeleton, Tiles } from "@/components/blocks"
-import { Alerts, NoneYet } from "@/components/MetricBlocks"
+import { Alerts } from "@/components/MetricBlocks"
 import { MetricsTable } from "@/components/MetricsTable"
 import { ProjectHardware } from "@/components/ProjectHardware"
 import { ServiceCards } from "@/components/ServiceCards"
@@ -14,7 +14,8 @@ import { useOpenAt } from "@/hooks/useOpenAt"
 import { useViewParams } from "@/hooks/useViewParams"
 import { notIn, parseWindow as parseHardware } from "@/lib/hardware"
 import { formatMs } from "@/lib/latency"
-import { eachOnce, openAlerts, parseWindow, pointsOf } from "@/lib/metrics"
+import { eachOnce, openAlerts, parseWindow } from "@/lib/metrics"
+import { pointsOf } from "@/lib/moxie"
 import { isWork, readings, short, type MetricsNow } from "@/lib/services"
 
 /** Where a link to what is wrong leads (/metrics, which moxie's alerts and its morning email link to). */
@@ -49,11 +50,11 @@ export function Overview() {
     clicked.current = false
   }, [service])
 
-  const alerts = (data ?? metrics.data)?.available && (
+  const alerts = (data ?? metrics.data) && (
     <div id={ALERTS}>
       <Alerts
         alerts={known}
-        closedInAll={metrics.data?.closed_alerts ?? 0}
+        closedInAll={metrics.data?.closed ?? 0}
         now={now}
         window={metrics.data?.window ?? window}
       />
@@ -61,7 +62,7 @@ export function Overview() {
   )
   // A critical one is what this page is opened for
   const critical = open.some((alert) => alert.level === "critical")
-  const measured = metrics.data?.available && (
+  const measured = metrics.data && (
     <MetricsTable
       data={metrics.data}
       window={window}
@@ -86,7 +87,7 @@ export function Overview() {
       )}
 
       {/* What each service runs is read from the service itself: with the database down it is what can still answer */}
-      {(lately.error || data?.available === false) && <ServiceCards />}
+      {lately.error && <ServiceCards />}
       {!data ? (
         lately.error ? (
           <>
@@ -96,8 +97,6 @@ export function Overview() {
         ) : (
           <SheetSkeleton label="Loading the services" />
         )
-      ) : !data.available ? (
-        <NoneYet />
       ) : (
         <>
           <Totals data={data} />
