@@ -45,9 +45,8 @@ def test_a_new_night_keeps_last_nights_game_snapshots_and_drops_its_pre_tip_poll
     LivePlayerStats.create(player=202331, game_id=OPENER, game_date=LAST_NIGHT, game_status=3, fpts=72, pts=38)
 
     pipeline = LiveGameStatsPipeline()
-    pipeline.nba_extractor.get_scoreboard_games = lambda _d: []
     with freeze_time("2026-10-21T22:45:00"):
-        assert pipeline._run_sync(nba_date=TONIGHT).status == ApiStatus.SUCCESS
+        assert pipeline._run_sync(nba_date=TONIGHT, options={"games": []}).status == ApiStatus.SUCCESS
 
     kept = [(s.game_id, s.game_status) for s in LiveGameScoreSnapshot.select().order_by(LiveGameScoreSnapshot.captured_at)]
     assert kept == [(OPENER, 2), (OPENER, 3), (TONIGHTS, 1)]

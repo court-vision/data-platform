@@ -1,9 +1,9 @@
 """
 Move Ledger Pipeline — rebuilds the move ledger each night.
 
-The move ledger (usr.move_outcomes, the Dime autopilot plan's step 1) is every
+The move ledger (league.move_outcomes, the Dime autopilot plan's step 1) is every
 add and drop each team in a league made, read off the day-to-day differences in
-usr.lineup_snapshots, who made each (Court Vision's own writes), and what it
+league.lineup_snapshots, who made each (Court Vision's own writes), and what it
 earned afterwards in the box scores, scored with the league's own scoring.
 
 Since the Rust plan's step 3b the rebuild runs here (services/ledger_rebuild.py):
@@ -50,7 +50,7 @@ class MoveLedgerPipeline(BasePipeline):
         name="move_ledger",
         display_name="Move Ledger",
         description="Rebuilds each league's adds and drops and what they earned (scored by the features service)",
-        target_table="usr.move_outcomes",
+        target_table="league.move_outcomes",
         category=PipelineCategory.POST_GAME,
         trigger_slug="move-ledger",
         depends_on=("player_game_stats", "lineup_snapshots"),

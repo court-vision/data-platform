@@ -8,7 +8,7 @@ An outside source as a durable flow on Restate (Backboard row `restate-flows`): 
     availability   every 2 minutes   the pricing engine; a late scratch's object; the backend
     news           every 5 minutes   the news reader; the backend
     profiles       daily             the pricing engine
-    schedule       weekly            the pricing engine; this service's times that rest on a tip-off; the backend
+    schedule       daily             the pricing engine; this service's times that rest on a tip-off; the backend
 
 What goes to the backend (`came_in`) names players, news items and the schedule, never a team of somebody's: whose
 players they are is the backend's to say (its services/facts_flow.py).

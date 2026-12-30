@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import metrics
-from schemas.metrics import MetricAlert, MetricDetail, MetricsNow, MetricsOverview, MetricSummary, ServiceUp
+from schemas.metrics import Hardware, HardwareSlice, MetricAlert, MetricDetail, MetricsNow, MetricsOverview, MetricSummary, ServiceUp
 from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api
@@ -45,7 +45,12 @@ def client(monkeypatch):
         return MetricsNow(since=AT, until=AT, available=client.available, alerts=[alert(2)],
                           up=[ServiceUp(service="clock", state="up", at=AT), ServiceUp(service="flows", state="down", at=AT)])
 
+    def hardware(window):
+        calls.append(("hardware", window))
+        return Hardware(window=window, available=client.available, slice_seconds=900, slices=[HardwareSlice(at=AT, memory=1640, cpu=24.4, services=9)])
+
     monkeypatch.setattr(metrics, "run_in_db_thread", direct)
+    monkeypatch.setattr(metrics, "build_hardware", hardware)
     monkeypatch.setattr(metrics, "build_now", now)
     monkeypatch.setattr(metrics, "build_overview", overview)
     monkeypatch.setattr(metrics, "build_metric", one)
@@ -56,7 +61,8 @@ def client(monkeypatch):
     return client
 
 
-@pytest.mark.parametrize("path", ["/v1/dashboard/metrics", "/v1/dashboard/metrics/now", "/v1/dashboard/metrics/one?service=backend&name=espn.move"])
+@pytest.mark.parametrize("path", ["/v1/dashboard/metrics", "/v1/dashboard/metrics/now", "/v1/dashboard/metrics/hardware",
+                                  "/v1/dashboard/metrics/one?service=backend&name=espn.move"])
 def test_it_needs_the_token(client, path):
     assert client.get(path).status_code in (401, 403)
     assert client.calls == []
@@ -76,6 +82,14 @@ def test_the_last_24_hours(client):
     assert [up["state"] for up in body["data"]["up"]] == ["up", "down"]
 
 
+def test_what_all_services_take_over_the_last_24_hours_unless_asked(client):
+    body = client.get("/v1/dashboard/metrics/hardware", headers=_AUTH).json()
+    assert body["message"] == "1 slices of 900 s" and body["data"]["slices"][0]["services"] == 9
+    client.get("/v1/dashboard/metrics/hardware?window=90d", headers=_AUTH)
+    assert client.calls == [("hardware", "24h"), ("hardware", "90d")]
+    assert client.get("/v1/dashboard/metrics/hardware?window=1h", headers=_AUTH).status_code == 422
+
+
 def test_one_metric_and_only_its_failures(client):
     url = "/v1/dashboard/metrics/one?service=backend&name=espn.move"
     assert client.get(url, headers=_AUTH).json()["message"] == "43 points in 30d"
@@ -88,5 +102,5 @@ def test_one_metric_and_only_its_failures(client):
 
 def test_before_the_tables_are_there(client):
     client.available = False
-    for path in ("", "/now", "/one?service=backend&name=espn.move"):
+    for path in ("", "/now", "/hardware", "/one?service=backend&name=espn.move"):
         assert "No metrics yet" in client.get(f"/v1/dashboard/metrics{path}", headers=_AUTH).json()["message"]

@@ -24,6 +24,7 @@ from metrics_client import check, in_a_row, metric, often, silent
 # How many failed runs of a job in a row are an alert. A job that isn't named takes `OF_A_JOB`.
 IN_A_ROW = {
     "live-stats": 9,            # every five seconds while games are on: nine misses is 45 s
+    "live-games": 5,            # the day's games, asked for again each minute: until then the clock goes by the list it has
     "live-plays": 18,           # beside live-stats, on its beat: a minute and a half without a play read, not a slow file
     "night-prices": 10,         # after each rerun of the engine: a miss costs the Model page one bar
     # One run an attempt, and a failed one is tried again within minutes

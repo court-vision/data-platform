@@ -3,7 +3,7 @@ A change to the NBA's schedule (a game added, dropped or moved to another day or
 and what follows from one: the pricing engine is poked, this service's times that rest on a tip-off are set again
 (flow_timers.on_the_schedule), and the backend is told, whose teams have times of their own.
 
-nba.games has no column that says when a game moved, and three things write it: the weekly read of the whole
+nba.games has no column that says when a game moved, and three things write it: the daily read of the whole
 schedule (the schedule source), a night's own game-schedule run, and the postseason's box scores. So each
 keeps a mark, "<day> <digest>": how every game from that day on read when it was last looked at. The same
 days read again say whether any of them has moved since, whatever day it is by then.

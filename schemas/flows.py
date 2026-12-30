@@ -104,7 +104,7 @@ type SourceName = Annotated[
                         "minutes",
         "news": "the news feeds. Every 5 minutes",
         "profiles": "which NBA team each player is on. Daily",
-        "schedule": "the NBA's schedule: tip times, moved and postponed games. Weekly",
+        "schedule": "the NBA's schedule: tip times, moved and postponed games. Daily",
     }),
 ]
 

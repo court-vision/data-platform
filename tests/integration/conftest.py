@@ -3,17 +3,19 @@ from __future__ import annotations
 import json
 import os
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import metrics_client
 import pytest
 from freezegun import freeze_time
-from peewee import OperationalError
+from psycopg2 import OperationalError
 
 from db.base import db
 from cv_core.db.models.nba.teams import NBATeam
 from cv_core.db.models.notifications import NotificationLog, NotificationPreference, NotificationTeamPreference
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
+from cv_core.service_role import owner_for_tests
 
 from tests import metric_tables as metric_tables_module
 from tests.schema import migrate
@@ -21,20 +23,21 @@ from tests.schema import migrate
 
 @pytest.fixture(scope="session")
 def integration_db():
-    """The test database, at the newest migration."""
+    """The test database, at the newest migration. The service's code works on it as in production, in the role that may
+    write only its own tables; what a test itself sends may write any."""
     try:
-        db.connect(reuse_if_open=True)
+        migrate()
     except OperationalError as exc:
         if os.environ.get("CI"):
             raise               # skipped, the whole run would be green without a test
         pytest.skip(f"Integration DB unavailable: {exc}")
 
-    migrate()
+    db.connect(reuse_if_open=True)
+    with owner_for_tests(db, "data_platform", Path(__file__).parents[2]):
+        # Ensure required dimension values are present for FK constraints.
+        NBATeam.seed_teams()
 
-    # Ensure required dimension values are present for FK constraints.
-    NBATeam.seed_teams()
-
-    yield db
+        yield db
 
     if not db.is_closed():
         db.close()
@@ -122,13 +125,11 @@ def teams(integration_db):
 @pytest.fixture(autouse=True)
 def clean_integration_tables(integration_db):
     """Reset mutable integration tables between tests."""
-    # The lineups' tables stand in `usr`, and in `league` once the backend's migration 0102 has run, with a view under the old name
-    lineups = ", ".join(f"{schema}.{name}" for schema, name in db.execute_sql(
-        "SELECT schemaname, tablename FROM pg_tables WHERE tablename IN ('lineup_snapshots', 'lineup_snapshot_players')"))
     db.execute_sql(
-        f"""
+        """
         TRUNCATE TABLE
-          {lineups},
+          league.lineup_snapshot_players,
+          league.lineup_snapshots,
           nba.availability_reports,
           nba.player_availability,
           nba.player_injuries,

@@ -5,8 +5,9 @@ Every service reads that of its own container (`metrics_client.hardware`). Nothi
 service asks the database for the same files, and pushes what they say as it pushes everything else. gofer's clock says when,
 at `POST /hardware/database` (main.py), beside the one for this service's own container.
 
-Only a superuser may read a file of the server, which the user in this service's DATABASE_URL is. Both processes import this
-module, though only the private one is asked, for the reason that services/price_checks.py gives.
+Only a superuser may read a file of the server, so the database reads these for us, and no others (`ops.machine_file`, the
+backend's migration 0105). Both processes import this module, though only the private one is asked, for the reason that
+services/price_checks.py gives.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ CPU = metric("database.cpu", "How much of a processor's core Postgres's containe
 def _file(path: str) -> Optional[str]:
     """What is in a file on the database's machine. None where there is no such file."""
     with db.connection_context():
-        return db.execute_sql("SELECT pg_read_file(%s, true)", (path,)).fetchone()[0]
+        return db.execute_sql("SELECT ops.machine_file(%s)", (path,)).fetchone()[0]
 
 
 _postgres = Container(_file)
