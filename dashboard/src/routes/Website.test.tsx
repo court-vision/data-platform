@@ -19,7 +19,7 @@ const DATA: WebsiteOverview = {
     { day: "2026-12-28", visitors: 2, views: 8, users: 0, guests: 0 },
   ],
   pages: [{ page: "/", views: 24, lcp: 1900, cls: 0.31 }, { page: "/week?demo", views: 12, lcp: null, cls: null }],
-  sources: [{ name: "google", count: 6 }, { name: "direct", count: 3 }],
+  sources: [{ name: "google", count: 6, sites: [] }, { name: "direct", count: 3, sites: [] }],
   devices: [{ name: "phone", count: 6 }, { name: "computer", count: 3 }],
   countries: [{ name: "US", count: 7 }, { name: "", count: 2 }],
   vitals: [
@@ -66,6 +66,20 @@ describe("Website", () => {
     const none = row(html, ">sent a move<")
     expect(none).toContain(">0</td>")
     expect(none).not.toContain("width:")
+  })
+
+  test("a word for many sites has their names under it, as text and not as links", () => {
+    const sources = [
+      { name: "google", count: 6, sites: [] },
+      { name: "another site", count: 3, sites: [{ name: "someblog.com", count: 2 }, { name: "a-forum.org", count: 1 }] },
+    ]
+    const html = render({ sources })
+    expect(html.indexOf(">another site<")).toBeLessThan(html.indexOf(">someblog.com<"))
+    expect(row(html, ">someblog.com<")).toContain(">2</td>")
+    // Its people are in the line above, and a second bar for them would count them twice
+    expect(row(html, ">someblog.com<")).not.toContain("width:")
+    expect(html).not.toContain("href=\"http")
+    expect(render({ sources, since: "2026-09-30" })).toContain("names since Nov 29, as far back as it is kept")
   })
 
   test("speed says whether it is good, and a slow phone is marked beside a fast computer", () => {

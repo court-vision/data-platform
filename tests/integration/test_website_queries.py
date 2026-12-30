@@ -93,6 +93,30 @@ def test_countries_and_speeds_reach_back_only_as_far_as_the_points(metric_tables
     assert build_website("7d", NOW).points_since == build_website("7d", NOW).since
 
 
+def test_a_word_for_many_sites_has_their_names_under_it(metric_tables):
+    day(0, "visitor.seen", "another site phone", 4)
+    day(1, "visitor.seen", "another site computer", 2)
+    day(1, "visitor.seen", "another search computer", 1)
+    day(0, "visitor.seen", "google phone", 9)
+    point(0, "visitor.seen", "another site phone", site="someblog.com", stands_for=2)
+    point(0, "visitor.seen", "another site phone", site="a-forum.org")
+    point(0, "visitor.seen", "another site phone")              # its name was none that a site can have
+    point(1, "visitor.seen", "another site computer", site="someblog.com", country="US")
+    point(1, "visitor.seen", "another search computer", site="so.com", country="US")
+    point(31, "visitor.seen", "another site phone", site="long-ago.com")
+    point(0, "visitor.seen", "google phone", stands_for=9)
+
+    found = build_website("90d", NOW)
+    assert [(s.name, s.count, pairs(s.sites)) for s in found.sources] == [
+        ("google", 9, []), ("another site", 6, [("someblog.com", 3), ("a-forum.org", 1)]), ("another search", 1, [("so.com", 1)])]
+    assert pairs(found.countries) == [("", 13), ("US", 2)]
+
+    for n in range(25):
+        point(0, "visitor.seen", "another site phone", site=f"site-{n:02}.com")
+    names = pairs(next(s for s in build_website("7d", NOW).sources if s.name == "another site").sites)
+    assert len(names) == 20 and names[:3] == [("someblog.com", 3), ("a-forum.org", 1), ("site-00.com", 1)]
+
+
 def test_steps_come_in_their_order_and_desks_by_use(metric_tables):
     day(0, "signup.step", "added a team", 2)
     day(1, "signup.step", "opened a league as a guest", 9)

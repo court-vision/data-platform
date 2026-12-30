@@ -2457,12 +2457,15 @@ export interface WebsiteOverview {
   devices: WebsiteCount[];
   /** The most opened first */
   pages: WebsitePage[];
-  /** Countries and speeds reach back to here: only the daily totals are kept for good (YYYY-MM-DD) */
+  /**
+   * Countries, speeds and the names of sites reach back to here: only the daily totals are kept for
+   * good (YYYY-MM-DD)
+   */
   points_since: string;
   /** (YYYY-MM-DD) */
   since: string;
   /** Visitors by what led them here, the most first */
-  sources: WebsiteCount[];
+  sources: WebsiteSource[];
   /** How many took each step for the first time, in the order they come */
   steps: WebsiteCount[];
   /** (YYYY-MM-DD) */
@@ -2504,6 +2507,18 @@ export interface WebsitePage {
   /** Its address, with ?demo on sample data; a draft room's has no number */
   page: string;
   views: number;
+}
+
+/** A site that led people here, or the word for many of them: another site, another search. */
+export interface WebsiteSource {
+  count: number;
+  name: string;
+  /**
+   * Behind such a word: the sites by their own names, over the days since `points_since`. The 20 that
+   * led the most people here, the most first. Fewer people than the word has when a site had no name
+   * to keep
+   */
+  sites: WebsiteCount[];
 }
 
 /**
@@ -2714,6 +2729,7 @@ export interface components {
     "WebsiteDay": WebsiteDay;
     "WebsiteDesk": WebsiteDesk;
     "WebsitePage": WebsitePage;
+    "WebsiteSource": WebsiteSource;
     "WebsiteVital": WebsiteVital;
   };
 }

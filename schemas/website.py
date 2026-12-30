@@ -34,6 +34,14 @@ class WebsiteCount(ApiModel):
     count: int
 
 
+class WebsiteSource(WebsiteCount):
+    """A site that led people here, or the word for many of them: another site, another search."""
+
+    sites: list[WebsiteCount] = Field(default_factory=list, description=(
+        "Behind such a word: the sites by their own names, over the days since `points_since`. The 20 that led the most people "
+        "here, the most first. Fewer people than the word has when a site had no name to keep"))
+
+
 class WebsitePage(ApiModel):
     page: str = Field(description="Its address, with ?demo on sample data; a draft room's has no number")
     views: int = 0
@@ -63,10 +71,10 @@ class WebsiteOverview(ApiModel):
     since: date
     until: date
     available: bool = Field(description="False until the backend has made the metrics' tables")
-    points_since: date = Field(description="Countries and speeds reach back to here: only the daily totals are kept for good")
+    points_since: date = Field(description="Countries, speeds and the names of sites reach back to here: only the daily totals are kept for good")
     days: list[WebsiteDay] = Field(default_factory=list, description="Oldest first")
     pages: list[WebsitePage] = Field(default_factory=list, description="The most opened first")
-    sources: list[WebsiteCount] = Field(default_factory=list, description="Visitors by what led them here, the most first")
+    sources: list[WebsiteSource] = Field(default_factory=list, description="Visitors by what led them here, the most first")
     devices: list[WebsiteCount] = Field(default_factory=list, description="Visitors by device")
     countries: list[WebsiteCount] = Field(default_factory=list, description="Visitors by two-letter country; empty where it isn't known")
     vitals: list[WebsiteVital] = Field(default_factory=list)
