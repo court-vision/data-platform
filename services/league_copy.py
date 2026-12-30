@@ -1,6 +1,6 @@
 """
 Our one live copy of each fantasy league (Backboard row `next-infra-project`): asking ESPN whether a league has
-changed, and storing what did. The only place that writes `usr.league_copies` and `usr.league_copy_days`;
+changed, and storing what did. The only place that writes `league.league_copies` and `league.league_copy_days`;
 `cv_core.db.league_copy` reads them.
 
     refresh(league)                 ask, and store what has changed

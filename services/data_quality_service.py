@@ -229,7 +229,8 @@ STRUCTURAL_CHECKS: tuple[SQLQualityCheck, ...] = (
 # ---------------------------------------------------------------------------
 
 # Scheduled, but with no run to expect on a given day.
-#   game_start_times   weekly (the schedule source, Mondays)
+#   game_start_times   daily (the schedule source, 12:00 UTC), which is the minute of
+#                      this very check in winter: its job's own rule watches it
 #   news_claims        only when the news feed stores an item it reads,
 #                      and never without an OpenRouter key
 #   preseason_market,  only inside the Aug 15 - Oct 31 draft-prep window (the

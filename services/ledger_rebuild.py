@@ -8,7 +8,7 @@ here; what each move earned is scored by the features service (POST
 move_ledger pipeline's fallback until the plan's step 7, which deleted it, so
 this is the only rebuild: the backend only reads the rows.
 
-Moves are read off usr.lineup_snapshots, not off Court Vision's own writes: a
+Moves are read off league.lineup_snapshots, not off Court Vision's own writes: a
 player on a team's day-N roster who was not on its previous stored day is an
 add that counted from day N, and the other way round a drop. That sees every
 move the same way, whoever made it (the desk, a scheduled pickup, a stream

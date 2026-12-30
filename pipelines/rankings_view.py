@@ -41,9 +41,8 @@ def refresh_rankings(log) -> bool:
 
     started = time.perf_counter()
     try:
-        # Peewee runs Postgres connections in autocommit mode, so this is not
-        # inside a transaction block — which CONCURRENTLY requires.
-        db.execute_sql("REFRESH MATERIALIZED VIEW CONCURRENTLY nba.rankings")
+        # Only the owner of a materialized view may refresh it, so the database does it for this service (migration 0102)
+        db.execute_sql("SELECT nba.refresh_rankings(true)")
         mode = "concurrent"
     except Exception as exc:
         # CONCURRENTLY needs the unique index and an already-populated view.
@@ -54,7 +53,7 @@ def refresh_rankings(log) -> bool:
             error=type(exc).__name__,
             detail=str(exc)[:200],
         )
-        db.execute_sql("REFRESH MATERIALIZED VIEW nba.rankings")
+        db.execute_sql("SELECT nba.refresh_rankings(false)")
         mode = "blocking"
 
     log.info(

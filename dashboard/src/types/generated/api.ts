@@ -975,6 +975,38 @@ export interface MetricRule {
   title: string;
 }
 
+export interface HardwareResponse {
+  data: Hardware;
+  message: string;
+  status: string;
+}
+
+/** The whole project's memory and processor over the window. */
+export interface Hardware {
+  /** False until the backend has made the tables */
+  available: boolean;
+  /** How long a slice is. A day is a UTC day */
+  slice_seconds: number;
+  /** Oldest first, the empty ones too */
+  slices: HardwareSlice[];
+  window: "24h" | "7d" | "30d" | "90d";
+}
+
+/**
+ * What every service took together in one stretch of time. Each counts with the mean of what it said
+ * in it.
+ */
+export interface HardwareSlice {
+  /** When it starts (RFC 3339) */
+  at: string;
+  /** In percent of one core, so two busy cores are 200 */
+  cpu: number | null;
+  /** In MB. None when nobody said */
+  memory: number | null;
+  /** How many it adds up: one that sleeps or is new isn't in all of them */
+  services: number;
+}
+
 export interface MetricsNowResponse {
   data: MetricsNow;
   message: string;
@@ -2590,6 +2622,9 @@ export interface components {
     "MetricSummary": MetricSummary;
     "MetricDay": MetricDay;
     "MetricRule": MetricRule;
+    "HardwareResponse": HardwareResponse;
+    "Hardware": Hardware;
+    "HardwareSlice": HardwareSlice;
     "MetricsNowResponse": MetricsNowResponse;
     "MetricsNow": MetricsNow;
     "MetricNow": MetricNow;
@@ -2873,6 +2908,21 @@ export interface routes {
     };
     takes: undefined;
     answers: MetricsResponse;
+  };
+  /**
+   * How much memory and processor all of our services took together, over the window: of each slice
+   * the sum, and how many services it adds up.
+   */
+  "GET /v1/dashboard/metrics/hardware": {
+    query: {
+      /**
+       * 24h in quarters of an hour; 7d, 30d or 90d in UTC days with today's. Left out, it reads as
+       * "24h".
+       */
+      window?: "24h" | "7d" | "30d" | "90d";
+    };
+    takes: undefined;
+    answers: HardwareResponse;
   };
   /**
    * The last 24 hours of every service: its last answer to whoever asks whether it is up, what it

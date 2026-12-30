@@ -10,13 +10,10 @@ the live-projection run does: asks a running engine for the morning (`services.e
 what it answers (`publish`). So the whole way round is exercised, from this service's tables through the
 engine and back.
 
-Three steps, the first two in the features repo:
+The features repo's `engine/tests/on_the_real_tables.sh` runs it, between making the tables and the tests:
 
-    DATABASE_URL=<url> FEATURES_TOKEN=local PORT=8080 \\
-        cargo run --release --manifest-path optimizer/Cargo.toml
     DATABASE_URL=<url> FEATURES_TOKEN=local FEATURES_SERVER_ENDPOINT=http://localhost:8080 \\
-        python scripts/engine_db_check.py ../features/engine/tests/corpus     (here)
-    ENGINE_TEST_DATABASE_URL=<url> cargo test --release --test postgres -- --ignored
+        python scripts/engine_db_check.py ../features/engine/tests/corpus
 
 What it writes exercises the reads: verdicts older than two days and newer ones that are not
 "out", other statuses read through an adopted status table (a newer one not adopted, verdicts a box
@@ -119,6 +116,7 @@ def main(folder: Path) -> int:
                   | set(known) | {n[who] for n in notes for who in ("player_id", "depends_on") if n[who]})
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
+    db.execute_sql("SET ROLE NONE")         # the service itself may not empty a table
     with db.atomic():
         db.execute_sql("TRUNCATE " + ", ".join(TABLES) + " CASCADE")
         teams = sorted({team for _gid, _day, home, away, _tip in games for team in (home, away)})

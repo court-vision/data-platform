@@ -19,6 +19,7 @@ from pydantic import Field
 from schemas.common import ApiModel
 
 MetricsWindow = Literal["7d", "30d", "90d"]
+HardwareWindow = Literal["24h", "7d", "30d", "90d"]
 Outcome = Literal["ok", "refused", "failed"]
 UpState = Literal["up", "down", "unknown"]
 
@@ -144,6 +145,30 @@ class MetricsNowResponse(ApiModel):
     status: str
     message: str
     data: MetricsNow
+
+
+class HardwareSlice(ApiModel):
+    """What every service took together in one stretch of time. Each counts with the mean of what it said in it."""
+
+    at: datetime = Field(description="When it starts")
+    memory: Optional[float] = Field(default=None, description="In MB. None when nobody said")
+    cpu: Optional[float] = Field(default=None, description="In percent of one core, so two busy cores are 200")
+    services: int = Field(default=0, description="How many it adds up: one that sleeps or is new isn't in all of them")
+
+
+class Hardware(ApiModel):
+    """The whole project's memory and processor over the window."""
+
+    window: HardwareWindow
+    available: bool = Field(description="False until the backend has made the tables")
+    slice_seconds: int = Field(description="How long a slice is. A day is a UTC day")
+    slices: list[HardwareSlice] = Field(default_factory=list, description="Oldest first, the empty ones too")
+
+
+class HardwareResponse(ApiModel):
+    status: str
+    message: str
+    data: Hardware
 
 
 class MetricSubject(MetricCounts):

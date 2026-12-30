@@ -3,8 +3,9 @@ This service's contract: the calls whose answers another service or the browser 
 messages the durable flows are sent, as one OpenAPI 3.1 document written from the routes and models
 themselves.
 
-    paths       the live push: gofer's clock reads the live-stats answer and hands on the sheet it
-                carries, the live wire diffs the sheet, and the browser reads what the wire streams.
+    paths       the live push: gofer's clock asks which games are coming (live-games), reads those that
+                are on (live-games/nba) and hands on the sheet the answer carries, the live wire diffs the
+                sheet, and the browser reads what the wire streams.
                 The same answer names the games whose plays are due, gofer asks for those (live-plays),
                 and what changed goes the same way;
                 the steps of the durable flows that run game nights; and what follows a reprice
@@ -23,11 +24,11 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from api.v1 import flows, live_plays, night_prices, pipelines
+from api.v1 import flows, live_games, live_plays, night_prices, pipelines
 from cv_core.flows import Command
 from schemas.flows import COMMANDS
 from schemas.live_plays import LivePlaysResponse
-from schemas.live_stats import LiveStatsResponse
+from schemas.live_stats import LiveGamesResponse, LiveStatsResponse
 from schemas.model_scores import NightPricesResponse
 
 
@@ -50,7 +51,12 @@ def contract() -> dict[str, Any]:
         # One name is one type, whichever way it travels.
         separate_input_output_schemas=False,
     )
-    app.add_api_route("/v1/internal/pipelines/live-stats", pipelines.trigger_live_stats, methods=["POST"],
+    app.add_api_route("/v1/internal/live-games/{sport}", live_games.list_live_games, methods=["GET"],
+                      response_model=LiveGamesResponse)
+    app.add_api_route("/v1/internal/live-games/nba", live_games.read_nba_games, methods=["POST"],
+                      response_model=LiveStatsResponse)
+    # Gofer's clock names its games now. This is out of the contract once it does, and stays as a call by hand.
+    app.add_api_route("/v1/internal/pipelines/live-stats", pipelines.trigger_live_stats, methods=["POST"], deprecated=True,
                       response_model=LiveStatsResponse)
     app.add_api_route("/v1/internal/live-plays", live_plays.read_live_plays, methods=["POST"],
                       response_model=LivePlaysResponse)
