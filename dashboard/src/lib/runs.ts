@@ -50,7 +50,6 @@ export function ticks(top: number): [number, number, number] {
 
 export interface Bar {
   run: PipelineRun
-  seconds: number
   x: number
   width: number
   y: number
@@ -86,7 +85,6 @@ export function chartGeometry(runs: PipelineRun[], width: number, plotHeight: nu
     const height = over ? plotHeight : Math.max(BAR_MIN_HEIGHT, (seconds[i] / top) * plotHeight)
     return {
       run,
-      seconds: seconds[i],
       x: i * slot + (slot - barWidth) / 2,
       width: barWidth,
       y: plotHeight - height,
@@ -115,9 +113,12 @@ export function statusWord(status: PipelineRun["status"]): string {
 /** What a run that a deploy or a crash ended says for its why (services/ops_checks.py). It raised nothing, so Sentry has nothing. */
 export const CUT_OFF = "it was cut off"
 
-/** Where Sentry has a failed run's error, whole: it is tagged with the run's id. Sentry fills in the organization itself. */
+/**
+ * Where Sentry has a failed run's error, whole: it is tagged with the run's id. Sentry fills in the organization itself. It
+ * looks back 14 days unless told, and the runs here go back 30.
+ */
 export function sentryHref(run: PipelineRun): string {
-  return `https://sentry.io/orgredirect/organizations/:orgslug/issues/?query=${encodeURIComponent(`run_id:${run.id}`)}`
+  return `https://sentry.io/orgredirect/organizations/:orgslug/issues/?query=${encodeURIComponent(`run_id:${run.id}`)}&statsPeriod=30d`
 }
 
 /**

@@ -60,7 +60,7 @@ test("ticks are 0, half, top", () => {
 })
 
 test("a failed run opens Sentry on the errors tagged with its id", () => {
-  expect(sentryHref(run({ id: "8f2c" }))).toEndWith("/issues/?query=run_id%3A8f2c")
+  expect(sentryHref(run({ id: "8f2c" }))).toEndWith("/issues/?query=run_id%3A8f2c&statsPeriod=30d")
 })
 
 describe("chartGeometry", () => {
@@ -104,7 +104,7 @@ describe("chartGeometry", () => {
     const slow = run({ id: "slow", status: "failed", duration_seconds: 45, why: "HTTPError" })
     const { bars, top } = chartGeometry([hung, slow, ...thirty], 700, 100)
     expect(top).toBe(50)
-    expect(bars.find((bar) => bar.run.id === "hung")).toMatchObject({ seconds: 10_800, height: 100, over: true })
+    expect(bars.find((bar) => bar.run.id === "hung")).toMatchObject({ height: 100, over: true })
     expect(bars.find((bar) => bar.run.id === "slow")).toMatchObject({ height: 90, over: false })
   })
 

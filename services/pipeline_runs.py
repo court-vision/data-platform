@@ -49,11 +49,17 @@ CROSS JOIN LATERAL (SELECT {_FIELDS} {_OF_THE_RUNS} AND subject = name ORDER BY 
 LEFT JOIN LATERAL (SELECT at {_OF_THE_RUNS} AND subject = name AND outcome = 'ok' ORDER BY at DESC LIMIT 1) AS worked ON true
 """
 
-# The last day each of them ran at all, worked, and failed
+# The last day each of them ran at all, worked, and failed, and how often it failed since it worked. A day counts a run that
+# was cut off among the refused ones: it is the only one whose point has no value
 _DAYS_SQL = """
-SELECT subject, max(day), max(day) FILTER (WHERE ok > 0), max(day) FILTER (WHERE failed > 0)
-FROM ops.metric_days
-WHERE service = 'data-platform' AND metric = 'pipeline.run' AND subject = ANY(%s)
+WITH days AS (
+    SELECT subject, day, failed, "values" < points AS cut, max(day) FILTER (WHERE ok > 0) OVER (PARTITION BY subject) AS worked
+    FROM ops.metric_days
+    WHERE service = 'data-platform' AND metric = 'pipeline.run' AND subject = ANY(%s)
+)
+SELECT subject, max(day), max(worked), max(day) FILTER (WHERE failed > 0 OR cut),
+       coalesce(sum(failed) FILTER (WHERE worked IS NULL OR day > worked), 0)::int
+FROM days
 GROUP BY subject
 """
 
@@ -64,7 +70,7 @@ class LatestRuns:
 
     newest: PipelineRunEntry
     last_success_at: Optional[datetime]
-    error_streak: int               # how many failed since. One that found its source not ready didn't
+    error_streak: int               # how many failed since. One that found its source not ready didn't, nor one that was cut off
 
 
 def _rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -92,13 +98,13 @@ def _latest(pipelines: Collection[str]) -> dict[str, LatestRuns]:
         found[name] = LatestRuns(newest=PipelineRunEntry(**row), last_success_at=worked, error_streak=streak)
     # Runs of more than 30 days ago
     if older := [name for name in pipelines if name not in found or found[name].last_success_at is None]:
-        for name, ran, worked, failed in db.execute_sql(_DAYS_SQL, (older,)).fetchall():
+        for name, ran, worked, failed, streak in db.execute_sql(_DAYS_SQL, (older,)).fetchall():
             known = found.get(name)
             found[name] = LatestRuns(
                 newest=known.newest if known else PipelineRunEntry(
                     id=f"{name} {ran}", started_at=_noon(ran), completed_at=_noon(ran),
                     status="success" if ran == worked else "failed" if ran == failed else "not_ready"),
-                last_success_at=_noon(worked) if worked else None, error_streak=known.error_streak if known else 0)
+                last_success_at=_noon(worked) if worked else None, error_streak=streak)
     return found
 
 

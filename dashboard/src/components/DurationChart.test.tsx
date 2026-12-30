@@ -87,6 +87,11 @@ describe("DurationChart", () => {
     expect(bar(html, "ok")).not.toContain('class="break"')
   })
 
+  test("a run that was cut off lasted nobody knows how long, not 0ms", () => {
+    const cut = run({ id: "cut", status: "failed", duration_seconds: null, records_processed: null, why: "it was cut off" })
+    expect(bar(render([cut, run({ id: "ok" })]), "cut")).toContain("failed · — · it was cut off")
+  })
+
   test("no runs is a sentence, not an empty plot", () => {
     expect(render([])).toContain("No runs in the last 30 days.")
   })

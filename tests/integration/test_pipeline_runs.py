@@ -26,9 +26,10 @@ def _tables(metric_tables):
     yield
 
 
-def _day(pipeline: str, back: int, *, ok: int = 0, refused: int = 0, failed: int = 0) -> None:
-    db.execute_sql("INSERT INTO ops.metric_days VALUES (%s, 'data-platform', 'pipeline.run', %s, %s, %s, %s, %s, 0, 0, NULL, '{}')",
-                   (NOW.date() - back * DAY, pipeline, ok + refused + failed, ok, refused, failed))
+def _day(pipeline: str, back: int, *, ok: int = 0, refused: int = 0, failed: int = 0, cut: int = 0) -> None:
+    ended = ok + refused + failed
+    db.execute_sql("INSERT INTO ops.metric_days VALUES (%s, 'data-platform', 'pipeline.run', %s, %s, %s, %s, %s, %s, 0, NULL, '{}')",
+                   (NOW.date() - back * DAY, pipeline, ended + cut, ok, refused + cut, failed, ended))
 
 
 def test_a_pipelines_runs_the_newest_first():
@@ -83,18 +84,23 @@ def test_runs_of_long_ago_are_known_by_their_day():
         return datetime.combine(NOW.date() - back * DAY, time(12))
 
     ran("playoffs", NOW, "failed", run="r1")
-    _day("playoffs", 90, ok=1)
+    _day("playoffs", 40, failed=2)
+    _day("playoffs", 90, ok=1, failed=1)
     _day("season_history", 100, ok=2)
     _day("season_history", 60, failed=1, refused=3)
     _day("game_schedule", 40, refused=1)
+    _day("player_profiles", 40, cut=1)
 
-    latest = pipeline_runs.latest(["playoffs", "season_history", "game_schedule"])
+    latest = pipeline_runs.latest(["playoffs", "season_history", "game_schedule", "player_profiles"])
     assert {name: (one.newest.status, one.newest.started_at, one.last_success_at) for name, one in latest.items()} == {
         "playoffs": ("failed", NOW - timedelta(seconds=9), noon(90)),
         "season_history": ("failed", noon(60), noon(100)),
         "game_schedule": ("not_ready", noon(40), None),
+        "player_profiles": ("failed", noon(40), None),          # it was cut off
     }
-    assert latest["playoffs"].error_streak == 1
+    # Since the last day that it worked, the runs of the last 30 days among them
+    assert {name: one.error_streak for name, one in latest.items()} == {
+        "playoffs": 3, "season_history": 1, "game_schedule": 0, "player_profiles": 0}
 
 
 def test_the_page_of_a_pipeline_that_is_running():

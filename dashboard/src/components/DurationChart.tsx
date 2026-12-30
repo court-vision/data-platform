@@ -113,7 +113,7 @@ function describe(bar: Bar): string {
   const records = run.records_processed == null ? "" : ` · ${run.records_processed.toLocaleString()} records`
   const scale = bar.over ? " (off the scale)" : ""
   const why = run.why ? ` · ${run.why}` : ""
-  return `${started} · ${statusWord(run.status)} · ${formatDuration(bar.seconds)}${scale}${records}${why}`
+  return `${started} · ${statusWord(run.status)} · ${formatDuration(run.duration_seconds)}${scale}${records}${why}`
 }
 
 function Key({ status, label }: { status: string; label: string }) {
