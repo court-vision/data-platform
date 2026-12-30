@@ -239,7 +239,7 @@ export function splitOf(total: Total): Split {
   const opened = of("new_connections")?.sums
   const recorded = network?.points ?? 0
   const parts = per(of("parts")?.sums, requests)
-  const wire = of("wire") // of the requests that recorded it: before December 22, 2026 none did
+  const wire = of("wire") // of the requests that recorded it: before December 9, 2026 none did
   return {
     parts,
     calls: per(of("calls")?.sums, requests),

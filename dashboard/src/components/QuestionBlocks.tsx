@@ -11,10 +11,10 @@ import l from "@/components/latency.module.css"
 
 const TITLE = "Questions to features"
 const TEXT =
-  "Every price, lineup, stream, trade and draft board is worked out by the features service, and the backend asks it for them. The times are as the backend saw them, the way there and back included, and under them the service's own part. A question that isn't asked is one that came in the minute after a timeout, when the backend leaves the service alone."
+  "Every price, lineup, stream, trade and draft board is worked out by the features service, and the backend asks it for them. The times are as the backend saw them, the way there and back included and the wait for one that failed too, and under them the service's own part. A question that isn't asked is one that came in the minute after a timeout, when the backend leaves the service alone."
 
-/** Whether they are of the newest part of the window only. */
-const cutShort = ({ since, window }: QuestionsOverview) => Date.parse(since) - Date.parse(startOf(window)) > 60 * 60_000
+/** Whether the service's own times are of the newest part of the window only. */
+const cutShort = ({ own_since, window }: QuestionsOverview) => Date.parse(own_since) - Date.parse(startOf(window)) > 60 * 60_000
 
 /** What the backend asks the features service, a row per question, and the newest that failed when there are any. */
 export function QuestionBlocks({
@@ -42,7 +42,7 @@ export function QuestionBlocks({
         title={TITLE}
         count={totals.failed > 0 ? `${totals.failed.toLocaleString()} failed` : undefined}
         countTone="down"
-        note={`${totals.answered.toLocaleString()} answered ${cutShort(data) ? `since ${formatCentral(data.since)} (more is too much to read at once)` : `in the last ${data.window}`}`}
+        note={`${totals.answered.toLocaleString()} answered in the last ${data.window}${cutShort(data) ? ` · the service's own times since ${formatCentral(data.own_since)}` : ""}`}
         right={right}
         text={TEXT}
       >

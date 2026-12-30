@@ -76,7 +76,6 @@ export const VITALS: Record<Vital, { label: string; about: string; good: number;
   cls: { label: "Holds still", about: "How much of the page jumped, and how far (CLS)", good: 0.1, poor: 0.25 },
 }
 
-const COUNTED = ["page.view", "visitor.seen", "person.seen", "desk.used", "signup.step"]
 /** As the backend's services/signup_steps.py names them, in the order that they come. */
 const STEPS = ["opened a league as a guest", "signed in from being a guest", "made an account", "added a team", "connected ESPN", "sent a move"]
 const POINTS_KEPT = 30 // days
@@ -91,8 +90,11 @@ export async function askWebsite(window: MetricsWindow): Promise<WebsiteOverview
   const since = firstOf(DAYS[window])
   const kept = firstOf(Math.min(DAYS[window], POINTS_KEPT))
   const ofBackend = (...metrics: string[]) => ({ services: ["backend"], metrics })
-  const [counts, countries, everybody, byDevice, byPage, shifts] = await Promise.all([
-    readTotals({ ...ofBackend(...COUNTED), since, by: ["metric", "subject"], slice: A_DAY }),
+  const [visits, people, counts, countries, everybody, byDevice, byPage, shifts] = await Promise.all([
+    // Every name on every day of a quarter of a year would be more totals than moxie gives at once
+    readTotals({ ...ofBackend("page.view", "visitor.seen"), since, by: ["metric"], slice: A_DAY }),
+    readTotals({ ...ofBackend("person.seen"), since, by: ["subject"], slice: A_DAY }),
+    readTotals({ ...ofBackend("page.view", "visitor.seen", "desk.used", "signup.step"), since, by: ["metric", "subject"] }),
     readTotals({ ...ofBackend("visitor.seen"), since: kept, by_labels: ["country"] }),
     readTotals({ ...ofBackend("page.speed", "page.shift"), since: kept, by: ["metric"], by_labels: ["of"] }),
     readTotals({ ...ofBackend("page.speed", "page.shift"), since: kept, by: ["metric"], by_labels: ["of", "device"] }),
@@ -103,9 +105,10 @@ export async function askWebsite(window: MetricsWindow): Promise<WebsiteOverview
   return {
     window,
     since: dayOf(since),
-    until: dayOf(counts.until),
+    until: dayOf(visits.until),
     points_since: dayOf(pointsSince),
-    ...countsOf(counts.totals, DAYS[window], Date.parse(counts.until)),
+    days: daysOf(visits.totals, people.totals, DAYS[window], Date.parse(visits.until)),
+    ...countsOf(counts.totals),
     countries: mostFirst(countries.totals.map(({ labels, ok }) => [labels?.country ?? "", ok])),
     vitals: vitalsOf(everybody.totals, byDevice.totals),
     pages: pagesOf(counts.totals, byPage.totals, shifts.totals),
@@ -121,21 +124,24 @@ function mostFirst(counts: readonly (readonly [string, number])[]): WebsiteCount
   return [...found].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 }
 
-/** What is counted by subject and day: `totals` have a metric's subject on one day each. */
-export function countsOf(totals: readonly Total[], days: number, until: number): Pick<WebsiteOverview, "days" | "sources" | "devices" | "steps" | "desks"> {
+/** The chart's days. A total of `visits` is of a metric on one day, and one of `people` of who they are, "user" or "guest". */
+function daysOf(visits: readonly Total[], people: readonly Total[], days: number, until: number): WebsiteDay[] {
+  const counts = new Map([...visits, ...people].map(({ metric, subject, at = "", ok }) => [`${dayOf(at)} ${metric ?? subject}`, ok]))
+  return Array.from({ length: days }, (_, i) => {
+    const day = dayOf(firstOf(days - i, until))
+    const of = (name: string) => counts.get(`${day} ${name}`) ?? 0
+    return { day, visitors: of("visitor.seen"), views: of("page.view"), users: of("user"), guests: of("guest") }
+  })
+}
+
+/** What is counted by subject over the window. */
+function countsOf(totals: readonly Total[]): Pick<WebsiteOverview, "sources" | "devices" | "steps" | "desks"> {
   const of = (metric: string) => totals.filter((total) => total.metric === metric)
   const bySubject = (metric: string, name: (subject: string) => string = (subject) => subject) =>
     mostFirst(of(metric).map(({ subject = "", ok }) => [name(subject), ok]))
-  const sum = (some: readonly Total[], day: string) => some.reduce((n, { at, ok }) => (dayOf(at ?? "") === day ? n + ok : n), 0)
-  const [views, visitors, people] = ["page.view", "visitor.seen", "person.seen"].map(of)
-  const [users, guests] = ["user", "guest"].map((who) => people.filter(({ subject }) => subject === who))
   const steps = new Map(bySubject("signup.step").map(({ name, count }) => [name, count]))
   const used = new Map(bySubject("desk.used").map(({ name, count }) => [name, count])) // "week", and "week guest" for a guest's
   return {
-    days: Array.from({ length: days }, (_, i) => {
-      const day = dayOf(firstOf(days - i, until))
-      return { day, visitors: sum(visitors, day), views: sum(views, day), users: sum(users, day), guests: sum(guests, day) }
-    }),
     // A visitor's subject is what led them here and the device: "google phone"
     sources: bySubject("visitor.seen", (subject) => subject.slice(0, subject.lastIndexOf(" "))),
     devices: bySubject("visitor.seen", (subject) => subject.slice(subject.lastIndexOf(" ") + 1)),

@@ -266,7 +266,7 @@ function asked(question: string, overrides: Partial<Question> = {}): Question {
 
 function questions(overrides: Partial<QuestionsOverview> = {}): QuestionsOverview {
   return {
-    window: "24h", since: startOf("24h"),
+    window: "24h", own_since: startOf("24h"),
     questions: [
       asked("stream_plan", { answered: 1240, trip: { p50_ms: 60, p95_ms: 120 }, service: { p50_ms: 41, p95_ms: 95 } }),
       asked("trades_find", { answered: 9, failed: 1, not_asked: 2, trip: { p50_ms: 900, p95_ms: 2400 } }),
@@ -307,11 +307,13 @@ describe("Latency's questions to features", () => {
     expect(failure).toContain("league 1234 · team 7 · caller desk")
   })
 
-  test("questions that were too many to read say since when they are", () => {
+  test("questions that were too many to read say since when the service's own times are", () => {
     const at = new Date(Date.parse(startOf("30d")) + 20 * 86_400_000).toISOString()
-    const html = page(questions({ window: "30d", since: at }), "30d")
-    expect(html).toContain(" (more is too much to read at once)")
-    expect(page(questions({ window: "30d", since: startOf("30d") }), "30d")).toContain("1,249 answered in the last 30d")
+    const said = "1,249 answered in the last 30d · the service&#x27;s own times since "
+    expect(page(questions({ window: "30d", own_since: at }), "30d")).toContain(said)
+    const whole = page(questions({ window: "30d", own_since: startOf("30d") }), "30d")
+    expect(whole).toContain("1,249 answered in the last 30d")
+    expect(whole).not.toContain(said)
   })
 
   test("a quiet window says so, and has no block of failures", () => {

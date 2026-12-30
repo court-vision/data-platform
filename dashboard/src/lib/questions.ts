@@ -19,6 +19,7 @@ export interface Question {
   last_at: string | null
 }
 
+/** Of the questions that failed too, where they were waited for. */
 interface Times {
   p50_ms: number | null
   p95_ms: number | null
@@ -26,8 +27,8 @@ interface Times {
 
 export interface QuestionsOverview {
   window: LatencyWindow
-  /** How far back they are from: later than the window's start when there were too many to read. */
-  since: string
+  /** How far back the service's own times are from: later than the window's start when there were too many to read. */
+  own_since: string
   /** The one asked most first. */
   questions: Question[]
   /** The newest first. */
@@ -36,34 +37,37 @@ export interface QuestionsOverview {
 
 const FAILURES = 20
 
-/** What the backend asked the features service over the window: a point of `features.answer` each. */
+/**
+ * What the backend asked the features service over the window: a point of `features.answer` each. The daily totals count them, and
+ * how long they took, when a window is too much to read. They don't know the service's own time, which is then the newest days'.
+ */
 export async function askQuestions(window: LatencyWindow): Promise<QuestionsOverview> {
   const answers = { services: ["backend"], metrics: ["features.answer"], since: startOf(window) }
-  const [ended, own, failures] = await Promise.all([
-    readTotals({ ...answers, by: ["subject", "outcome"] }),
-    readTotals({ ...answers, by: ["subject"], outcomes: ["ok"], of: "service_ms" }),
+  const [asked, own, failures] = await Promise.all([
+    readTotals({ ...answers, by: ["subject"] }),
+    readTotals({ ...answers, by: ["subject"], of: "service_ms" }),
     readPoints({ ...answers, outcomes: ["failed"], limit: FAILURES }),
   ])
-  return { window, since: ended.since, questions: questionsOf(ended.totals, own.totals), failures: failures.points }
+  return { window, own_since: own.since, questions: questionsOf(asked.totals, own.totals), failures: failures.points }
 }
 
 const timesOf = (total: Total | undefined): Times => ({ p50_ms: total?.p50 ?? null, p95_ms: total?.p95 ?? null })
 
-/** `ended`: how each question's answers went, a total per outcome. `own`: what the service said of its own time. */
-export function questionsOf(ended: readonly Total[], own: readonly Total[]): Question[] {
+/** `asked`: how each question went. `own`: the same with the service's own time for a size, as far back as could be read. */
+export function questionsOf(asked: readonly Total[], own: readonly Total[]): Question[] {
   const service = new Map(own.map((total) => [total.subject, total]))
-  return [...new Set(ended.map(({ subject }) => subject ?? ""))]
-    .map((question): Question => {
-      const mine = ended.filter(({ subject }) => (subject ?? "") === question)
-      const sum = (of: "ok" | "failed" | "refused") => mine.reduce((total, one) => total + one[of], 0)
+  return asked
+    .map((total): Question => {
+      const { subject = "", ok, failed, refused, last, last_day } = total
+      const newest = service.get(subject)
       return {
-        question,
-        answered: sum("ok"),
-        failed: sum("failed"),
-        not_asked: sum("refused"),
-        trip: timesOf(mine.find(({ outcome }) => outcome === "ok")),
-        service: timesOf(service.get(question)),
-        last_at: mine.map(({ last }) => last ?? "").sort().at(-1) || null,
+        question: subject,
+        answered: ok,
+        failed,
+        not_asked: refused,
+        trip: timesOf(total),
+        service: timesOf(newest),
+        last_at: last ?? newest?.last ?? `${last_day}T00:00:00Z`, // the daily totals know the day only
       }
     })
     .sort((a, b) => b.answered + b.failed + b.not_asked - (a.answered + a.failed + a.not_asked) || a.question.localeCompare(b.question))

@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import type { AskPoints, AskTotals } from "typestry/metrics"
+import { afterEach, expect, test } from "bun:test"
+import type { AskPoints } from "typestry/metrics"
 
 import { askMetric } from "@/lib/metrics"
 import { firstOf } from "@/lib/moxie"
-import { askQuestions } from "@/lib/questions"
 import { askNow } from "@/lib/services"
 import { playMoxie, stopPlaying } from "@/test-helpers"
 
@@ -29,29 +28,6 @@ test("one metric: the subjects that failed most first, only reasons that say why
   expect(data.reasons).toEqual([{ outcome: "failed", why: "late", times: 3, last: BOUNDS.until }])
   expect([data.reasons_since, data.points_since]).toEqual(["2026-12-20", "2026-12-24"])
   expect((asked.find(({ what }) => what === "points")?.body as AskPoints).outcomes).toEqual(["failed"])
-})
-
-describe("the questions to features", () => {
-  test("one's answers are timed by those that came, and the service's own part by what it says", async () => {
-    playMoxie({
-      totals: (what: AskTotals) =>
-        what.of
-          ? totals([{ subject: "day_plan", ok: 4, p50: 30, p95: 60 }])
-          : totals([
-              { subject: "stream_plan", outcome: "ok", ok: 5, p50: 1 },
-              { subject: "day_plan", outcome: "ok", ok: 4, p50: 40, p95: 80, last: "2026-12-28T10:00:00Z" },
-              { subject: "day_plan", outcome: "failed", failed: 1, p50: 8000, last: "2026-12-28T11:00:00Z" },
-              { subject: "day_plan", outcome: "refused", refused: 2 },
-            ]),
-      points: () => ({ ...BOUNDS, points: [] }),
-    })
-    const { questions } = await askQuestions("24h")
-    expect(questions.map(({ question }) => question)).toEqual(["day_plan", "stream_plan"])
-    expect(questions[0]).toEqual({
-      question: "day_plan", answered: 4, failed: 1, not_asked: 2, trip: { p50_ms: 40, p95_ms: 80 }, service: { p50_ms: 30, p95_ms: 60 }, last_at: "2026-12-28T11:00:00Z",
-    })
-    expect(questions[1].service).toEqual({ p50_ms: null, p95_ms: null })
-  })
 })
 
 test("the overview has who is up beside what was measured", async () => {

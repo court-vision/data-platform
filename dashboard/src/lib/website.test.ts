@@ -8,18 +8,20 @@ afterEach(stopPlaying)
 
 const TODAY = new Date().toISOString().slice(0, 10)
 const total = (ok: number, more: Partial<Total>): Total => ({ ok, refused: 0, failed: 0, last_day: TODAY, ...more })
-const today = (metric: string, subject: string, ok: number) => total(ok, { metric, subject, at: `${TODAY}T00:00:00Z` })
+const of = (metric: string, subject: string, ok: number) => total(ok, { metric, subject })
+const today = (ok: number, more: Partial<Total>) => total(ok, { ...more, at: `${TODAY}T00:00:00Z` })
 
 const COUNTS = [
-  today("page.view", "/", 20), today("page.view", "/week?demo", 24),
-  today("visitor.seen", "chrome web store phone", 5), today("visitor.seen", "google phone", 2), today("visitor.seen", "google computer", 4),
-  today("person.seen", "user", 3), today("person.seen", "guest", 1),
-  today("desk.used", "week", 2), today("desk.used", "week guest", 1), today("desk.used", "scout", 4),
-  today("signup.step", "added a team", 2), today("signup.step", "a new step", 1),
+  of("page.view", "/", 20), of("page.view", "/week?demo", 24),
+  of("visitor.seen", "chrome web store phone", 5), of("visitor.seen", "google phone", 2), of("visitor.seen", "google computer", 4),
+  of("desk.used", "week", 2), of("desk.used", "week guest", 1), of("desk.used", "scout", 4),
+  of("signup.step", "added a team", 2), of("signup.step", "a new step", 1),
 ]
 
-function answers({ metrics, by, by_labels = [] }: AskTotals) {
+function answers({ metrics, by, by_labels = [], slice }: AskTotals) {
   const said = ({ since, totals }: { since?: string; totals: Total[] }) => ({ since: since ?? "2026-12-01T00:00:00Z", until: new Date().toISOString(), read: "points" as const, totals })
+  if (slice && metrics?.includes("person.seen")) return said({ totals: [today(3, { subject: "user" }), today(1, { subject: "guest" })] })
+  if (slice) return said({ totals: [today(44, { metric: "page.view" }), today(11, { metric: "visitor.seen" })] })
   if (metrics?.includes("page.view")) return said({ totals: COUNTS })
   if (by_labels.includes("country")) return said({ totals: [total(7, { labels: { country: "US" } }), total(4, { labels: { country: "" } })] })
   if (by_labels.includes("device")) return said({ totals: [total(3, { metric: "page.speed", labels: { of: "lcp", device: "phone" }, p75: 4400 }), total(9, { metric: "page.speed", labels: { of: "", device: "phone" }, p75: 1 }), total(2, { metric: "page.shift", labels: { of: "", device: "phone" }, p75: 0.2 })] })
@@ -44,6 +46,8 @@ test("the website's visits, from how often each thing was counted", async () => 
   // The one that reaches back the least says how far
   expect(data.points_since).toBe(TODAY)
   expect(asked.every(({ body }) => (body as AskTotals).services?.join() === "backend")).toBe(true)
+  // Every name on each of 90 days would be more totals than moxie answers with
+  expect(asked.some(({ body }) => (body as AskTotals).slice && (body as AskTotals).metrics?.includes("page.view") && (body as AskTotals).by?.includes("subject"))).toBe(false)
 })
 
 test("each vital is there, measured or not, with how it is on each device", async () => {
