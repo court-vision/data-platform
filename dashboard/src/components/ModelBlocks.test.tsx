@@ -114,15 +114,15 @@ describe("what prices use for each injury status", () => {
     expect(html).toContain("Questionable 57% 111 of 194 8% 15 of 190 15%")
     expect(html).toContain("Day-to-day 50% — 50% 1 of 12 50%")
     expect(html).toContain("On 1,673 players it had not seen, the fit&#x27;s Brier score was 0.172 and the hand-set numbers&#x27; 0.299")
-    expect(html).not.toContain("did worse")
+    expect(html).not.toContain("not adopted")
     const cells = renderToStaticMarkup(node)
     expect(cells).toContain('<td class="num ">57%</td>')
     expect(cells).toContain('<td class="num muted">50%</td>')
   })
 
-  test("a newer fit that did worse, and no fit at all", () => {
+  test("a newer fit that was not adopted, and no fit at all", () => {
     expect(render(<StatusBlock data={{ ...chances, passed_over: "2026-12-29" }} error={null} />)).toContain(
-      "The fit of Dec 29 did worse than the hand-set numbers, so it isn&#x27;t used.",
+      "The newest fit, of Dec 29, was not adopted.",
     )
     const none = { ...chances, fitted_on: null, since: null, until: null, dates: 0, test_players: 0, brier_hand_set: null, brier_fitted: null }
     const html = render(<StatusBlock data={none} error={null} />)

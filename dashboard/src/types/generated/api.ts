@@ -1486,7 +1486,10 @@ export interface ModelStatusChances {
    * (YYYY-MM-DD)
    */
   fitted_on: string | null;
-  /** The newest fit, when it did worse than the hand-set chances and the one in use stayed (YYYY-MM-DD) */
+  /**
+   * The day of the newest fit, when it was not adopted: it did worse than the hand-set chances, or
+   * somebody took it out (YYYY-MM-DD)
+   */
   passed_over: string | null;
   /** The first game date it was fitted on (YYYY-MM-DD) */
   since: string | null;

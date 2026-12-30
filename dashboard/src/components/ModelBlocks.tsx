@@ -156,7 +156,7 @@ function StatusText({ data }: { data: ModelStatusChances }) {
           the hand-set numbers' {data.brier_hand_set.toFixed(3)} (0 is perfect, 0.25 is a coin flip).
         </>
       )}
-      {data.passed_over && <> The fit of {formatDay(data.passed_over)} did worse than the hand-set numbers, so it isn't used.</>}
+      {data.passed_over && <> The newest fit, of {formatDay(data.passed_over)}, was not adopted.</>}
     </>
   )
 }

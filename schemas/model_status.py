@@ -45,8 +45,8 @@ class ModelStatusChances(ApiModel):
     brier_hand_set: Optional[float] = Field(description="How the hand-set chances did on them: 0 is perfect, 0.25 is a "
                                                         "coin flip")
     brier_fitted: Optional[float] = Field(description="And how the fitted ones did")
-    passed_over: Optional[date] = Field(description="The newest fit, when it did worse than the hand-set chances and the "
-                                                    "one in use stayed")
+    passed_over: Optional[date] = Field(description="The day of the newest fit, when it was not adopted: it did worse than "
+                                                    "the hand-set chances, or somebody took it out")
     statuses: list[ModelStatusChance]
 
 
