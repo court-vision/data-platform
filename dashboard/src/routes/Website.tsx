@@ -1,3 +1,5 @@
+import { Fragment } from "react"
+
 import { Block, Chip, Choice, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles } from "@/components/blocks"
 import { StackedDays } from "@/components/StackedDays"
 import { usePageContext } from "@/components/shell/pageContext"
@@ -20,6 +22,7 @@ import {
   type WebsiteCount,
   type WebsiteDay,
   type WebsiteOverview,
+  type WebsiteSource,
 } from "@/lib/website"
 import s from "@/components/sheet.module.css"
 import w from "@/components/website.module.css"
@@ -75,7 +78,13 @@ export function Website() {
           <Totals data={data} />
           <Visitors data={data} />
           <div className={s.two}>
-            <Counts title="Where they came from" first="Site" lines={data.sources} empty="Nobody yet." />
+            <Counts
+              title="Where they came from"
+              first="Site"
+              lines={data.sources}
+              empty="Nobody yet."
+              note={data.sources.some((line) => line.sites.length > 0) ? pointsSince(data, "names ") : undefined}
+            />
             <Counts
               title="Which country"
               first="Country"
@@ -145,15 +154,15 @@ function Visitors({ data }: { data: WebsiteOverview }) {
 }
 
 /** For what can't reach back as far as the page does: from when it is. */
-function pointsSince({ since, points_since }: WebsiteOverview): string | undefined {
-  return points_since > since ? `since ${formatDay(points_since)}, as far back as it is kept` : undefined
+function pointsSince({ since, points_since }: WebsiteOverview, what = ""): string | undefined {
+  return points_since > since ? `${what}since ${formatDay(points_since)}, as far back as it is kept` : undefined
 }
 
-/** Names and how many, each with its share of the largest as a bar. */
+/** Names and how many, each with its share of the largest as a bar, and the sites that a name stands for under it. */
 function Counts({ title, first, lines, text, empty, note }: {
   title: string
   first: string
-  lines: WebsiteCount[]
+  lines: (WebsiteCount & Partial<Pick<WebsiteSource, "sites">>)[]
   text?: string
   empty: string
   note?: string
@@ -174,12 +183,22 @@ function Counts({ title, first, lines, text, empty, note }: {
               </tr>
             </thead>
             <tbody>
-              {lines.map(({ name, count }) => (
-                <tr key={name}>
-                  <th scope="row">{name}</th>
-                  <td className={s.num}>{count.toLocaleString("en-US")}</td>
-                  <BarCell count={count} most={most} />
-                </tr>
+              {lines.map(({ name, count, sites = [] }) => (
+                <Fragment key={name}>
+                  <tr>
+                    <th scope="row">{name}</th>
+                    <td className={s.num}>{count.toLocaleString("en-US")}</td>
+                    <BarCell count={count} most={most} />
+                  </tr>
+                  {/* Text and never a link: anybody can make one up */}
+                  {sites.map((site) => (
+                    <tr key={site.name}>
+                      <th scope="row" className={w.site}>{site.name}</th>
+                      <td className={s.num}>{site.count.toLocaleString("en-US")}</td>
+                      <td aria-hidden />
+                    </tr>
+                  ))}
+                </Fragment>
               ))}
             </tbody>
           </table>

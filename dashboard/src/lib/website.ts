@@ -1,6 +1,7 @@
 import type { Total } from "typestry/metrics"
 
 import type { Tone } from "@/components/blocks"
+import { ApiError } from "@/lib/api"
 import { formatMs } from "@/lib/latency"
 import { DAYS, type MetricsWindow } from "@/lib/metrics"
 import { firstOf, readTotals } from "@/lib/moxie"
@@ -21,6 +22,15 @@ export interface WebsiteDay {
 export interface WebsiteCount {
   name: string
   count: number
+}
+
+/** A site that led people here, or the word for many of them: another site, another search. */
+export interface WebsiteSource extends WebsiteCount {
+  /**
+   * Behind such a word: the sites by their own names, since `points_since`, the ones that led the most people here. Fewer people
+   * than the word has when a site had no name to keep.
+   */
+  sites: WebsiteCount[]
 }
 
 export interface WebsitePage {
@@ -53,13 +63,13 @@ export interface WebsiteOverview {
   window: MetricsWindow
   since: string
   until: string
-  /** Countries and speeds reach back to here: only the daily totals are kept for good. */
+  /** Countries, speeds and the names of sites reach back to here: only the daily totals are kept for good. */
   points_since: string
   /** Every day of the window, the oldest first. */
   days: WebsiteDay[]
   /** Each list has the most first, but for the steps, which are in the order that they come. */
   pages: WebsitePage[]
-  sources: WebsiteCount[]
+  sources: WebsiteSource[]
   devices: WebsiteCount[]
   countries: WebsiteCount[]
   vitals: WebsiteVital[]
@@ -78,6 +88,7 @@ export const VITALS: Record<Vital, { label: string; about: string; good: number;
 
 /** As the backend's services/signup_steps.py names them, in the order that they come. */
 const STEPS = ["opened a league as a guest", "signed in from being a guest", "made an account", "added a team", "connected ESPN", "sent a move"]
+const SITES_NAMED = 20 // under each word that stands for many
 const POINTS_KEPT = 30 // days
 const A_DAY = 86_400 // seconds
 
@@ -90,12 +101,14 @@ export async function askWebsite(window: MetricsWindow): Promise<WebsiteOverview
   const since = firstOf(DAYS[window])
   const kept = firstOf(Math.min(DAYS[window], POINTS_KEPT))
   const ofBackend = (...metrics: string[]) => ({ services: ["backend"], metrics })
-  const [visits, people, counts, countries, everybody, byDevice, byPage, shifts] = await Promise.all([
+  const [visits, people, counts, countries, sites, everybody, byDevice, byPage, shifts] = await Promise.all([
     // Every name on every day of a quarter of a year would be more totals than moxie gives at once
     readTotals({ ...ofBackend("page.view", "visitor.seen"), since, by: ["metric"], slice: A_DAY }),
     readTotals({ ...ofBackend("person.seen"), since, by: ["subject"], slice: A_DAY }),
     readTotals({ ...ofBackend("page.view", "visitor.seen", "desk.used", "signup.step"), since, by: ["metric", "subject"] }),
     readTotals({ ...ofBackend("visitor.seen"), since: kept, by_labels: ["country"] }),
+    // Anybody can send us made-up names. With more of them than moxie tells apart, the page goes without
+    readTotals({ ...ofBackend("visitor.seen"), since: kept, by: ["subject"], by_labels: ["site"] }).catch(noneOfTooMany),
     readTotals({ ...ofBackend("page.speed", "page.shift"), since: kept, by: ["metric"], by_labels: ["of"] }),
     readTotals({ ...ofBackend("page.speed", "page.shift"), since: kept, by: ["metric"], by_labels: ["of", "device"] }),
     readTotals({ ...ofBackend("page.speed"), since: kept, by_labels: ["of", "page"] }),
@@ -108,14 +121,21 @@ export async function askWebsite(window: MetricsWindow): Promise<WebsiteOverview
     until: dayOf(visits.until),
     points_since: dayOf(pointsSince),
     days: daysOf(visits.totals, people.totals, DAYS[window], Date.parse(visits.until)),
-    ...countsOf(counts.totals),
+    ...countsOf(counts.totals, sites?.totals ?? []),
     countries: mostFirst(countries.totals.map(({ labels, ok }) => [labels?.country ?? "", ok])),
     vitals: vitalsOf(everybody.totals, byDevice.totals),
     pages: pagesOf(counts.totals, byPage.totals, shifts.totals),
   }
 }
 
+function noneOfTooMany(error: unknown): null {
+  if (error instanceof ApiError && error.status === 422) return null
+  throw error
+}
+
 const dayOf = (at: string) => at.slice(0, 10)
+/** A visitor's subject is what led them here and the device: "google phone". */
+const sourceOf = (subject = "") => subject.slice(0, subject.lastIndexOf(" "))
 
 /** The counts of each name added up, the most first. */
 function mostFirst(counts: readonly (readonly [string, number])[]): WebsiteCount[] {
@@ -134,16 +154,18 @@ function daysOf(visits: readonly Total[], people: readonly Total[], days: number
   })
 }
 
-/** What is counted by subject over the window. */
-function countsOf(totals: readonly Total[]): Pick<WebsiteOverview, "sources" | "devices" | "steps" | "desks"> {
+/** What is counted by subject over the window. `sites` are the visitors by the name of the site that led them here. */
+function countsOf(totals: readonly Total[], sites: readonly Total[]): Pick<WebsiteOverview, "sources" | "devices" | "steps" | "desks"> {
   const of = (metric: string) => totals.filter((total) => total.metric === metric)
   const bySubject = (metric: string, name: (subject: string) => string = (subject) => subject) =>
     mostFirst(of(metric).map(({ subject = "", ok }) => [name(subject), ok]))
   const steps = new Map(bySubject("signup.step").map(({ name, count }) => [name, count]))
   const used = new Map(bySubject("desk.used").map(({ name, count }) => [name, count])) // "week", and "week guest" for a guest's
   return {
-    // A visitor's subject is what led them here and the device: "google phone"
-    sources: bySubject("visitor.seen", (subject) => subject.slice(0, subject.lastIndexOf(" "))),
+    sources: bySubject("visitor.seen", sourceOf).map((source) => {
+      const behind = sites.filter(({ subject, labels }) => labels?.site && sourceOf(subject) === source.name)
+      return { ...source, sites: mostFirst(behind.map(({ labels, ok }) => [labels?.site ?? "", ok])).slice(0, SITES_NAMED) }
+    }),
     devices: bySubject("visitor.seen", (subject) => subject.slice(subject.lastIndexOf(" ") + 1)),
     steps: [...new Set([...STEPS, ...[...steps.keys()].sort()])].map((name) => ({ name, count: steps.get(name) ?? 0 })),
     desks: [...new Set([...used.keys()].map((subject) => subject.replace(/ guest$/, "")))]

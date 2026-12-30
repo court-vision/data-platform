@@ -1,5 +1,7 @@
 import type { AskMetrics, AskPoints, AskTotals, MetricsMeasured, Now, PointsKept, Totals } from "typestry/metrics"
 
+import { ApiError } from "@/lib/api"
+
 /**
  * Reading rendered markup in tests (no DOM here). A desk rail's label sits in
  * spans inside its button, after the pill, so "the pressed one says 6h" is
@@ -18,7 +20,8 @@ interface Moxie {
 
 const realFetch = globalThis.fetch
 
-/** Stands in for our API's way to moxie with these answers, and gives back the list of what it is asked. `stopPlaying` ends it. */
+/** Stands in for our API's way to moxie with these answers, and gives back the list of what it is asked. An answer that throws an
+ *  ApiError is refused with it. `stopPlaying` ends it. */
 export function playMoxie(answers: Partial<Moxie>): { what: string; body: unknown }[] {
   const asked: { what: string; body: unknown }[] = []
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
@@ -27,7 +30,12 @@ export function playMoxie(answers: Partial<Moxie>): { what: string; body: unknow
     asked.push({ what, body })
     const answer = answers[what] as ((what: unknown) => unknown) | undefined
     if (init?.method !== "POST" || !answer) return new Response("", { status: 404 })
-    return Response.json(answer(body))
+    try {
+      return Response.json(answer(body))
+    } catch (error) {
+      if (error instanceof ApiError) return Response.json({ detail: error.message }, { status: error.status })
+      throw error
+    }
   }) as unknown as typeof fetch
   return asked
 }
