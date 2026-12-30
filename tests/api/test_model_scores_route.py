@@ -1,10 +1,11 @@
 """
 /v1/dashboard/model: behind the sign-in, the window and the days ahead passed through
 and bounded, a night nobody scored a 404, the lines by season, night and player,
-and the ideas a 503 when the engine can't be asked, a version adopted or dropped
-with the engine told. The services are stubbed; their arithmetic is held in
+the chance behind each injury status, the ideas a 503 when the engine can't be
+asked, a version adopted or dropped with the engine told. The services are stubbed; their arithmetic is held in
 tests/unit/test_model_scores.py, test_model_lines.py and test_model_ideas.py, and the reads in
-tests/integration/test_model_score_pipeline.py and test_model_versions.py.
+tests/integration/test_model_score_pipeline.py, test_model_versions.py and
+test_live_projection_pipeline.py (the chances by status).
 """
 
 from datetime import date, datetime, timezone
@@ -17,8 +18,9 @@ from api.v1 import model_scores as model_scores_api
 from schemas.model_ideas import ModelIdea, ModelIdeas
 from schemas.model_lines import LineNightDetail, LinePlayer, LinePlayerDetail, LinePlayerNight, LineSeason
 from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
+from schemas.model_status import ModelStatusChance, ModelStatusChances, ModelStatusRole
 from schemas.model_versions import ModelVersions
-from services import model_ideas, model_lines, model_scores, model_versions
+from services import model_ideas, model_lines, model_scores, model_versions, status_chances
 from tests.dashboard_sign_in import signed_in
 from tests.unit.test_model_scores import _night
 
@@ -135,6 +137,20 @@ def test_projected_against_actual(lines, path, message, nobody):
 def test_no_lines_before_any_night_is_scored(lines):
     lines.season = None
     assert lines.get(f"{PATH}/lines", headers=_AUTH).status_code == 404
+
+
+@pytest.mark.parametrize("fitted_on, message", [
+    (NIGHT, "Fitted 2026-12-20"), (None, "No fit is in use: the chances are the ones set by hand")])
+def test_the_chances_by_injury_status(client, monkeypatch, fitted_on, message):
+    him = ModelStatusRole(chance=0.56, fitted=True, players=194, played=109)
+    monkeypatch.setattr(status_chances, "build", lambda: ModelStatusChances(
+        fitted_on=fitted_on, since=None, until=None, dates=33, test_players=673, brier_hand_set=0.299,
+        brier_fitted=0.172, passed_over=None,
+        statuses=[ModelStatusChance(status="questionable", hand_set=0.15, regulars=him, others=him)]))
+    assert client.get(f"{PATH}/status-chances").status_code in (401, 403)
+    res = client.get(f"{PATH}/status-chances", headers=_AUTH)
+    assert res.status_code == 200 and res.json()["message"] == message
+    assert res.json()["data"]["statuses"][0]["regulars"]["chance"] == 0.56
 
 
 def test_the_ideas_are_the_engines(client, monkeypatch):

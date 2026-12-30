@@ -55,7 +55,7 @@ class EvidenceItem(ApiModel):
 
 
 class NoteStanding(ApiModel):
-    """How a live season note stands today (services.live_notes.standing)."""
+    """How a live season note stands today, as the pricing engine says."""
 
     state: str = Field(description="in_force | review_due | ended")
     games: bool = Field(description="Its return date, or written-off season, still applies")

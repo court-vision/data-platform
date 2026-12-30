@@ -76,3 +76,8 @@ export function formatUsd(value: number | null | undefined): string {
   if (value == null) return "—"
   return "$" + value.toFixed(value >= 1 || value === 0 ? 2 : 4)
 }
+
+/** "0.97": a claim's chance and its status's, to the two places they are set in. */
+export function formatChance(chance: number | null | undefined): string {
+  return chance == null ? "—" : chance.toFixed(2)
+}

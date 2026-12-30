@@ -22,7 +22,9 @@ An item is citable when a note may rest on it: a news item of kind injury,
 availability, lineup or transaction, or a report from the availability log.
 Never a rumor or a performance recap.
 
-`gather` is the one trip to the database; everything else is pure.
+`gather` reads the database, and `recent_games` the box scores of the few
+players picked; how the notes stand is the engine's to say (`to_stand`, `stand`).
+Everything else is pure.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from cv_core.db.models.nba import (
     NewsItemPlayer,
     Player,
     PlayerAvailability,
+    PlayerGameStats,
     ProjectionAdjustment,
 )
 from cv_core.db.models.nba.analyst_reads import SETTLED
@@ -60,9 +63,7 @@ from services.analyst_screen import (
 )
 from services import engine_client
 from services.engine_client import Reading
-from services.live_notes import IN_FORCE, REVIEW_DUE, Standing, standing
-from services.live_projection_inputs import LiveInputs, note_of
-from services.live_projection_shapes import Availability, BoxLine
+from services.projection_notes import asked_note
 from services.stretches import stretches
 
 EASTERN = pytz.timezone("US/Eastern")
@@ -90,6 +91,10 @@ ROLE_SLACK = 4.0
 USAGE_MIN = 0.6
 USAGE_MAX = 1.4
 
+# How the engine says a note stands (`features.NoteStanding`'s `state`), of the states told apart here
+IN_FORCE = "in_force"
+REVIEW_DUE = "review_due"
+
 CITABLE_KINDS = frozenset({"injury", "availability", "lineup", "transaction"})
 # The box score's own reports are facts the projection already reads, not news
 REPORT_SOURCES = ("nba_report", "espn_injuries", "espn_fantasy", "news_claim")
@@ -105,6 +110,7 @@ class Projected:
     minutes: float          # in a game he plays (the row's `min`)
     games: float            # he is expected to play from the morning on (`raw.games`)
     runs: tuple             # the row's timeline: runs of alike games, as stored
+    known: Optional[features.KnownPart] = None      # what the model was told of his absence (the feed, a note by hand)
 
     def timeline(self) -> list:
         return list(self.runs)
@@ -113,7 +119,8 @@ class Projected:
 def projected(rows: Sequence[features.ProjectionRow]) -> dict[int, Projected]:
     """A built morning's rows by player."""
     return {
-        row["player"]: Projected(minutes=row["min"], games=row["raw"]["games"], runs=tuple(row["raw"]["timeline"]))
+        row["player"]: Projected(minutes=row["min"], games=row["raw"]["games"], runs=tuple(row["raw"]["timeline"]),
+                                 known=row["raw"]["parts"].get("known"))
         for row in rows
     }
 
@@ -184,6 +191,10 @@ class Gathered:
     feed: dict[int, Feed] = field(default_factory=dict)
     analyst_notes: dict[int, ProjectionAdjustment] = field(default_factory=dict)
     owner_notes: dict[int, ProjectionAdjustment] = field(default_factory=dict)
+    # How each of those stands this morning, by its id, and the analyst's own also as each would stand were its
+    # review date not the thing in question (what a read may keep of it). The engine says (`stand`)
+    standings: dict[int, features.NoteStanding] = field(default_factory=dict)
+    kept: dict[int, features.NoteStanding] = field(default_factory=dict)
     last_reads: dict[int, datetime] = field(default_factory=dict)           # his newest read that came to an answer
     fingerprints: dict[int, str] = field(default_factory=dict)              # ... and what it saw
     cv_ranks: dict[int, int] = field(default_factory=dict)
@@ -338,13 +349,12 @@ def load_ranks(season: str, as_of: date) -> tuple[dict[int, int], dict[int, int]
     return cv, espn
 
 
-def gather(inputs: LiveInputs, now: Optional[datetime] = None) -> Gathered:
-    """Everything a morning of reads needs beyond the projection's own inputs."""
+def gather(season: str, as_of: date, now: Optional[datetime] = None) -> Gathered:
+    """Everything a morning of reads needs that is stored here."""
     # Imported here: the pipelines package imports this module on its way up
     from pipelines.readiness import REGULAR_SEASON_PREFIX
 
     now = aware(now) or datetime.now(timezone.utc)
-    season, as_of = inputs.season, inputs.as_of
     last_reads, fingerprints = load_last_reads(season)
     cv_ranks, espn_ranks = load_ranks(season, as_of)
     season_end = (
@@ -367,13 +377,15 @@ def gather(inputs: LiveInputs, now: Optional[datetime] = None) -> Gathered:
 # ---- what the projection says about a player ------------------------------------------------
 
 
-def model_out(known: Optional[Availability]) -> bool:
-    """Whether the projection has him out this morning on what it was told (the feed, a note)."""
-    return bool(known and (known.out_next or known.out_now or known.out_for_season))
+def model_out(projection: Optional[Projected]) -> bool:
+    """Whether the projection has him out this morning on what it was told: the feed rules him out of his
+    next game, or a note says he is out until a day."""
+    known = projection.known if projection is not None else None
+    return known is not None and (known["out_next"] or known["out_for_season"] or known.get("note") is not None)
 
 
-def member_out(member: features.TeamRegular, known: Mapping[int, Availability]) -> bool:
-    return member["missed_in_a_row"] > 0 or model_out(known.get(member["player_id"]))
+def member_out(member: features.TeamRegular, live: Mapping[int, Projected]) -> bool:
+    return member["missed_in_a_row"] > 0 or model_out(live.get(member["player_id"]))
 
 
 def recent_minutes(minutes: Sequence[float], games: int = RECENT_MINUTES_GAMES) -> tuple[Optional[float], int]:
@@ -382,34 +394,54 @@ def recent_minutes(minutes: Sequence[float], games: int = RECENT_MINUTES_GAMES) 
     return (round(sum(last) / len(last), 1), len(last)) if last else (None, 0)
 
 
-def note_standing(record: ProjectionAdjustment, as_of: date, last_played: Mapping[int, datetime]) -> Standing:
-    return standing(note_of(record), as_of, last_played)
+def to_stand(gathered: Gathered) -> list[features.AskedNote]:
+    """Every live note, as the engine is asked how it stands: the owner's, the analyst's, and the analyst's
+    again, each as if it were due to be read no sooner than today."""
+    own = list(gathered.analyst_notes.values())
+    return [
+        *(asked_note(note) for note in (*gathered.owner_notes.values(), *own)),
+        *(asked_note(note, review_date=max(note.review_date, gathered.as_of)) for note in own),
+    ]
 
 
-def note_due(record: ProjectionAdjustment, found: Standing, as_of: date) -> Optional[str]:
+def stand(gathered: Gathered, told: Sequence[features.NoteStanding]) -> None:
+    """Files the engine's answer to `to_stand`."""
+    own = [note.id for note in gathered.analyst_notes.values()]
+    ids = [note.id for note in gathered.owner_notes.values()] + own
+    gathered.standings = dict(zip(ids, told))
+    gathered.kept = dict(zip(own, told[len(ids):], strict=True))
+
+
+def note_due(record: ProjectionAdjustment, found: features.NoteStanding, as_of: date) -> Optional[str]:
     """Why the analyst's own note should be read again this morning, or None."""
-    if found.state == REVIEW_DUE:
+    if found["state"] == REVIEW_DUE:
         return f"His note passed its review date, {record.review_date.isoformat()}, and is no longer applied"
-    if found.reasons:
-        ended = "has ended" if found.state != IN_FORCE else "has ended in part"
-        return f"His note {ended}: {'; '.join(found.reasons)}"
+    if found["reasons"]:
+        ended = "has ended" if found["state"] != IN_FORCE else "has ended in part"
+        return f"His note {ended}: {'; '.join(found['reasons'])}"
     if record.review_date <= as_of:
         return "His note is due to be read again today"
     return None
 
 
-def own_state(record: Optional[ProjectionAdjustment], as_of: date,
-              last_played: Mapping[int, datetime]) -> Optional[list]:
+def own_state(gathered: Gathered, player_id: int) -> Optional[list]:
     """The analyst's own note as the fingerprint reads it: how it stands, not which row it is."""
+    record = gathered.analyst_notes.get(player_id)
     if record is None:
         return None
-    found = note_standing(record, as_of, last_played)
-    return [found.state, found.games, found.role, note_due(record, found, as_of) is not None]
+    found = gathered.standings[record.id]
+    return [found["state"], found["games"], found["role"], note_due(record, found, gathered.as_of) is not None]
+
+
+def just_written(record: ProjectionAdjustment) -> list:
+    """`own_state` of a note written this moment: all that it says holds, and it is due on a later day
+    (services.analyst_notes writes no other)."""
+    return [IN_FORCE, record.return_date is not None or record.games == 0,
+            record.minutes is not None or record.usage is not None, False]
 
 
 def subjects(
     gathered: Gathered,
-    inputs: LiveInputs,
     reading: Reading,
     live: Mapping[int, Projected],
 ) -> list[Subject]:
@@ -450,13 +482,13 @@ def subjects(
         note = gathered.analyst_notes.get(pid)
         due = None
         if note is not None:
-            due = note_due(note, note_standing(note, gathered.as_of, inputs.last_played), gathered.as_of)
+            due = note_due(note, gathered.standings[note.id], gathered.as_of)
         minutes, games = recent_minutes(state["last_minutes"])
         out.append(Subject(
             player_id=pid,
             name=gathered.names.get(pid, f"player {pid}"),
             minutes_usual=round(state["usual_minutes"], 1),
-            out_now=model_out(inputs.known.get(pid)) or state["missed_in_a_row"] > 0,
+            out_now=model_out(projection) or state["missed_in_a_row"] > 0,
             citable_items=sum(1 for i in items if i.citable),
             new_items=tuple(i.kind for i in items if i.citable and i.seen is not None and i.seen >= since),
             status_change=feed_change(pid, since),
@@ -472,7 +504,7 @@ def subjects(
 # ---- the packet one read is sent -------------------------------------------------------------
 
 
-def note_packet(record: ProjectionAdjustment, found: Standing, names: Mapping[int, str]) -> dict:
+def note_packet(record: ProjectionAdjustment, found: features.NoteStanding, names: Mapping[int, str]) -> dict:
     """A live note as a read is shown it."""
     teammate = record.depends_on_player_id
     cites = [f"{e.get('type', 'news')}:{e.get('id')}" for e in (record.evidence or [])
@@ -493,8 +525,8 @@ def note_packet(record: ProjectionAdjustment, found: Standing, names: Mapping[in
         "review_date": record.review_date.isoformat() if record.review_date else None,
         "reason": record.note,
         "cites": cites,
-        "standing": {"state": found.state, "games_part_applies": found.games, "role_part_applies": found.role,
-                     "why": list(found.reasons)},
+        "standing": {"state": found["state"], "games_part_applies": found["games"], "role_part_applies": found["role"],
+                     "why": list(found["reasons"])},
     }
     return {k: v for k, v in out.items() if v is not None}
 
@@ -514,29 +546,36 @@ def bounds(as_of: date, usual: float, recent: Optional[float], vacated: float, s
     return out
 
 
-def recent_games(lines: Sequence[BoxLine], player_id: int, limit: int = RECENT_GAMES) -> list[dict]:
-    mine = sorted((l for l in lines if l.player_id == player_id), key=lambda l: l.game_date, reverse=True)
-    return [
-        {"date": l.game_date.isoformat(), "team": l.team, "min": round(l.minutes, 1),
-         "pts": round(l.stats.get("pts", 0.0)), "reb": round(l.stats.get("reb", 0.0)),
-         "ast": round(l.stats.get("ast", 0.0))}
-        for l in mine[:limit]
-    ]
+def recent_games(player_ids: Iterable[int], season: str, day: date, limit: int = RECENT_GAMES) -> dict[int, list[dict]]:
+    """Each player's last games through `day`, newest first."""
+    G = PlayerGameStats
+    out: dict[int, list[dict]] = {}
+    for pid, game_date, team, minutes, pts, reb, ast in (
+        G.select(G.player, G.game_date, G.team, G.min, G.pts, G.reb, G.ast)
+        .where(G.player.in_(sorted(set(player_ids))) & (G.season == season) & (G.season_type == "regular")
+               & (G.game_date <= day) & G.game.is_null(False) & G.team.is_null(False))
+        .order_by(G.player, G.game_date.desc())
+        .tuples()
+    ):
+        mine = out.setdefault(pid, [])
+        if len(mine) < limit:
+            mine.append({"date": game_date.isoformat(), "team": team, "min": round(float(minutes or 0), 1),
+                         "pts": round(pts or 0), "reb": round(reb or 0), "ast": round(ast or 0)})
+    return out
 
 
 def packet(
     candidate: Candidate,
     gathered: Gathered,
-    inputs: LiveInputs,
     reading: Reading,
     live: Mapping[int, Projected],
-    player_lines: Optional[Sequence[BoxLine]] = None,
+    games: Sequence[dict] = (),
 ) -> backend_jobs.AnalystReadReq:
-    """The body of one read."""
+    """The body of one read. `games`: his last ones (`recent_games`)."""
     pid = candidate.player_id
     state = reading.players[pid]
     projection = live[pid]
-    known = inputs.known.get(pid)
+    known = projection.known
     feed = gathered.feed.get(pid)
     names = gathered.names
     usual = round(state["usual_minutes"], 1)
@@ -547,18 +586,18 @@ def packet(
     teammates: list[backend_jobs.AnalystTeammate] = []
     for member in mates[:MAX_TEAMMATES]:
         mate = member["player_id"]
-        info = inputs.known.get(mate)
+        told = live[mate].known if mate in live else None
         verdict = gathered.feed.get(mate)
         entry: backend_jobs.AnalystTeammate = {
             "player_id": mate, "name": names.get(mate, f"player {mate}"),
-            "minutes": round(member["usual_minutes"], 1), "out": member_out(member, inputs.known),
+            "minutes": round(member["usual_minutes"], 1), "out": member_out(member, live),
         }
         if verdict is not None and verdict.verdict:
             entry["status"] = verdict.verdict
-        if info is not None and info.return_date is not None:
-            entry["expected_return"] = info.return_date.isoformat()
+        if told is not None and told["return_date"] is not None:
+            entry["expected_return"] = told["return_date"]
         teammates.append(entry)
-    vacated = sum(m["usual_minutes"] for m in mates if member_out(m, inputs.known))
+    vacated = sum(m["usual_minutes"] for m in mates if member_out(m, live))
 
     body: backend_jobs.AnalystReadReq = {
         "season": gathered.season,
@@ -568,9 +607,9 @@ def packet(
         "team": state["team"],
         "reasons": [r.text for r in candidate.reasons],
         "projection": {
-            "out_now": model_out(known),
-            "return_date": known.return_date.isoformat() if (known and known.return_date) else None,
-            "out_for_season": bool(known and known.out_for_season),
+            "out_now": model_out(projection),
+            "return_date": known["return_date"] if known else None,
+            "out_for_season": bool(known and known["out_for_season"]),
             "missed_in_a_row": state["missed_in_a_row"],
             "games_played": state["games_played"],
             "minutes_usual": usual,
@@ -580,7 +619,7 @@ def packet(
             "team_games_left": reading.games_left.get(state["team"] or "", 0),
             "timeline": stretches(projection.timeline())[:MAX_RUNS],
         },
-        "recent_games": recent_games(player_lines if player_lines is not None else inputs.lines, pid),
+        "recent_games": list(games),
         "teammates": teammates,
         "items": [item.as_packet() for item in gathered.items.get(pid, [])],
         "bounds": bounds(gathered.as_of, usual, last_five, vacated, gathered.season_end),
@@ -595,10 +634,10 @@ def packet(
         }
     own = gathered.analyst_notes.get(pid)
     if own is not None:
-        body["own_note"] = note_packet(own, note_standing(own, gathered.as_of, inputs.last_played), names)
+        body["own_note"] = note_packet(own, gathered.standings[own.id], names)
     owner = gathered.owner_notes.get(pid)
     if owner is not None:
-        body["owner_note"] = note_packet(owner, note_standing(owner, gathered.as_of, inputs.last_played), names)
+        body["owner_note"] = note_packet(owner, gathered.standings[owner.id], names)
     return body
 
 

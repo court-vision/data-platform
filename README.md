@@ -54,7 +54,7 @@ data-platform/
 │   ├── projections.py       # Projections editor (/v1/dashboard/projections/*)
 │   ├── metrics.py           # What our services measure about themselves (/v1/dashboard/metrics*)
 │   ├── website.py           # Visits to courtvision.dev, as our own pages count them (/v1/dashboard/website)
-│   ├── model_scores.py      # How the pricing model did, its ideas and its refits (/v1/dashboard/model*)
+│   ├── model_scores.py      # How the pricing model did, its chances by injury status, its ideas and its refits (/v1/dashboard/model*)
 │   ├── night_prices.py      # Keeps tonight's prices when the engine has priced again (/v1/internal/night-prices)
 │   └── quality.py           # Data quality check endpoints (/v1/internal/quality/*)
 │
@@ -126,9 +126,11 @@ data-platform/
 
 Every projection Court Vision stores or shows is worked out by the pricing engine in the features
 service (Rust): the live projection each morning, the analyst's pair and its reading of the season,
-a note tried in the editor, the preseason projection. Its numbers are fitted there too. `services/` holds
-only what the facts are carried in (`live_projection_shapes.py`, `projection_shapes.py`) and the reads
-this platform decides something on (`live_projection_inputs.py`, `projection_inputs.py`).
+a note tried in the editor, which notes still hold, the chance behind an injury status, the preseason
+projection. Its numbers are fitted there too. The engine reads the season it prices off the database by
+itself, and this platform reads none of it a second time: `services/` holds what the preseason question
+carries with it (`projection_inputs.py`, `projection_shapes.py`), and the live-projection pipeline asks
+the tables only what it waits on, whether last night's box scores are in.
 
 One fitted file is still kept here, `static/cv_projection_coefficients.json`, because the question for the
 preseason projection carries its coefficients with it. It is fitted again once a year, by the engine:
@@ -437,6 +439,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard/model/lines` | Sign-in | Projected against actual (`services/model_lines.py`): every scored night of the season, summed over the players who played, for fantasy points, minutes and every stat; the same after each step the engine builds a line in, with the ideas behind the step; and what went live in the model between two nights |
 | `GET` | `/v1/dashboard/model/lines/nights/{game_date}` | Sign-in | The same for one night, player by player (`nba.night_lines`). 404 for a night with none |
 | `GET` | `/v1/dashboard/model/lines/players/{player_id}` | Sign-in | And for one player's nights this season. 404 for a player with none |
+| `GET` | `/v1/dashboard/model/status-chances` | Sign-in | The chance to play that prices use for each injury status, for regulars and for everybody else (`services/status_chances.py`): from the newest refit in use, or the one set by hand where too few had the status. How many it rests on, and how the refit did against the hand-set chances. Fits nothing |
 | `GET` | `/v1/dashboard/model/ideas` | Sign-in | What has been tried on the pricing model: every idea with its runs on past seasons, each held to the model that was live, on one scoreboard, and what was measured before there was one. The engine's build carries the list and the log (`POST /v1/experiments`, the features repo's `engine/experiments/`), so nothing is stored here (`services/model_ideas.py`). 503 when the engine can't be asked |
 | `GET` | `/v1/dashboard/model/versions` | Sign-in | Every refit of the pricing model's numbers (`nba.model_versions`, `services/model_versions.py`): how it did against the version in force when it was fitted, what it moved, whether it passes, and which one the engine prices from now, and how the one on trial is doing on new games. A refit counts only for the file of numbers the engine's build carries, which the engine is asked for: 503 when it can't be |
 | `POST` | `/v1/dashboard/model/versions/{id}/adopt` | Sign-in | Have the engine price from that version, and tell it to price again. 404 for one there is none of; 409 for one that does not pass, one that did harm on new games, one of an older model, and the one in force |
@@ -692,7 +695,7 @@ Key tables written by this service:
 | `nba.night_prices` | No pipeline: `POST /v1/internal/night-prices` (`services/night_prices.py`), which gofer calls after the pricing engine has priced again |
 | `nba.player_history` | SeasonHistoryPipeline |
 | `nba.injury_reports`, `nba.injury_report_lines` | InjuryReportHistoryPipeline |
-| `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (`services/live_notes.py` says when one is still in force). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
+| `nba.projection_adjustments` | The projections editor (`api/v1/projections.py`) and `scripts/seed_projection_adjustments.py`; append-only. Two scopes: `preseason` adjustments, read by `cv-projection`, and `season` notes, read by `live-projection` (which parts of one still hold is the pricing engine's to say: `POST /v1/notes/standing`). A third scope, `analyst`, is the analyst pipeline's own notes: live, `live-projection` reads them under the `season` notes; in shadow they are read only by its second projection |
 | `nba.team_stats` | TeamStatsPipeline |
 | `nba.games` | GameSchedulePipeline, GameStartTimesPipeline |
 | `nba.live_player_stats` | LiveGameStatsPipeline |

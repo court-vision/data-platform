@@ -14,7 +14,7 @@ from structlog.testing import capture_logs
 from typestry import features
 
 from services.engine_client import EngineClient, PricedNight
-from services.live_projection_shapes import LINE_KEYS
+from services.projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.unit
 

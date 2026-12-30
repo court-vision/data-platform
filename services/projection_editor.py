@@ -77,7 +77,7 @@ class EditorState:
     notes: dict[int, AdjustmentEntry] = field(default_factory=dict)
 
 
-def load_state(season: str) -> EditorState:
+def load_state(season: str, engine: EngineClient) -> EditorState:
     """One trip to the database for the editor. Run it on a DB thread."""
     inputs = load_inputs(season)
 
@@ -112,7 +112,7 @@ def load_state(season: str) -> EditorState:
         published=published,
         live_as_of=live_as_of,
         live=live,
-        notes=notes.load_notes(season, notes.today_et()),
+        notes=notes.load_notes(season, notes.today_et(), engine),
     )
 
 
@@ -321,7 +321,7 @@ def build_preview(
 # ---- writes ------------------------------------------------------------------------------
 
 
-def adjustment_history(player_id: int, season: str) -> list[AdjustmentEntry]:
+def adjustment_history(player_id: int, season: str, engine: EngineClient) -> list[AdjustmentEntry]:
     """Every version of a player's adjustment and of his season note, newest
     first. The live season note says how it stands today."""
     records = list(
@@ -329,7 +329,7 @@ def adjustment_history(player_id: int, season: str) -> list[AdjustmentEntry]:
         .where((ProjectionAdjustment.player == player_id) & (ProjectionAdjustment.season == season))
         .order_by(ProjectionAdjustment.id.desc())
     )
-    return notes.note_history_entries(records, season, notes.today_et())
+    return notes.note_history_entries(records, season, notes.today_et(), engine)
 
 
 def player_exists(player_id: int) -> bool:

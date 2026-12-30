@@ -9,6 +9,7 @@ Postgres in tests/integration/test_analyst_pipeline.py.
 """
 
 from datetime import date, datetime, timedelta, timezone
+from typing import Optional
 
 import pytest
 from typestry import features
@@ -16,11 +17,9 @@ from typestry import features
 from cv_core.db.models.nba import ProjectionAdjustment
 from services import analyst_inputs as inputs
 from services import engine_client
-from services.analyst_inputs import Item, bounds, fingerprint, note_due, note_packet, note_standing, own_state
+from services.analyst_inputs import IN_FORCE, REVIEW_DUE, Item, bounds, fingerprint, note_due, note_packet, own_state
 from services.analyst_screen import Candidate, Reason, TeammateChange
 from services.engine_client import Reading
-from services.live_projection_inputs import LiveInputs
-from services.live_projection_shapes import Availability, BoxLine
 
 pytestmark = pytest.mark.unit
 
@@ -50,6 +49,22 @@ def note(**over) -> ProjectionAdjustment:
     return ProjectionAdjustment(**{**fields, **over})
 
 
+def stands(state: str = IN_FORCE, games: bool = True, role: bool = False, *reasons: str) -> features.NoteStanding:
+    """How the engine says a note stands."""
+    return {"state": state, "games": games, "role": role, "reasons": list(reasons)}
+
+
+def told(out_next: bool = False, return_date: Optional[str] = None, out_for_season: bool = False,
+         note: Optional[int] = None) -> features.KnownPart:
+    """What a row says its projection was told of an absence."""
+    known: features.KnownPart = {"out_next": out_next, "return_date": return_date, "out_for_season": out_for_season}
+    return known if note is None else {**known, "note": note}
+
+
+def projected(known: Optional[features.KnownPart] = None) -> inputs.Projected:
+    return inputs.Projected(minutes=30.0, games=60.0, runs=(), known=known)
+
+
 def body(**over) -> dict:
     base = {
         "player_id": BACKUP,
@@ -72,15 +87,17 @@ class TestWhatAReadIsShown:
         assert inputs.status_class(verdict) == expected
 
     def test_the_projection_has_him_out_on_any_of_the_three_things_it_can_be_told(self):
-        assert inputs.model_out(None) is False and inputs.model_out(Availability()) is False
-        assert inputs.model_out(Availability(out_next=True)) is True
-        assert inputs.model_out(Availability(return_date=TODAY, out_now=True)) is True
-        assert inputs.model_out(Availability(out_for_season=True)) is True
+        assert not inputs.model_out(None) and not inputs.model_out(projected()) and not inputs.model_out(projected(told()))
+        assert inputs.model_out(projected(told(out_next=True)))
+        assert inputs.model_out(projected(told(return_date="2026-11-24", note=5)))
+        assert inputs.model_out(projected(told(out_for_season=True)))
+        # a day he is expected back, from a preseason adjustment, rules him out of nothing
+        assert not inputs.model_out(projected(told(return_date="2026-11-24")))
 
     def test_a_teammate_is_out_on_a_missed_game_or_on_what_the_projection_was_told(self):
         healthy, missing = regular(STAR, 34.0, 0, False), regular(STAR, 34.0, 2, False)
         assert inputs.member_out(healthy, {}) is False and inputs.member_out(missing, {}) is True
-        assert inputs.member_out(healthy, {STAR: Availability(out_next=True)}) is True
+        assert inputs.member_out(healthy, {STAR: projected(told(out_next=True))}) is True
 
     def test_recent_minutes_are_his_last_five_played(self):
         assert inputs.recent_minutes([10, 20, 30, 30, 30, 30, 30]) == (30.0, 5)
@@ -99,7 +116,7 @@ class TestWhatAReadIsShown:
 
     def test_a_note_as_a_read_sees_it(self):
         record = note(minutes=30, usage=1.1, depends_on_player=STAR, until_date=date(2026, 11, 28))
-        shown = note_packet(record, note_standing(record, TODAY, {}), {STAR: "Star"})
+        shown = note_packet(record, stands(role=True), {STAR: "Star"})
 
         assert shown == {
             "written": "2026-11-15", "kind": "injury_current", "return_date": "2026-12-08",
@@ -108,7 +125,7 @@ class TestWhatAReadIsShown:
             "reason": "Re-evaluated in two weeks.", "cites": ["news:80", "report:7"],
             "standing": {"state": "in_force", "games_part_applies": True, "role_part_applies": True, "why": []},
         }
-        off = note_packet(note(games=0, return_date=None), note_standing(note(games=0, return_date=None), TODAY, {}), {})
+        off = note_packet(note(games=0, return_date=None), stands(), {})
         assert off["out_for_season"] is True and "return_date" not in off and "minutes" not in off
 
 
@@ -127,38 +144,63 @@ class TestBounds:
 
 
 class TestWhenItsOwnNoteComesDue:
+    @staticmethod
+    def of(record: ProjectionAdjustment, found: features.NoteStanding):
+        gathered = inputs.Gathered(season="2026-27", as_of=TODAY, now=datetime(2026, 11, 16, 14, 0, tzinfo=timezone.utc),
+                                   analyst_notes={BACKUP: record}, standings={record.id: found})
+        return note_due(record, found, TODAY), own_state(gathered, BACKUP)
+
     def test_a_note_in_force_and_not_yet_due_is_left_alone(self):
-        record = note()
-        assert note_due(record, note_standing(record, TODAY, {}), TODAY) is None
-        assert own_state(record, TODAY, {}) == ["in_force", True, False, False]
+        assert self.of(note(), stands()) == (None, ["in_force", True, False, False])
 
     def test_on_its_review_date_it_is_read_again_while_it_still_applies(self):
-        record = note(review_date=TODAY)
-        assert note_due(record, note_standing(record, TODAY, {}), TODAY) == "His note is due to be read again today"
-        assert own_state(record, TODAY, {}) == ["in_force", True, False, True]
+        assert self.of(note(review_date=TODAY), stands()) == (
+            "His note is due to be read again today", ["in_force", True, False, True])
 
     def test_past_its_review_date_it_is_no_longer_applied(self):
-        record = note(review_date=TODAY - timedelta(days=1))
-        assert note_due(record, note_standing(record, TODAY, {}), TODAY) == (
-            "His note passed its review date, 2026-11-15, and is no longer applied")
-        assert own_state(record, TODAY, {}) == ["review_due", False, False, True]
+        assert self.of(note(review_date=TODAY - timedelta(days=1)), stands(REVIEW_DUE, False, False, "due")) == (
+            "His note passed its review date, 2026-11-15, and is no longer applied", ["review_due", False, False, True])
 
     def test_a_note_he_played_through_has_ended(self):
-        played = {BACKUP: datetime(2026, 11, 15, 19, 0)}        # tipped after the note was written that morning
-        record = note(created_at=datetime(2026, 11, 15, 14, 0))
-        assert note_due(record, note_standing(record, TODAY, played), TODAY) == (
-            "His note has ended: he played on 2026-11-15")
-        assert own_state(record, TODAY, played) == ["ended", False, False, True]
+        assert self.of(note(), stands("ended", False, False, "he played on 2026-11-15")) == (
+            "His note has ended: he played on 2026-11-15", ["ended", False, False, True])
 
     def test_a_note_ended_in_part_says_so(self):
-        played = {STAR: datetime(2026, 11, 15, 19, 0)}
-        record = note(created_at=datetime(2026, 11, 15, 14, 0), minutes=30, depends_on_player=STAR)
-        assert note_due(record, note_standing(record, TODAY, played), TODAY) == (
-            "His note has ended in part: the teammate it depended on played on 2026-11-15")
-        assert own_state(record, TODAY, played) == ["in_force", True, False, True]
+        record = note(minutes=30, depends_on_player=STAR)
+        assert self.of(record, stands(IN_FORCE, True, False, "the teammate it depended on played on 2026-11-15")) == (
+            "His note has ended in part: the teammate it depended on played on 2026-11-15",
+            ["in_force", True, False, True])
 
     def test_no_note_is_no_state(self):
-        assert own_state(None, TODAY, {}) is None
+        assert own_state(inputs.Gathered(season="2026-27", as_of=TODAY, now=datetime.now(timezone.utc)), BACKUP) is None
+
+    def test_one_just_written_stands_as_the_engine_would_say(self):
+        # so a player is not read again tomorrow for the note today's read left him
+        assert inputs.just_written(note()) == own_state_of(note(), stands())
+        role = note(return_date=None, minutes=30, depends_on_player=STAR)
+        assert inputs.just_written(role) == own_state_of(role, stands(IN_FORCE, False, True))
+        assert inputs.just_written(note(return_date=None, games=0, usage=1.1)) == ["in_force", True, True, False]
+
+
+def own_state_of(record: ProjectionAdjustment, found: features.NoteStanding):
+    return TestWhenItsOwnNoteComesDue.of(record, found)[1]
+
+
+class TestHowTheNotesAreAsked:
+    def test_every_live_note_and_the_analysts_again_as_if_due_no_sooner_than_today(self):
+        late = note(id=6, player=STAR, review_date=date(2026, 11, 10))
+        gathered = inputs.Gathered(
+            season="2026-27", as_of=TODAY, now=datetime.now(timezone.utc),
+            owner_notes={STAR: note(id=4, player=STAR, scope="season")}, analyst_notes={BACKUP: note(), STAR: late},
+        )
+        asked = inputs.to_stand(gathered)
+        assert [(a["player_id"], a["note"]["review_date"]) for a in asked] == [
+            (STAR, "2026-11-30"), (BACKUP, "2026-11-30"), (STAR, "2026-11-10"), (BACKUP, "2026-11-30"),
+            (STAR, "2026-11-16")]
+
+        inputs.stand(gathered, [stands(state=str(i)) for i in range(5)])
+        assert {k: v["state"] for k, v in gathered.standings.items()} == {4: "0", 5: "1", 6: "2"}
+        assert {k: v["state"] for k, v in gathered.kept.items()} == {5: "3", 6: "4"}
 
 
 class TestTheFingerprint:
@@ -217,8 +259,9 @@ class TestTheMorningTheEngineBuilt:
     def test_a_built_morning_is_read_by_player_as_his_minutes_games_and_runs(self):
         runs = [["2026-11-16", "2026-11-20", 3, 0.0, 31.52, 1.0], ["2026-11-22", "2027-04-11", 68, 0.94, 31.52, 1.0]]
         rows = (
-            {"player": STAR, "min": 31.52, "pts": 24.1, "projected_gp": 64, "raw": {"games": 63.92, "timeline": runs}},
-            {"player": BACKUP, "min": 18.0, "pts": 7.0, "projected_gp": 0, "raw": {"games": 0.0, "timeline": []}},
+            {"player": STAR, "min": 31.52, "pts": 24.1, "projected_gp": 64, "raw": {"games": 63.92, "timeline": runs, "parts": {}}},
+            {"player": BACKUP, "min": 18.0, "pts": 7.0, "projected_gp": 0,
+             "raw": {"games": 0.0, "timeline": [], "parts": {"known": told(out_for_season=True)}}},
         )
 
         live = inputs.projected(rows)
@@ -227,6 +270,7 @@ class TestTheMorningTheEngineBuilt:
         assert (live[STAR].minutes, live[STAR].games, live[STAR].timeline()) == (31.52, 63.92, runs)
         # Someone written off for the season is still a row: no games, no runs
         assert (live[BACKUP].minutes, live[BACKUP].games, live[BACKUP].timeline()) == (18.0, 0.0, [])
+        assert inputs.model_out(live[BACKUP]) and live[STAR].known is None
         # The list handed out is the caller's own: changing it leaves the morning as it was read
         live[STAR].timeline().append("x")
         assert live[STAR].timeline() == runs
@@ -266,10 +310,11 @@ class TestTheSeasonAsTheEngineReadsIt:
             games_left={"SAS": 71, "DAL": 70},
         )
 
-    def live(self) -> dict:
+    def live(self, known: Optional[dict] = None) -> dict:
         runs = [["2026-11-16", "2027-04-11", 71, 0.93, 32.4, 1.0]]
         return inputs.projected(
-            {"player": pid, "min": minutes, "raw": {"games": games, "timeline": runs}}
+            {"player": pid, "min": minutes, "raw": {"games": games, "timeline": runs, "parts": (
+                {"known": known[pid]} if known and pid in known else {})}}
             for pid, minutes, games in ((self.WEMBY, 32.44, 66.03), (self.FOX, 31.0, 58.2),
                                         (self.CASTLE, 27.96, 64.0), (self.ROOKIE, 21.0, 40.0))
         )
@@ -278,13 +323,8 @@ class TestTheSeasonAsTheEngineReadsIt:
         names = {self.WEMBY: "Victor Wembanyama", self.FOX: "De'Aaron Fox", self.CASTLE: "Stephon Castle"}
         return inputs.Gathered(season="2026-27", as_of=TODAY, now=self.NOW, names=names, **over)
 
-    def facts(self, **over) -> LiveInputs:
-        base = dict(season="2026-27", as_of=TODAY, lines=[], ahead={}, priors={}, prior_source="cv",
-                    prior_as_of=None, teams={})
-        return LiveInputs(**{**base, **over})
-
     def test_every_projected_player_is_a_subject_in_the_readings_order_with_its_figures(self):
-        found = inputs.subjects(self.gathered(), self.facts(), self.reading(), self.live())
+        found = inputs.subjects(self.gathered(), self.reading(), self.live())
 
         # the engine's order; the one it holds and the morning does not project is passed over
         assert [s.player_id for s in found] == [self.WEMBY, self.FOX, self.CASTLE, self.ROOKIE]
@@ -300,8 +340,8 @@ class TestTheSeasonAsTheEngineReadsIt:
             f"player {self.ROOKIE}", None, 0, True)
 
     def test_a_player_is_out_on_what_the_projection_was_told_as_well(self):
-        told = self.facts(known={self.WEMBY: Availability(out_next=True)})
-        wemby = inputs.subjects(self.gathered(), told, self.reading(), self.live())[0]
+        ruled_out = self.live(known={self.WEMBY: told(out_next=True)})
+        wemby = inputs.subjects(self.gathered(), self.reading(), ruled_out)[0]
         assert wemby.player_id == self.WEMBY and wemby.out_now is True
 
     def test_a_prominent_regular_whose_status_moved_is_news_for_his_teammates_alone(self):
@@ -311,7 +351,7 @@ class TestTheSeasonAsTheEngineReadsIt:
             # established under 24 minutes a game: his teammates' screens do not hear of it
             self.ROOKIE: moved,
         }
-        found = inputs.subjects(self.gathered(feed=feed), self.facts(), self.reading(), self.live())
+        found = inputs.subjects(self.gathered(feed=feed), self.reading(), self.live())
         by_id = {s.player_id: s for s in found}
 
         change = TeammateChange(name="De'Aaron Fox", minutes=31.0, out=True)
@@ -321,13 +361,11 @@ class TestTheSeasonAsTheEngineReadsIt:
         assert by_id[self.FOX].status_change == inputs.StatusChange(was="available", now="out")
 
     def test_a_packet_quotes_the_reading_and_bounds_a_note_by_who_is_out(self):
-        lines = [BoxLine(self.CASTLE, "SAS", "0022600201", date(2026, 11, 15), 29.2,
-                         {"pts": 17.0, "reb": 4.0, "ast": 6.0})]
-        told = self.facts(lines=lines, known={self.FOX: Availability(out_next=True, return_date=date(2026, 11, 24))})
+        games = [{"date": "2026-11-15", "team": "SAS", "min": 29.2, "pts": 17, "reb": 4, "ast": 6}]
+        live = self.live(known={self.FOX: told(out_next=True, return_date="2026-11-24")})
         candidate = Candidate(self.CASTLE, (Reason("minutes_jump", "Playing 22.6 minutes against a usual 21.5"),))
 
-        sent = inputs.packet(candidate, self.gathered(season_end=date(2027, 4, 11)), told, self.reading(),
-                             self.live())
+        sent = inputs.packet(candidate, self.gathered(season_end=date(2027, 4, 11)), self.reading(), live, games)
 
         assert (sent["player_id"], sent["name"], sent["team"]) == (self.CASTLE, "Stephon Castle", "SAS")
         assert sent["reasons"] == ["Playing 22.6 minutes against a usual 21.5"]
@@ -349,8 +387,7 @@ class TestTheSeasonAsTheEngineReadsIt:
         # 22.6 + 31.04 + 22.0 + 4 is past a starter's night
         assert sent["bounds"] == {"minutes_max": 38.0, "usage_min": 0.6, "usage_max": 1.4,
                                   "review_by": "2026-12-07", "season_end": "2027-04-11"}
-        assert sent["recent_games"] == [
-            {"date": "2026-11-15", "team": "SAS", "min": 29.2, "pts": 17, "reb": 4, "ast": 6}]
+        assert sent["recent_games"] == games
 
     def test_a_backup_is_bounded_by_what_the_absent_left_behind(self):
         """With Fox back and only a ten-minute regular out, Castle's ceiling is his recent
@@ -362,13 +399,13 @@ class TestTheSeasonAsTheEngineReadsIt:
                               regular(self.ROOKIE, 10.0, 6, True)]},
             games_left={"SAS": 71},
         )
-        sent = inputs.packet(Candidate(self.CASTLE, ()), self.gathered(), self.facts(), back, self.live())
+        sent = inputs.packet(Candidate(self.CASTLE, ()), self.gathered(), back, self.live())
         assert sent["bounds"]["minutes_max"] == 36.6            # 22.6 + 10 + 4, under the cap of 38
         assert [mate["out"] for mate in sent["teammates"]] == [False, False, True]
 
     def test_a_player_on_no_team_has_no_teammates_and_no_games_left(self):
-        live = inputs.projected([{"player": self.AWAY, "min": 9.0, "raw": {"games": 0.0, "timeline": []}}])
-        sent = inputs.packet(Candidate(self.AWAY, ()), self.gathered(), self.facts(), self.reading(), live)
+        live = inputs.projected([{"player": self.AWAY, "min": 9.0, "raw": {"games": 0.0, "timeline": [], "parts": {}}}])
+        sent = inputs.packet(Candidate(self.AWAY, ()), self.gathered(), self.reading(), live)
         assert (sent["team"], sent["teammates"], sent["projection"]["team_games_left"]) == (None, [], 0)
         assert sent["projection"]["minutes_last_five"] == 9.0 and sent["bounds"]["minutes_max"] == 13.0
 
