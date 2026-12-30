@@ -30,7 +30,7 @@ def test_what_it_takes_and_the_processor_since_the_look_before(monkeypatch):
 
 def test_a_user_who_may_not_read_them_is_said_to_who_asked(monkeypatch):
     def refused(path):
-        raise ProgrammingError("permission denied for function pg_read_file")
+        raise ProgrammingError("permission denied for function machine_file")
 
     monkeypatch.setattr(database_hardware, "_postgres", Container(refused))
     with recording() as points, pytest.raises(ProgrammingError):

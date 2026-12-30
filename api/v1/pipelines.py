@@ -190,7 +190,7 @@ async def trigger_lineup_snapshots(
     Trigger the lineup snapshots pipeline.
 
     Captures every ESPN team's lineup for each finished scoring period
-    (usr.lineup_snapshots). Production reaches it through the post-game batch,
+    (league.lineup_snapshots). Production reaches it through the post-game batch,
     where it waits for daily_matchup_scores (whose ESPN gate is what waits for
     ESPN's nightly flip); this direct trigger skips that dependency.
     Pass ?date=YYYY-MM-DD to re-capture one day — the stored rows are replaced
@@ -211,7 +211,7 @@ async def trigger_move_ledger(
     """
     Trigger the move ledger pipeline.
 
-    Asks the backend to rebuild the move ledger (usr.move_outcomes) of every
+    Asks the backend to rebuild the move ledger (league.move_outcomes) of every
     league with a recent lineup snapshot: each add and drop, who made it, and
     what it earned. Production reaches it through the post-game batch, after
     lineup_snapshots and player_game_stats; this direct trigger skips those
