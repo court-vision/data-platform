@@ -37,7 +37,7 @@ from core.spa import DIST, EVERY_PATH, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
 from services import database_hardware  # noqa: F401 - so that both processes say the same metrics (services/price_checks.py)
-from api.v1 import ai_spend, availability, by_hand, dashboard, latency, metrics, model_scores, projections, sign_in, webhooks, website
+from api.v1 import ai_spend, availability, by_hand, dashboard, measured, model_scores, projections, sign_in, webhooks
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.
 # No SENTRY_DSN (dev, tests) -> nothing happens.
@@ -99,9 +99,7 @@ app.include_router(sign_in.router, prefix="/v1")
 app.include_router(dashboard.router, prefix="/v1")
 app.include_router(by_hand.router, prefix="/v1")
 app.include_router(projections.router, prefix="/v1")
-app.include_router(latency.router, prefix="/v1")
-app.include_router(metrics.router, prefix="/v1")
-app.include_router(website.router, prefix="/v1")
+app.include_router(measured.router, prefix="/v1")
 app.include_router(availability.router, prefix="/v1")
 app.include_router(ai_spend.router, prefix="/v1")
 app.include_router(model_scores.router, prefix="/v1")

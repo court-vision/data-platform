@@ -1,15 +1,16 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, every, retryRead, type Schemas } from "@/lib/api"
+import { every, retryRead } from "@/lib/api"
 import type { MetricsWindow } from "@/lib/metrics"
 import { useSignedIn } from "@/lib/session"
+import { askWebsite } from "@/lib/website"
 
 export const WEBSITE_REFETCH_MS = 60_000
 
 export function websiteQuery(window: MetricsWindow) {
   return queryOptions({
     queryKey: ["dashboard", "website", window] as const,
-    queryFn: async () => (await apiFetch<Schemas["WebsiteResponse"]>(`/v1/dashboard/website?window=${window}`)).data,
+    queryFn: () => askWebsite(window),
     refetchInterval: every(WEBSITE_REFETCH_MS),
     // The last window stays on screen while another loads
     placeholderData: (previous) => previous,

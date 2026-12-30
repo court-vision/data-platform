@@ -1,14 +1,16 @@
 import type { ReactNode } from "react"
 import { Link } from "react-router"
+import type { Lately } from "typestry/metrics"
 
 import { Block } from "@/components/blocks"
 import { OpenAlerts } from "@/components/MetricBlocks"
 import { useLatency } from "@/hooks/useLatency"
 import { useServices } from "@/hooks/useServices"
-import { formatMs, latencyHref, routeHref, sortRoutes, type RouteLatency } from "@/lib/latency"
+import { formatMs, latencyHref, routeHref, sortRoutes } from "@/lib/latency"
 import { metricHref, type MetricsWindow } from "@/lib/metrics"
-import { describeState, formatCpu, formatMemory, homeOf, type MetricNow, type MetricsNow, type Reading } from "@/lib/services"
+import { describeState, formatCpu, formatMemory, homeOf, type MetricsNow, type Reading } from "@/lib/services"
 import { formatUptime } from "@/lib/time"
+import type { RouteLatency } from "@/lib/timings"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import l from "./latency.module.css"
 import s from "./sheet.module.css"
@@ -70,7 +72,7 @@ export function ServicePanel({ data, reading, now, window, onEvery }: Props) {
 }
 
 /** What its container took of something in the last 24 hours, and a way to its days. */
-function took(metric: MetricNow, format: (value: number) => string, window: MetricsWindow): ReactNode {
+function took(metric: Lately, format: (value: number) => string, window: MetricsWindow): ReactNode {
   return (
     <>
       <Link to={metricHref(metric, window)} className={s.textLink}>

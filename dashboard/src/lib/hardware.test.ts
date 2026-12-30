@@ -1,11 +1,47 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import type { AskTotals, Total } from "typestry/metrics"
 
-import { describeSlice, formatTotalMemory, linePath, MEASURES, newest, roundTop, sliceAt, timeOf, timeTicks, type HardwareSlice } from "@/lib/hardware"
+import { addedUp, askHardware, describeSlice, formatTotalMemory, linePath, MEASURES, newest, roundTop, sliceAt, timeOf, timeTicks, type HardwareSlice } from "@/lib/hardware"
 import { ticks } from "@/lib/runs"
+import { playMoxie, stopPlaying } from "@/test-helpers"
+
+afterEach(stopPlaying)
 
 const slice = (at: string, services = 9): HardwareSlice => ({ at, memory: services ? 1600 : null, cpu: services ? 20 : null, services })
 const quarters = (from: string, count = 96) => Array.from({ length: count }, (_, nth) => slice(new Date(Date.parse(from) + nth * 900_000).toISOString()))
 const days = (count: number) => Array.from({ length: count }, (_, nth) => slice(new Date(Date.parse("2026-12-28T00:00:00Z") - (count - 1 - nth) * 86_400_000).toISOString()))
+
+describe("what all services took", () => {
+  const at = "2026-12-28T17:45:00Z"
+  const mean = (service: string, metric: string, value?: number, from = at): Total => ({ service, metric, at: from, mean: value, ok: 3, refused: 0, failed: 0, last_day: "2026-12-28" })
+
+  test("counts each once, and Postgres beside the one that speaks for it", () => {
+    const totals = [
+      mean("backend", "service.memory", 500), mean("backend", "service.cpu", 3),
+      mean("data-platform", "service.memory", 360), mean("data-platform", "database.memory", 700), mean("data-platform", "database.cpu", 20),
+      mean("features", "service.memory"), // it spoke, and couldn't read it
+      mean("clock", "service.cpu", 7, "2026-12-28T17:15:00Z"),
+    ]
+    expect(addedUp(totals, "2026-12-28T17:15:00Z", 900, 3)).toEqual([
+      { at: "2026-12-28T17:15:00.000Z", memory: null, cpu: 7, services: 1 },
+      { at: "2026-12-28T17:30:00.000Z", memory: null, cpu: null, services: 0 },
+      { at: "2026-12-28T17:45:00.000Z", memory: 1560, cpu: 23, services: 3 },
+    ])
+  })
+
+  test("is asked for by whole quarters up to the last one that is over, or by days up to today", async () => {
+    const asked = playMoxie({ totals: ({ slice }: AskTotals) => ({ since: at, until: at, read: "points" as const, slice, totals: [mean("backend", "service.memory", 500), mean("backend", "service.memory", 400, "2026-12-28T00:00:00Z")] }) })
+    const now = Date.parse("2026-12-28T18:07:31Z")
+    const day = await askHardware("24h", now)
+    const week = await askHardware("7d", now)
+    expect(asked.map(({ body }) => body as AskTotals)).toEqual([
+      { metrics: ["service.memory", "database.memory", "service.cpu", "database.cpu"], by: ["service", "metric"], slice: 900, since: "2026-12-27T18:00:00.000Z", until: "2026-12-28T18:00:00.000Z" },
+      { metrics: ["service.memory", "database.memory", "service.cpu", "database.cpu"], by: ["service", "metric"], slice: 86_400, since: "2026-12-22T00:00:00.000Z" },
+    ])
+    expect([day.slices.length, day.slice_seconds, day.slices[95]]).toEqual([96, 900, { at: "2026-12-28T17:45:00.000Z", memory: 500, cpu: null, services: 1 }])
+    expect([week.slices.length, week.slice_seconds, week.slices[6]]).toEqual([7, 86_400, { at: "2026-12-28T00:00:00.000Z", memory: 400, cpu: null, services: 1 }])
+  })
+})
 
 describe("the axes", () => {
   test("end on a round number whose half is round too", () => {
@@ -57,7 +93,7 @@ describe("the times", () => {
 
   test("a slice says when it was and how many it adds up", () => {
     const day = { slices: [...quarters("2026-12-28T21:45:00Z", 1), slice("2026-12-28T22:00:00Z", 0), slice("2026-12-28T22:15:00Z", 1)], slice_seconds: 900 }
-    expect([0, 1, 2].map((nth) => describeSlice(day, nth))).toEqual(["3:45 PM · 9 services added up", "4:00 PM · nobody said", "The last 15 minutes · 1 service added up"])
+    expect([0, 1, 2].map((nth) => describeSlice(day, nth))).toEqual(["3:45 PM · 9 services added up", "4:00 PM · nobody said", "4:15 PM · 1 service added up"])
     expect([0, 1].map((nth) => describeSlice({ slices: days(2), slice_seconds: 86_400 }, nth))).toEqual(["Dec 27 UTC · 9 services added up", "Today so far, UTC · 9 services added up"])
   })
 })

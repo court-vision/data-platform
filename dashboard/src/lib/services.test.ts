@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { Kept, Lately } from "typestry/metrics"
 
 import {
   BEHIND,
@@ -22,13 +23,13 @@ import {
   SERVICES,
   short,
   type Line,
-  type MetricNow,
   type MetricsNow,
+  whoIsUp,
 } from "@/lib/services"
 
 const UNTIL = "2026-12-25T18:00:00Z"
 
-function metric(service: string, name: string, more: Partial<MetricNow> = {}): MetricNow {
+function metric(service: string, name: string, more: Partial<Lately> = {}): Lately {
   return {
     service, name, unit: "ms", ok: 10, refused: 0, failed: 0, p50: 20, p95: 90, longest: 400, last_at: "2026-12-25T17:59:30Z",
     hours: Array.from({ length: 24 }, () => 1), failed_hours: Array.from({ length: 24 }, () => 0), ...more,
@@ -36,10 +37,10 @@ function metric(service: string, name: string, more: Partial<MetricNow> = {}): M
 }
 
 function now(more: Partial<MetricsNow> = {}): MetricsNow {
-  return { since: "2026-12-24T18:00:00Z", until: UNTIL, available: true, services: [], up: [], metrics: [], alerts: [], ...more }
+  return { since: "2026-12-24T18:00:00Z", until: UNTIL, services: [], up: [], metrics: [], alerts: [], ...more }
 }
 
-const up = (service: string, state: "up" | "down" | "unknown" = "up") => ({ service, state, at: UNTIL, ms: 10, why: null })
+const up = (service: string, state: "up" | "down" | "unknown" = "up") => ({ service, state, at: UNTIL, ms: 10 })
 const line = (from: string, to: string): Line => LINES.find((one) => one.from === from && one.to === to)!
 
 describe("whose a metric is", () => {
@@ -116,7 +117,7 @@ describe("what a container takes", () => {
   test("half of it, or nothing, is said as it is", () => {
     expect(describeTakes({ memory, cpu: null })).toBe("436 MB")
     expect(describeTakes({ memory: null, cpu: null })).toBeNull()
-    expect(describeTakes({ memory: { ...memory, p50: null }, cpu })).toBe("1.6% of a core")
+    expect(describeTakes({ memory: { ...memory, p50: undefined }, cpu })).toBe("1.6% of a core")
   })
 
   test("in the size that reads best", () => {
@@ -131,7 +132,7 @@ describe("figures", () => {
     const figure = (show: "count" | "failed" | "p50") => figureOf([requests], { label: "", metric: "api.request", show })
     expect([figure("count"), figure("failed"), figure("p50")]).toEqual(["29.5k", "5", "20 ms"])
     expect(figureOf([], { label: "", metric: "api.request", show: "count" })).toBeNull()
-    expect(figureOf([metric("backend", "x", { p50: null })], { label: "", metric: "x", show: "p50" })).toBeNull()
+    expect(figureOf([metric("backend", "x", { p50: undefined })], { label: "", metric: "x", show: "p50" })).toBeNull()
   })
 
   test("large counts are cut to what a card has room for", () => {
@@ -205,5 +206,31 @@ describe("the map", () => {
         }
       }
     }
+  })
+})
+
+describe("who is up", () => {
+  const said = (service: string, metric: string, subject: string, more: Partial<Kept> = {}): Kept => ({
+    id: subject, service, metric, subject, at: "2026-12-25T17:55:00Z", outcome: "ok", stands_for: 1, ...more,
+  })
+
+  test("the watcher says it of each service, and we ourselves of the database", () => {
+    const points = [
+      said("watcher", "service.up", "flows", { outcome: "failed", why: "answered 503" }),
+      said("watcher", "service.up", "api", { value: 12 }),
+      said("data-platform", "health", "database", { value: 3 }),
+      said("data-platform", "health", "nba_api"),
+      said("backend", "health", "database"),
+    ]
+    expect(whoIsUp(points, UNTIL).map(({ service, state, ms, why }) => [service, state, ms, why])).toEqual([
+      ["api", "up", 12, undefined],
+      ["flows", "down", undefined, "answered 503"],
+      ["postgres", "up", 3, undefined],
+    ])
+  })
+
+  test("after two that didn't come nobody knows", () => {
+    const at = (minutes: number) => new Date(Date.parse(UNTIL) - minutes * 60_000).toISOString()
+    expect([24, 26].map((minutes) => whoIsUp([said("watcher", "service.up", "api", { at: at(minutes) })], UNTIL)[0].state)).toEqual(["up", "unknown"])
   })
 })

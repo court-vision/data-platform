@@ -11,21 +11,21 @@ import { pressed } from "@/test-helpers"
 // No DOM and no network: the page renders to markup from a query cache filled by hand, and is read as text.
 
 const DATA: WebsiteOverview = {
-  window: "30d", since: "2026-11-29", until: "2026-12-28", points_since: "2026-11-29", available: true,
+  window: "30d", since: "2026-11-29", until: "2026-12-28", points_since: "2026-11-29",
   days: [
     { day: "2026-12-25", visitors: 0, views: 0, users: 0, guests: 0 },
     { day: "2026-12-26", visitors: 6, views: 24, users: 2, guests: 0 },
     { day: "2026-12-27", visitors: 1, views: 4, users: 0, guests: 1 },
     { day: "2026-12-28", visitors: 2, views: 8, users: 0, guests: 0 },
   ],
-  pages: [{ page: "/", views: 24, lcp: 1900, cls: 0.31 }, { page: "/week?demo", views: 12, lcp: null, cls: null }],
+  pages: [{ page: "/", views: 24, lcp: 1900, cls: 0.31 }, { page: "/week?demo", views: 12 }],
   sources: [{ name: "google", count: 6, sites: [] }, { name: "direct", count: 3, sites: [] }],
   devices: [{ name: "phone", count: 6 }, { name: "computer", count: 3 }],
   countries: [{ name: "US", count: 7 }, { name: "", count: 2 }],
   vitals: [
-    { vital: "ttfb", measured: 0, p75: null, phone: null, tablet: null, computer: null },
-    { vital: "lcp", measured: 24, p75: 1900, phone: 4400, tablet: null, computer: 900 },
-    { vital: "cls", measured: 24, p75: 0.31, phone: 0.104, tablet: null, computer: 0.106 },
+    { vital: "ttfb", measured: 0 },
+    { vital: "lcp", measured: 24, p75: 1900, phone: 4400, computer: 900 },
+    { vital: "cls", measured: 24, p75: 0.31, phone: 0.104, computer: 0.106 },
   ],
   steps: [{ name: "opened a league as a guest", count: 5 }, { name: "made an account", count: 2 }, { name: "sent a move", count: 0 }],
   desks: [{ desk: "week", users: 2, guests: 1 }, { desk: "cv", users: 1, guests: 0 }],
@@ -101,14 +101,13 @@ describe("Website", () => {
     expect(render({ since: "2026-09-30" }).split("since Nov 29, as far back as it is kept")).toHaveLength(3)
   })
 
-  test("before anybody came, and before the tables exist, it says so", () => {
+  test("before anybody came it says so", () => {
     const nobody = render({
       days: DATA.days.map(({ day }) => ({ day, visitors: 0, views: 0, users: 0, guests: 0 })),
       pages: [], sources: [], devices: [], countries: [], desks: [], steps: DATA.steps.map(({ name }) => ({ name, count: 0 })),
-      vitals: DATA.vitals.map(({ vital }) => ({ vital, measured: 0, p75: null, phone: null, tablet: null, computer: null })),
+      vitals: DATA.vitals.map(({ vital }) => ({ vital, measured: 0 })),
     })
     expect(nobody).toContain("The website counts its visits from its next deploy on.")
     expect(nobody).toContain("none yet")
-    expect(render({ available: false })).toContain("No metrics yet.")
   })
 })

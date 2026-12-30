@@ -1,7 +1,9 @@
 import { Link } from "react-router"
+import type { Alert, Day, Outcome } from "typestry/metrics"
 
 import { Block, Chip, Sep, Tag, type Tone } from "@/components/blocks"
-import { describeCount, metricHref, openAlerts, OUTCOMES, pointsOf, type MetricAlert, type MetricDay, type MetricsWindow, type Outcome } from "@/lib/metrics"
+import { describeCount, metricHref, openAlerts, OUTCOMES, type MetricsWindow } from "@/lib/metrics"
+import { pointsOf } from "@/lib/moxie"
 import { formatCentral, formatUptime, parseUtc, relativeTime } from "@/lib/time"
 import s from "./sheet.module.css"
 import m from "./metrics.module.css"
@@ -12,19 +14,10 @@ export function OutcomeChip({ outcome }: { outcome: Outcome }) {
   return <Chip tone={TONES[outcome]}>{outcome}</Chip>
 }
 
-/** What stands in for every block until the backend has made the metrics' tables. */
-export function NoneYet() {
-  return (
-    <Block title="Metrics">
-      <p className={s.empty}>No metrics yet. The backend makes their tables with its next deploy.</p>
-    </Block>
-  )
-}
-
 const levelTone = (level: string): Tone => (level === "critical" ? "down" : "warn")
 
 interface OpenProps {
-  alerts: MetricAlert[]
+  alerts: Alert[]
   now: number
   window: MetricsWindow
   named?: boolean
@@ -61,7 +54,7 @@ export function OpenAlerts({ alerts, now, window, named = true }: OpenProps) {
                 <span className={m.alertTitle}>{alert.title}</span>
                 <Tag tone={levelTone(alert.level)}>{alert.level}</Tag>
               </div>
-              <p className={m.alertDo}>{alert.what_to_do}</p>
+              <p className={m.alertDo}>{alert.do}</p>
               <div className={m.alertFacts}>
                 {named && (
                   <>
@@ -101,7 +94,7 @@ export function OpenAlerts({ alerts, now, window, named = true }: OpenProps) {
   )
 }
 
-function Closed({ alerts, inAll, window, named }: { alerts: MetricAlert[]; inAll: number; window: MetricsWindow; named: boolean }) {
+function Closed({ alerts, inAll, window, named }: { alerts: Alert[]; inAll: number; window: MetricsWindow; named: boolean }) {
   const cut = inAll > alerts.length ? `, the latest ${alerts.length} shown` : ""
   return (
     <Block title="Closed" count={inAll} note={`in the last ${window}${cut}`}>
@@ -148,13 +141,13 @@ function Closed({ alerts, inAll, window, named }: { alerts: MetricAlert[]; inAll
   )
 }
 
-function lasted({ opened_at, closed_at }: MetricAlert): string {
+function lasted({ opened_at, closed_at }: Alert): string {
   const [from, to] = [parseUtc(opened_at), parseUtc(closed_at)]
   return from && to ? formatUptime(Math.max(0, (to.getTime() - from.getTime()) / 1000)) : "—"
 }
 
 /** A metric's days at a glance, in its row: the counts are in the row's own cells and on its page. */
-export function DayStrip({ days }: { days: readonly MetricDay[] }) {
+export function DayStrip({ days }: { days: readonly Day[] }) {
   const most = Math.max(1, ...days.map(pointsOf))
   const bad = days.filter((day) => day.failed > 0).length
   return (

@@ -1,11 +1,32 @@
-import type { Schemas } from "@/lib/api"
+import type { Total } from "typestry/metrics"
+
 import { formatSlice } from "@/lib/latency"
-import { formatCpu, formatMemory, type Reading } from "@/lib/services"
+import { firstOf, readTotals } from "@/lib/moxie"
+import { CPU, formatCpu, formatMemory, MEMORY, type Reading } from "@/lib/services"
 import { formatClockCentral, formatDay } from "@/lib/time"
 
-export type Hardware = Schemas["Hardware"]
-export type HardwareSlice = Schemas["HardwareSlice"]
-export type HardwareWindow = Hardware["window"]
+export type HardwareWindow = "24h" | "7d" | "30d" | "90d"
+
+/** What every service took together in one stretch of time. Each counts with the mean of what it said in it. */
+export interface HardwareSlice {
+  /** When it starts. */
+  at: string
+  /** In MB. Null when nobody said. */
+  memory: number | null
+  /** In percent of one core, so two busy cores are 200. */
+  cpu: number | null
+  /** How many it adds up: one that sleeps or is new isn't in all of them. */
+  services: number
+}
+
+/** The whole project's memory and processor over the window. */
+export interface Hardware {
+  window: HardwareWindow
+  /** A quarter of an hour, or a UTC day. */
+  slice_seconds: number
+  /** The oldest first, the empty ones too. */
+  slices: HardwareSlice[]
+}
 
 export const WINDOWS: readonly { key: HardwareWindow; label: string }[] = [
   { key: "24h", label: "24h" },
@@ -19,6 +40,43 @@ export function parseWindow(value: string | null): HardwareWindow {
 }
 
 const DAY_S = 86_400
+// A service says what it takes every five minutes, so in a quarter of an hour none is missing by chance
+const QUARTER_S = 900
+
+/**
+ * Of the last 24 hours a quarter of an hour at a time, and of more than that a day at a time. moxie's slices begin on the
+ * quarter, so the day ends with the last whole one: in one that has just begun most services haven't spoken yet.
+ */
+export async function askHardware(window: HardwareWindow, now = Date.now()): Promise<Hardware> {
+  const lately = window === "24h"
+  const [slice, count] = lately ? [QUARTER_S, DAY_S / QUARTER_S] : [DAY_S, parseInt(window)]
+  const until = Math.floor(now / (QUARTER_S * 1000)) * QUARTER_S * 1000
+  const since = lately ? new Date(until - DAY_S * 1000).toISOString() : firstOf(count, now)
+  const { totals } = await readTotals({
+    metrics: [...MEMORY, ...CPU], by: ["service", "metric"], slice, since, ...(lately && { until: new Date(until).toISOString() }),
+  })
+  return { window, slice_seconds: slice, slices: addedUp(totals, since, slice, count) }
+}
+
+/** Every service's mean in each slice, added up. Added as they came, one that spoke three times would count for three. */
+export function addedUp(totals: readonly Total[], since: string, slice: number, count: number): HardwareSlice[] {
+  const bySlice = new Map<number, Total[]>()
+  for (const total of totals) {
+    const at = Date.parse(total.at ?? "")
+    bySlice.set(at, [...(bySlice.get(at) ?? []), total])
+  }
+  return Array.from({ length: count }, (_, nth) => {
+    const at = Date.parse(since) + nth * slice * 1000
+    const said = (bySlice.get(at) ?? []).filter(({ mean }) => mean != null)
+    const sum = (metrics: readonly string[]) => {
+      const means = said.filter(({ metric = "" }) => metrics.includes(metric)).map(({ mean = 0 }) => mean)
+      return means.length > 0 ? means.reduce((a, b) => a + b) : null
+    }
+    // Postgres can't speak for itself: data-platform says what it takes, beside its own
+    const services = new Set(said.map(({ service, metric = "" }) => `${service} ${metric.split(".")[0]}`)).size
+    return { at: new Date(at).toISOString(), memory: sum(MEMORY), cpu: sum(CPU), services }
+  })
+}
 
 /** 1.64 GB: added up over every service, a tenth of a GB is too much to round away. */
 export function formatTotalMemory(mb: number): string {
@@ -117,7 +175,7 @@ export function sliceAt({ slices, slice_seconds }: Pick<Hardware, "slices" | "sl
 export function describeSlice({ slices, slice_seconds }: Pick<Hardware, "slices" | "slice_seconds">, nth: number): string {
   const { at, services } = slices[nth]
   const last = nth === slices.length - 1
-  const when = !last ? formatSlice(at, slice_seconds) : slice_seconds >= DAY_S ? "Today so far, UTC" : `The last ${slice_seconds / 60} minutes`
+  const when = last && slice_seconds >= DAY_S ? "Today so far, UTC" : formatSlice(at, slice_seconds)
   return `${when} · ${services === 0 ? "nobody said" : `${services} ${services === 1 ? "service" : "services"} added up`}`
 }
 

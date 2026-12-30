@@ -28,8 +28,8 @@ import {
   routeTagTitle,
   segments,
   sortRoutes,
-  type RouteLatency,
 } from "@/lib/latency"
+import type { RouteLatency } from "@/lib/timings"
 
 function route(overrides: Partial<RouteLatency>): RouteLatency {
   return {

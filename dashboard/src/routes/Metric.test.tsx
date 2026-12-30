@@ -3,41 +3,42 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter, Route, Routes } from "react-router"
+import type { Alert, Measured } from "typestry/metrics"
 
 import { metricQuery } from "@/hooks/useMetrics"
-import type { MetricAlert, MetricDetail, MetricSummary } from "@/lib/metrics"
+import type { MetricDetail } from "@/lib/metrics"
 import { Metric, Points } from "@/routes/Metric"
 import { pressed } from "@/test-helpers"
 
 // No DOM and no network: the page renders to markup from a query cache filled
 // by hand, and is read as text.
 
-const MOVES: MetricSummary = {
+const MOVES: Measured = {
   service: "backend", name: "espn.move", about: "A move we sent to ESPN", unit: "ms", subject: "source",
-  rules: [{ kind: "in_a_row", count: 3, of: null, limit: null, hours: null, across: "team", subjects: [], level: "critical", title: "ESPN isn't taking our moves", do: "Check one move by hand." }],
+  rules: [{ kind: "in_a_row", count: 3, across: "team", level: "critical", title: "ESPN isn't taking our moves", do: "Check one move by hand." }],
   days: [
     { day: "2026-12-24", ok: 20, refused: 1, failed: 0 },
     { day: "2026-12-25", ok: 1200, refused: 0, failed: 4 },
   ],
-  ok: 1220, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25", gone_at: null,
+  ok: 1220, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25",
 }
-const OPEN: MetricAlert = {
+const OPEN: Alert = {
   id: 7, kind: "in_a_row", service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
-  what_to_do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
-  opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z", closed_at: null, closed_by: null,
+  do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
+  opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z",
 }
 function detail(overrides: Partial<MetricDetail> = {}): MetricDetail {
   return {
-    window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, metric: MOVES, alerts: [OPEN], closed_alerts: 0,
+    window: "30d", since: "2026-11-26", until: "2026-12-25", metric: MOVES, alerts: [OPEN], closed: 0,
     reasons_since: "2026-11-26", points_since: "2026-11-26",
     subjects: [{ subject: "auto", ok: 1000, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25" }],
-    reasons: [{ outcome: "failed", why: "ESPN answered 404", points: 4, last_at: "2026-12-25T09:12:40Z" }],
+    reasons: [{ outcome: "failed", why: "ESPN answered 404", times: 4, last: "2026-12-25T09:12:40Z" }],
     points: [
       {
-        id: "b1", at: "2026-12-25T09:12:40Z", outcome: "failed", subject: "auto", value: 140, stands_for: 1,
+        id: "b1", at: "2026-12-25T09:12:40Z", service: "backend", metric: "espn.move", outcome: "failed", subject: "auto", value: 140, stands_for: 1,
         labels: { team: "21", kind: "lineup" }, why: "ESPN answered 404", detail: { expected: 3 },
       },
-      { id: "a1", at: "2026-12-25T09:10:00Z", outcome: "ok", subject: "auto", value: 200, stands_for: 10, labels: {}, why: null, detail: null },
+      { id: "a1", at: "2026-12-25T09:10:00Z", service: "backend", metric: "espn.move", outcome: "ok", subject: "auto", value: 200, stands_for: 10 },
     ],
     ...overrides,
   }
@@ -96,12 +97,6 @@ describe("Metric", () => {
   test("one nobody measures leads back to the list", () => {
     expect(one(detail({ metric: null }))).toContain("No metric espn.move from backend")
     expect(one(detail({ metric: null }))).toContain('href="/"')
-  })
-
-  test("before the tables exist it says that, not that the metric is missing", () => {
-    const html = one(detail({ available: false, metric: null, alerts: [] }))
-    expect(html).toContain("No metrics yet.")
-    expect(html).not.toContain("No metric espn.move from backend")
   })
 
   test("while a filter's points load, the last one's never read as its answer", () => {

@@ -547,508 +547,6 @@ export interface TableWriter {
   name: string;
 }
 
-/** Response for GET /v1/dashboard/latency. */
-export interface LatencyResponse {
-  data: LatencyOverview;
-  message: string;
-  status: string;
-}
-
-export interface LatencyOverview {
-  /** False until the backend's migration has created the metrics tables */
-  available: boolean;
-  /** The numbers are the daily totals': percentiles within 5%, and not who asked or where the time went */
-  by_day: boolean;
-  /** Of all services: each one, the busiest first */
-  by_service: ServiceLatency[];
-  /** Most total time first (requests × mean) */
-  routes: RouteLatency[];
-  /** Whose requests these are: a service's, or `all` of theirs */
-  service: string;
-  /** Every service that measures its requests */
-  services: string[];
-  /** (RFC 3339) */
-  since: string;
-  /** What else they time, in ms, the slowest first */
-  timed: TimedMetric[];
-  totals: LatencyStats;
-  /** (RFC 3339) */
-  until: string;
-  window: "1h" | "24h" | "7d" | "30d";
-}
-
-/** All of one service's requests over the window. */
-export interface ServiceLatency {
-  /** Requests answered with a 5xx */
-  errors: number;
-  max_ms: number | null;
-  mean_ms: number | null;
-  p50_ms: number | null;
-  p95_ms: number | null;
-  p99_ms: number | null;
-  requests: number;
-  service: string;
-}
-
-/** One route (method + path template) over the window. */
-export interface RouteLatency {
-  /** The trip between the browser and the api, ms per request: setup, transit, queued */
-  browser: { [key: string]: number };
-  /** Requests a page sent its own timing back for */
-  browser_requests: number;
-  /** Mean calls per request, by bucket */
-  calls: { [key: string]: number };
-  /** Requests answered with a 5xx */
-  errors: number;
-  max_ms: number | null;
-  mean_ms: number | null;
-  method: string;
-  /** Mean ms per request, by bucket then phase on the wire; a bucket's phases add up to its part */
-  network: { [key: string]: { [key: string]: number } };
-  /** Requests that recorded their phases on the wire: what network and new_connections average over */
-  network_requests: number;
-  /** Mean connections opened per request, by bucket (not rounded: a busy route opens few) */
-  new_connections: { [key: string]: number };
-  /**
-   * What opening one connection cost, by bucket: its Connect and TLS time over the connections it
-   * opened, from the window's totals
-   */
-  open_ms: { [key: string]: number };
-  p50_ms: number | null;
-  p95_ms: number | null;
-  p99_ms: number | null;
-  /** Mean ms per request, by bucket; sums to mean_ms */
-  parts: { [key: string]: number };
-  /** How many different people asked, where the service knows who does */
-  people: number;
-  requests: number;
-  route: string;
-  service: string;
-  /**
-   * Mean ms per request on our own network, by bucket: a share of that bucket's part, never added to
-   * it
-   */
-  wire: { [key: string]: number };
-  /** Requests that recorded their time on our own network */
-  wire_requests: number;
-}
-
-/** Something else that a service times: a call to another, a job, a model's answer. */
-export interface TimedMetric {
-  about: string;
-  failed: number;
-  max_ms: number | null;
-  name: string;
-  p50_ms: number | null;
-  p95_ms: number | null;
-  points: number;
-  service: string;
-}
-
-/** Response times over a set of requests. Percentiles are None with no requests. */
-export interface LatencyStats {
-  /** Requests answered with a 5xx */
-  errors: number;
-  max_ms: number | null;
-  mean_ms: number | null;
-  p50_ms: number | null;
-  p95_ms: number | null;
-  p99_ms: number | null;
-  requests: number;
-}
-
-/** Response for GET /v1/dashboard/latency/questions. */
-export interface QuestionsResponse {
-  data: QuestionsOverview;
-  message: string;
-  status: string;
-}
-
-export interface QuestionsOverview {
-  /** False until the backend's migration has created the metrics tables */
-  available: boolean;
-  /** The newest first */
-  failures: FailedQuestion[];
-  /** The one asked most first */
-  questions: Question[];
-  /** (RFC 3339) */
-  since: string;
-  /** (RFC 3339) */
-  until: string;
-  window: "1h" | "24h" | "7d" | "30d";
-}
-
-export interface FailedQuestion {
-  /** (RFC 3339) */
-  at: string;
-  /** What it was asked for: the caller, a league, a team, sizes */
-  detail: { [key: string]: unknown };
-  /** How long the backend waited */
-  ms: number | null;
-  question: string;
-  /** The status it answered with, or the kind of error */
-  why: string;
-}
-
-/**
- * One question that the backend asks the features service (stream_plan, day_plan, ...), over the
- * window.
- */
-export interface Question {
-  answered: number;
-  /** Asked, and got no answer that could be used */
-  failed: number;
-  /** (RFC 3339) */
-  last_at: string;
-  /** Not asked, because the service had just been too slow */
-  not_asked: number;
-  question: string;
-  /** The service's own time, where it says it */
-  service: QuestionTimes;
-  /** As the backend saw it, the way there and back included */
-  trip: QuestionTimes;
-}
-
-/** Over the answers of the window. None with no answer. */
-export interface QuestionTimes {
-  p50_ms: number | null;
-  p95_ms: number | null;
-}
-
-/** Response for GET /v1/dashboard/latency/route. */
-export interface RouteLatencyResponse {
-  data: RouteLatencyDetail;
-  message: string;
-  status: string;
-}
-
-export interface RouteLatencyDetail {
-  available: boolean;
-  bin_seconds: number;
-  /**
-   * It had too many requests to read them, so the numbers are the daily totals': percentiles within
-   * 5%, and not who asked or where the time went
-   */
-  by_day: boolean;
-  /** None when the route had no requests in the window */
-  route: RouteLatency | null;
-  series: LatencyBin[];
-  service: string;
-  /** (RFC 3339) */
-  since: string;
-  /** The slowest requests in the window, slowest first; none by day */
-  slowest: SlowRequest[];
-  /**
-   * Browsers sent too many timings in the window to look for this route's, so no `browser` here has
-   * any
-   */
-  trips_left_out: boolean;
-  /** (RFC 3339) */
-  until: string;
-  window: "1h" | "24h" | "7d" | "30d";
-}
-
-/** One slice of the window. Empty slices are included, with no percentiles. */
-export interface LatencyBin {
-  /** Start of the slice (RFC 3339) */
-  at: string;
-  /** The trip between the browser and the api, ms per request that sent one */
-  browser: { [key: string]: number };
-  errors: number;
-  p50_ms: number | null;
-  p95_ms: number | null;
-  /** Mean ms per request, by bucket */
-  parts: { [key: string]: number };
-  requests: number;
-  /** Mean ms per request on our own network, by bucket */
-  wire: { [key: string]: number };
-}
-
-export interface SlowRequest {
-  /** The trip between the browser and the api, when the page sent it */
-  browser: { [key: string]: number };
-  calls: { [key: string]: number };
-  duration_ms: number;
-  /** ms by bucket then phase */
-  network: { [key: string]: { [key: string]: number } };
-  /** Connections opened, by bucket */
-  new_connections: { [key: string]: number };
-  parts: { [key: string]: number };
-  /** (RFC 3339) */
-  started_at: string;
-  status_code: number;
-  /** Set when the request's trace went to Railway */
-  trace_id: string | null;
-  version: string | null;
-  /** ms on our own network, by bucket */
-  wire: { [key: string]: number };
-}
-
-export interface MetricsResponse {
-  data: MetricsOverview;
-  message: string;
-  status: string;
-}
-
-export interface MetricsOverview {
-  /** The open ones first, then those closed in the window */
-  alerts: MetricAlert[];
-  /** False until the backend has made the tables */
-  available: boolean;
-  /** How many closed in the window. `alerts` has the latest 100 of them */
-  closed_alerts: number;
-  metrics: MetricSummary[];
-  /** (YYYY-MM-DD) */
-  since: string;
-  /** (YYYY-MM-DD) */
-  until: string;
-  window: "7d" | "30d" | "90d";
-}
-
-/** One problem, from when a rule found it until it was over. */
-export interface MetricAlert {
-  /** (RFC 3339) */
-  closed_at: string | null;
-  closed_by: string | null;
-  /** How many failed, or were over the limit. None for silent */
-  failures: number;
-  id: number;
-  /** The kind of the rule that found it, as a rule has it */
-  kind: string;
-  /** The latest that it counted (RFC 3339) */
-  last_at: string;
-  level: string;
-  metric: string;
-  /** (RFC 3339) */
-  opened_at: string;
-  /** A warning that came back within a day, so nobody was told */
-  quiet: boolean;
-  service: string;
-  /** Empty when the rule looks across subjects */
-  subject: string;
-  title: string;
-  /** (RFC 3339) */
-  told_open_at: string | null;
-  what_to_do: string;
-  why: string | null;
-}
-
-/** One metric over the window. */
-export interface MetricSummary {
-  about: string;
-  /** Oldest first */
-  days: MetricDay[];
-  failed: number;
-  /** When its service stopped measuring it (RFC 3339) */
-  gone_at: string | null;
-  /** The last day it had a point, of any window (YYYY-MM-DD) */
-  last_day: string | null;
-  longest: number | null;
-  name: string;
-  ok: number;
-  /** Read from the daily histograms, so within 5% */
-  p50: number | null;
-  p95: number | null;
-  refused: number;
-  rules: MetricRule[];
-  service: string;
-  /** What its subjects are: a job, a route, a source */
-  subject: string;
-  unit: string;
-}
-
-/** One UTC day. A day that nothing was measured on is there too, with zeros. */
-export interface MetricDay {
-  /** (YYYY-MM-DD) */
-  day: string;
-  failed: number;
-  ok: number;
-  refused: number;
-}
-
-/** When a metric is a problem, as the service that measures it declared it. */
-export interface MetricRule {
-  /** The label whose values the failures have to differ in */
-  across: string | null;
-  /** How many failed or were slow. 1 for silent, which counts none */
-  count: number;
-  do: string;
-  /** silent: how long nothing may come */
-  hours: number | null;
-  /** in_a_row, often, over or silent. moxie's README has what each is */
-  kind: string;
-  level: string;
-  /** over: what the value may not be over, in the metric's unit */
-  limit: number | null;
-  /** often and over: of how many, the last ones */
-  of: number | null;
-  /** Which subjects it is for. Empty: every one no other rule names */
-  subjects: string[];
-  title: string;
-}
-
-export interface HardwareResponse {
-  data: Hardware;
-  message: string;
-  status: string;
-}
-
-/** The whole project's memory and processor over the window. */
-export interface Hardware {
-  /** False until the backend has made the tables */
-  available: boolean;
-  /** How long a slice is. A day is a UTC day */
-  slice_seconds: number;
-  /** Oldest first, the empty ones too */
-  slices: HardwareSlice[];
-  window: "24h" | "7d" | "30d" | "90d";
-}
-
-/**
- * What every service took together in one stretch of time. Each counts with the mean of what it said
- * in it.
- */
-export interface HardwareSlice {
-  /** When it starts (RFC 3339) */
-  at: string;
-  /** In percent of one core, so two busy cores are 200 */
-  cpu: number | null;
-  /** In MB. None when nobody said */
-  memory: number | null;
-  /** How many it adds up: one that sleeps or is new isn't in all of them */
-  services: number;
-}
-
-export interface MetricsNowResponse {
-  data: MetricsNow;
-  message: string;
-  status: string;
-}
-
-export interface MetricsNow {
-  /** The open ones, the newest first */
-  alerts: MetricAlert[];
-  /** False until the backend has made the tables */
-  available: boolean;
-  /** Those with a point in the last 24 hours */
-  metrics: MetricNow[];
-  /** Every service that says what it measures */
-  services: string[];
-  /** (RFC 3339) */
-  since: string;
-  /** (RFC 3339) */
-  until: string;
-  up: ServiceUp[];
-}
-
-/** One metric over the last 24 hours, read from its points. */
-export interface MetricNow {
-  failed: number;
-  /** How many of those failed */
-  failed_hours: number[];
-  /** How many points in each of the 24 hours, oldest first */
-  hours: number[];
-  /** Its latest point (RFC 3339) */
-  last_at: string;
-  longest: number | null;
-  name: string;
-  ok: number;
-  /** Read from the daily histograms, so within 5% */
-  p50: number | null;
-  p95: number | null;
-  refused: number;
-  service: string;
-  unit: string;
-}
-
-/**
- * The last answer of one service to whoever asks it whether it is up: gofer's watcher, and for
- * Postgres we ourselves.
- */
-export interface ServiceUp {
-  /** (RFC 3339) */
-  at: string;
-  /** How long the answer took */
-  ms: number | null;
-  /** As the watcher names it */
-  service: string;
-  /** unknown: nobody has said for a while, so it is the asking that stopped */
-  state: "up" | "down" | "unknown";
-  /** Why it isn't up */
-  why: string | null;
-}
-
-export interface MetricResponse {
-  data: MetricDetail;
-  message: string;
-  status: string;
-}
-
-export interface MetricDetail {
-  alerts: MetricAlert[];
-  available: boolean;
-  /** How many closed in the window. `alerts` has the latest 100 of them */
-  closed_alerts: number;
-  /** None when no service measures it */
-  metric: MetricSummary | null;
-  /** The newest first */
-  points: MetricPoint[];
-  /**
-   * The first day they were looked for on: later than `since` when there may be more before it
-   * (YYYY-MM-DD)
-   */
-  points_since: string | null;
-  /** The most common first */
-  reasons: MetricReason[];
-  /** The first day they are of: later than `since` when there were too many points to read (YYYY-MM-DD) */
-  reasons_since: string | null;
-  /** (YYYY-MM-DD) */
-  since: string;
-  /** Those with the most failures first */
-  subjects: MetricSubject[];
-  /** (YYYY-MM-DD) */
-  until: string;
-  window: "7d" | "30d" | "90d";
-}
-
-/** One thing that happened. */
-export interface MetricPoint {
-  /** (RFC 3339) */
-  at: string;
-  detail: unknown | null;
-  id: string;
-  labels: { [key: string]: string };
-  outcome: "ok" | "refused" | "failed";
-  /** How many it counts for, where only a share is sent */
-  stands_for: number;
-  subject: string;
-  value: number | null;
-  why: string | null;
-}
-
-/** Why points were refused or failed, and how many times each. */
-export interface MetricReason {
-  /** (RFC 3339) */
-  last_at: string;
-  outcome: "ok" | "refused" | "failed";
-  points: number;
-  why: string;
-}
-
-/** One subject of a metric over the window: this job, that source. */
-export interface MetricSubject {
-  failed: number;
-  /** (YYYY-MM-DD) */
-  last_day: string;
-  longest: number | null;
-  ok: number;
-  /** Read from the daily histograms, so within 5% */
-  p50: number | null;
-  p95: number | null;
-  refused: number;
-  subject: string;
-}
-
 /** Response for GET /v1/dashboard/model. */
 export interface ModelScorecardResponse {
   data: ModelScorecard;
@@ -2438,103 +1936,6 @@ export interface PipelineJobInfo {
   status: JobStatus;
 }
 
-export interface WebsiteResponse {
-  data: WebsiteOverview;
-  message: string;
-  status: string;
-}
-
-export interface WebsiteOverview {
-  /** False until the backend has made the metrics' tables */
-  available: boolean;
-  /** Visitors by two-letter country; empty where it isn't known */
-  countries: WebsiteCount[];
-  /** Oldest first */
-  days: WebsiteDay[];
-  /** The most used first */
-  desks: WebsiteDesk[];
-  /** Visitors by device */
-  devices: WebsiteCount[];
-  /** The most opened first */
-  pages: WebsitePage[];
-  /**
-   * Countries, speeds and the names of sites reach back to here: only the daily totals are kept for
-   * good (YYYY-MM-DD)
-   */
-  points_since: string;
-  /** (YYYY-MM-DD) */
-  since: string;
-  /** Visitors by what led them here, the most first */
-  sources: WebsiteSource[];
-  /** How many took each step for the first time, in the order they come */
-  steps: WebsiteCount[];
-  /** (YYYY-MM-DD) */
-  until: string;
-  vitals: WebsiteVital[];
-  window: "7d" | "30d" | "90d";
-}
-
-export interface WebsiteCount {
-  count: number;
-  name: string;
-}
-
-/** One UTC day. A day that nobody came on is there too, with zeros. */
-export interface WebsiteDay {
-  /** (YYYY-MM-DD) */
-  day: string;
-  /** Who looked at their league without an account */
-  guests: number;
-  /** Who used the app signed in, the terminal included */
-  users: number;
-  views: number;
-  /** Everybody who opened a page, signed in or not */
-  visitors: number;
-}
-
-export interface WebsiteDesk {
-  /** cv is the command line */
-  desk: string;
-  guests: number;
-  users: number;
-}
-
-export interface WebsitePage {
-  /** p75, over the same days */
-  cls: number | null;
-  /** p75 in ms, over the days since `points_since` */
-  lcp: number | null;
-  /** Its address, with ?demo on sample data; a draft room's has no number */
-  page: string;
-  views: number;
-}
-
-/** A site that led people here, or the word for many of them: another site, another search. */
-export interface WebsiteSource {
-  count: number;
-  name: string;
-  /**
-   * Behind such a word: the sites by their own names, over the days since `points_since`. The 20 that
-   * led the most people here, the most first. Fewer people than the word has when a site had no name
-   * to keep
-   */
-  sites: WebsiteCount[];
-}
-
-/**
- * One of the web vitals: what three in four visits since `points_since` were at or under, which is how
- * they are judged.
- */
-export interface WebsiteVital {
-  computer: number | null;
-  measured: number;
-  /** In ms, but for cls */
-  p75: number | null;
-  phone: number | null;
-  tablet: number | null;
-  vital: "ttfb" | "fcp" | "lcp" | "inp" | "cls";
-}
-
 /** Every type by the name the API gives it. */
 export interface components {
   schemas: {
@@ -2579,39 +1980,6 @@ export interface components {
     "FreshnessData": FreshnessData;
     "TableFreshness": TableFreshness;
     "TableWriter": TableWriter;
-    "LatencyResponse": LatencyResponse;
-    "LatencyOverview": LatencyOverview;
-    "ServiceLatency": ServiceLatency;
-    "RouteLatency": RouteLatency;
-    "TimedMetric": TimedMetric;
-    "LatencyStats": LatencyStats;
-    "QuestionsResponse": QuestionsResponse;
-    "QuestionsOverview": QuestionsOverview;
-    "FailedQuestion": FailedQuestion;
-    "Question": Question;
-    "QuestionTimes": QuestionTimes;
-    "RouteLatencyResponse": RouteLatencyResponse;
-    "RouteLatencyDetail": RouteLatencyDetail;
-    "LatencyBin": LatencyBin;
-    "SlowRequest": SlowRequest;
-    "MetricsResponse": MetricsResponse;
-    "MetricsOverview": MetricsOverview;
-    "MetricAlert": MetricAlert;
-    "MetricSummary": MetricSummary;
-    "MetricDay": MetricDay;
-    "MetricRule": MetricRule;
-    "HardwareResponse": HardwareResponse;
-    "Hardware": Hardware;
-    "HardwareSlice": HardwareSlice;
-    "MetricsNowResponse": MetricsNowResponse;
-    "MetricsNow": MetricsNow;
-    "MetricNow": MetricNow;
-    "ServiceUp": ServiceUp;
-    "MetricResponse": MetricResponse;
-    "MetricDetail": MetricDetail;
-    "MetricPoint": MetricPoint;
-    "MetricReason": MetricReason;
-    "MetricSubject": MetricSubject;
     "ModelScorecardResponse": ModelScorecardResponse;
     "ModelScorecard": ModelScorecard;
     "ModelAgainstAverage": ModelAgainstAverage;
@@ -2723,26 +2091,25 @@ export interface components {
     "QualityCheckEntry": QualityCheckEntry;
     "PipelineJobInfo": PipelineJobInfo;
     "JobStatus": JobStatus;
-    "WebsiteResponse": WebsiteResponse;
-    "WebsiteOverview": WebsiteOverview;
-    "WebsiteCount": WebsiteCount;
-    "WebsiteDay": WebsiteDay;
-    "WebsiteDesk": WebsiteDesk;
-    "WebsitePage": WebsitePage;
-    "WebsiteSource": WebsiteSource;
-    "WebsiteVital": WebsiteVital;
   };
 }
 
-/** Every route by its method and path: what may follow the ?, the body it takes and what it answers. */
+/**
+ * Every route by its method and path: what goes in the path and after the ?, what the caller has to
+ * show, the body it takes and what it answers.
+ */
 export interface routes {
   "GET /health": {
+    path: undefined;
     query: undefined;
+    security: undefined;
     takes: undefined;
     answers: unknown;
   };
   "GET /ping": {
+    path: undefined;
     query: undefined;
+    security: undefined;
     takes: undefined;
     answers: unknown;
   };
@@ -2752,10 +2119,12 @@ export interface routes {
    * call's record says it used (model and tokens), and every user with spend or a cap.
    */
   "GET /v1/dashboard/ai-spend": {
+    path: undefined;
     query: {
       /** How many UTC days back, today included. Left out, it reads as 30. */
       days?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: AiSpendResponse;
   };
@@ -2765,7 +2134,9 @@ export interface routes {
    * when it couldn't (no key, a refused key).
    */
   "GET /v1/dashboard/ai-spend/bill": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: AiBillResponse;
   };
@@ -2775,7 +2146,9 @@ export interface routes {
    * default applies again. `author` is the name typed on the page.
    */
   "PUT /v1/dashboard/ai-spend/caps": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: AiCapRequest;
     answers: AiCapResponse;
   };
@@ -2785,10 +2158,12 @@ export interface routes {
    * dark-week gate is read from.
    */
   "GET /v1/dashboard/availability": {
+    path: undefined;
     query: {
       /** Game dates to score, today's included. Left out, it reads as 7. */
       days?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: AvailabilityResponse;
   };
@@ -2798,15 +2173,19 @@ export interface routes {
    * report first said the same. Read by no verdict; this is what its floors are set from.
    */
   "GET /v1/dashboard/availability/news-claims": {
+    path: undefined;
     query: {
       /** Game dates to score, today's included. Left out, it reads as 7. */
       days?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: NewsClaimsResponse;
   };
   "POST /v1/dashboard/engine/reprice": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: BaseResponse;
   };
@@ -2816,108 +2195,11 @@ export interface routes {
    * the 30 s status poll.
    */
   "GET /v1/dashboard/freshness": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: FreshnessResponse;
-  };
-  /**
-   * Every route that answered in the window: its request count, 5xx count, p50/p95/p99, and the mean
-   * request split into where the time went. Routes are ordered by the time they cost the service
-   * (requests × mean). Of all services at once, each one's own numbers too, and what else they time.
-   */
-  "GET /v1/dashboard/latency": {
-    query: {
-      /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
-      window?: "1h" | "24h" | "7d" | "30d";
-      /** The service whose requests they are, or `all` of theirs. Left out, it reads as "all". */
-      service?: string;
-    };
-    takes: undefined;
-    answers: LatencyResponse;
-  };
-  /**
-   * What the backend asks the features service over the window: for each question how often it was
-   * answered, failed or wasn't asked at all, how long the answers took with and without the way there
-   * and back, and the newest failures.
-   */
-  "GET /v1/dashboard/latency/questions": {
-    query: {
-      /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
-      window?: "1h" | "24h" | "7d" | "30d";
-    };
-    takes: undefined;
-    answers: QuestionsResponse;
-  };
-  /**
-   * One route over the window: its summary, its p50/p95 and mean split per slice of the window (empty
-   * slices included), and its slowest requests, each with its own split and, when Railway has it, its
-   * trace id.
-   */
-  "GET /v1/dashboard/latency/route": {
-    query: {
-      /** The route's path template, as the table shows it */
-      route: string;
-      /** Left out, it reads as "GET". */
-      method?: string;
-      /** How far back: 1h, 24h, 7d or 30d. Left out, it reads as "24h". */
-      window?: "1h" | "24h" | "7d" | "30d";
-      /** The service whose route it is. Left out, it reads as "backend". */
-      service?: string;
-    };
-    takes: undefined;
-    answers: RouteLatencyResponse;
-  };
-  /**
-   * Every metric that a service has declared: how many of its points were ok, refused and failed, by
-   * day, and its p50 and p95; and the alerts that are open or were closed in the window.
-   */
-  "GET /v1/dashboard/metrics": {
-    query: {
-      /** How far back: 7d, 30d or 90d, in UTC days with today's. Left out, it reads as "30d". */
-      window?: "7d" | "30d" | "90d";
-    };
-    takes: undefined;
-    answers: MetricsResponse;
-  };
-  /**
-   * How much memory and processor all of our services took together, over the window: of each slice
-   * the sum, and how many services it adds up.
-   */
-  "GET /v1/dashboard/metrics/hardware": {
-    query: {
-      /**
-       * 24h in quarters of an hour; 7d, 30d or 90d in UTC days with today's. Left out, it reads as
-       * "24h".
-       */
-      window?: "24h" | "7d" | "30d" | "90d";
-    };
-    takes: undefined;
-    answers: HardwareResponse;
-  };
-  /**
-   * The last 24 hours of every service: its last answer to whoever asks whether it is up, what it
-   * measured, with an hour's points and failures beside each other, and the alerts that are open.
-   */
-  "GET /v1/dashboard/metrics/now": {
-    query: undefined;
-    takes: undefined;
-    answers: MetricsNowResponse;
-  };
-  /**
-   * One metric over the window: its days (empty ones included), each of its subjects, the reasons its
-   * points were refused or failed, its alerts, and its latest points.
-   */
-  "GET /v1/dashboard/metrics/one": {
-    query: {
-      service: string;
-      name: string;
-      /** How far back: 7d, 30d or 90d, in UTC days with today's. Left out, it reads as "30d". */
-      window?: "7d" | "30d" | "90d";
-      /** Only the latest points that ended this way */
-      outcome?: "ok" | "refused" | "failed";
-    };
-    takes: undefined;
-    answers: MetricResponse;
   };
   /**
    * How far off the model's lines were (points, minutes, every stat), whether they ran high or low and
@@ -2925,12 +2207,14 @@ export interface routes {
    * group of players, and what has been wrong for long enough to call out.
    */
   "GET /v1/dashboard/model": {
+    path: undefined;
     query: {
       /** Days through the newest scored night. Omit for the whole season. */
       days?: number;
       /** How many days before each night its lines were stored: 0, 7 or 28 */
       ahead?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelScorecardResponse;
   };
@@ -2940,7 +2224,9 @@ export interface routes {
    * list, so when it can't be asked the answer is 503.
    */
   "GET /v1/dashboard/model/ideas": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelIdeasResponse;
   };
@@ -2950,25 +2236,41 @@ export interface routes {
    * it and when.
    */
   "GET /v1/dashboard/model/lines": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: LineSeasonResponse;
   };
   /** Every player of one night: his projected line, what he did, and the steps between. */
   "GET /v1/dashboard/model/lines/nights/{game_date}": {
+    path: {
+      /** (YYYY-MM-DD) */
+      game_date: string;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: LineNightResponse;
   };
   /** One player's season: his projected line and what he did, every night his team played. */
   "GET /v1/dashboard/model/lines/players/{player_id}": {
+    path: {
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: LinePlayerResponse;
   };
   /** Every player of one night: what that morning's row said of him, and what he did. */
   "GET /v1/dashboard/model/nights/{game_date}": {
+    path: {
+      /** (YYYY-MM-DD) */
+      game_date: string;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelNightResponse;
   };
@@ -2978,7 +2280,9 @@ export interface routes {
    * set by hand.
    */
   "GET /v1/dashboard/model/status-chances": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelStatusChancesResponse;
   };
@@ -2988,7 +2292,9 @@ export interface routes {
    * only for the file the engine carries, so when it can't be asked for that the answer is 503.
    */
   "GET /v1/dashboard/model/versions": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelVersionsResponse;
   };
@@ -2997,7 +2303,11 @@ export interface routes {
    * of an older model, or the one in force.
    */
   "POST /v1/dashboard/model/versions/{version_id}/adopt": {
+    path: {
+      version_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelVersionsResponse;
   };
@@ -3006,16 +2316,24 @@ export interface routes {
    * 409 when it is not the one in force.
    */
   "POST /v1/dashboard/model/versions/{version_id}/drop": {
+    path: {
+      version_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelVersionsResponse;
   };
   "POST /v1/dashboard/pipelines/{name}/run": {
+    path: {
+      name: string;
+    };
     query: {
       /** (YYYY-MM-DD) */
       date?: string;
       force?: boolean;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: PipelineResponse;
   };
@@ -3024,10 +2342,14 @@ export interface routes {
    * its newest runs with a summary over that window.
    */
   "GET /v1/dashboard/pipelines/{name}/runs": {
+    path: {
+      name: string;
+    };
     query: {
       /** Newest runs to return. Left out, it reads as 50. */
       limit?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: PipelineRunsResponse;
   };
@@ -3039,7 +2361,9 @@ export interface routes {
    * snapshot has not caught up with. When the engine can't be asked the answer is 503.
    */
   "GET /v1/dashboard/projections": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ProjectionsResponse;
   };
@@ -3054,10 +2378,12 @@ export interface routes {
    * your own: a note written by hand is the one applied wherever a player has both.
    */
   "GET /v1/dashboard/projections/analyst": {
+    path: undefined;
     query: {
       /** The morning to show. Omit for the newest with reads. (YYYY-MM-DD) */
       day?: string;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: AnalystDigestResponse;
   };
@@ -3070,7 +2396,9 @@ export interface routes {
    * worked out by the backend on its next read, under its own league.
    */
   "POST /v1/dashboard/projections/note/preview": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: NotePreviewRequest;
     answers: NotePreviewResponse;
   };
@@ -3081,7 +2409,9 @@ export interface routes {
    * be asked the answer is 503: there is no other model to try an adjustment on.
    */
   "POST /v1/dashboard/projections/preview": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: PreviewRequest;
     answers: PreviewResponse;
   };
@@ -3090,7 +2420,12 @@ export interface routes {
    * superseded. Then republish the projection.
    */
   "PUT /v1/dashboard/projections/{player_id}/adjustment": {
+    path: {
+      /** NBA player id (nba.players.id) */
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: AdjustmentSave;
     answers: AdjustmentSavedResponse;
   };
@@ -3099,7 +2434,12 @@ export interface routes {
    * then republish the projection.
    */
   "DELETE /v1/dashboard/projections/{player_id}/adjustment": {
+    path: {
+      /** NBA player id (nba.players.id) */
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: AdjustmentSavedResponse;
   };
@@ -3108,7 +2448,12 @@ export interface routes {
    * superseded, and any that were retired.
    */
   "GET /v1/dashboard/projections/{player_id}/adjustments": {
+    path: {
+      /** NBA player id (nba.players.id) */
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: AdjustmentHistoryResponse;
   };
@@ -3117,7 +2462,12 @@ export interface routes {
    * as its evidence.
    */
   "GET /v1/dashboard/projections/{player_id}/news": {
+    path: {
+      /** NBA player id (nba.players.id) */
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: PlayerNewsResponse;
   };
@@ -3128,7 +2478,12 @@ export interface routes {
    * applied.
    */
   "PUT /v1/dashboard/projections/{player_id}/note": {
+    path: {
+      /** NBA player id (nba.players.id) */
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: NoteSave;
     answers: NoteSavedResponse;
   };
@@ -3137,7 +2492,12 @@ export interface routes {
    * then rebuild the day's live projection.
    */
   "DELETE /v1/dashboard/projections/{player_id}/note": {
+    path: {
+      /** NBA player id (nba.players.id) */
+      player_id: number;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: NoteSavedResponse;
   };
@@ -3147,21 +2507,29 @@ export interface routes {
    * tonight" or "failing for a week".
    */
   "GET /v1/dashboard/quality": {
+    path: undefined;
     query: {
       /** Newest runs to return. Left out, it reads as 20. */
       limit?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: QualityOverviewResponse;
   };
   "POST /v1/dashboard/quality/run": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: DataQualityRunResponse;
   };
   /** One run: every check's outcome, not only the failures, each with its definition. */
   "GET /v1/dashboard/quality/runs/{run_id}": {
+    path: {
+      run_id: string;
+    };
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: QualityRunDetailResponse;
   };
@@ -3173,10 +2541,12 @@ export interface routes {
    * newest run, and its newest few that failed or were retried).
    */
   "GET /v1/dashboard/scheduler": {
+    path: undefined;
     query: {
       /** How far back to look, in hours (up to a week). Left out, it reads as 24. */
       hours?: number;
     };
+    security: "APIKeyCookie";
     takes: undefined;
     answers: SchedulerRunsResponse;
   };
@@ -3186,17 +2556,23 @@ export interface routes {
    * Deployments section, which read a nightly `deploy` cron job that no longer exists.
    */
   "GET /v1/dashboard/services": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: ServicesResponse;
   };
   "POST /v1/dashboard/sign-in": {
+    path: undefined;
     query: undefined;
+    security: undefined;
     takes: SignInReq;
     answers: BaseResponse;
   };
   "POST /v1/dashboard/sign-out": {
+    path: undefined;
     query: undefined;
+    security: undefined;
     takes: undefined;
     answers: BaseResponse;
   };
@@ -3206,29 +2582,20 @@ export interface routes {
    * error streak. Also returns the last 10 background jobs from the in-memory job manager.
    */
   "GET /v1/dashboard/status": {
+    path: undefined;
     query: undefined;
+    security: "APIKeyCookie";
     takes: undefined;
     answers: DashboardStatusResponse;
-  };
-  /**
-   * How many people opened the website on each day, where they came from, what they opened, how fast
-   * it was for them (p75 of each web vital), who used the app and which desks, and how many took each
-   * step to a first move.
-   */
-  "GET /v1/dashboard/website": {
-    query: {
-      /** How far back: 7d, 30d or 90d, in UTC days with today's. Left out, it reads as "30d". */
-      window?: "7d" | "30d" | "90d";
-    };
-    takes: undefined;
-    answers: WebsiteResponse;
   };
   /**
    * One Railway event. 200 unless the owners should hear of it and couldn't be told: Railway tries
    * again then.
    */
   "POST /v1/webhooks/railway": {
+    path: undefined;
     query: undefined;
+    security: "HTTPBearer";
     takes: { [key: string]: unknown };
     answers: { [key: string]: unknown };
   };

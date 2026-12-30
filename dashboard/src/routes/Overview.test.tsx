@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router"
+import type { Alert, Lately, Measured } from "typestry/metrics"
 
 import { latencyQuery } from "@/hooks/useLatency"
 import { hardwareQuery, metricsNowQuery, metricsQuery } from "@/hooks/useMetrics"
 import type { Hardware } from "@/lib/hardware"
-import type { LatencyOverview, RouteLatency } from "@/lib/latency"
-import type { MetricAlert, MetricsOverview, MetricSummary } from "@/lib/metrics"
-import type { MetricNow, MetricsNow } from "@/lib/services"
+import type { MetricsOverview } from "@/lib/metrics"
+import type { MetricsNow } from "@/lib/services"
+import type { LatencyOverview, RouteLatency } from "@/lib/timings"
 import { Overview } from "@/routes/Overview"
 import { pressed } from "@/test-helpers"
 
@@ -19,7 +20,7 @@ import { pressed } from "@/test-helpers"
 const UNTIL = "2026-12-25T18:00:00Z"
 const hours = (n: number) => Array.from({ length: 24 }, (_, hour) => (hour === 23 ? n : 0))
 
-function measured(service: string, name: string, more: Partial<MetricNow> = {}): MetricNow {
+function measured(service: string, name: string, more: Partial<Lately> = {}): Lately {
   const ok = more.ok ?? 10
   return {
     service, name, unit: "ms", ok, refused: 0, failed: 0, p50: 20, p95: 90, longest: 400, last_at: "2026-12-25T17:59:30Z",
@@ -27,22 +28,22 @@ function measured(service: string, name: string, more: Partial<MetricNow> = {}):
   }
 }
 
-const OPEN: MetricAlert = {
+const OPEN: Alert = {
   id: 7, kind: "in_a_row", service: "backend", metric: "espn.move", subject: "", level: "critical", title: "ESPN isn't taking our moves",
-  what_to_do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
-  opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z", closed_at: null, closed_by: null,
+  do: "Check one move by hand.", why: "ESPN answered 404", failures: 4, quiet: false,
+  opened_at: "2026-12-25T09:11:40Z", last_at: "2026-12-25T09:12:40Z", told_open_at: "2026-12-25T09:11:41Z",
 }
-const CLOSED: MetricAlert = {
+const CLOSED: Alert = {
   ...OPEN, id: 6, level: "warning", title: "Moves don't show", subject: "auto",
   opened_at: "2026-12-22T09:00:00Z", closed_at: "2026-12-22T09:30:00Z", closed_by: "well",
 }
 
 function now(overrides: Partial<MetricsNow> = {}): MetricsNow {
   return {
-    since: "2026-12-24T18:00:00Z", until: UNTIL, available: true, services: ["backend", "data-platform", "live-wire"], alerts: [],
+    since: "2026-12-24T18:00:00Z", until: UNTIL, services: ["backend", "data-platform", "live-wire"], alerts: [],
     up: [
-      { service: "api", state: "up", at: "2026-12-25T17:55:00Z", ms: 12, why: null },
-      { service: "flows", state: "down", at: "2026-12-25T17:58:00Z", ms: null, why: "answered 503" },
+      { service: "api", state: "up", at: "2026-12-25T17:55:00Z", ms: 12 },
+      { service: "flows", state: "down", at: "2026-12-25T17:58:00Z", why: "answered 503" },
     ],
     metrics: [
       measured("backend", "api.request", { ok: 1200, failed: 4, p50: 28 }),
@@ -53,23 +54,23 @@ function now(overrides: Partial<MetricsNow> = {}): MetricsNow {
   }
 }
 
-const MOVES: MetricSummary = {
+const MOVES: Measured = {
   service: "backend", name: "espn.move", about: "A move we sent to ESPN", unit: "ms", subject: "source", rules: [],
   days: [
     { day: "2026-12-24", ok: 20, refused: 1, failed: 0 },
     { day: "2026-12-25", ok: 1200, refused: 0, failed: 4 },
   ],
-  ok: 1220, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25", gone_at: null,
+  ok: 1220, refused: 1, failed: 4, p50: 535, p95: 1070, longest: 1800, last_day: "2026-12-25",
 }
-const QUIET: MetricSummary = {
+const QUIET: Measured = {
   service: "features", name: "old.one", about: "What we used to measure", unit: "", subject: "", rules: [],
   days: [{ day: "2026-12-24", ok: 0, refused: 0, failed: 0 }, { day: "2026-12-25", ok: 0, refused: 0, failed: 0 }],
-  ok: 0, refused: 0, failed: 0, p50: null, p95: null, longest: null, last_day: null, gone_at: "2026-12-20T08:00:00Z",
+  ok: 0, refused: 0, failed: 0, gone_at: "2026-12-20T08:00:00Z",
 }
-const PUSHES: MetricSummary = { ...MOVES, service: "live-wire", name: "wire.push", about: "A change sent to the open tabs" }
+const PUSHES: Measured = { ...MOVES, service: "live-wire", name: "wire.push", about: "A change sent to the open tabs" }
 
 function days(overrides: Partial<MetricsOverview> = {}): MetricsOverview {
-  return { window: "30d", since: "2026-11-26", until: "2026-12-25", available: true, alerts: [], closed_alerts: 0, metrics: [MOVES, PUSHES, QUIET], ...overrides }
+  return { window: "30d", since: "2026-11-26", until: "2026-12-25", alerts: [], closed: 0, metrics: [MOVES, PUSHES, QUIET], ...overrides }
 }
 
 function route(path: string, p95: number): RouteLatency {
@@ -81,7 +82,7 @@ function route(path: string, p95: number): RouteLatency {
 
 function routesOf(service: string, routes: RouteLatency[]): LatencyOverview {
   return {
-    service, services: ["backend"], window: "24h", since: "2026-12-24T18:00:00Z", until: UNTIL, available: true, by_day: false, by_service: [], timed: [], routes,
+    service, services: ["backend"], window: "24h", since: "2026-12-24T18:00:00Z", until: UNTIL, by_day: false, by_service: [], timed: [], routes,
     totals: { requests: 0, errors: 0, p50_ms: null, p95_ms: null, p99_ms: null, mean_ms: null, max_ms: null },
   }
 }
@@ -237,7 +238,7 @@ describe("the service that was picked", () => {
 
 describe("all services together", () => {
   const taken = (more: Partial<Hardware> = {}): Hardware => ({
-    window: "24h", available: true, slice_seconds: 900,
+    window: "24h", slice_seconds: 900,
     slices: [
       { at: "2026-12-25T17:15:00Z", memory: null, cpu: null, services: 0 },
       { at: "2026-12-25T17:30:00Z", memory: 1580, cpu: 31, services: 8 },
@@ -250,7 +251,7 @@ describe("all services together", () => {
   test("the newest numbers stand beside the lines, with how many services they add up", () => {
     const said = block(render({ hardware: taken() }))!
     expect([...said.matchAll(/class="value">([^<]*)</g)].map(([, value]) => value)).toEqual(["1.64 GB", "24% of a core"])
-    expect(said).toContain("The last 15 minutes · 9 services added up")
+    expect(said).toContain("11:45 AM · 9 services added up")
     expect(said).toMatch(pressed("24h"))
   })
 
@@ -291,7 +292,7 @@ describe("all services together", () => {
 
 describe("Overview's alerts", () => {
   test("an open alert says what to do and stands apart from those that closed", () => {
-    const [open, closed] = render({ lately: now({ alerts: [OPEN] }), month: days({ alerts: [OPEN, CLOSED], closed_alerts: 1 }) }).split(">Closed<")
+    const [open, closed] = render({ lately: now({ alerts: [OPEN] }), month: days({ alerts: [OPEN, CLOSED], closed: 1 }) }).split(">Closed<")
     expect(open).toContain("Check one move by hand.")
     expect(open).toContain("ESPN answered 404")
     expect(open).not.toContain("Moves don&#x27;t show")
@@ -310,13 +311,13 @@ describe("Overview's alerts", () => {
   test("with nothing wrong it says so, and closed ones are counted past those it shows", () => {
     expect(render()).toContain("Nothing is wrong right now.")
     expect(render()).not.toContain(">Closed<")
-    const html = render({ month: days({ alerts: [CLOSED], closed_alerts: 140 }) })
+    const html = render({ month: days({ alerts: [CLOSED], closed: 140 }) })
     expect(html).toContain(">140</span>")
     expect(html).toContain("in the last 30d, the latest 1 shown")
   })
 
   test("one that ended after the services were asked is closed, and counted nowhere as open", () => {
-    const html = render({ lately: now({ alerts: [OPEN] }), month: days({ alerts: [{ ...OPEN, closed_at: "2026-12-25T18:00:10Z", closed_by: "well" }], closed_alerts: 1 }) })
+    const html = render({ lately: now({ alerts: [OPEN] }), month: days({ alerts: [{ ...OPEN, closed_at: "2026-12-25T18:00:10Z", closed_by: "well" }], closed: 1 }) })
     expect(html).toContain("Nothing is wrong right now.")
     expect(html.match(/ESPN isn&#x27;t taking our moves/g)).toHaveLength(1)
     expect(tile(html, "Open alerts")).toContain(">0<")
@@ -328,7 +329,7 @@ describe("Overview's alerts", () => {
   })
 
   test("while another window loads, the ones on screen keep the name of theirs", () => {
-    expect(render({ month: days({ window: "7d", alerts: [CLOSED], closed_alerts: 1 }) })).toContain("in the last 7d")
+    expect(render({ month: days({ window: "7d", alerts: [CLOSED], closed: 1 }) })).toContain("in the last 7d")
   })
 })
 
@@ -351,7 +352,4 @@ describe("Overview's metrics", () => {
     expect(old).toContain(">never</td>")
   })
 
-  test("before the tables exist it says why it is empty", () => {
-    expect(render({ lately: now({ available: false, metrics: [], up: [] }), month: days({ available: false, metrics: [] }) })).toContain("No metrics yet.")
-  })
 })
