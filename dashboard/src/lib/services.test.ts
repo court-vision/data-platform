@@ -43,12 +43,11 @@ const up = (service: string, state: "up" | "down" | "unknown" = "up") => ({ serv
 const line = (from: string, to: string): Line => LINES.find((one) => one.from === from && one.to === to)!
 
 describe("whose a metric is", () => {
-  test("a page's go to the website, and the jobs that data-platform keeps for the clock to the clock", () => {
+  test("a page's go to the website, any other's to the service that sends it", () => {
     expect(homeOf({ service: "backend", name: "browser.trip" })).toBe("website")
     expect(homeOf({ service: "backend", name: "page.view" })).toBe("website")
     expect(homeOf({ service: "backend", name: "api.request" })).toBe("backend")
-    expect(homeOf({ service: "data-platform", name: "job.run" })).toBe("clock")
-    expect(homeOf({ service: "flows", name: "job.run" })).toBe("flows")
+    expect(homeOf({ service: "clock", name: "job.run" })).toBe("clock")
   })
 
   test("a service the map doesn't know goes by its own name", () => {
@@ -76,7 +75,7 @@ describe("readings", () => {
 
   test("its metrics add up hour by hour, and an open alert counts for the service it is about", () => {
     const failed = Array.from({ length: 24 }, (_, hour) => (hour === 3 ? 2 : 0))
-    const alert = { service: "data-platform", metric: "job.run", level: "warning" } as MetricsNow["alerts"][number]
+    const alert = { service: "clock", metric: "job.run", level: "warning" } as MetricsNow["alerts"][number]
     const all = readings(now({ alerts: [alert], metrics: [metric("backend", "api.request", { failed: 2, failed_hours: failed }), metric("backend", "espn.move")] }))
     const backend = all.get("backend")!
     expect([backend.hours[3], backend.failedHours[3], backend.failed, backend.metrics.length]).toEqual([2, 2, 2, 2])

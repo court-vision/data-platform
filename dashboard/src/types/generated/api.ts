@@ -2345,7 +2345,7 @@ export interface SchedulerRunsData {
   /** (RFC 3339) */
   fetched_at: string;
   hours: number;
-  runs: CronJobRunEntry[];
+  runs: JobRun[];
   truncated: boolean;
 }
 
@@ -2363,21 +2363,18 @@ export interface SchedulerBucket {
   start: string;
 }
 
-/** A single cron job run record returned by the API. */
-export interface CronJobRunEntry {
+/** One run of a job of gofer's: a call of the service that does the work. */
+export interface JobRun {
   attempts: number;
-  /** (RFC 3339) */
-  completed_at: string;
-  duration_ms: number;
   duration_seconds: number;
-  error_message: string | null;
   http_status: number | null;
   id: string;
   job_name: string;
-  response_snippet: string | null;
-  result: string;
+  request: string | null;
+  result: "success" | "failure";
   /** (RFC 3339) */
   triggered_at: string;
+  why: string | null;
 }
 
 /** Response for GET /v1/dashboard/services. */
@@ -2418,7 +2415,7 @@ export interface DashboardStatusResponse {
 
 /** Data payload for the dashboard status endpoint. */
 export interface DashboardStatusData {
-  cron_job_runs: CronJobRunEntry[];
+  job_runs: JobRun[];
   pipelines: PipelineHealthEntry[];
   quality_failed_checks: QualityCheckEntry[];
   quality_latest: QualityRunEntry | null;
@@ -2730,7 +2727,7 @@ export interface components {
     "SchedulerRunsResponse": SchedulerRunsResponse;
     "SchedulerRunsData": SchedulerRunsData;
     "SchedulerBucket": SchedulerBucket;
-    "CronJobRunEntry": CronJobRunEntry;
+    "JobRun": JobRun;
     "ServicesResponse": ServicesResponse;
     "ServicesData": ServicesData;
     "ServiceInfo": ServiceInfo;
@@ -3187,10 +3184,10 @@ export interface routes {
   };
   /**
    * gofer's job runs over a longer window than the status payload's six hours, for the Data page's
-   * range selector. Newest first, without the response bodies. Up to 6 hours: every run, and
-   * `truncated` says the window held more than the cap. Past that (the selector's 24 hours, 3 and 7
-   * days): `buckets` counts every run per job and column of the timeline, and `runs` carries only the
-   * ones a mark can open (each column's newest run, and its newest few that failed or were retried).
+   * range selector. Newest first. Up to 6 hours: every run, and `truncated` says the window held more
+   * than the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets` counts every run per
+   * job and column of the timeline, and `runs` carries only the ones a mark can open (each column's
+   * newest run, and its newest few that failed or were retried).
    */
   "GET /v1/dashboard/scheduler": {
     query: {

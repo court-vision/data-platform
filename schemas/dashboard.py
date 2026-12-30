@@ -11,7 +11,6 @@ from pydantic import Field
 
 from schemas.common import ApiModel
 from schemas.pipeline import PipelineJobInfo
-from schemas.cron import CronJobRunEntry
 
 
 class PipelineHealthEntry(ApiModel):
@@ -62,6 +61,20 @@ class QualityCheckEntry(ApiModel):
     duration_ms: Optional[int] = None
 
 
+class JobRun(ApiModel):
+    """One run of a job of gofer's: a call of the service that does the work."""
+
+    id: str
+    job_name: str
+    triggered_at: datetime
+    duration_seconds: float
+    result: Literal["success", "failure"]
+    http_status: Optional[int] = None   # None: it got no answer
+    attempts: int
+    why: Optional[str] = None           # why it failed, in a few fixed words
+    request: Optional[str] = None       # the X-Correlation-ID it was sent with, which both services' logs have
+
+
 class DashboardStatusData(ApiModel):
     """Data payload for the dashboard status endpoint."""
 
@@ -70,7 +83,7 @@ class DashboardStatusData(ApiModel):
     quality_latest: Optional[QualityRunEntry] = None
     recent_quality_runs: list[QualityRunEntry] = Field(default_factory=list)
     quality_failed_checks: list[QualityCheckEntry] = Field(default_factory=list)
-    cron_job_runs: list[CronJobRunEntry] = Field(default_factory=list)
+    job_runs: list[JobRun] = Field(default_factory=list)
 
 
 class DashboardStatusResponse(ApiModel):
@@ -304,12 +317,10 @@ class SchedulerRunsData(ApiModel):
     """Gofer job runs over a chosen window, for the scheduler timeline."""
 
     hours: int
-    # Newest first. `response_snippet` is always null here: the status
-    # payload's six-hour list is the one that carries response bodies.
-    # Up to a day: every run in the window. Past a day (`buckets` is set): only
-    # the runs a mark can open, which are each column's newest and its newest
-    # few that failed or were retried.
-    runs: list[CronJobRunEntry]
+    # Newest first. Up to six hours: every run in the window. Past that (`buckets`
+    # is set): only the runs a mark can open, which are each column's newest and
+    # its newest few that failed or were retried.
+    runs: list[JobRun]
     # Past six hours: every run in the window, counted per job and column. A
     # day of 5-second polls is too many rows to carry, and is drawn as columns.
     buckets: Optional[list[SchedulerBucket]] = None

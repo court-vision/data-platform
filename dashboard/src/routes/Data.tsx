@@ -92,7 +92,7 @@ export function Data() {
             now={now}
             range={range}
             onRangeChange={(next) => update("scheduler", next.key, DEFAULT_RANGE.key)}
-            {...(ownRuns ? schedulerWindow(range, runs) : { runs: status.data?.cron_job_runs ?? [] })}
+            {...(ownRuns ? schedulerWindow(range, runs) : { runs: status.data?.job_runs ?? [] })}
           />
         </>
       )}

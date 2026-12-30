@@ -5,23 +5,21 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { SchedulerTimeline } from "@/components/SchedulerTimeline"
 import { schedulerRunsQuery, schedulerWindow, type SchedulerRuns } from "@/hooks/useSchedulerRuns"
 import { ApiError } from "@/lib/api"
-import { parseRange, rangeMs, type CronRun, type RunBucket } from "@/lib/timeline"
+import { parseRange, rangeMs, type JobRun, type RunBucket } from "@/lib/timeline"
 
 const now = Date.parse("2026-09-24T18:00:00Z")
 
-function run(overrides: Partial<CronRun> = {}): CronRun {
+function run(overrides: Partial<JobRun> = {}): JobRun {
   return {
     id: "r1",
     job_name: "post-game",
     triggered_at: "2026-09-24T09:00:00",
-    completed_at: "2026-09-24T09:00:02",
-    duration_ms: 2000,
     duration_seconds: 2,
     result: "success",
     http_status: 200,
     attempts: 1,
-    error_message: null,
-    response_snippet: null,
+    why: null,
+    request: null,
     ...overrides,
   }
 }

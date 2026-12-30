@@ -49,7 +49,7 @@ export const SERVICES: readonly Placed[] = [
   { key: "backend", at: [1, 1], label: "backend", role: "The API, and Dime", watched: ["api", "backend"], figures: REQUESTS },
   { key: "features", at: [2, 1], label: "features", role: "Prices, lineups and trades", figures: REQUESTS },
   { key: "data-platform", at: [3, 1], label: "data platform", role: "NBA, ESPN and news come in", figures: [count("pipelines", "pipeline.run"), count("checks", "quality.check"), p50("p50", "api.request")] },
-  { key: "clock", at: [3, 0], label: "clock", role: "Starts work when it is time", figures: [count("gofer runs", "job.run"), { label: "failed", metric: "job.run", show: "failed" }, p50("p50", "job.run")] },
+  { key: "clock", at: [3, 0], label: "clock", role: "Starts work when it is time", figures: [count("runs", "job.run"), { label: "failed", metric: "job.run", show: "failed" }, p50("p50", "job.run")] },
   { key: "flows", at: [4, 1], label: "flows", role: "Work done step by step", figures: [count("runs", "job.run"), { label: "failed", metric: "job.run", show: "failed" }, p50("p50", "job.run")] },
   { key: "live-wire", at: [0, 0], label: "live wire", role: "Live stats to open tabs", figures: [count("streams", "wire.stream"), count("pushes", "wire.push"), p50("age", "wire.push")] },
   { key: "fantasy-writer", at: [0, 2], label: "fantasy writer", role: "Sends moves to ESPN", figures: REQUESTS },
@@ -74,8 +74,6 @@ const FROM_A_PAGE = /^(browser|page|visitor|person|desk|signup)\./
 /** The service a metric is about: the one that sends it, but for what one service says of another. */
 export function homeOf({ service, name }: { service: string; name: string }): string {
   if (service === "backend" && FROM_A_PAGE.test(name)) return "website"
-  // Data-platform keeps gofer's runs, the clock's and the flows' in one metric. Most are the clock's.
-  if (service === "data-platform" && name === "job.run") return "clock"
   // Postgres can't say what it takes: data-platform asks it
   if (service === "data-platform" && name.startsWith("database.")) return "postgres"
   return service
