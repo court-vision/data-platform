@@ -3,7 +3,8 @@ The runs of the pipelines, for the dashboard: the points of the metric `pipeline
 (services/ops_checks.py). A point is kept for 30 days and says why a run failed in fixed words. What the error said is in
 Sentry and in the logs, under the run's id. Older runs are left as a count for each day.
 
-A run that is still going has no point yet. Its pipeline's lock says that it is (core/locks.py).
+A run that is still going has no point yet. Its pipeline's lock says that it is (core/locks.py). One that a deploy or a
+crash cut off gets its point from whoever finds that (services/cut_runs.py), and shows as failed when it began.
 
 Nothing decides from what is read here: a point can come late or be lost. What has run tonight is asked of
 nba.pipeline_runs (services/post_game.py).
@@ -23,15 +24,16 @@ from typing import Any, Optional
 from db.base import db
 from schemas.dashboard import PipelineRunEntry
 from services.metric_reads import snapshot
+from services.ops_checks import CUT_OFF
 
 _OF_THE_RUNS = "FROM ops.metric_points WHERE service = 'data-platform' AND metric = 'pipeline.run'"
 
 # A point is made as its run ends. The backend's migration 0099 gave the first ones their `run`, where it found the run's row.
-_FIELDS = """
+_FIELDS = f"""
     coalesce(detail->>'run', id::text) AS id,
     (at - make_interval(secs => coalesce(value, 0) / 1000)) AT TIME ZONE 'UTC' AS started_at,
     at AT TIME ZONE 'UTC' AS completed_at,
-    CASE outcome WHEN 'ok' THEN 'success' WHEN 'refused' THEN 'not_ready' ELSE 'failed' END AS status,
+    CASE WHEN outcome = 'ok' THEN 'success' WHEN outcome = 'refused' AND why <> '{CUT_OFF}' THEN 'not_ready' ELSE 'failed' END AS status,
     value / 1000 AS duration_seconds, (detail->>'records')::int AS records_processed, why
 """
 

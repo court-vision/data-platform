@@ -112,6 +112,9 @@ export function statusWord(status: PipelineRun["status"]): string {
   return status === "not_ready" ? "not ready" : status
 }
 
+/** What a run that a deploy or a crash ended says for its why (services/ops_checks.py). It raised nothing, so Sentry has nothing. */
+export const CUT_OFF = "it was cut off"
+
 /** Where Sentry has a failed run's error, whole: it is tagged with the run's id. Sentry fills in the organization itself. */
 export function sentryHref(run: PipelineRun): string {
   return `https://sentry.io/orgredirect/organizations/:orgslug/issues/?query=${encodeURIComponent(`run_id:${run.id}`)}`

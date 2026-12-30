@@ -18,6 +18,7 @@ from datetime import datetime
 from core.locks import held
 from cv_core.db.models.pipeline_run import PipelineRun
 from cv_core.logging import get_logger
+from services import ops_checks
 
 log = get_logger("cut_runs")
 
@@ -43,11 +44,14 @@ def close_cut_runs() -> int:
     if not cut:
         return 0
     # Only rows still running: one of them may have ended since it was read, and then its lock was free too
-    closed = (
+    closed = list(
         PipelineRun.update(status="failed", completed_at=datetime.utcnow(), error_message=CUT_OFF)
         .where(PipelineRun.id.in_([run.id for run in cut]) & (PipelineRun.status == "running"))
+        .returning(PipelineRun.id, PipelineRun.pipeline_name, PipelineRun.started_at)
         .execute()
     )
+    for run in closed:
+        ops_checks.pipeline_cut_off(run.pipeline_name, run.id, run.started_at)
     if closed:
-        log.warning("cut_runs_closed", count=closed, pipelines=sorted({run.pipeline_name for run in cut}))
-    return closed
+        log.warning("cut_runs_closed", count=len(closed), pipelines=sorted({run.pipeline_name for run in closed}))
+    return len(closed)

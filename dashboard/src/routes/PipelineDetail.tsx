@@ -10,7 +10,7 @@ import { useNow } from "@/hooks/useNow"
 import { RUNS_REFETCH_MS, usePipelineRuns } from "@/hooks/usePipelineRuns"
 import { ApiError } from "@/lib/api"
 import { CATEGORIES } from "@/lib/pipelines"
-import { formatRate, LIMITS, parseLimit, sentryHref, statusWord, type Limit, type PipelineInfo, type PipelineRun, type RunsSummary } from "@/lib/runs"
+import { CUT_OFF, formatRate, LIMITS, parseLimit, sentryHref, statusWord, type Limit, type PipelineInfo, type PipelineRun, type RunsSummary } from "@/lib/runs"
 import { formatCentral, formatCentralLong, formatDuration, relativeTime } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 
@@ -194,11 +194,13 @@ function Why({ run }: { run: PipelineRun }) {
   return (
     <>
       <span className={s.bad}>{run.why}</span>
-      <span className={s.under}>
-        <a href={sentryHref(run)} target="_blank" rel="noreferrer" className={s.textLink}>
-          Open in Sentry
-        </a>
-      </span>
+      {run.why !== CUT_OFF && (
+        <span className={s.under}>
+          <a href={sentryHref(run)} target="_blank" rel="noreferrer" className={s.textLink}>
+            Open in Sentry
+          </a>
+        </span>
+      )}
     </>
   )
 }

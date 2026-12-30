@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 
+import metrics_client
 import pytest
 
 from api.v1 import dashboard
 from core.locks import pipeline_lock
 from db.base import db
+from cv_core.db.models.pipeline_run import PipelineRun
 from services import pipeline_runs
+from services.cut_runs import close_cut_runs
 from tests.metric_tables import ran
 
 pytestmark = pytest.mark.integration
@@ -40,6 +43,19 @@ def test_a_pipelines_runs_the_newest_first():
     # The point is made as the run ends
     assert (runs[0].started_at, runs[0].completed_at, runs[0].duration_seconds) == (NOW + MINUTE, NOW + 2 * MINUTE, 60)
     assert [run.id for run in pipeline_runs.newest("team_stats", 1)] == ["r3"]
+
+
+def test_a_run_that_was_cut_off_failed_when_it_began(proxy):
+    run = PipelineRun.create(pipeline_name="team_stats", status="running", started_at=NOW)
+    ran("team_stats", NOW + 5 * MINUTE, run="again", records=30)           # before anybody found the other
+    assert close_cut_runs() == 1
+    metrics_client.flush(1)
+
+    first, cut = pipeline_runs.newest("team_stats", 50)
+    assert first.id == "again"
+    assert (cut.id, cut.status, cut.why, cut.started_at, cut.duration_seconds) == (str(run.id), "failed", "it was cut off", NOW, None)
+    # It is no failure of the pipeline's own
+    assert pipeline_runs.latest(["team_stats"])["team_stats"].error_streak == 0
 
 
 def test_a_run_that_sent_no_id_goes_by_its_points():

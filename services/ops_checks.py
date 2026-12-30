@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from metrics_client import check, in_a_row, metric, often, silent
@@ -108,6 +108,17 @@ def pipeline_failed(pipeline: str, run_id: object, seconds: float, error: Except
     record = PIPELINE.refused if waiting else PIPELINE.failed
     record("its source isn't in yet" if waiting else type(error).__name__, pipeline=pipeline, value=seconds * 1000,
            detail={"run": str(run_id)})
+
+
+CUT_OFF = "it was cut off"
+
+
+def pipeline_cut_off(pipeline: str, run_id: object, began: datetime) -> None:
+    """A run that a deploy or a crash ended, said by whoever finds its row: it could say nothing itself. No rule counts it,
+    since what started it asks again. Nobody knows when it ended, so the point is of when it began: one that has gone well
+    since still comes after it. (A naive time is in UTC.)"""
+    began = began if began.tzinfo else began.replace(tzinfo=timezone.utc)
+    PIPELINE.refused(CUT_OFF, pipeline=pipeline, at=began, once=f"cut {run_id}", detail={"run": str(run_id)})
 
 
 def night_closed(night: date, missing: Iterable[str]) -> None:
