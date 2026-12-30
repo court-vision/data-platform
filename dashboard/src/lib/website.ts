@@ -6,6 +6,7 @@ import { formatDay } from "@/lib/time"
 export type WebsiteOverview = Schemas["WebsiteOverview"]
 export type WebsiteDay = Schemas["WebsiteDay"]
 export type WebsiteCount = Schemas["WebsiteCount"]
+export type WebsiteSource = Schemas["WebsiteSource"]
 export type Vital = Schemas["WebsiteVital"]["vital"]
 
 /** What each web vital says, and where good ends and poor starts (https://web.dev/articles/vitals). */

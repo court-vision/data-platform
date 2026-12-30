@@ -2,9 +2,9 @@
 The Website page's numbers, read from what the backend measures: visits and page speed (its services/page_metrics.py), the
 steps to a first move (signup_steps.py), and who used the app and which desks (request_metrics.py).
 
-How many comes from the metrics' daily totals, which are kept for good. How fast and which country come from the points
-themselves, which the proxy keeps for 30 days: a total knows a time only to within a tenth, too rough beside the limits that
-web vitals are judged by, and it doesn't know the labels.
+How many comes from the metrics' daily totals, which are kept for good. How fast, which country and a site's own name come
+from the points themselves, which the proxy keeps for 30 days: a total knows a time only to within a tenth, too rough beside
+the limits that web vitals are judged by, and it doesn't know the labels.
 
 Blocking: call it through `run_in_db_thread`.
 """
@@ -17,11 +17,12 @@ from typing import Mapping, Optional, get_args
 
 from db.base import db
 from schemas.metrics import MetricsWindow
-from schemas.website import Vital, WebsiteCount, WebsiteDay, WebsiteDesk, WebsiteOverview, WebsitePage, WebsiteVital
+from schemas.website import Vital, WebsiteCount, WebsiteDay, WebsiteDesk, WebsiteOverview, WebsitePage, WebsiteSource, WebsiteVital
 from services.metric_reads import snapshot
 from services.metrics_service import metrics_available, window_days
 
 POINTS_KEPT = 30        # days
+SITES_NAMED = 20        # under each word that stands for many
 JUDGED_AT = 0.75        # web vitals are judged by what three in four visits were at or under
 # As the backend's services/signup_steps.py names them, in the order that they come
 STEPS = ("opened a league as a guest", "signed in from being a guest", "made an account", "added a team", "connected ESPN",
@@ -35,10 +36,14 @@ SELECT metric, subject, day, ok FROM ops.metric_days
 WHERE day >= %s AND day <= %s AND service = 'backend' AND metric = ANY(%s)
 """
 
-_COUNTRIES_SQL = """
-SELECT coalesce(labels ->> 'country', ''), sum(stands_for) FROM ops.metric_points
-WHERE day >= %s AND day <= %s AND service = 'backend' AND metric = 'visitor.seen'
-GROUP BY 1
+# By country, and by the site's own name under its word (the subject, "another site phone", without the device)
+_VISITORS_SQL = """
+SELECT country, source, site, sum(stands_for)
+FROM (SELECT coalesce(labels ->> 'country', '') AS country, regexp_replace(subject, ' [^ ]*$', '') AS source,
+             labels ->> 'site' AS site, stands_for
+      FROM ops.metric_points
+      WHERE day >= %s AND day <= %s AND service = 'backend' AND metric = 'visitor.seen') seen
+GROUP BY GROUPING SETS ((country), (source, site))
 """
 
 # Each vital for everybody, by device and by page. A time's subject is "lcp phone", with the page beside it; how far a page
@@ -68,7 +73,7 @@ def build_website(window: MetricsWindow, now: Optional[datetime] = None) -> Webs
 
     with snapshot():
         counts = db.execute_sql(_COUNTS_SQL, (days[0], days[-1], list(COUNTED))).fetchall()
-        countries = db.execute_sql(_COUNTRIES_SQL, (points_since, days[-1])).fetchall()
+        visitors = db.execute_sql(_VISITORS_SQL, (points_since, days[-1])).fetchall()
         speeds = db.execute_sql(_SPEEDS_SQL, (points_since, days[-1], list(TIMED))).fetchall()
 
     by_day: Counter[tuple[str, date]] = Counter()
@@ -85,13 +90,19 @@ def build_website(window: MetricsWindow, now: Optional[datetime] = None) -> Webs
                              users=by_day["user", day], guests=by_day["guest", day]) for day in days]
     found.pages = [WebsitePage(page=line.name, views=line.count, lcp=p75.get(("lcp", None, line.name)),
                                cls=p75.get(("cls", None, line.name))) for line in _most(by_subject["page.view"])]
-    found.countries = _most({country: int(n) for country, n in countries})
+    found.countries = _most({country: int(n) for country, _, _, n in visitors if country is not None})
+    sites: dict[str, Counter[str]] = {}
+    for _, source, site, n in visitors:
+        if site:
+            sites.setdefault(source, Counter())[site] += int(n)
     sources, devices = Counter(), Counter()
     for subject, n in by_subject["visitor.seen"].items():
         source, _, device = subject.rpartition(" ")
         sources[source] += n
         devices[device] += n
-    found.sources, found.devices = _most(sources), _most(devices)
+    found.sources = [WebsiteSource(**line.model_dump(), sites=_most(sites.get(line.name, {}))[:SITES_NAMED])
+                     for line in _most(sources)]
+    found.devices = _most(devices)
     found.vitals = [WebsiteVital(vital=vital, measured=measured.get(vital, 0), p75=p75.get((vital, None, None)),
                                  **{device: p75.get((vital, device, None)) for device in DEVICES}) for vital in get_args(Vital)]
     steps = by_subject["signup.step"]
