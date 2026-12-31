@@ -6,8 +6,8 @@ import { useSignedIn } from "@/lib/session"
 export const STATUS_REFETCH_MS = 30_000
 
 export type DashboardStatus = Schemas["DashboardStatusData"]
-export type PipelineHealth = Schemas["PipelineHealthEntry"]
 
+/** Every pipeline as registered and whether it runs right now, and the jobs in the background. How they went: useStandings. */
 export function useDashboardStatus() {
   const signedIn = useSignedIn()
   return useQuery({

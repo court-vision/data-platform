@@ -71,9 +71,14 @@ export function PipelinesTable({ groups, open, onOpen, now }: {
                       <ChevronRight size={13} className={d.groupArrow} aria-hidden />
                       <span className={d.groupName}>{group.label}</span>
                       <span className={d.groupCount}>{group.rows.length}</span>
-                      {group.trouble.length > 0 ? <Chip tone="down">{group.trouble.length} to look at</Chip> : <Chip tone="up">All well</Chip>}
+                      {group.trouble.length > 0 ? (
+                        <Chip tone="down">{group.trouble.length} to look at</Chip>
+                      ) : (
+                        group.known && <Chip tone="up">All well</Chip>
+                      )}
                       <span className={d.groupNote}>
-                        {group.description} · last run {relativeTime(group.lastRunAt, now)}
+                        {group.description}
+                        {group.known && ` · last run ${relativeTime(group.lastRunAt, now)}`}
                       </span>
                     </button>
                   </th>
@@ -91,7 +96,8 @@ export function PipelinesTable({ groups, open, onOpen, now }: {
 }
 
 function Row({ row: { pipeline, state, tables }, now }: { row: PipelineRow; now: number }) {
-  const went = state === "success" || state === "running" || state === "never"
+  const { newest, last_success_at: lastSuccessAt = null, error_streak: streak = 0 } = pipeline.standing ?? {}
+  const trouble = state === "failed" || state === "not_ready"
   return (
     <tr>
       <th scope="row" className={s.top}>
@@ -103,23 +109,23 @@ function Row({ row: { pipeline, state, tables }, now }: { row: PipelineRow; now:
       <td className={s.top}>
         <span className={s.chips}>
           <StateBadge state={state} />
-          {pipeline.error_streak > 1 && (
-            <span className={`${s.mono} ${s.bad}`} title={`${pipeline.error_streak} consecutive failures`}>
-              ×{pipeline.error_streak}
+          {streak > 1 && (
+            <span className={`${s.mono} ${s.bad}`} title={`${streak} failed since it last went well`}>
+              ×{streak}
             </span>
           )}
         </span>
       </td>
-      <td className={`${s.mono} ${s.top}`} title={formatCentral(pipeline.last_run_at)}>
-        {relativeTime(pipeline.last_run_at, now)}
-        {!went && (
-          <span className={s.under} title={formatCentral(pipeline.last_success_at)}>
-            {pipeline.last_success_at ? `went well ${relativeTime(pipeline.last_success_at, now)}` : "never went well"}
+      <td className={`${s.mono} ${s.top}`} title={formatCentral(newest?.started_at)}>
+        {relativeTime(newest?.started_at, now)}
+        {trouble && (
+          <span className={s.under} title={formatCentral(lastSuccessAt)}>
+            {lastSuccessAt ? `went well ${relativeTime(lastSuccessAt, now)}` : "never went well"}
           </span>
         )}
       </td>
-      <td className={`${s.num} ${s.top}`}>{formatDuration(pipeline.last_duration_seconds)}</td>
-      <td className={`${s.num} ${s.top}`}>{pipeline.last_records_processed?.toLocaleString() ?? "—"}</td>
+      <td className={`${s.num} ${s.top}`}>{formatDuration(newest?.duration_seconds)}</td>
+      <td className={`${s.num} ${s.top}`}>{newest?.records_processed?.toLocaleString() ?? "—"}</td>
       <td className={s.top}>{tables.length > 0 ? tables.map((table) => <Written key={table.table} table={table} now={now} />) : <span className={s.muted}>—</span>}</td>
       <td className={s.top}>{tables.length > 0 ? tables.map((table) => <Through key={table.table} table={table} />) : null}</td>
       <td className={`${s.num} ${s.top}`}>

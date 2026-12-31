@@ -1128,67 +1128,11 @@ export interface PipelineResult {
   waiting?: boolean;
 }
 
-/** Response for GET /v1/dashboard/pipelines/{name}/runs. */
-export interface PipelineRunsResponse {
-  data: PipelineRunsData;
+/** Response for GET /v1/dashboard/players. */
+export interface PlayerNamesResponse {
+  data: { [key: string]: string };
   message: string;
   status: string;
-}
-
-export interface PipelineRunsData {
-  /** (RFC 3339) */
-  fetched_at: string;
-  limit: number;
-  pipeline: PipelineInfo;
-  runs: PipelineRunEntry[];
-  summary: RunsSummary;
-}
-
-/** What the registry says about one pipeline: its config, as the page shows it. */
-export interface PipelineInfo {
-  accepts_date: boolean;
-  allow_concurrent: boolean;
-  category: string;
-  cron_job: string | null;
-  depends_on: string[];
-  description: string;
-  display_name: string;
-  earliest_run_time_cst: string | null;
-  espn_gated: boolean;
-  force_on_run: boolean;
-  is_running: boolean;
-  name: string;
-  pre_game_window_minutes: number | null;
-  target_table: string;
-  trigger_endpoint: string;
-}
-
-/** One run that ended (services/pipeline_runs.py). */
-export interface PipelineRunEntry {
-  /** (RFC 3339) */
-  completed_at: string;
-  duration_seconds: number | null;
-  id: string;
-  records_processed: number | null;
-  /** (RFC 3339) */
-  started_at: string;
-  status: "success" | "failed" | "not_ready";
-  why: string | null;
-}
-
-/** Over the runs returned (a window, newest first), not all time, but for last_success_at. */
-export interface RunsSummary {
-  failed: number;
-  /** (RFC 3339) */
-  last_success_at: string | null;
-  max_duration_seconds: number | null;
-  median_duration_seconds: number | null;
-  not_ready: number;
-  /** (RFC 3339) */
-  oldest_started_at: string | null;
-  succeeded: number;
-  success_rate: number | null;
-  total: number;
 }
 
 /** Response for GET /v1/dashboard/projections. */
@@ -1692,45 +1636,22 @@ export interface NoteSaved {
 }
 
 /** Response for GET /v1/dashboard/quality. */
-export interface QualityOverviewResponse {
-  data: QualityOverviewData;
+export interface QualityChecksResponse {
+  data: QualityCheckInfo[];
   message: string;
   status: string;
 }
 
-export interface QualityOverviewData {
-  checks: QualityCheckRow[];
-  /** (RFC 3339) */
-  fetched_at: string;
-  limit: number;
-  runs: QualityRunEntry[];
-}
-
-/** A check with its result in each run of the window. */
-export interface QualityCheckRow {
+/** A quality check as it is defined in code: what it asserts and what it guards. */
+export interface QualityCheckInfo {
   against: string[];
   failure_message: string;
   group: string;
   name: string;
   pipelines: string[];
-  results: (string | null)[];
   severity: string;
   sql: string;
   table: string;
-}
-
-/** Summary of a data quality run. */
-export interface QualityRunEntry {
-  completed_at: string | null;
-  duration_seconds: number | null;
-  error_message: string | null;
-  failed_checks: number;
-  passed_checks: number;
-  run_id: string;
-  started_at: string;
-  status: string;
-  total_checks: number;
-  triggered_by: string | null;
 }
 
 export interface DataQualityRunResponse {
@@ -1761,92 +1682,6 @@ export interface DataQualityCheckResult {
   message: string | null;
   severity: string;
   status: string;
-}
-
-/** Response for GET /v1/dashboard/quality/runs/{run_id}. */
-export interface QualityRunDetailResponse {
-  data: QualityRunDetailData;
-  message: string;
-  status: string;
-}
-
-export interface QualityRunDetailData {
-  checks: QualityCheckOutcome[];
-  /** (RFC 3339) */
-  fetched_at: string;
-  newer_run_id: string | null;
-  older_run_id: string | null;
-  run: QualityRunEntry;
-}
-
-/** One check's result in one run, with its definition when it still exists. */
-export interface QualityCheckOutcome {
-  check_name: string;
-  definition: QualityCheckInfo | null;
-  details: { [key: string]: unknown } | null;
-  duration_ms: number | null;
-  failures: number;
-  message: string | null;
-  severity: string;
-  status: string;
-}
-
-/** A quality check as it is defined in code: what it asserts and what it guards. */
-export interface QualityCheckInfo {
-  against: string[];
-  failure_message: string;
-  group: string;
-  name: string;
-  pipelines: string[];
-  severity: string;
-  sql: string;
-  table: string;
-}
-
-/** Response for GET /v1/dashboard/scheduler. */
-export interface SchedulerRunsResponse {
-  data: SchedulerRunsData;
-  message: string;
-  status: string;
-}
-
-/** Gofer job runs over a chosen window, for the scheduler timeline. */
-export interface SchedulerRunsData {
-  bucket_seconds: number | null;
-  buckets: SchedulerBucket[] | null;
-  /** (RFC 3339) */
-  fetched_at: string;
-  hours: number;
-  runs: JobRun[];
-  truncated: boolean;
-}
-
-/** One job's runs in one column of the scheduler timeline, counted. */
-export interface SchedulerBucket {
-  failed: number;
-  /** (RFC 3339) */
-  first_triggered_at: string;
-  job_name: string;
-  /** (RFC 3339) */
-  last_triggered_at: string;
-  retried: number;
-  runs: number;
-  /** (RFC 3339) */
-  start: string;
-}
-
-/** One run of a job of gofer's: a call of the service that does the work. */
-export interface JobRun {
-  attempts: number;
-  duration_seconds: number;
-  http_status: number | null;
-  id: string;
-  job_name: string;
-  request: string | null;
-  result: "success" | "failure";
-  /** (RFC 3339) */
-  triggered_at: string;
-  why: string | null;
 }
 
 /** Response for GET /v1/dashboard/services. */
@@ -1887,41 +1722,27 @@ export interface DashboardStatusResponse {
 
 /** Data payload for the dashboard status endpoint. */
 export interface DashboardStatusData {
-  job_runs: JobRun[];
-  pipelines: PipelineHealthEntry[];
-  quality_failed_checks: QualityCheckEntry[];
-  quality_latest: QualityRunEntry | null;
+  pipelines: PipelineInfo[];
   recent_jobs: PipelineJobInfo[];
-  recent_quality_runs: QualityRunEntry[];
 }
 
-/** Health status for a single registered pipeline. */
-export interface PipelineHealthEntry {
+/** What the registry says about one pipeline: its config, as the page shows it. */
+export interface PipelineInfo {
   accepts_date: boolean;
+  allow_concurrent: boolean;
   category: string;
+  cron_job: string | null;
+  depends_on: string[];
+  description: string;
   display_name: string;
-  error_streak: number;
+  earliest_run_time_cst: string | null;
+  espn_gated: boolean;
   force_on_run: boolean;
   is_running: boolean;
-  last_duration_seconds: number | null;
-  last_records_processed: number | null;
-  /** (RFC 3339) */
-  last_run_at: string | null;
-  last_status: "success" | "failed" | "not_ready" | null;
-  /** (RFC 3339) */
-  last_success_at: string | null;
   name: string;
+  pre_game_window_minutes: number | null;
+  target_table: string;
   trigger_endpoint: string;
-}
-
-/** Single failed/errored quality check entry. */
-export interface QualityCheckEntry {
-  check_name: string;
-  duration_ms: number | null;
-  failures: number;
-  message: string | null;
-  severity: string;
-  status: string;
 }
 
 /** Summary info for a pipeline job. */
@@ -2026,11 +1847,7 @@ export interface components {
     "ModelVersionTrial": ModelVersionTrial;
     "PipelineResponse": PipelineResponse;
     "PipelineResult": PipelineResult;
-    "PipelineRunsResponse": PipelineRunsResponse;
-    "PipelineRunsData": PipelineRunsData;
-    "PipelineInfo": PipelineInfo;
-    "PipelineRunEntry": PipelineRunEntry;
-    "RunsSummary": RunsSummary;
+    "PlayerNamesResponse": PlayerNamesResponse;
     "ProjectionsResponse": ProjectionsResponse;
     "ProjectionsData": ProjectionsData;
     "StandardLeague": StandardLeague;
@@ -2068,29 +1885,18 @@ export interface components {
     "NoteSave": NoteSave;
     "NoteSavedResponse": NoteSavedResponse;
     "NoteSaved": NoteSaved;
-    "QualityOverviewResponse": QualityOverviewResponse;
-    "QualityOverviewData": QualityOverviewData;
-    "QualityCheckRow": QualityCheckRow;
-    "QualityRunEntry": QualityRunEntry;
+    "QualityChecksResponse": QualityChecksResponse;
+    "QualityCheckInfo": QualityCheckInfo;
     "DataQualityRunResponse": DataQualityRunResponse;
     "DataQualityRunDetail": DataQualityRunDetail;
     "DataQualityCheckResult": DataQualityCheckResult;
-    "QualityRunDetailResponse": QualityRunDetailResponse;
-    "QualityRunDetailData": QualityRunDetailData;
-    "QualityCheckOutcome": QualityCheckOutcome;
-    "QualityCheckInfo": QualityCheckInfo;
-    "SchedulerRunsResponse": SchedulerRunsResponse;
-    "SchedulerRunsData": SchedulerRunsData;
-    "SchedulerBucket": SchedulerBucket;
-    "JobRun": JobRun;
     "ServicesResponse": ServicesResponse;
     "ServicesData": ServicesData;
     "ServiceInfo": ServiceInfo;
     "SignInReq": SignInReq;
     "DashboardStatusResponse": DashboardStatusResponse;
     "DashboardStatusData": DashboardStatusData;
-    "PipelineHealthEntry": PipelineHealthEntry;
-    "QualityCheckEntry": QualityCheckEntry;
+    "PipelineInfo": PipelineInfo;
     "PipelineJobInfo": PipelineJobInfo;
     "JobStatus": JobStatus;
   };
@@ -2339,21 +2145,16 @@ export interface routes {
     takes: undefined;
     answers: PipelineResponse;
   };
-  /**
-   * One pipeline's page: what the registry says about it (trigger, cron job, gates, dependencies) and
-   * its newest runs with a summary over that window.
-   */
-  "GET /v1/dashboard/pipelines/{name}/runs": {
-    path: {
-      name: string;
-    };
+  /** The names of these players, by id. What our services measure says ids only. */
+  "GET /v1/dashboard/players": {
+    path: undefined;
     query: {
-      /** Newest runs to return. Left out, it reads as 50. */
-      limit?: number;
+      /** Their NBA ids */
+      ids: number[];
     };
     security: "APIKeyCookie";
     takes: undefined;
-    answers: PipelineRunsResponse;
+    answers: PlayerNamesResponse;
   };
   /**
    * Every projected player with the four lines side by side — statistical, ESPN, blend, final — his
@@ -2503,20 +2304,13 @@ export interface routes {
     takes: undefined;
     answers: NoteSavedResponse;
   };
-  /**
-   * The quality page: every check as it is defined (what it asserts, the table and pipelines it
-   * guards, its SQL) with its result in each of the newest runs, so a failure can be read as "new
-   * tonight" or "failing for a week".
-   */
+  /** Every check as it is defined: what it asserts, the table and pipelines it guards, its SQL. */
   "GET /v1/dashboard/quality": {
     path: undefined;
-    query: {
-      /** Newest runs to return. Left out, it reads as 20. */
-      limit?: number;
-    };
+    query: undefined;
     security: "APIKeyCookie";
     takes: undefined;
-    answers: QualityOverviewResponse;
+    answers: QualityChecksResponse;
   };
   "POST /v1/dashboard/quality/run": {
     path: undefined;
@@ -2524,33 +2318,6 @@ export interface routes {
     security: "APIKeyCookie";
     takes: undefined;
     answers: DataQualityRunResponse;
-  };
-  /** One run: every check's outcome, not only the failures, each with its definition. */
-  "GET /v1/dashboard/quality/runs/{run_id}": {
-    path: {
-      run_id: string;
-    };
-    query: undefined;
-    security: "APIKeyCookie";
-    takes: undefined;
-    answers: QualityRunDetailResponse;
-  };
-  /**
-   * gofer's job runs over a longer window than the status payload's six hours, for the Data page's
-   * range selector. Newest first. Up to 6 hours: every run, and `truncated` says the window held more
-   * than the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets` counts every run per
-   * job and column of the timeline, and `runs` carries only the ones a mark can open (each column's
-   * newest run, and its newest few that failed or were retried).
-   */
-  "GET /v1/dashboard/scheduler": {
-    path: undefined;
-    query: {
-      /** How far back to look, in hours (up to a week). Left out, it reads as 24. */
-      hours?: number;
-    };
-    security: "APIKeyCookie";
-    takes: undefined;
-    answers: SchedulerRunsResponse;
   };
   /**
    * The running version of each deployed service, for the dashboard's service cards: this process from
@@ -2579,9 +2346,8 @@ export interface routes {
     answers: BaseResponse;
   };
   /**
-   * Return pipeline health summary and recent job history. For each registered pipeline: last run
-   * time, status, duration, records processed, last success, current running state, and consecutive
-   * error streak. Also returns the last 10 background jobs from the in-memory job manager.
+   * Every pipeline as the registry has it, whether it runs right now, and the last 10 background jobs
+   * from the in-memory job manager.
    */
   "GET /v1/dashboard/status": {
     path: undefined;

@@ -28,7 +28,7 @@ function outcome(overrides: Partial<QualityOutcome> = {}): QualityOutcome {
     severity: "critical",
     failures: 0,
     message: null,
-    details: null,
+    sample: [],
     duration_ms: 12,
     definition: DEFINITION,
     ...overrides,
@@ -41,18 +41,15 @@ function detail(checks: QualityOutcome[], overrides: Partial<QualityRunDetail> =
       run_id: RUN_ID,
       status: "failed",
       started_at: "2026-03-05T08:00:00",
-      completed_at: "2026-03-05T08:00:48",
       duration_seconds: 48,
       total_checks: checks.length,
       passed_checks: checks.filter((c) => c.status === "passed").length,
       failed_checks: checks.filter((c) => c.status !== "passed").length,
       triggered_by: "schedule",
-      error_message: null,
     },
     checks,
     older_run_id: "older",
     newer_run_id: null,
-    fetched_at: "2026-03-05T12:00:30Z",
     ...overrides,
   }
 }
@@ -82,14 +79,13 @@ function row(html: string, name: string): string {
   return found
 }
 
-const FAILED = outcome({ status: "failed", failures: 37, message: "player_game_stats contains out-of-range values", details: { failures: 37 } })
+const FAILED = outcome({ status: "failed", failures: 37, message: "player_game_stats contains out-of-range values" })
 const BROKEN = outcome({
   check_name: "stale_running",
   status: "error",
   severity: "warning",
   failures: 1,
-  message: "check execution error: relation does not exist",
-  details: { error: 'relation "nba.pipeline_runs" does not exist' },
+  message: "the check itself broke: ProgrammingError",
 })
 const PASSED = outcome({ check_name: "no_orphans" })
 const RETIRED = outcome({ check_name: "a_check_since_removed", definition: null })
@@ -108,10 +104,10 @@ describe("QualityRun", () => {
     expect(passed).toContain(">—<") // no failure count on a pass
   })
 
-  test("details beyond the count are shown; the count alone is not repeated", () => {
-    const html = render(loaded(detail([FAILED, BROKEN])))
-    expect(row(html, "stale_running")).toContain("relation &quot;nba.pipeline_runs&quot; does not exist")
-    expect(row(html, "ranges_valid")).not.toContain("&quot;failures&quot;")
+  test("one that could not run says what broke, and has no rows to show", () => {
+    const broken = row(render(loaded(detail([FAILED, BROKEN]))), "stale_running")
+    expect(broken).toContain("the check itself broke: ProgrammingError")
+    expect(broken).not.toContain("offending row")
   })
 
   test("a failed consistency check shows the rows it kept, and what it compares", () => {
@@ -121,13 +117,10 @@ describe("QualityRun", () => {
       severity: "warning",
       failures: 24,
       message: "season games played and the game log have moved apart this week",
-      details: {
-        failures: 24,
-        sample: [
-          { player: "Devin Booker", season_row: "2026-04-08", season_gp: 63, games_logged: 64, gap: -1 },
-          { player: "New Guy", season_row: null, season_gp: 0, games_logged: 1, gap: -1 },
-        ],
-      },
+      sample: [
+        { player: "Devin Booker", season_row: "2026-04-08", season_gp: 63, games_logged: 64, gap: -1 },
+        { player: "New Guy", season_row: null, season_gp: 0, games_logged: 1, gap: -1 },
+      ],
       definition: {
         ...DEFINITION,
         name: "season_keeps_pace",
@@ -143,17 +136,15 @@ describe("QualityRun", () => {
     expect(html).toMatch(/<th[^>]*>player<\/th><th[^>]*>season_row<\/th>/)
     expect(html).toMatch(/<td[^>]*>Devin Booker<\/td><td[^>]*>2026-04-08<\/td><td[^>]*>63<\/td><td[^>]*>64<\/td><td[^>]*>-1<\/td>/)
     expect(html).toMatch(/<td[^>]*>New Guy<\/td><td[^>]*>—<\/td>/) // a null cell is a visible blank
-    // The sample is a table, not a JSON blob beside it.
-    expect(html).not.toContain("&quot;player&quot;")
     expect(html).toContain("against nba.player_game_stats")
     expect(html).toContain('href="/pipelines/player_season_stats"')
     expect(html).toContain('href="/pipelines/player_game_stats"')
   })
 
   test("a sample that is the whole failure says so", () => {
-    const one = outcome({ status: "failed", failures: 1, details: { failures: 1, sample: [{ team: "GSW", score: 44 }] } })
+    const one = outcome({ status: "failed", failures: 1, sample: [{ team: "GSW", score: 44 }] })
     expect(row(render(loaded(detail([one]))), "ranges_valid")).toContain("The offending row")
-    const two = outcome({ status: "failed", failures: 2, details: { failures: 2, sample: [{ team: "GSW" }, { team: "LAL" }] } })
+    const two = outcome({ status: "failed", failures: 2, sample: [{ team: "GSW" }, { team: "LAL" }] })
     expect(row(render(loaded(detail([two]))), "ranges_valid")).toContain("All 2 offending rows")
   })
 
@@ -176,12 +167,6 @@ describe("QualityRun", () => {
     expect(html).toContain("triggered by schedule")
     expect(html).toContain('href="/quality/runs/older"')
     expect(html).toContain('aria-label="Newer run: none"')
-  })
-
-  test("a run that failed as a whole says why", () => {
-    const base = detail([PASSED])
-    const html = render(loaded({ ...base, run: { ...base.run, error_message: "connection lost" } }))
-    expect(html).toContain("The run itself failed: connection lost")
   })
 
   test("an unknown run is a 404 page with the way back", () => {

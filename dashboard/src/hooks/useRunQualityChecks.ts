@@ -17,10 +17,6 @@ export function useRunQualityChecks() {
     },
     onError: (error) => toast.error("Data checks failed to run", { description: error.message }),
     // The Data page and a run's own page both show the run that just landed.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["dashboard", "status"] }),
-        queryClient.invalidateQueries({ queryKey: QUALITY_KEY }),
-      ]),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUALITY_KEY }),
   })
 }

@@ -1,8 +1,156 @@
-import type { Schemas } from "@/lib/api"
+import type { AskPoints, Kept, Total } from "typestry/metrics"
 
-export type PipelineRun = Schemas["PipelineRunEntry"]
-export type RunsSummary = Schemas["RunsSummary"]
-export type PipelineInfo = Schemas["PipelineInfo"]
+import { firstOf, readPoints, readTotals } from "@/lib/moxie"
+
+/**
+ * A run of a pipeline that ended: a point of the metric `pipeline.run`. One that is still going has none, and one that a deploy or a
+ * crash cut off gets its own later. A point is kept for 30 days; after that only how many there were each day is known.
+ */
+export interface PipelineRun {
+  /** What Sentry and the logs know it by. */
+  id: string
+  started_at: string
+  completed_at: string
+  /** not_ready: its source hadn't come out yet, and it tries again. */
+  status: "success" | "failed" | "not_ready"
+  duration_seconds: number | null
+  records_processed: number | null
+  why: string | null
+}
+
+const RUNS = { services: ["data-platform"], metrics: ["pipeline.run"] }
+
+/** For how many days the points are there, and the daily totals. */
+const DAYS = 30
+const DAYS_OF_TOTALS = 400
+
+/** The most that moxie gives at once: with the newest of each pipeline, room for all of them. */
+const ALL = 1000
+
+/** What a run that a deploy or a crash ended says for its why (services/ops_checks.py). It raised nothing, so Sentry has nothing. */
+export const CUT_OFF = "it was cut off"
+
+export function runOf({ id, at, outcome, value, why, detail }: Kept): PipelineRun {
+  const { run = id, records = null } = (detail ?? {}) as { run?: string; records?: number }
+  return {
+    id: run,
+    started_at: new Date(Date.parse(at) - (value ?? 0)).toISOString(), // a point is made as its run ends
+    completed_at: at,
+    status: outcome === "ok" ? "success" : outcome === "refused" && why !== CUT_OFF ? "not_ready" : "failed",
+    duration_seconds: value == null ? null : value / 1000,
+    records_processed: records,
+    why: why ?? null,
+  }
+}
+
+const askRuns = async (what: Omit<AskPoints, "since">) => (await readPoints({ ...RUNS, since: firstOf(DAYS), ...what })).points
+
+/** A day's total has no hour. */
+const noon = (day: string) => `${day}T12:00:00Z`
+/** From when on to count what came after a day: the totals count a day whole, so what went before its last good run too. */
+const midnightAfter = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString()
+
+/** The last day that any of them has. */
+const lastDay = (totals: readonly Total[]) => totals.reduce<string | null>((last, { last_day: day }) => (last && last > day ? last : day), null)
+
+/** One pipeline's newest runs. */
+export interface PipelineRuns {
+  runs: PipelineRun[]
+  last_success_at: string | null
+}
+
+export async function askPipelineRuns(pipeline: string, limit: number): Promise<PipelineRuns> {
+  const runs = (await askRuns({ subject: pipeline, limit })).map(runOf)
+  const known = runs.find((run) => run.status === "success")
+  return { runs, last_success_at: known ? known.completed_at : await lastSuccess(pipeline) }
+}
+
+async function lastSuccess(pipeline: string): Promise<string | null> {
+  const [point] = await askRuns({ subject: pipeline, outcomes: ["ok"], limit: 1 })
+  if (point) return point.at
+  const { totals } = await readTotals({ ...RUNS, subject: pipeline, by: ["outcome"], outcomes: ["ok"], since: firstOf(DAYS_OF_TOTALS) })
+  const day = lastDay(totals)
+  return day && noon(day)
+}
+
+/** How a pipeline stands. */
+export interface Standing {
+  newest: PipelineRun
+  last_success_at: string | null
+  /** How many runs failed since. One that found its source not ready didn't, nor one that was cut off. Not counted for one that hasn't
+   *  run for 30 days. */
+  error_streak: number
+}
+
+/** How each pipeline stands, by its name. One that hasn't run for more than a year isn't in it. */
+export async function askStandings(): Promise<Record<string, Standing>> {
+  const [newest, worked, { totals }] = await Promise.all([
+    askRuns({ each: true, limit: ALL }),
+    askRuns({ each: true, limit: ALL, outcomes: ["ok"] }),
+    readTotals({ ...RUNS, by: ["subject", "outcome"], since: firstOf(DAYS_OF_TOTALS) }),
+  ])
+  const names = new Set([...newest, ...totals].map(({ subject = "" }) => subject))
+  const standings = [...names].map(async (name): Promise<[string, Standing]> => {
+    const days = totals.filter(({ subject }) => subject === name)
+    const point = newest.find(({ subject }) => subject === name)
+    const good = worked.find(({ subject }) => subject === name)
+    const goodDay = lastDay(days.filter(({ outcome }) => outcome === "ok"))
+    const success = good ? good.at : goodDay && noon(goodDay)
+    return [name, {
+      newest: point ? runOf(point) : olderRun(name, days),
+      last_success_at: success,
+      error_streak: point && point.outcome !== "ok" ? await failedSince(name, good ? good.at : goodDay && midnightAfter(goodDay)) : 0,
+    }]
+  })
+  return Object.fromEntries(await Promise.all(standings))
+}
+
+/** The last run of a pipeline that hasn't run for more than 30 days, as far as the daily totals know it: its day, and how it went. */
+function olderRun(pipeline: string, days: readonly Total[]): PipelineRun {
+  const day = lastDay(days) ?? ""
+  const went = (outcome: string) => days.some((total) => total.outcome === outcome && total.last_day === day)
+  const status = went("ok") ? "success" : went("failed") ? "failed" : "not_ready"
+  return { id: `${pipeline} ${day}`, started_at: noon(day), completed_at: noon(day), status, duration_seconds: null, records_processed: null, why: null }
+}
+
+async function failedSince(pipeline: string, since: string | null): Promise<number> {
+  const { totals } = await readTotals({ ...RUNS, subject: pipeline, by: ["outcome"], outcomes: ["failed"], since: since ?? firstOf(DAYS_OF_TOTALS) })
+  return totals.reduce((sum, { failed }) => sum + failed, 0)
+}
+
+export interface RunsSummary {
+  total: number
+  failed: number
+  not_ready: number
+  /** Of the runs that worked or failed: a source that isn't out yet is nobody's failure. */
+  success_rate: number | null
+  /** Of the runs that worked. */
+  median_duration_seconds: number | null
+  max_duration_seconds: number | null
+  oldest_started_at: string | null
+}
+
+function median(sizes: readonly number[]): number | null {
+  if (sizes.length === 0) return null
+  const inOrder = [...sizes].sort((a, b) => a - b)
+  const middle = (sizes.length - 1) / 2
+  return (inOrder[Math.floor(middle)] + inOrder[Math.ceil(middle)]) / 2
+}
+
+export function summarizeRuns(runs: readonly PipelineRun[]): RunsSummary {
+  const count = (status: PipelineRun["status"]) => runs.filter((run) => run.status === status).length
+  const [succeeded, failed] = [count("success"), count("failed")]
+  const took = runs.filter((run) => run.status === "success").flatMap((run) => run.duration_seconds ?? [])
+  return {
+    total: runs.length,
+    failed,
+    not_ready: count("not_ready"),
+    success_rate: succeeded + failed > 0 ? succeeded / (succeeded + failed) : null,
+    median_duration_seconds: median(took),
+    max_duration_seconds: took.length > 0 ? Math.max(...took) : null,
+    oldest_started_at: runs.at(-1)?.started_at ?? null,
+  }
+}
 
 export const LIMITS = [50, 100, 200] as const
 export type Limit = (typeof LIMITS)[number]
@@ -109,9 +257,6 @@ function longest(runs: PipelineRun[], seconds: number[]): number {
 export function statusWord(status: PipelineRun["status"]): string {
   return status === "not_ready" ? "not ready" : status
 }
-
-/** What a run that a deploy or a crash ended says for its why (services/ops_checks.py). It raised nothing, so Sentry has nothing. */
-export const CUT_OFF = "it was cut off"
 
 /**
  * Where Sentry has a failed run's error, whole: it is tagged with the run's id. Sentry fills in the organization itself. It
