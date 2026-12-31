@@ -17,7 +17,8 @@ money, so the list is short and is built by fixed rules, never by the model:
 last two days for a player never read. A long absence comes near the top
 because nothing else brings it up: no news and no change of status, while he
 is priced for every game left. One read answers it for two weeks, note or no
-note. A rule alone is not enough: a note
+note, and a few a morning go first (`take_turns`), so that a pile of them never
+costs the day's changes their reads. A rule alone is not enough: a note
 must cite a stored item, so a player with no citable item on file is skipped
 unless he already carries a note of the analyst's (which may need retiring).
 And the screen is for players who matter to a fantasy roster: the points
@@ -54,6 +55,8 @@ RANKED_WITHIN = 200
 # Out this many of his team's games in a row, and how long one read of it lasts
 LONG_ABSENCE_GAMES = 8
 LONG_ABSENCE_EVERY_DAYS = 14
+# How many of them a morning go ahead of the players something changed for
+LONG_ABSENCES_AHEAD = 5
 # A teammate whose absence moves a rotation
 PROMINENT_MINUTES = 24.0
 # Minutes a game over his last games, against the projection's
@@ -117,6 +120,7 @@ class Reason:
 class Candidate:
     player_id: int
     reasons: tuple[Reason, ...]
+    weight: tuple[float, ...] = ()      # how much he matters: the smaller goes first
 
     @property
     def rules(self) -> tuple[str, ...]:
@@ -210,7 +214,7 @@ def screen(subjects: Iterable[Subject]) -> list[Candidate]:
     """The morning's list, in the order it should be read."""
     pool = list(subjects)
     widest = widest_gaps(s for s in pool if matters(s))
-    picked: list[tuple[tuple, Candidate]] = []
+    picked: list[Candidate] = []
     for subject in pool:
         reasons = reasons_for(subject, widest)
         if not reasons:
@@ -222,7 +226,22 @@ def screen(subjects: Iterable[Subject]) -> list[Candidate]:
         if not subject.citable_items and not subject.has_note:
             continue
         rank = subject.cv_rank if subject.cv_rank is not None else 10_000
-        order = (RULES.index(reasons[0].rule), rank, -subject.minutes_usual, subject.player_id)
-        picked.append((order, Candidate(subject.player_id, reasons)))
-    picked.sort(key=lambda pair: pair[0])
-    return [candidate for _order, candidate in picked]
+        picked.append(Candidate(subject.player_id, reasons, (rank, -subject.minutes_usual, subject.player_id)))
+    return sorted(picked, key=lambda c: (RULES.index(c.reasons[0].rule), c.weight))
+
+
+def take_turns(candidates: Iterable[Candidate]) -> list[Candidate]:
+    """The players there is something new to read about, with the long absences spread over the mornings.
+
+    The first few go ahead. Each of the others waits where his next reason
+    puts him, or at the end when he has none: he is read when there is room,
+    and he is in the list again tomorrow.
+    """
+    pool = list(candidates)
+    waiting = {c.player_id for c in [c for c in pool if c.rules[0] == LONG_ABSENCE][LONG_ABSENCES_AHEAD:]}
+
+    def turn(candidate: Candidate) -> tuple[int, tuple[float, ...]]:
+        rules = candidate.rules[1:] if candidate.player_id in waiting else candidate.rules
+        return (RULES.index(rules[0]) if rules else len(RULES), candidate.weight)
+
+    return sorted(pool, key=turn)

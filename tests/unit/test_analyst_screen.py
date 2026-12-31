@@ -10,6 +10,7 @@ from services.analyst_screen import (
     LONG_ABSENCE,
     LONG_ABSENCE_EVERY_DAYS,
     LONG_ABSENCE_GAMES,
+    LONG_ABSENCES_AHEAD,
     MINUTES_GAP,
     NEW_ITEM,
     NOTE_DUE,
@@ -22,6 +23,7 @@ from services.analyst_screen import (
     minutes_gap,
     rank_gap,
     screen,
+    take_turns,
     widest_gaps,
 )
 
@@ -157,6 +159,19 @@ def test_a_long_absence_nobody_has_written_on_is_read_ahead_of_the_mornings_chan
 def test_a_long_absence_is_read_once_in_two_weeks_while_no_note_speaks_for_it(over, read):
     him = subject(1, **{"out_now": True, "missed_in_a_row": LONG_ABSENCE_GAMES, **over})
     assert rules(screen([him])) == ({1: (LONG_ABSENCE,)} if read else {})
+
+
+def test_only_a_few_long_absences_go_ahead_of_what_changed():
+    away = {"out_now": True, "missed_in_a_row": LONG_ABSENCE_GAMES}
+    long = [subject(pid, cv_rank=pid, **away) for pid in range(1, LONG_ABSENCES_AHEAD + 1)]
+    more = [subject(20, cv_rank=20, **away), subject(21, cv_rank=21, new_items=("injury",), **away)]
+    changed = [subject(30, cv_rank=5, new_items=("injury",)), subject(31, cv_rank=90, new_items=("injury",))]
+    due = subject(40, cv_rank=150, has_note=True, note_due="it ends today")
+    order = [c.player_id for c in take_turns(screen([*changed, *more, *long, due]))]
+    # The sixth waits at the end. The seventh has news too, and stands among those who do
+    assert order == [40, *range(1, LONG_ABSENCES_AHEAD + 1), 30, 21, 31, 20]
+    # One who was read lately, or has nothing new, leaves his place to the next
+    assert [c.player_id for c in take_turns(screen([*changed, *more, *long[1:]]))][:LONG_ABSENCES_AHEAD] == [2, 3, 4, 5, 20]
 
 
 def test_a_due_reason_without_a_note_is_not_a_reason():
