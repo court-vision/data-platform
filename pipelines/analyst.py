@@ -12,7 +12,8 @@ One run, in order:
 1. **The screen** (`services.facts.analyst_screen`): fixed rules pick the players
    whose news might say such a thing. A player whose facts are the ones his
    last completed read saw is not read again, and a run reads at most
-   `ANALYST_MAX_READS` players, the strongest reasons first. What the rules
+   `ANALYST_MAX_READS` players, the strongest reasons first and only a few
+   long absences ahead of the day's changes. What the rules
    read of the season (what each player usually plays, how many games he has
    missed in a row, who his team's regulars are) is the pricing engine's own
    reading, asked for with the morning it is screened against (step 6c of
@@ -103,7 +104,7 @@ from pipelines.live_projection import (
 )
 from services.facts import analyst_inputs, analyst_notes
 from services.clients.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
-from services.facts.analyst_screen import Candidate, screen
+from services.facts.analyst_screen import Candidate, screen, take_turns
 from services.clients.engine_client import ANALYST, HAND, BuiltMorning, Reading, engine_client_from_settings, stored_rows
 from services.clients.valuation_client import valuation_client_from_settings
 
@@ -278,8 +279,8 @@ class AnalystPipeline(BasePipeline):
         games = analyst_inputs.recent_games({c.player_id for c in candidates}, season, day)
 
         limit = max(int(settings.analyst_max_reads), 0)
-        planned: list[Planned] = []
-        unchanged = over = 0
+        changed: dict[int, Planned] = {}
+        unchanged = 0
         for candidate in candidates:
             pid = candidate.player_id
             body = analyst_inputs.packet(candidate, gathered, reading, live, games.get(pid, ()))
@@ -288,10 +289,10 @@ class AnalystPipeline(BasePipeline):
             seen = analyst_inputs.fingerprint(body, own, owner.id if owner is not None else None)
             if gathered.fingerprints.get(pid) == seen:
                 unchanged += 1
-            elif len(planned) >= limit:
-                over += 1
             else:
-                planned.append(Planned(candidate, body, owner.id if owner is not None else None))
+                changed[pid] = Planned(candidate, body, owner.id if owner is not None else None)
+        planned = [changed[c.player_id] for c in take_turns(plan.candidate for plan in changed.values())][:limit]
+        over = len(changed) - len(planned)
         if unchanged:
             ctx.increment_skipped(unchanged, "unchanged")
         if over:

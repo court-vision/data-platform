@@ -72,6 +72,10 @@ EASTERN = pytz.timezone("US/Eastern")
 LOOKBACK_DAYS = 14
 MAX_NEWS = 12
 MAX_REPORTS = 6
+# For a player who is out, the newest injury news from before those days too: what he was operated on and
+# the timetable he was given are told once, when it happens. Back past a summer
+MAX_OLDER = 3
+OLDER_DAYS = 240
 TEXT_CHARS = 700
 # With no earlier read, what counts as new
 NEW_DAYS = 2
@@ -216,6 +220,44 @@ def news_evidence(item_id: int, source: str, kind: str, headline: str, url: Opti
             "published_at": published_at.isoformat() if published_at else None}
 
 
+def news_item(row: Iterable) -> Item:
+    """A stored news item: a row of `news_columns`."""
+    item_id, source, kind, headline, body, url, published, fetched = row
+    text = headline if not body else f"{headline.rstrip('. ')}. {body}"
+    return Item(
+        ref=f"news:{item_id}", kind=kind, citable=kind in CITABLE_KINDS, source=source,
+        at=aware(published), seen=aware(fetched), text=_clip(text),
+        evidence=news_evidence(item_id, source, kind, headline, url, aware(published)),
+    )
+
+
+def news_columns() -> tuple:
+    N = NewsItem
+    return N.id, N.source, N.kind, N.headline, N.body, N.url, N.published_at, N.fetched_at
+
+
+def older_items(now: datetime, out_now: Iterable[int]) -> dict[int, list[Item]]:
+    """The newest injury news on each of these players from before the days `load_items` reads, newest first,
+    the same headline once."""
+    N = NewsItem
+    when = fn.COALESCE(N.published_at, N.fetched_at)
+    rows = (
+        N.select(NewsItemPlayer.player, *news_columns())
+        .join(NewsItemPlayer)
+        .where(NewsItemPlayer.player.in_(sorted(set(out_now))) & (N.kind == "injury")
+               & (when < now - timedelta(days=LOOKBACK_DAYS)) & (when >= now - timedelta(days=OLDER_DAYS)))
+        .order_by(when.desc(), N.id.desc())
+        .tuples()
+    )
+    out: dict[int, list[Item]] = {}
+    for pid, *row in rows:
+        mine = out.setdefault(pid, [])
+        item = news_item(row)
+        if len(mine) < MAX_OLDER and all(i.evidence["headline"] != item.evidence["headline"] for i in mine):
+            mine.append(item)
+    return out
+
+
 def load_items(now: datetime) -> dict[int, list[Item]]:
     """Every player's stored items of the last `LOOKBACK_DAYS`, newest first."""
     since = now - timedelta(days=LOOKBACK_DAYS)
@@ -224,8 +266,7 @@ def load_items(now: datetime) -> dict[int, list[Item]]:
     N = NewsItem
     when = fn.COALESCE(N.published_at, N.fetched_at)
     news = (
-        N.select(NewsItemPlayer.player, N.id, N.source, N.kind, N.headline, N.body, N.url, N.published_at,
-                 N.fetched_at, N.content_hash)
+        N.select(NewsItemPlayer.player, N.content_hash, *news_columns())
         .join(NewsItemPlayer)
         .where(when >= since)
         .order_by(when.desc(), N.id.desc())
@@ -233,7 +274,7 @@ def load_items(now: datetime) -> dict[int, list[Item]]:
     )
     told: dict[int, set[str]] = {}              # the same story from two sources is shown once
     counts: dict[int, int] = {}
-    for pid, item_id, source, kind, headline, body, url, published, fetched, content_hash in news:
+    for pid, content_hash, *row in news:
         if counts.get(pid, 0) >= MAX_NEWS:
             continue
         if content_hash:
@@ -241,12 +282,7 @@ def load_items(now: datetime) -> dict[int, list[Item]]:
                 continue
             told[pid].add(content_hash)
         counts[pid] = counts.get(pid, 0) + 1
-        text = headline if not body else f"{headline.rstrip('. ')}. {body}"
-        out.setdefault(pid, []).append(Item(
-            ref=f"news:{item_id}", kind=kind, citable=kind in CITABLE_KINDS, source=source,
-            at=aware(published), seen=aware(fetched), text=_clip(text),
-            evidence=news_evidence(item_id, source, kind, headline, url, aware(published)),
-        ))
+        out.setdefault(pid, []).append(news_item(row))
 
     R = AvailabilityReport
     reports = (
@@ -293,8 +329,10 @@ def status_class(verdict: Optional[str]) -> str:
 
 
 def load_feed(as_of: date) -> dict[int, Feed]:
-    """Each player's newest verdict of the last two days, and the verdict he had before it."""
+    """Each player's newest verdict of the last two days, the verdict he had before it, and for one who is
+    out the day ESPN's list expects him back: the source that ruled him out seldom gives one."""
     A = PlayerAvailability
+    listed = AvailabilityReport.espn_list(as_of)
     rows = (
         A.select(A.player, A.game_date, A.verdict, A.expected_return, A.reason, A.previous_verdict, A.changed_at)
         .where((A.game_date <= as_of) & (A.game_date >= as_of - timedelta(days=VERDICT_BEFORE_DAYS)))
@@ -313,6 +351,8 @@ def load_feed(as_of: date) -> dict[int, Feed]:
             before = previous                   # it moved during the day of that game
         else:
             before = history[1][1] if len(history) > 1 else None
+        if verdict == "out" and pid in listed:
+            back = listed[pid].back
         out[pid] = Feed(verdict=verdict, game_date=game_date, expected_return=back, reason=reason,
                         changed_at=aware(changed_at), before=before)
     return out
@@ -362,11 +402,14 @@ def gather(season: str, as_of: date, now: Optional[datetime] = None) -> Gathered
         .where((Game.season == season) & Game.game_id.startswith(REGULAR_SEASON_PREFIX))
         .scalar()
     )
+    feed, items = load_feed(as_of), load_items(now)
+    out_now = [pid for pid, told in feed.items() if status_class(told.verdict) == "out"]
+    for pid, older in older_items(now, out_now).items():
+        items.setdefault(pid, []).extend(older)
     return Gathered(
         season=season, as_of=as_of, now=now,
         names=dict(Player.select(Player.id, Player.name).tuples()),
-        items=load_items(now),
-        feed=load_feed(as_of),
+        items=items, feed=feed,
         analyst_notes={r.player_id: r for r in ProjectionAdjustment.active_for(season, SCOPE_ANALYST)},
         owner_notes={r.player_id: r for r in ProjectionAdjustment.active_for(season, SCOPE_SEASON)},
         last_reads=last_reads, fingerprints=fingerprints,
@@ -484,11 +527,14 @@ def subjects(
         if note is not None:
             due = note_due(note, gathered.standings[note.id], gathered.as_of)
         minutes, games = recent_minutes(state["last_minutes"])
+        last_read = gathered.last_reads.get(pid)
         out.append(Subject(
             player_id=pid,
             name=gathered.names.get(pid, f"player {pid}"),
             minutes_usual=round(state["usual_minutes"], 1),
             out_now=model_out(projection) or state["missed_in_a_row"] > 0,
+            missed_in_a_row=state["missed_in_a_row"],
+            days_since_read=(gathered.now - last_read).days if last_read is not None else None,
             citable_items=sum(1 for i in items if i.citable),
             new_items=tuple(i.kind for i in items if i.citable and i.seen is not None and i.seen >= since),
             status_change=feed_change(pid, since),
@@ -496,7 +542,7 @@ def subjects(
             recent_minutes=minutes, recent_games=games,
             projected_minutes=round(projection.minutes, 1),
             cv_rank=gathered.cv_ranks.get(pid), espn_rank=gathered.espn_ranks.get(pid),
-            has_note=note is not None, note_due=due,
+            has_note=note is not None, has_owner_note=pid in gathered.owner_notes, note_due=due,
         ))
     return out
 

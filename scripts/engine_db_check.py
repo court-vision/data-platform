@@ -170,13 +170,15 @@ def main(folder: Path) -> int:
         # the availability feed: an "out" for each player known out next, older and newer rows around it;
         # on a team whose game of the day is over, the report may already clear him for tomorrow's
         done = {team for gid, _day, home, away, _tip in games if gid in finished for team in (home, away)}
-        rows = []
+        rows, listed = [], []
         for pid, absent in known.items():
             back = day_of(absent["return_date"])
             if pid not in on or not (absent["out_next"] or back):
                 continue
             day = as_of - timedelta(days=r.choice((0, 0, 1)))
             rows.append((pid, day, "out", back))
+            if back:
+                listed.append((pid, day, "espn_injuries", "out", back, datetime.combine(as_of, time(11), pytz.utc), 80))
             if r.random() < 0.3:
                 rows.append((pid, day - timedelta(days=1), "questionable", None))
             if on[pid] in done and r.random() < 0.5:
@@ -204,6 +206,9 @@ def main(folder: Path) -> int:
                 rows.append((pid, as_of + timedelta(days=1), "out", None))                      # a later game's
         run("INSERT INTO nba.player_availability (player_id, game_date, verdict, expected_return) VALUES (%s,%s,%s,%s)",
             rows)
+        # the day he is expected back is ESPN's list's to say
+        run("INSERT INTO nba.availability_reports (player_id, game_date, source, status, expected_return, observed_at, "
+            "confidence) VALUES (%s,%s,%s,%s,%s,%s,%s)", listed)
 
         # the other statuses: an adopted table and a newer one not adopted, and standing
         # verdicts around the day, some settled by a box score, some on a team whose game is over
