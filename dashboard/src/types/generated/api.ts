@@ -1397,7 +1397,7 @@ export interface DigestRead {
 }
 
 export interface DigestReason {
-  /** note_due | status_changed | new_item | teammate_change | minutes_gap | rank_gap */
+  /** note_due | long_absence | status_changed | new_item | teammate_change | minutes_gap | rank_gap */
   rule: string;
   text: string;
 }
