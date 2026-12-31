@@ -43,6 +43,7 @@ from pipelines.model_refit import ModelRefitPipeline
 from pipelines.model_score import ModelScorePipeline
 from pipelines.model_trial import ModelTrialPipeline
 from pipelines.analyst import AnalystPipeline
+from pipelines.mlb_facts import MlbFactsPipeline
 from pipelines.nfl_stats import NflStatsPipeline
 from pipelines.nfl_week import NflWeekPipeline
 from schemas.pipeline import PipelineResult
@@ -116,6 +117,8 @@ PIPELINE_REGISTRY: dict[str, Type[BasePipeline]] = {
     # schedules them yet: gofer gets their two clocks when a league of football can be added.
     "nfl_week": NflWeekPipeline,
     "nfl_stats": NflStatsPipeline,
+    # Baseball (schema `mlb`). gofer gets its clock once ESPN has opened the 2027 game.
+    "mlb_facts": MlbFactsPipeline,
 }
 
 

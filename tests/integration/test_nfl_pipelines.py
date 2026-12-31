@@ -12,7 +12,7 @@ from pipelines import nfl_week, run_pipeline
 from pipelines.extractors.espn_nfl import EspnNflExtractor
 from pipelines.extractors.nflverse import NflverseExtractor, NotPublished
 from schemas.common import ApiStatus
-from services import nfl_store
+from services import nfl_store, upserts
 from tests.unit.test_nfl_transforms import BIJAN, KELCE, MAHOMES, PEOPLE, game, roster, stats
 
 pytestmark = pytest.mark.integration
@@ -73,7 +73,7 @@ def sources(integration_db, monkeypatch):
     state = Sources()
     state.files, state.listed, state.lines, state.schedule = (dict(getattr(Sources, k)) for k in ("files", "listed", "lines", "schedule"))
     monkeypatch.setattr(nfl_week, "FEWEST_PLAYERS", 3)
-    monkeypatch.setattr(EspnNflExtractor, "current_week", lambda self: (2026, state.week))
+    monkeypatch.setattr(EspnNflExtractor, "now", lambda self: (2026, state.week))
     monkeypatch.setattr(EspnNflExtractor, "pro_teams", lambda self, season: state.pro_teams(season))
     monkeypatch.setattr(EspnNflExtractor, "players", lambda self, season, weeks: state.players(season, weeks))
     monkeypatch.setattr(NflverseExtractor, "rows", lambda self, file, columns: state.rows(file, columns))
@@ -192,9 +192,9 @@ def test_rows_are_written_in_the_order_of_their_key(sources, monkeypatch):
     sent = []
     execute = type(db).execute
     monkeypatch.setattr(type(db), "execute", lambda self, query, *a, **k: (sent.append(query), execute(self, query, *a, **k))[1])
-    monkeypatch.setattr(nfl_store, "BATCH", 2)
+    monkeypatch.setattr(upserts, "BATCH", 2)
     rows = [{"player_id": p, "season": 2026, "week": w, "team": "KC", "position": "TE", "espn_line": {"rec": 1}}
             for p, w in ((KELCE, 16), (BIJAN, 16), (KELCE, 15), (MAHOMES, 16))]
-    assert nfl_store._upsert(WeekReport, rows, nfl_store._take("espn_line")) == 4
+    assert upserts.upsert(WeekReport, rows, upserts.take("espn_line")) == 4
     keys = [(row["player_id"], row["week"]) for query in sent if hasattr(query, "_insert") for row in query._insert]
     assert keys == sorted(keys) and len(keys) == 4

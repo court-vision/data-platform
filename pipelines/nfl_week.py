@@ -39,7 +39,7 @@ class NflWeekPipeline(BasePipeline):
         self.espn = EspnNflExtractor()
 
     def execute(self, ctx: PipelineContext) -> None:
-        season, week = self.espn.current_week()
+        season, week = self.espn.now()
         week = min(max(week, 1), nfl.WEEKS)
         pro_teams = self.espn.pro_teams(season)
         listed = self.espn.players(season, range(week, nfl.WEEKS + 1))

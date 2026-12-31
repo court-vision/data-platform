@@ -23,11 +23,11 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timezone
 from typing import Any, Optional
-from zoneinfo import ZoneInfo
 
 from cv_core.sports.nfl import DEFENSE, NFL, STATS
 from cv_core.sports.nfl import defense_id as espn_defense_id
 from cv_core.transformers import normalize_name
+from pipelines.transformers.lines import EASTERN, trim
 
 Row = Mapping[str, Any]
 #: A player in a season's week, or a team in one (the first part is an ESPN id or a team's code)
@@ -35,7 +35,6 @@ Key = tuple[Any, int, int]
 #: ESPN's projections: a player's team that week, his position, and the line
 Lines = Mapping[Key, tuple[Optional[str], str, Mapping[str, float]]]
 
-EASTERN = ZoneInfo("America/New_York")
 WEEKS = 18
 #: The Eastern hour a game is put at until its own is known: most of a week's games kick off then
 NO_TIME_YET = "13:00"
@@ -140,11 +139,6 @@ def whole(value: Any) -> Optional[int]:
 def _text(value: Any) -> Optional[str]:
     text = str(value).strip() if value is not None else ""
     return text if text and text not in ("NA", "nan") else None
-
-
-def _trim(value: float) -> float | int:
-    rounded = round(value, 3)
-    return int(rounded) if rounded == int(rounded) else rounded
 
 
 def _regular(row: Row, column: str = "game_type") -> bool:
@@ -317,7 +311,7 @@ def _sum(row: Row, columns: Iterable[str]) -> float:
 def _line(row: Row) -> dict[str, float | int]:
     line = {key: _sum(row, columns) for key, columns in NFLVERSE_STATS.items()}
     line |= {key: _sum(row, [tries]) - _sum(row, [makes]) for key, (tries, makes) in NFLVERSE_MISSES.items()}
-    return {key: _trim(value) for key, value in line.items() if value}
+    return {key: trim(value) for key, value in line.items() if value}
 
 
 def player_weeks(stats: Iterable[Row], snaps: Iterable[Row], rosters: Iterable[Row], players: Iterable[Row], slate: Slate, ids: Ids) -> list[dict]:
@@ -383,7 +377,7 @@ def defense_weeks(teams: Iterable[Row], stats: Iterable[Row], slate: Slate) -> l
             line["pts_allowed"] -= 6 * scored((opponent, season, week)) + 2 * _sum(other, ["def_safeties"])
             line["yds_allowed"] = _sum(other, ["passing_yards", "rushing_yards"]) - abs(_sum(other, ["sack_yards_lost"]))
         out.append({"player_id": defense_id(team), "season": season, "week": week, "team": team, "opponent": opponent,
-                    "position": DEFENSE, "game_id": game["id"], "line": {k: _trim(v) for k, v in line.items() if v},
+                    "position": DEFENSE, "game_id": game["id"], "line": {k: trim(v) for k, v in line.items() if v},
                     "snap_share": None, "final": game["status"] == 3})
     return out
 
@@ -442,7 +436,7 @@ def espn_lines(players: Iterable[Row], season: int) -> Lines:
             if split.get("statSourceId") != 1 or split.get("statSplitTypeId") != 1 or split.get("seasonId", season) != season:
                 continue
             stats = split.get("stats") or {}
-            line = {key: _trim(sum(number(stats.get(str(i))) or 0.0 for i in stat_ids)) for key, stat_ids in ids.items()}
+            line = {key: trim(sum(number(stats.get(str(i))) or 0.0 for i in stat_ids)) for key, stat_ids in ids.items()}
             team = ESPN_TEAMS.get(split.get("proTeamId") or 0) or ESPN_TEAMS.get(player.get("proTeamId") or 0)
             out[int(player["id"]), season, int(split["scoringPeriodId"])] = (team, position, {k: v for k, v in line.items() if v})
     return out

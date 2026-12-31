@@ -8,24 +8,20 @@ Two pipelines write them, each at its own hour, and neither may undo what the ot
     games         the schedule, and that a game has begun      scores, betting lines, roof, that it is final
     player_weeks                                               all of it
     week_reports  its projection                               all the rest
-
-A row that would say nothing new is left alone, so `updated_at` is when a row last changed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timezone
-from typing import Any, Type
+from typing import Any
 
-from peewee import EXCLUDED, SQL, Case, Expression, Model, Tuple, fn
+from peewee import EXCLUDED, SQL, Case
 
 from cv_core.db.models.nfl import Game, Player, PlayerWeek, WeekReport
 from cv_core.db.models.nfl.games import FINAL
 from db.base import db
 from pipelines.transformers import nfl
-
-BATCH = 1000
+from services.upserts import fill, take, upsert, upsert_listed
 
 SAID = ("roster_status", "depth_rank", "report_status", "practice", "injury", "starter")
 """What nflverse's reports say of a player's week, beside his team and position."""
@@ -34,51 +30,16 @@ PLAYED = SQL("EXISTS (SELECT 1 FROM nfl.player_weeks w WHERE (w.player_id, w.sea
 """Whether nflverse has a line of the player's for the week of the report being written."""
 
 
-def _upsert(table: Type[Model], rows: Sequence[Mapping[str, Any]], on_conflict: Mapping[str, Any]) -> int:
-    """Insert the rows, and where one is there, set these columns of it if any of them changes. How many were written.
-
-    In the order of their key: a row that is left alone is locked all the same, so two runs that came to the same rows in
-    two orders would wait for each other for ever."""
-    if not rows:
-        return 0
-    field, key = table._meta.fields, [k.name for k in table._meta.get_primary_keys()]
-    rows = sorted(rows, key=lambda row: [row[name] for name in key])
-    changed = Expression(
-        Tuple(*(field[name] for name in on_conflict)), "IS DISTINCT FROM", Tuple(*on_conflict.values()), flat=True)
-    update = {field[name]: value for name, value in on_conflict.items()} | {field["updated_at"]: EXCLUDED.updated_at}
-    now, written = datetime.now(timezone.utc), 0
-    with db.atomic():
-        for start in range(0, len(rows), BATCH):
-            query = (table.insert_many([{**row, "updated_at": now} for row in rows[start:start + BATCH]])
-                     .on_conflict(conflict_target=list(table._meta.get_primary_keys()), update=update, where=changed))
-            written += db.execute(query).rowcount
-    return written
-
-
-def _take(*columns: str) -> dict[str, Any]:
-    """The new row's word."""
-    return {name: getattr(EXCLUDED, name) for name in columns}
-
-
-def _fill(table: Type[Model], *columns: str) -> dict[str, Any]:
-    """The new row's word where it has one, else what stands."""
-    return {name: fn.COALESCE(getattr(EXCLUDED, name), table._meta.fields[name]) for name in columns}
-
-
 # ---------------------------------------------------------------- ESPN's word
 
 def store_listed(players: Sequence[Mapping[str, Any]]) -> int:
-    """Everybody ESPN lists today. A player it has let go of is on no team any more."""
-    written = _upsert(Player, players, _take("name", "name_normalized", "position", "team", "injury_status"))
-    gone = (Player.update({Player.team: None, Player.injury_status: None, Player.updated_at: datetime.now(timezone.utc)})
-            .where(Player.id.not_in([p["id"] for p in players]), Player.team.is_null(False) | Player.injury_status.is_null(False)))
-    return written + gone.execute()
+    return upsert_listed(Player, players, "name", "name_normalized", "position", "team", "injury_status")
 
 
 def store_schedule(games: Sequence[Mapping[str, Any]]) -> int:
     """The schedule. A game that is final stays it; one put off after its hour had come is to come again."""
     status = Case(None, ((Game.status == FINAL, FINAL),), EXCLUDED.status)
-    return _upsert(Game, games, {**_take("season", "week", "kickoff_at", "home_team", "away_team"), "status": status})
+    return upsert(Game, games, {**take("season", "week", "kickoff_at", "home_team", "away_team"), "status": status})
 
 
 def store_lines(lines: nfl.Lines, slate: nfl.Slate) -> int:
@@ -93,7 +54,7 @@ def store_lines(lines: nfl.Lines, slate: nfl.Slate) -> int:
             nothing.append((player_id, season, week))
     theirs = WeekReport.roster_status.is_null(False) | PLAYED
     whose = {name: Case(None, ((theirs, WeekReport._meta.fields[name]),), getattr(EXCLUDED, name)) for name in ("team", "position")}
-    return _upsert(WeekReport, rows, {**whose, **_take("espn_line")}) + _expect_nothing(nothing)
+    return upsert(WeekReport, rows, {**whose, **take("espn_line")}) + _expect_nothing(nothing)
 
 
 def _expect_nothing(keys: Sequence[nfl.Key]) -> int:
@@ -111,17 +72,17 @@ def _expect_nothing(keys: Sequence[nfl.Key]) -> int:
 
 def store_known(players: Sequence[Mapping[str, Any]]) -> int:
     """Who a player is. His name and position here are only for one ESPN doesn't list."""
-    return _upsert(Player, players, _fill(Player, "gsis_id", "yahoo_id", "birth_date", "rookie_season", "draft_pick", "headshot_url"))
+    return upsert(Player, players, fill(Player, "gsis_id", "yahoo_id", "birth_date", "rookie_season", "draft_pick", "headshot_url"))
 
 
 def store_results(games: Sequence[Mapping[str, Any]]) -> int:
     status = Case(None, ((EXCLUDED.status == FINAL, FINAL),), Game.status)
-    return _upsert(Game, games, {**_fill(Game, "home_score", "away_score", "spread", "total", "roof"), "status": status})
+    return upsert(Game, games, {**fill(Game, "home_score", "away_score", "spread", "total", "roof"), "status": status})
 
 
 def store_player_weeks(rows: Sequence[Mapping[str, Any]]) -> int:
     """What they did. A game's rows are all of it: a player whose only stat the league took back has none any more."""
-    written = _upsert(PlayerWeek, rows, _take("team", "opponent", "position", "game_id", "line", "snap_share", "final"))
+    written = upsert(PlayerWeek, rows, take("team", "opponent", "position", "game_id", "line", "snap_share", "final"))
     if not rows:
         return written
     taken_back = db.execute_sql("""
@@ -137,11 +98,11 @@ def store_reports(rows: Sequence[Mapping[str, Any]], with_lines: bool) -> int:
     read from it. Else those are our own of a while ago, which an hour's run may have replaced since, and so is the team of
     a player whom nothing but his projection puts on one."""
     if with_lines:
-        whose = _take("team", "position") | _fill(WeekReport, "espn_line")
+        whose = take("team", "position") | fill(WeekReport, "espn_line")
     else:
         theirs = EXCLUDED.roster_status.is_null(False) | PLAYED
         whose = {name: Case(None, ((theirs, getattr(EXCLUDED, name)),), WeekReport._meta.fields[name]) for name in ("team", "position")}
-    return _upsert(WeekReport, rows, whose | _take(*SAID)) + _unsay(rows)
+    return upsert(WeekReport, rows, whose | take(*SAID)) + _unsay(rows)
 
 
 def _unsay(rows: Sequence[Mapping[str, Any]]) -> int:
