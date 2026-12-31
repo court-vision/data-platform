@@ -9,7 +9,7 @@ limited on his way back.
 
 One run, in order:
 
-1. **The screen** (`services.analyst_screen`): fixed rules pick the players
+1. **The screen** (`services.facts.analyst_screen`): fixed rules pick the players
    whose news might say such a thing. A player whose facts are the ones his
    last completed read saw is not read again, and a run reads at most
    `ANALYST_MAX_READS` players, the strongest reasons first. What the rules
@@ -18,10 +18,10 @@ One run, in order:
    reading, asked for with the morning it is screened against (step 6c of
    "Facts in Python, processing in Rust": no model runs in this service).
 2. **The reads**: one call to the backend per player
-   (`services.analyst_client`), a few at a time. The backend owns the model
+   (`services.clients.analyst_client`), a few at a time. The backend owns the model
    call and the month's budget; with the budget used up, or the analyst
    switched off there, nothing more is asked.
-3. **The check** (`services.analyst_notes`): a proposal that cites no stored
+3. **The check** (`services.facts.analyst_notes`): a proposal that cites no stored
    item, or sits outside its bounds, is refused. One that passes becomes the
    analyst's note for the player (nba.projection_adjustments, scope
    `analyst`). Every read is logged in nba.analyst_reads with why he was
@@ -29,7 +29,7 @@ One run, in order:
 4. **The projections**: the morning's projection built again, with the
    analyst's notes as the reads left them and without them. A note written by
    hand wins over the analyst's wherever a player has both. The pricing
-   engine builds them (services.engine_client; step 6a of "Facts in Python,
+   engine builds them (services.clients.engine_client; step 6a of "Facts in Python,
    processing in Rust"), from what is stored after the reads: live, the pair
    comes from one read of the tables, and the one everybody sees is written
    under the live projection's own lock (`_publish`), so a note saved in the
@@ -57,7 +57,7 @@ So `cv_live_shadow` is the projection nobody is shown, whichever that is that
 day, and the board source stored beside `cv` says which it was. The
 projections editor shows the morning as a digest either way.
 
-The morning's flow starts it (services/morning_flow.py) once the day's boards are
+The morning's flow starts it (services/steps/morning_flow.py) once the day's boards are
 stored, and again after an hour, up to three times that morning, until a run has
 succeeded. A run that could not ask for its reads, or could not store its boards,
 fails, and the next one picks up where it stopped: the reads that came to an answer
@@ -101,11 +101,11 @@ from pipelines.live_projection import (
     store,
     stored_on,
 )
-from services import analyst_inputs, analyst_notes
-from services.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
-from services.analyst_screen import Candidate, screen
-from services.engine_client import ANALYST, HAND, BuiltMorning, Reading, engine_client_from_settings, stored_rows
-from services.valuation_client import valuation_client_from_settings
+from services.facts import analyst_inputs, analyst_notes
+from services.clients.analyst_client import UNAVAILABLE, ReadResult, analyst_client_from_settings
+from services.facts.analyst_screen import Candidate, screen
+from services.clients.engine_client import ANALYST, HAND, BuiltMorning, Reading, engine_client_from_settings, stored_rows
+from services.clients.valuation_client import valuation_client_from_settings
 
 NAME = "analyst"
 # nba.player_projections: the projection nobody is shown. In shadow that is the live

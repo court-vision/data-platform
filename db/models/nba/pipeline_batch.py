@@ -45,7 +45,7 @@ class PipelineBatch(BaseModel):
         category:     "pre_game" | "post_game"
         nba_date:     the batch's NBA game date (6 AM ET rule)
         decision:     "dispatched" | "all_skipped" | "window_closed"
-        reason:       stable slug, mostly from pipelines/gates.py
+        reason:       stable slug, mostly from services/facts/gates.py
         forced:       gates were bypassed (?force=true or ?date=)
         job_id:       the in-memory JobManager id, when one was created
         pipelines:    name -> {decision, reason, status, records}

@@ -9,7 +9,7 @@ from cv_core.db.models.nba import Player, PlayerOwnership
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import ESPNExtractor
+from sources import ESPNExtractor
 
 
 class PlayerOwnershipPipeline(BasePipeline):

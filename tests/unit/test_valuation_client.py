@@ -1,5 +1,5 @@
 """
-`services.valuation_client` on the features service ("Facts in Python, processing in Rust",
+`services.clients.valuation_client` on the features service ("Facts in Python, processing in Rust",
 step 3a): the editor's ranks and the morning's boards are asked of the Rust valuation, with this
 platform's facts as the request. Anything the service can't answer (not set up, an error, a
 refusal, a timeout, facts that couldn't be read, an answer that doesn't parse) is an unavailable
@@ -18,9 +18,9 @@ import responses
 from pydantic import SecretStr
 from typestry import features
 
-from services import board_facts
-from services.board_facts import DailyFacts
-from services.valuation_client import Valuation, ValuationClient, valuation_client_from_settings
+from services.facts import board_facts
+from services.facts.board_facts import DailyFacts
+from services.clients.valuation_client import Valuation, ValuationClient, valuation_client_from_settings
 
 pytestmark = pytest.mark.unit
 

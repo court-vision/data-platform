@@ -9,8 +9,8 @@ import pytest
 from circuitbreaker import CircuitBreakerMonitor
 
 from cv_core.resilience import ClientError, NetworkError, ServerError
-from pipelines.extractors import espn
-from pipelines.extractors.espn import ESPNExtractor, ProviderAuthError
+from sources import espn
+from sources.espn import ESPNExtractor, ProviderAuthError
 
 pytestmark = pytest.mark.unit
 

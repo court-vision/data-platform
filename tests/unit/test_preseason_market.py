@@ -4,8 +4,8 @@ from datetime import date
 
 import pytest
 
-from pipelines.extractors.espn import parse_draft_market_players, rank_type_provenance
-from pipelines.gates import preseason_market_window
+from sources.espn import parse_draft_market_players, rank_type_provenance
+from services.facts.gates import preseason_market_window
 from pipelines.preseason_market import projected_gp, projection_line
 
 # No marker kept this file out of CI's `-m "unit or api"` run.

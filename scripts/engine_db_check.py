@@ -6,7 +6,7 @@ The engine (features repo, `engine/`) reads its inputs from the tables this serv
 tests on Postgres need a morning stored there. This script gives them one without production data: it
 wipes the tables the build reads, fills them from a season the engine's own tests keep
 (`engine/tests/corpus/`, made up, on the real 2026-27 schedule) as of one of its mornings, then does what
-the live-projection run does: asks a running engine for the morning (`services.engine_client`) and stores
+the live-projection run does: asks a running engine for the morning (`services.clients.engine_client`) and stores
 what it answers (`publish`). So the whole way round is exercised, from this service's tables through the
 engine and back.
 
@@ -52,8 +52,8 @@ import pytz  # noqa: E402
 
 from db.base import db  # noqa: E402
 from pipelines.live_projection import publish  # noqa: E402
-from services.engine_client import ANALYST, engine_client_from_settings  # noqa: E402
-from services.projection_shapes import LINE_KEYS  # noqa: E402
+from services.clients.engine_client import ANALYST, engine_client_from_settings  # noqa: E402
+from services.facts.projection_shapes import LINE_KEYS  # noqa: E402
 
 SEASON_FILE = "season_a.json.gz"
 MORNING = "a/2026-11-14/live/after-2-games"

@@ -40,17 +40,17 @@ from pipelines.availability import (
     write_injuries_compat,
     write_transaction,
 )
-from pipelines.extractors.espn_injuries import EspnInjury
-from pipelines.extractors.nba_injury_report import (
+from sources.espn_injuries import EspnInjury
+from sources.nba_injury_report import (
     InjuryReport,
     ReportEntry,
     ReportLayoutError,
     ReportTeam,
     parse_injury_report,
 )
-from pipelines.transformers.availability import ET, Report
+from services.facts.transformers.availability import ET, Report
 from pipelines.live_game_stats import LiveGameStatsPipeline
-from pipelines.transformers import normalize_name
+from services.facts.transformers import normalize_name
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
 

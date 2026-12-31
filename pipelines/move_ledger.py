@@ -6,7 +6,7 @@ add and drop each team in a league made, read off the day-to-day differences in
 league.lineup_snapshots, who made each (Court Vision's own writes), and what it
 earned afterwards in the box scores, scored with the league's own scoring.
 
-Since the Rust plan's step 3b the rebuild runs here (services/ledger_rebuild.py):
+Since the Rust plan's step 3b the rebuild runs here (services/facts/ledger_rebuild.py):
 this pipeline reads each league's stored days, writes and box scores, and the
 features service scores the moves (POST /v1/ledger/score). The backend's own
 rebuild, the fallback until the plan's step 7, is gone: with the features
@@ -36,7 +36,7 @@ from cv_core.nba_calendar import fantasy_day
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from services import ledger_rebuild
+from services.facts import ledger_rebuild
 
 
 class MoveLedgerFailed(RuntimeError):

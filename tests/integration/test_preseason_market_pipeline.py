@@ -20,7 +20,7 @@ from db.base import db
 from cv_core.db.models.nba import DraftMarket
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
-from pipelines.extractors.espn import parse_draft_market_players
+from sources.espn import parse_draft_market_players
 from pipelines.preseason_market import PreseasonMarketPipeline, adopt_espn_id
 from schemas.common import ApiStatus
 

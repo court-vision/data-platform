@@ -10,7 +10,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from cv_core.db.models.nba.games import Game
-from services.freshness_service import build_freshness
+from services.pages.freshness_service import build_freshness
 
 MAR_3, MAR_4 = date(2026, 3, 3), date(2026, 3, 4)
 # 7:00 AM ET on Mar 5, 2026: last night (Mar 4) is settled.

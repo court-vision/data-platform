@@ -1,5 +1,5 @@
 """
-The switch from looks to plans (services/plan_times.py): from its date on, everything that times a night or a morning
+The switch from looks to plans (services/steps/plan_times.py): from its date on, everything that times a night or a morning
 names its plan, and a look at one runs nothing.
 """
 
@@ -12,7 +12,7 @@ from freezegun import freeze_time
 from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
 from schemas.flows import Look, NightMemory
-from services import calendar_flow, flow_timers, morning_flow, night_flow, plan_times
+from services.steps import calendar_flow, flow_timers, morning_flow, night_flow, plan_times
 
 pytestmark = pytest.mark.integration
 

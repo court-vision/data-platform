@@ -1,6 +1,6 @@
 """
 A pipeline run from a route is one no flow made: when it wrote what the pricing engine reads, the route
-pokes the engine itself (services/flows_client.py), once, and not for a run that another one's lock kept out.
+pokes the engine itself (services/clients/flows_client.py), once, and not for a run that another one's lock kept out.
 """
 
 import asyncio
@@ -19,7 +19,7 @@ from cv_core.db.models.nba import ProjectionAdjustment
 from pipelines import PIPELINE_REGISTRY
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
-from services import flows_client
+from services.clients import flows_client
 
 pytestmark = pytest.mark.api
 

@@ -1,5 +1,5 @@
 """
-The team a player was on, on a date of the refit's samples (services/status_refit.py). The samples
+The team a player was on, on a date of the refit's samples (services/facts/status_refit.py). The samples
 themselves run in tests/integration/test_status_refit_samples.py, and the fit is the engine's.
 """
 
@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from services.status_refit import team_on
+from services.facts.status_refit import team_on
 
 pytestmark = pytest.mark.unit
 

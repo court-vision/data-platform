@@ -1,6 +1,6 @@
 """
 Model page schemas: how the pricing model's stored lines did against what
-happened. Built by services/model_scores.py, which says how each number is
+happened. Built by services/facts/model_scores.py, which says how each number is
 made.
 """
 

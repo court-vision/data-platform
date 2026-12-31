@@ -24,7 +24,7 @@ from cv_core.logging import get_correlation_id
 from core.dashboard_auth import signed_in
 from core.settings import settings
 from schemas.ai_spend import AiBillResponse, AiCapRequest, AiCapResponse, AiSpendResponse
-from services.ai_spend_client import AiSpendClient, BackendRefused, BackendUnavailable
+from services.clients.ai_spend_client import AiSpendClient, BackendRefused, BackendUnavailable
 
 router = APIRouter(
     prefix="/dashboard/ai-spend",

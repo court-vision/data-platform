@@ -1,4 +1,4 @@
-"""services.notifier: a user's alert goes out by their own pick under our own name for it, and what goes wrong is said and never
+"""services.clients.notifier: a user's alert goes out by their own pick under our own name for it, and what goes wrong is said and never
 raised."""
 
 import json
@@ -9,8 +9,8 @@ import responses
 from structlog.testing import capture_logs
 
 from cv_core.notifications import Alert, NotificationResult
-from services import notifier as module
-from services.notifier import Notifier
+from services.clients import notifier as module
+from services.clients.notifier import Notifier
 
 pytestmark = pytest.mark.unit
 

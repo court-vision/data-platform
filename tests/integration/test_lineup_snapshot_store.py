@@ -10,7 +10,7 @@ import pytest
 
 from cv_core.db.models.lineup_snapshots import LineupSnapshot, LineupSnapshotPlayer
 from pipelines.lineup_snapshots import LeagueKey, SnapshotStore, TeamDayRecord
-from pipelines.transformers.lineup_snapshots import LeagueDiscovery, SnapshotPlayer, TeamLineup
+from services.facts.transformers.lineup_snapshots import LeagueDiscovery, SnapshotPlayer, TeamLineup
 
 KEY = LeagueKey(provider_league_id="993431466", season=2027)
 DAY = date(2026, 12, 20)

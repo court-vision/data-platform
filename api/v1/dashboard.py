@@ -46,8 +46,8 @@ from schemas.dashboard import (
     ServicesResponse,
 )
 from schemas.pipeline import PipelineJobInfo
-from services.data_quality_service import CORE_SQL_CHECKS, SQLQualityCheck
-from services.freshness_service import build_freshness
+from services.checks.data_quality_service import CORE_SQL_CHECKS, SQLQualityCheck
+from services.pages.freshness_service import build_freshness
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 

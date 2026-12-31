@@ -1,5 +1,5 @@
 """
-A game night as the flows service runs it (services/night_flow.py), against Postgres: each look runs one
+A game night as the flows service runs it (services/steps/night_flow.py), against Postgres: each look runs one
 pipeline or says when one may run, and the looks that follow from the answers take the night from its last
 final to closed. `Flow` stands in for the Night object: it keeps the memory, and takes each look at the time
 the answer before it named.
@@ -17,12 +17,13 @@ from db.models.nba.pipeline_batch import DISPATCHED, WINDOW_CLOSED, PipelineBatc
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import get_pipelines_by_category
 from pipelines.config import PipelineCategory
-from pipelines.extractors.nba_api import NBAApiExtractor
-from pipelines.gates import GateDecision
+from sources.nba_api import NBAApiExtractor
+from services.facts.gates import GateDecision
 from schemas.common import ApiStatus
 from schemas.flows import Look, NightMemory
 from schemas.pipeline import PipelineResult
-from services import espn_watermark, night_flow, post_game, schedule_change
+from services.facts import espn_watermark, schedule_change
+from services.steps import night_flow, post_game
 
 pytestmark = pytest.mark.integration
 

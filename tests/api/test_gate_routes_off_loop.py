@@ -36,14 +36,14 @@ from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from db.models.nba.pipeline_batch import PipelineBatch
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.availability import Slate
-from pipelines.extractors.nba_api import NBAApiExtractor
+from sources.nba_api import NBAApiExtractor
 from pipelines.live_game_stats import LiveGameStatsPipeline
 from schemas.common import ApiStatus
 from schemas.flows import NightState
 from schemas.live_stats import LiveGames
 from schemas.pipeline import PipelineResult
-from services import live_games
-from services.live_games import Asked, Standing
+from services.steps import live_games
+from services.steps.live_games import Asked, Standing
 
 GAME_DATE = date(2026, 3, 4)
 # The real batch runner; the fixture swaps the module's copy for a no-op.
@@ -210,9 +210,9 @@ def test_a_live_read_leaves_the_loop_free(client, blocking, path):
 
     assert runs == [GAME_DATE] and body["data"]["games"][0]["stands"] == "on"
     _assert_off_the_loop(blocking, {
-        *(["services.live_games.due"] if path == "pipelines/live-stats" else []),
-        "services.live_games.held_to_tonight",
-        "services.live_games.stand",
+        *(["services.steps.live_games.due"] if path == "pipelines/live-stats" else []),
+        "services.steps.live_games.held_to_tonight",
+        "services.steps.live_games.stand",
         "LivePlayerStats.finalize_stale_by_time",
         "api.v1.live_games.live_sheet",
         "api.v1.live_games.plays_due",

@@ -11,7 +11,7 @@ none, from that file.
 data-platform's model_refit pipeline writes a row, never adopted. One that
 passes is tried on the nights since (`trial`, the model_trial pipeline) and
 adopted when it held; the dashboard's Refits page adopts and drops them too
-(services/model_versions.py). Nothing else in a row ever changes.
+(services/facts/model_versions.py). Nothing else in a row ever changes.
 """
 
 from datetime import datetime, timezone

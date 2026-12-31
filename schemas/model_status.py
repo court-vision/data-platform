@@ -1,6 +1,6 @@
 """
 The Chance to play page's table by injury status: what prices use for each
-(services/status_chances.py).
+(services/facts/status_chances.py).
 """
 
 from __future__ import annotations

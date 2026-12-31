@@ -1,5 +1,5 @@
 """
-The Availability page's scorecard (services/availability_scorecard.py): one
+The Availability page's scorecard (services/facts/availability_scorecard.py): one
 player's reports for a date in, his outcome out. Pure: the reads are tested in
 tests/integration/test_availability_scorecard_reads.py.
 
@@ -12,10 +12,10 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from pipelines.transformers.availability import ET, GameContext, Report
+from services.facts.transformers.availability import ET, GameContext, Report
 from schemas.availability import AvailabilityCall
 from pipelines.availability import Slate, SlateGame
-from services.availability_scorecard import game_context, out_since, score_call, summarize
+from services.facts.availability_scorecard import game_context, out_since, score_call, summarize
 
 pytestmark = pytest.mark.unit
 

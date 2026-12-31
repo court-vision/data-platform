@@ -1,5 +1,5 @@
 """
-Where a game night stands (services/night_state.py), against Postgres: which writes to the game log move it.
+Where a game night stands (services/steps/night_state.py), against Postgres: which writes to the game log move it.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -10,7 +10,7 @@ from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.live_game_stats import LIVE_STATS_PIPELINE
-from services.night_state import night_state
+from services.steps.night_state import night_state
 
 pytestmark = pytest.mark.integration
 

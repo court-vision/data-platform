@@ -24,10 +24,10 @@ from cv_core.db.models.nba.news import NewsItem, NewsItemPlayer, NewsItemTeam
 from cv_core.db.models.nba.player_ownership import PlayerOwnership
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
-from pipelines.extractors.espn_injuries import EspnInjury
-from pipelines.extractors.news_feeds import parse_espn_player_news, parse_realgm_rss, parse_rotowire_rss
+from sources.espn_injuries import EspnInjury
+from sources.news_feeds import parse_espn_player_news, parse_realgm_rss, parse_rotowire_rss
 from pipelines.news_feed import NewsFeedPipeline, prune_raw, watch_set
-from pipelines.transformers import normalize_name
+from services.facts.transformers import normalize_name
 from schemas.common import ApiStatus
 
 pytestmark = pytest.mark.integration

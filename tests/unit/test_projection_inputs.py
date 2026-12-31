@@ -9,8 +9,8 @@ from datetime import date
 import pytest
 
 from pipelines.season_history import history_record
-from services.projection_inputs import COEFFICIENTS_PATH, adjustment_of, per_day_calendar
-from services.projection_shapes import Coefficients, season_label, season_start, team_games_after
+from services.facts.projection_inputs import COEFFICIENTS_PATH, adjustment_of, per_day_calendar
+from services.facts.projection_shapes import Coefficients, season_label, season_start, team_games_after
 
 pytestmark = pytest.mark.unit
 

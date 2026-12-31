@@ -1,10 +1,10 @@
-"""The NBA's play-by-play actions in Court Vision's words (pipelines/transformers/plays.py)."""
+"""The NBA's play-by-play actions in Court Vision's words (services/facts/transformers/plays.py)."""
 
 from datetime import datetime, timezone
 
 import pytest
 
-from pipelines.transformers.plays import PLAY_FIELDS, game_over, period_name, play_from_action, plays_from_actions
+from services.facts.transformers.plays import PLAY_FIELDS, game_over, period_name, play_from_action, plays_from_actions
 from tests.plays_file import BOARD, CASTLE, DUNK, END, FLAGG, MISS, TIP, WEMBY, action
 
 pytestmark = pytest.mark.unit

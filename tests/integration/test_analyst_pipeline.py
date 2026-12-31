@@ -49,11 +49,12 @@ from pipelines import analyst, live_projection
 from pipelines.analyst import PLAIN_BOARDS, SHADOW_BOARDS, SHADOW_SOURCE, AnalystPipeline, due_reason
 from pipelines.live_projection import SOURCE, LiveProjectionPipeline
 from schemas.common import ApiStatus
-from services import analyst_digest, analyst_inputs
-from services.analyst_client import Month, ReadResult
-from services.engine_client import Standings
-from services.projection_shapes import season_label, season_start
-from services.valuation_client import DailyBoards
+from services.pages import analyst_digest
+from services.facts import analyst_inputs
+from services.clients.analyst_client import Month, ReadResult
+from services.clients.engine_client import Standings
+from services.facts.projection_shapes import season_label, season_start
+from services.clients.valuation_client import DailyBoards
 from tests.backend_fakes import USAGE, answered, proposal, read
 from tests.engine_standin import CHANCE, expand
 from tests.features_fakes import day_boards, place

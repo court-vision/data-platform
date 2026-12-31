@@ -27,7 +27,7 @@ from cv_core.db.models.nba import Game, NBATeam
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from utils import nba_cdn
+from sources import nba_cdn
 
 SOURCES = ("cdn", "static")
 PRESEASON_PREFIX = "001"

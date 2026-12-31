@@ -13,7 +13,7 @@ Usage:
 """
 
 # Apply NBA API patch early, before any nba_api imports elsewhere
-import utils.patches  # noqa: F401 - imported for side effect (patches nba_api)
+import sources.patches  # noqa: F401 - imported for side effect (patches nba_api)
 
 import asyncio
 import logging
@@ -33,8 +33,8 @@ from core.settings import settings
 from core.telemetry import init_sentry
 from db.base import init_db, close_db
 from cv_core.schedule_service import assert_calendar_available
-from services import database_hardware
-from services.cut_runs import close_cut_runs
+from services.checks import database_hardware
+from services.facts.cut_runs import close_cut_runs
 from api.v1 import engine, flows, live_games, live_plays, night_prices, pipelines, quality
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.

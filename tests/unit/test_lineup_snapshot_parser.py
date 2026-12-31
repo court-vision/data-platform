@@ -1,5 +1,5 @@
 """
-`pipelines.transformers.lineup_snapshots` against trimmed captures of a public
+`services.facts.transformers.lineup_snapshots` against trimmed captures of a public
 ESPN league (993431466, season 2026): one `mTeam,mRoster&scoringPeriodId=60`
 read (three teams kept) and one `mTeam,mSettings,mMatchup` read. Owner SWIDs
 were stripped from both.
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pipelines.transformers.lineup_snapshots import (
+from services.facts.transformers.lineup_snapshots import (
     LeagueDiscovery,
     day_points,
     parse_league_day,

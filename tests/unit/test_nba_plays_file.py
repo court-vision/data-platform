@@ -1,4 +1,4 @@
-"""Reading a game's play-by-play file (pipelines/extractors/nba_plays.py)."""
+"""Reading a game's play-by-play file (sources/nba_plays.py)."""
 
 import json
 from datetime import datetime, timezone
@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from core.settings import settings
-from pipelines.extractors import nba_plays
-from pipelines.extractors.nba_plays import PlaysRefused, PlaysUnread, read_plays_file
+from sources import nba_plays
+from sources.nba_plays import PlaysRefused, PlaysUnread, read_plays_file
 from tests.plays_file import DUNK, TIP
 
 pytestmark = pytest.mark.unit

@@ -24,12 +24,12 @@ from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
 from pipelines.box_score_settlement import BoxScores, espn_box_score, nba_box_score
-from pipelines.extractors.espn_box_score import ESPNBoxScoreExtractor, parse_espn_box_score
+from sources.espn_box_score import ESPNBoxScoreExtractor, parse_espn_box_score
 from pipelines.player_game_stats import PlayerGameStatsPipeline
 from pipelines.player_season_stats import PlayerSeasonStatsPipeline
-from pipelines.transformers import calculate_fantasy_points
+from services.facts.transformers import calculate_fantasy_points
 from schemas.common import ApiStatus
-from services.consistency_checks import build_consistency_checks
+from services.checks.consistency_checks import build_consistency_checks
 
 pytestmark = pytest.mark.integration
 
@@ -419,7 +419,7 @@ def live_box_score(monkeypatch):
 
 
 def test_the_nbas_box_score_is_each_player_who_played_once_the_game_is_final(integration_db, live_box_score):
-    from pipelines.extractors import NBAApiExtractor
+    from sources import NBAApiExtractor
 
     live_box_score.game = _live_box_score()
     assert nba_box_score(NBAApiExtractor(), LAL_MEM) == {JEROME: {

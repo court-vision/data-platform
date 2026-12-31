@@ -1,5 +1,5 @@
 """
-What services/model_lines.py says of the model's steps, and of what went live in
+What services/pages/model_lines.py says of the model's steps, and of what went live in
 it between two nights. The reads are held in tests/integration/test_model_score_pipeline.py.
 """
 
@@ -10,9 +10,9 @@ from typing import get_args
 import pytest
 from typestry import features
 
-from services.engine_client import FIGURES
-from services.model_lines import STEPS, changes, steps_of
-from services.model_scores import Night
+from services.clients.engine_client import FIGURES
+from services.pages.model_lines import STEPS, changes, steps_of
+from services.facts.model_scores import Night
 from tests.unit.test_model_scores import _night
 
 pytestmark = pytest.mark.unit

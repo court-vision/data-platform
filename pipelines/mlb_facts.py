@@ -18,9 +18,9 @@ from cv_core.sports.mlb import MLB
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn_mlb import EspnMlbExtractor
-from pipelines.transformers import mlb
-from services import mlb_store
+from sources.espn_mlb import EspnMlbExtractor
+from services.facts.transformers import mlb
+from services.facts import mlb_store
 
 #: The first season whose lines ESPN has right: those of 2018 don't add up to its own totals
 SEASONS_FROM = 2019

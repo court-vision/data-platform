@@ -1,5 +1,5 @@
 """
-Which games gofer's clock reads and what it hears back (services/live_games.py, api/v1/live_games.py), against
+Which games gofer's clock reads and what it hears back (services/steps/live_games.py, api/v1/live_games.py), against
 Postgres: the list, how each game stands, and a whole night through the read route with the NBA faked.
 """
 
@@ -15,9 +15,9 @@ from api.v1 import live_games as routes
 from core.settings import settings
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
-from pipelines.extractors.nba_api import NBAApiExtractor
-from services import live_games
-from utils import nba_cdn
+from sources.nba_api import NBAApiExtractor
+from services.steps import live_games
+from sources import nba_cdn
 
 pytestmark = pytest.mark.integration
 

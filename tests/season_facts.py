@@ -23,9 +23,9 @@ from cv_core.db.models.nba import (
     ProjectionAdjustment,
 )
 from cv_core.db.models.nba.projection_adjustments import SCOPE_ANALYST, SCOPE_SEASON
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.projection_notes import eastern
-from services.projection_shapes import LINE_KEYS
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.facts.projection_notes import eastern
+from services.facts.projection_shapes import LINE_KEYS
 
 IN_FORCE, REVIEW_DUE, ENDED = "in_force", "review_due", "ended"
 

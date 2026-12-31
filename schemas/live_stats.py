@@ -7,7 +7,7 @@ game from a little before its own start, naming the ones it wants, and lets go o
 Nothing here says when to come back: an answer says how each game stands, and the rest is the clock's.
 
 It hands the sheet to the live wire, which streams it to the open
-screens, whole when a screen connects and after that only what changed (services/live_sheet.py).
+screens, whole when a screen connects and after that only what changed (services/facts/live_sheet.py).
 
 These models are the only place the messages are described. `api/contract.py` writes them out as this
 service's contract, the type registry (court-vision/typestry) generates the Go types gofer reads and

@@ -13,8 +13,8 @@ from typing import Any, Optional
 from pydantic import TypeAdapter
 from typestry import Route
 
-from services.backend_door import data_of
-from services.service_client import NoAnswer
+from services.clients.backend_door import data_of
+from services.clients.service_client import NoAnswer
 
 USAGE = {"model": "claude-opus-5-5", "input_tokens": 2000, "output_tokens": 500, "cache_read_input_tokens": 1000,
          "cache_creation_input_tokens": 0, "cost_micros": 18200, "fallback": False}

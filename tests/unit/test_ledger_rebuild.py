@@ -1,4 +1,4 @@
-"""The move ledger's rebuild in the data platform (services/ledger_rebuild.py, Rust plan
+"""The move ledger's rebuild in the data platform (services/facts/ledger_rebuild.py, Rust plan
 step 3b): moves read off the daily rosters, who made them, the request the features
 service scores, the rows stored, and the pipeline that runs it. The reading half is the
 backend's services/move_ledger.py moved here, so these are its tests moved with it."""
@@ -15,7 +15,7 @@ from typestry import features
 from cv_core.league_scoring import resolve_league_scoring
 from pipelines.context import PipelineContext
 from pipelines.move_ledger import MoveLedgerFailed, MoveLedgerPipeline
-from services import ledger_rebuild as ml
+from services.facts import ledger_rebuild as ml
 
 pytestmark = pytest.mark.unit
 

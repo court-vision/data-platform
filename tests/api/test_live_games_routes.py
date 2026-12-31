@@ -26,8 +26,8 @@ from schemas.common import ApiStatus
 from schemas.flows import NightState
 from schemas.live_stats import LiveGame, LiveGames
 from schemas.pipeline import PipelineResult
-from services import live_games
-from services.live_games import Asked, Standing
+from services.steps import live_games
+from services.steps.live_games import Asked, Standing
 
 pytestmark = pytest.mark.api
 

@@ -20,7 +20,7 @@ from cv_core.nba_calendar import nba_date_et
 from cv_core.db.models.pipeline_run import PipelineRun
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
-from services import ops_checks
+from services.checks import ops_checks
 
 # What a run that a flow has made is started with (`PipelineContext.unasked`): nobody pressed it, so the pipeline
 # looks for itself whether there is something to do, and whether its source has it yet
@@ -167,7 +167,7 @@ class PipelineContext:
         Mark pipeline as successful and return result.
 
         A run with `records_failed > 0` is still a success but `partial`; the
-        message names the failure reasons, and services/ops_checks.py says when
+        message names the failure reasons, and services/checks/ops_checks.py says when
         so much was lost that somebody should look.
 
         Args:

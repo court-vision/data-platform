@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from pipelines.extractors.espn_injuries import parse_espn_injuries
-from pipelines.extractors.news_feeds import (
+from sources.espn_injuries import parse_espn_injuries
+from sources.news_feeds import (
     items_from_injuries,
     parse_espn_player_news,
     parse_realgm_rss,
@@ -22,8 +22,8 @@ from pipelines.extractors.news_feeds import (
 )
 from pipelines.availability import PlayerIndex
 from pipelines.news_feed import choose_watch, link_players
-from pipelines.transformers import normalize_name
-from pipelines.transformers.news import NameScanner, classify, content_hash, kind_for, linked_teams
+from services.facts.transformers import normalize_name
+from services.facts.transformers.news import NameScanner, classify, content_hash, kind_for, linked_teams
 
 pytestmark = pytest.mark.unit
 
@@ -268,7 +268,7 @@ class _Session:
 def test_espn_player_news_goes_through_the_proxy_when_one_is_set(monkeypatch):
     """ESPN answers the service's egress with 403 on this feed too (since 2026-12-02), so it takes the proxy."""
     from core.settings import settings
-    from pipelines.extractors.news_feeds import NewsFetcher
+    from sources.news_feeds import NewsFetcher
 
     monkeypatch.setattr(settings, "nba_api_proxy_url", "http://user:pass@proxy.test:8000")
     monkeypatch.setattr(settings, "espn_player_news_via_proxy", True)
@@ -284,7 +284,7 @@ def test_espn_player_news_goes_through_the_proxy_when_one_is_set(monkeypatch):
 @pytest.mark.parametrize("proxy_url, via_proxy", [(None, True), ("http://proxy.test:8000", False)])
 def test_espn_player_news_goes_direct_without_a_proxy_or_when_turned_off(monkeypatch, proxy_url, via_proxy):
     from core.settings import settings
-    from pipelines.extractors.news_feeds import NewsFetcher
+    from sources.news_feeds import NewsFetcher
 
     monkeypatch.setattr(settings, "nba_api_proxy_url", proxy_url)
     monkeypatch.setattr(settings, "espn_player_news_via_proxy", via_proxy)
@@ -296,7 +296,7 @@ def test_espn_player_news_goes_direct_without_a_proxy_or_when_turned_off(monkeyp
 def test_the_rss_feeds_never_take_the_proxy(monkeypatch):
     """Rotowire and RealGM load from the service's egress: only ESPN's feed spends the proxy."""
     from core.settings import settings
-    from pipelines.extractors.news_feeds import NewsFetcher
+    from sources.news_feeds import NewsFetcher
 
     monkeypatch.setattr(settings, "nba_api_proxy_url", "http://proxy.test:8000")
     monkeypatch.setattr(settings, "espn_player_news_via_proxy", True)

@@ -12,13 +12,13 @@ switched its own on runs while the account's is off.
 
 Each team's window runs from its own alert minutes before the first tip-off (at
 most LINEUP_ALERT_WINDOW_MINUTES, default 150) to 15 minutes before it
-(`services.pre_game_schedule.windows`). The calendar's pre-game job runs it on the
-teams whose time has come (`team_ids`; services/pre_game_flow.py), and those are
+(`services.steps.pre_game_schedule.windows`). The calendar's pre-game job runs it on the
+teams whose time has come (`team_ids`; services/steps/pre_game_flow.py), and those are
 taken as due: only the window's end is checked. Run without `team_ids` (by hand)
 it gates itself in two stages: the broad window before the first tip, then each
 team's own.
 
-Each alert is sent by the notification service (services/notifier.py), as an email or a push:
+Each alert is sent by the notification service (services/clients/notifier.py), as an email or a push:
 the way the owner picked for its kind
 (cv_core.alert_channels): the suggestions as `lineup_alert`, what auto-lineup did or
 couldn't do as `auto_lineup`. A team whose suggestions are picked Off isn't evaluated
@@ -51,10 +51,10 @@ from cv_core.db.models.notifications import NotificationPreference, Notification
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from services import ops_checks
-from services.backend_client import OUTCOME_UNAVAILABLE, LineupEvaluation, backend_client_from_settings
-from services.notifier import notifier_from_settings
-from services.pre_game_schedule import EASTERN, LINEUP_ALERTS, TeamPreGame, windows
+from services.checks import ops_checks
+from services.clients.backend_client import OUTCOME_UNAVAILABLE, LineupEvaluation, backend_client_from_settings
+from services.clients.notifier import notifier_from_settings
+from services.steps.pre_game_schedule import EASTERN, LINEUP_ALERTS, TeamPreGame, windows
 
 # The two notification types that share the one-row-per-team-day dedup.
 NOTIFICATION_TYPES = ("lineup_alert", "auto_lineup")

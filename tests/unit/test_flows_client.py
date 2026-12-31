@@ -1,5 +1,5 @@
 """
-Poking the pricing engine (services/flows_client.py): what goes to Restate, and that a poke that isn't taken
+Poking the pricing engine (services/clients/flows_client.py): what goes to Restate, and that a poke that isn't taken
 is said and never raised.
 """
 
@@ -12,7 +12,7 @@ from pydantic import SecretStr, ValidationError
 
 from core.settings import Settings, settings
 from cv_core.flows import SIGNATURE_HEADER, signature
-from services import flows_client
+from services.clients import flows_client
 
 pytestmark = pytest.mark.unit
 

@@ -1,7 +1,7 @@
 """
 Self-gating behaviour that is not (yet) a pure function.
 
-The window and ESPN-batch gates moved into `pipelines/gates.py` and are tested
+The window and ESPN-batch gates moved into `services/facts/gates.py` and are tested
 against the real code in `test_gates.py`; the NBA date rule moved into
 `cv_core/nba_calendar.py` and is tested in `test_nba_calendar.py`. This file used
 to hold private re-implementations of all three — `_compute_nba_date`,

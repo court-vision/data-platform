@@ -1,6 +1,6 @@
 """
 What the morning's refit is made from, against Postgres
-(services/status_refit.py): the report log, the slate and the stats lines in,
+(services/facts/status_refit.py): the report log, the slate and the stats lines in,
 each player's status at 10 AM ET and whether he played out. The fit itself is the
 engine's, tested there.
 
@@ -21,8 +21,8 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
-from pipelines.transformers import normalize_name
-from services.status_refit import collect_samples
+from services.facts.transformers import normalize_name
+from services.facts.status_refit import collect_samples
 
 pytestmark = pytest.mark.integration
 

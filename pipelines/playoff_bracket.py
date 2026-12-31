@@ -14,7 +14,7 @@ from cv_core.db.models.nba.teams import NBATeam
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
+from sources import NBAApiExtractor
 
 
 class PlayoffBracketPipeline(BasePipeline):

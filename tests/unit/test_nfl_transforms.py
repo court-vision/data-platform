@@ -1,4 +1,4 @@
-"""Football's facts from the sources' rows (pipelines/transformers/nfl.py), and how nflverse's files are read."""
+"""Football's facts from the sources' rows (services/facts/transformers/nfl.py), and how nflverse's files are read."""
 
 import gzip
 from datetime import datetime, timezone
@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 import pytest
 
 from cv_core.sports.nfl import STATS, defense_id
-from pipelines.extractors.nflverse import NflverseExtractor, NotPublished, read_rows
-from pipelines.transformers import nfl
+from sources.nflverse import NflverseExtractor, NotPublished, read_rows
+from services.facts.transformers import nfl
 
 pytestmark = pytest.mark.unit
 
