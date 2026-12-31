@@ -70,5 +70,5 @@ metrics-client @ https://github.com/court-vision/moxie/archive/d0f2c1b80a06f6db3
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/993ec1baba15a4a86fd77e56a75b655614f3420e.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/482a4f3bff7aafa5f2e551d4d0e6dc547a390ea4.tar.gz
 cryptography==50.0.0
