@@ -1,6 +1,6 @@
 """
 The messages of the durable flows on Restate (Backboard row `restate-flows`) that run game nights and read
-the outside sources: what the flows service's Night, Morning, Calendar, Source and NewsReader objects ask
+the outside sources: what the flows service's Night, Morning, Plan, Calendar, Source and NewsReader objects ask
 this service's step routes (api/v1/flows.py) and what they answer, and what an object is told from outside
 (live stats' state of the night, a beat of the clock for a source, and a poke of the pricing engine).
 
@@ -19,9 +19,9 @@ refuses the rest.
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, Self
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, model_validator
 
 from cv_core.flows import Command, Message, Words
 from schemas.common import BaseResponse
@@ -41,9 +41,10 @@ type NewsItemId = Annotated[int, Field(gt=0, description="a stored news item (nb
 # ------------------------------- objects and their times ------------------------------- #
 
 type TimedObject = Annotated[
-    Literal["Night", "Morning", "Calendar", "Source", "NewsReader", "Team", "League"],
+    Literal["Night", "Morning", "Plan", "Calendar", "Source", "NewsReader", "Team", "League"],
     Field(description="An object of the flows service that this service gives a time."),
     Words({
+        "Plan": "a list of pipelines run for one date, by the list's name and the date: `night/2026-12-28`",
         "Night": "one game night, by its date: the post-game pipelines",
         "Morning": "one day's rankings, by its date: the projection, the boards, the scores and the analyst",
         "Calendar": "a job of the calendar, by its name",
@@ -257,6 +258,117 @@ class LookStepResp(BaseResponse):
     """The envelope around a look's answer."""
 
     data: Optional[LookAnswer] = None
+
+
+# ------------------------------- plans ------------------------------- #
+
+type PlanName = Annotated[
+    Literal["night", "morning"],
+    Field(description="A list of pipelines that are run for a date."),
+    Words({
+        "night": "what a game night leaves to do, by its date: from its last final to the small hours after",
+        "morning": "a day's rankings, by its date: the projection, the boards, the scores and the analyst",
+    }),
+]
+
+type Outcome = Annotated[
+    Literal["done", "not_ready", "failed", "busy"],
+    Field(description="How a run of a pipeline went."),
+    Words({
+        "done": "it stored what it is for",
+        "not_ready": "its source doesn't have it yet",
+        "failed": "it broke",
+        "busy": "another run of the same pipeline is going",
+    }),
+]
+
+
+class PlanStep(Message):
+    """One pipeline of a plan, and what the flow has to know to run it at the right time."""
+
+    pipeline: str
+    """which one"""
+    after: list[str] = []
+    """the pipelines of the plan that have to be done first"""
+    without_them_at: Optional[AwareDatetime] = None
+    """when it goes ahead without those; none: it never does"""
+    not_before: Optional[AwareDatetime] = None
+    """when its source has it at the earliest; none: at any time"""
+    tries: Optional[int] = None
+    """how often it may fail; none: as often as there is time for"""
+    retry_minutes: Optional[int] = None
+    """how long after a failure it is run again; none: as long as the flow waits for any"""
+    mark: Optional[str] = None
+    """what each run of it is sent, unread"""
+
+
+class Plan(Message):
+    """The pipelines to run for a date. The flow runs them one at a time, each once those before it are done, and
+    tries again what failed or wasn't ready, until the plan closes."""
+
+    steps: list[PlanStep]
+    """the pipelines, each after those it follows"""
+    closes_at: AwareDatetime
+    """when nothing is tried again any more"""
+
+
+class PlanAnswer(Message):
+    """A plan, or when it can be read: a night has none while its games are on."""
+
+    said: str
+    """what was found, in words, for the logs"""
+    plan: Optional[Plan] = None
+    """none: not yet"""
+    until: Optional[AwareDatetime] = None
+    """when it can be read, if that is known"""
+
+
+class RunPipeline(Message):
+    """Run one pipeline of a plan now."""
+
+    pipeline: str
+    """which one"""
+    mark: Optional[str] = None
+    """its step's mark"""
+
+
+class RunAnswer(Message):
+    """How one run went, and what follows from it. When to try again is the flow's to say. A time stands here only
+    where the source has one."""
+
+    outcome: Outcome
+    """how it went"""
+    said: str
+    """what it did or found, in words, for the logs"""
+    until: Optional[AwareDatetime] = None
+    """beside `not_ready`: when the source has it. Beside `done`: it stored what there was, and more is expected
+    then. Never beside the others: a failure has no time of its own"""
+    reprice: bool = False
+    """what the pricing engine reads has moved: it is poked"""
+    timed: list[Timer] = []
+    """the times this sets for other objects"""
+    came_in: Optional[CameIn] = None
+    """what the backend is told: that the schedule moved; none: nothing of that kind"""
+    then: list[PlanStep] = []
+    """pipelines that what it stored calls for: they join the plan"""
+
+    @model_validator(mode="after")
+    def _only_a_source_has_a_time(self) -> Self:
+        if self.until is not None and self.outcome in ("failed", "busy"):
+            raise ValueError(f"when to try again after `{self.outcome}` is the flow's to say")
+        return self
+
+
+class PlanStepResp(BaseResponse):
+    """The envelope around a plan."""
+
+    data: Optional[PlanAnswer] = None
+
+
+class RunStepResp(BaseResponse):
+    """The envelope around a run's answer."""
+
+    data: Optional[RunAnswer] = None
 
 
 # ------------------------------- what an object is told ------------------------------- #

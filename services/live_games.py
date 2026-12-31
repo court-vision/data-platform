@@ -94,6 +94,11 @@ def planned(days: Collection[date]) -> dict[str, tuple[date, datetime]]:
     return {**_from_the_file(without), **found} if without else found
 
 
+def first_start(day: date) -> datetime | None:
+    """When the first game that nba.games has for a day begins, or None when it has none."""
+    return min((_start(day, at) for (at,) in Game.select(Game.start_time_et).where(Game.game_date == day).tuples()), default=None)
+
+
 def _start(day: date, at: time | None) -> datetime:
     return at_et(day, TIME_UNSET if at in (None, time(0)) else at).astimezone(timezone.utc)
 

@@ -234,6 +234,8 @@ class LiveProjectionPipeline(BasePipeline):
         description="Every player's line for each game left, repriced each morning (skill, role, games)",
         target_table="nba.player_projections",
         category=PipelineCategory.SCHEDULED,
+        plan="morning",
+        reprices=True,
         trigger_slug="live-projection",
         cron_job="daily-rankings",      # first link of the chain: this, then the day's boards
         timeout_seconds=180,

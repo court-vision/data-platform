@@ -56,7 +56,7 @@ morning's next look retries it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 import pytz
@@ -90,6 +90,9 @@ WAIT_UNTIL_HOUR_ET = 10
 
 # The batch that writes the season lines the boards read
 SEASON_STATS_PIPELINE = "player_season_stats"
+
+# How long after a run that couldn't read ESPN's ranks they are asked for again
+RANKS_AGAIN = timedelta(minutes=30)
 
 # ESPN's rank and auction value for each board, as `parse_draft_market_players` names them
 ESPN_FIELDS = {BOARD_POINTS: ("overall_rank", "auction_value"), BOARD_CATEGORIES: ("roto_rank", "roto_auction_value")}
@@ -271,6 +274,11 @@ class DailyRankingsPipeline(BasePipeline):
         description="Stores Court Vision's two standard boards and ESPN's ranks every morning of the season",
         target_table="nba.daily_rankings",
         category=PipelineCategory.SCHEDULED,
+        plan="morning",
+        depends_on=("live_projection",),
+        # On what there is, as its `model` then says: half an hour after the projection stops waiting for box scores
+        without_them_at_et=time(WAIT_UNTIL_HOUR_ET, 30),
+        reprices=True,
         trigger_slug="daily-rankings",
         cron_job="daily-rankings",
         timeout_seconds=180,
@@ -338,7 +346,12 @@ class DailyRankingsPipeline(BasePipeline):
             ctx.log.info("daily_rankings_espn_kept", as_of=str(day), rows=held.espn)
         else:
             error = self._store_espn(ctx, day, boards.season)
-            if error:
+            if error and ctx.unasked and not failures:
+                # Ours are in, and what follows them doesn't wait for ESPN's
+                ctx.more_at(datetime.now(pytz.utc) + RANKS_AGAIN)
+                for board in BOARDS:
+                    board_stored(SOURCE_ESPN, board, 0)
+            elif error:
                 failures.append(error)
 
         if failures:

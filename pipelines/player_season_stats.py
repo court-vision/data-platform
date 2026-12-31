@@ -94,8 +94,10 @@ class PlayerSeasonStatsPipeline(BasePipeline):
         description="Updates season totals for players who played yesterday",
         target_table="nba.player_season_stats",
         category=PipelineCategory.POST_GAME,
+        only_now=True,      # the season's totals as they stand
         trigger_slug="cumulative-player-stats",
         depends_on=("player_game_stats",),
+        reprices=True,      # and by then the night's game log is in, which it reads as well
     )
 
     def __init__(self):

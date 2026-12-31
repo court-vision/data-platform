@@ -8,16 +8,20 @@ Blocking (database and ESPN): call through `run_in_db_thread` from a route.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import NamedTuple, Optional
 
 import pytz
 
+from cv_core import schedule_service
 from cv_core.logging import get_logger
 from cv_core.sports import NBA
-from pipelines.gates import GateDecision, espn_batch_gate
+from pipelines.gates import GateDecision, espn_batch_gate, espn_fallback_at
 
 log = get_logger("espn_watermark")
+
+ESPN_AGAIN = timedelta(minutes=15)      # its batch comes in somewhere between 3 and 3:30 AM ET
 
 _ESPN_ENDPOINT = (
     "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{}/segments/0/leagues/{}"
@@ -207,6 +211,60 @@ def probe_espn_watermark() -> Optional[EspnObservation]:
     except Exception as exc:
         log.warning("espn_watermark_probe_failed", error=type(exc).__name__)
         return None
+
+
+def night_period(night: date) -> Optional[int]:
+    """ESPN's scoring period for the night (its batch moves ESPN one past it), or None outside the season."""
+    try:
+        return schedule_service.season_day(night)
+    except Exception as e:
+        log.warning("post_game_night_period_unknown", nba_date=str(night), error=str(e)[:200])
+        return None
+
+
+@dataclass(frozen=True)
+class EspnDay:
+    """ESPN's scoring period, which its nightly batch moves on, against what is stored of our teams."""
+
+    leagues: bool               # somebody has an ESPN team this season
+    period: Optional[int]       # none: ESPN couldn't be read, or didn't say
+    behind: int                 # teams whose stored totals don't cover that period, or that have none this matchup
+
+    def waits(self, night: date, now: datetime, stored: bool) -> Optional[datetime]:
+        """When the night's totals can be there to store, or None when there is something to store now.
+
+        They are once ESPN is on a period that a team of ours isn't stored for. From 3:30 AM ET on they are taken as
+        they are, once: ESPN may be unreadable here, and readable to the run. `stored`: this morning's have been.
+        """
+        if not self.leagues or self.period is not None and self.behind:
+            return None
+        if stored:
+            return now + ESPN_AGAIN
+        fallback = espn_fallback_at(night)
+        return min(now + ESPN_AGAIN, fallback) if now < fallback else None
+
+    def past(self, night: date) -> bool:
+        """Whether the night's own batch is stored: ESPN is past the night's period, and no team is behind it. What
+        was stored before that is an older night's (one that was missed), or what was there at 3:30 AM."""
+        of_the_night = night_period(night)
+        return not self.leagues or (
+            not self.behind and self.period is not None and of_the_night is not None and self.period > of_the_night)
+
+
+def espn_day() -> EspnDay:
+    """ESPN's day as it stands now. Blocking: the database and ESPN."""
+    team, _ = _first_espn_league()
+    if team is None:
+        return EspnDay(leagues=False, period=None, behind=0)
+    seen = probe_espn_watermark() or EspnObservation(None, None)
+    return EspnDay(leagues=True, period=seen.latest_scoring_period, behind=teams_behind(seen))
+
+
+def teams_behind(seen: EspnObservation) -> int:
+    """How many teams' stored totals don't cover the period ESPN is on (all of them, while it isn't known)."""
+    stored = _espn_baselines(_espn_team_ids(), seen.current_matchup_period).values()
+    return sum(period is None or seen.latest_scoring_period is None or period < seen.latest_scoring_period
+               for period in stored)
 
 
 def scoring_period_advanced(

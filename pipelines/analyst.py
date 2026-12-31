@@ -189,6 +189,11 @@ class AnalystPipeline(BasePipeline):
                     "projection and boards (live, or a second unseen pair while ANALYST_LIVE is false)",
         target_table="nba.analyst_reads",
         category=PipelineCategory.SCHEDULED,
+        plan="morning",
+        depends_on=("live_projection", "daily_rankings"),
+        tries=3,                        # each reads the news with a model, which costs money
+        retry_minutes=60,
+        reprices=True,
         trigger_slug="analyst",
         cron_job="daily-rankings",      # the morning's flow runs it once the day's boards are stored
         timeout_seconds=900,

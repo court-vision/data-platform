@@ -246,6 +246,9 @@ class ModelScorePipeline(BasePipeline):
         description="How far off the pricing model's lines and chances to play were, night by night",
         target_table="nba.model_scores",
         category=PipelineCategory.SCHEDULED,
+        plan="morning",
+        depends_on=("daily_rankings",),     # it reads neither: the day's boards go first
+        tries=3,
         trigger_slug="model-score",
         cron_job="daily-rankings",      # the last link of the chain, in the background after the day's boards
         timeout_seconds=300,

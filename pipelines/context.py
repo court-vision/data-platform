@@ -22,6 +22,10 @@ from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
 from services import ops_checks
 
+# What a run that a flow has made is started with (`PipelineContext.unasked`): nobody pressed it, so the pipeline
+# looks for itself whether there is something to do, and whether its source has it yet
+UNASKED = {"unasked": True}
+
 
 @dataclass
 class PipelineContext:
@@ -67,6 +71,8 @@ class PipelineContext:
     # Per-run options passed through from the trigger endpoint; pipelines that
     # don't declare any simply ignore it (default {}).
     options: dict = field(default_factory=dict)
+    # Set by a run that stored what there was: when its source has more (`more_at`)
+    until: Optional[datetime] = None
 
     _db_run: Optional[PipelineRun] = field(default=None, repr=False)
     _log: Any = field(default=None, repr=False)
@@ -104,6 +110,15 @@ class PipelineContext:
         if self.nba_date:
             return self.nba_date
         return nba_date_et(self.started_at)
+
+    @property
+    def unasked(self) -> bool:
+        """Whether a flow has it run (`UNASKED`)."""
+        return bool(self.options.get("unasked"))
+
+    def more_at(self, until: datetime) -> None:
+        """This run stores what there is, and its source has more at `until`: worth running again then."""
+        self.until = until
 
     def start_tracking(self) -> None:
         """
@@ -205,6 +220,7 @@ class PipelineContext:
             records_failed=self.records_failed,
             records_skipped=self.records_skipped,
             partial=partial,
+            until=self.until,
         )
 
     def mark_failed(self, error: Exception, waiting: bool = False) -> PipelineResult:
@@ -242,7 +258,10 @@ class PipelineContext:
 
         return PipelineResult(
             status=ApiStatus.ERROR,
-            message=f"{self.pipeline_name} failed",
+            message=f"{self.pipeline_name} isn't ready: {error}" if waiting else f"{self.pipeline_name} failed",
+            records_processed=self.records_processed,
+            waiting=waiting,
+            until=getattr(error, "until", None) if waiting else None,
             started_at=self.started_at.isoformat(),
             completed_at=completed_at.isoformat(),
             duration_seconds=duration,

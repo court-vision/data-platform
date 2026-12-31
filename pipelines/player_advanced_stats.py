@@ -42,6 +42,7 @@ class PlayerAdvancedStatsPipeline(BasePipeline):
         description="Fetches advanced player stats (efficiency, usage, impact)",
         target_table="nba.player_advanced_stats",
         category=PipelineCategory.POST_GAME,
+        only_now=True,      # the season's totals as they stand
         trigger_slug="player-advanced-stats",
     )
 

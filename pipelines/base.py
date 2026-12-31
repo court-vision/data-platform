@@ -29,7 +29,14 @@ class DataNotReady(RuntimeError):
     a crash: it is not sent to Sentry, and in our metrics it is a normal no,
     which no alert counts. A post-game pipeline can wait through a dozen
     polls a night, and the night's close says so if it never ran.
+
+    `until` is when the source has it, and only for a source that is known to
+    have it then: how long to wait otherwise is up to whoever runs the pipeline.
     """
+
+    def __init__(self, reason: str, until: Optional[datetime] = None):
+        super().__init__(reason)
+        self.until = until
 
 
 class BasePipeline(ABC):
