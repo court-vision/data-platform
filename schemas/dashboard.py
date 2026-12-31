@@ -13,81 +13,36 @@ from schemas.common import ApiModel
 from schemas.pipeline import PipelineJobInfo
 
 
-# `not_ready`: the run found that its source hadn't come out yet, and a later one tries again
-RunStatus = Literal["success", "failed", "not_ready"]
+class PipelineInfo(ApiModel):
+    """What the registry says about one pipeline: its config, as the page shows it."""
 
-
-class PipelineHealthEntry(ApiModel):
-    """Health status for a single registered pipeline."""
-
-    name: str
+    name: str                    # registry key, the URL segment
     display_name: str
-    category: str  # "pre_game" | "live" | "post_game" | "scheduled"
-    trigger_endpoint: str  # relative path to POST to trigger, e.g. "/v1/internal/pipelines/daily-player-stats"
-    last_run_at: Optional[datetime] = None
-    last_status: Optional[RunStatus] = None
-    last_duration_seconds: Optional[float] = None
-    last_records_processed: Optional[int] = None
-    last_success_at: Optional[datetime] = None
-    is_running: bool = False
-    error_streak: int = 0
+    description: str
+    category: str                # "pre_game" | "live" | "post_game" | "scheduled"
+    target_table: str
+    trigger_endpoint: str        # relative path to POST to trigger, e.g. "/v1/internal/pipelines/daily-player-stats"
     # The trigger route takes ?date=YYYY-MM-DD (a backfill). Most do; the live,
     # lineup-alerts and playoffs routes run for "now" only.
-    accepts_date: bool = False
+    accepts_date: bool
     # The Run button posts ?force=true: the route skips a cron tick with nothing
     # to do (availability, news-claims), and an operator's Run should still run.
     force_on_run: bool = False
-
-
-class QualityRunEntry(ApiModel):
-    """Summary of a data quality run."""
-
-    run_id: str
-    status: str
-    started_at: str
-    completed_at: Optional[str] = None
-    duration_seconds: Optional[float] = None
-    total_checks: int = 0
-    passed_checks: int = 0
-    failed_checks: int = 0
-    triggered_by: Optional[str] = None
-    error_message: Optional[str] = None
-
-
-class QualityCheckEntry(ApiModel):
-    """Single failed/errored quality check entry."""
-
-    check_name: str
-    status: str
-    severity: str
-    failures: int = 0
-    message: Optional[str] = None
-    duration_ms: Optional[int] = None
-
-
-class JobRun(ApiModel):
-    """One run of a job of gofer's: a call of the service that does the work."""
-
-    id: str
-    job_name: str
-    triggered_at: datetime
-    duration_seconds: float
-    result: Literal["success", "failure"]
-    http_status: Optional[int] = None   # None: it got no answer
-    attempts: int
-    why: Optional[str] = None           # why it failed, in a few fixed words
-    request: Optional[str] = None       # the X-Correlation-ID it was sent with, which both services' logs have
+    cron_job: Optional[str] = None            # gofer job that fires it
+    depends_on: list[str] = Field(default_factory=list)
+    allow_concurrent: bool = False
+    espn_gated: bool = False                  # post-game: waits for ESPN's scoring period to flip
+    earliest_run_time_cst: Optional[str] = None   # post-game: "HH:MM" wall-clock gate
+    # pre-game: minutes before first tip, the settings default resolved; None for any other category
+    pre_game_window_minutes: Optional[int] = None
+    is_running: bool = False
 
 
 class DashboardStatusData(ApiModel):
     """Data payload for the dashboard status endpoint."""
 
-    pipelines: list[PipelineHealthEntry]
+    pipelines: list[PipelineInfo]
     recent_jobs: list[PipelineJobInfo]
-    quality_latest: Optional[QualityRunEntry] = None
-    recent_quality_runs: list[QualityRunEntry] = Field(default_factory=list)
-    quality_failed_checks: list[QualityCheckEntry] = Field(default_factory=list)
-    job_runs: list[JobRun] = Field(default_factory=list)
 
 
 class DashboardStatusResponse(ApiModel):
@@ -170,69 +125,6 @@ class FreshnessResponse(ApiModel):
     data: FreshnessData
 
 
-class PipelineInfo(ApiModel):
-    """What the registry says about one pipeline: its config, as the page shows it."""
-
-    name: str                    # registry key, the URL segment
-    display_name: str
-    description: str
-    category: str
-    target_table: str
-    trigger_endpoint: str
-    accepts_date: bool
-    force_on_run: bool = False                # the Run button posts ?force=true (the route skips idle ticks)
-    cron_job: Optional[str] = None            # gofer job that fires it
-    depends_on: list[str] = Field(default_factory=list)
-    allow_concurrent: bool = False
-    espn_gated: bool = False                  # post-game: waits for ESPN's scoring period to flip
-    earliest_run_time_cst: Optional[str] = None   # post-game: "HH:MM" wall-clock gate
-    # pre-game: minutes before first tip, the settings default resolved; None for any other category
-    pre_game_window_minutes: Optional[int] = None
-    is_running: bool = False
-
-
-class PipelineRunEntry(ApiModel):
-    """One run that ended (services/pipeline_runs.py)."""
-
-    id: str
-    started_at: datetime
-    completed_at: datetime
-    status: RunStatus
-    duration_seconds: Optional[float] = None
-    records_processed: Optional[int] = None   # of a run that worked
-    why: Optional[str] = None                 # why it didn't, in a few fixed words: the kind of error it was
-
-
-class RunsSummary(ApiModel):
-    """Over the runs returned (a window, newest first), not all time, but for last_success_at."""
-
-    total: int
-    succeeded: int
-    failed: int
-    not_ready: int
-    success_rate: Optional[float] = None          # succeeded / (succeeded + failed); None with neither
-    median_duration_seconds: Optional[float] = None   # of the successful runs
-    max_duration_seconds: Optional[float] = None      # of the successful runs
-    last_success_at: Optional[datetime] = None    # all time: a window of failures is not "never"
-    oldest_started_at: Optional[datetime] = None  # how far back the window reaches
-
-
-class PipelineRunsData(ApiModel):
-    pipeline: PipelineInfo
-    runs: list[PipelineRunEntry]                  # newest first
-    summary: RunsSummary
-    limit: int
-    fetched_at: datetime
-
-
-class PipelineRunsResponse(ApiModel):
-    """Response for GET /v1/dashboard/pipelines/{name}/runs."""
-
-    status: str
-    message: str
-    data: PipelineRunsData
-
-
 class QualityCheckInfo(ApiModel):
     """A quality check as it is defined in code: what it asserts and what it guards."""
 
@@ -250,89 +142,17 @@ class QualityCheckInfo(ApiModel):
     sql: str                     # the assertion: it counts the offending rows
 
 
-class QualityCheckRow(QualityCheckInfo):
-    """A check with its result in each run of the window."""
-
-    # Aligned with `QualityOverviewData.runs` (newest first): passed | failed |
-    # error, or None where that run did not include the check.
-    results: list[Optional[str]]
-
-
-class QualityOverviewData(ApiModel):
-    runs: list[QualityRunEntry]          # newest first
-    checks: list[QualityCheckRow]        # catalogue order: structural, then timing
-    limit: int
-    fetched_at: datetime
-
-
-class QualityOverviewResponse(ApiModel):
+class QualityChecksResponse(ApiModel):
     """Response for GET /v1/dashboard/quality."""
 
     status: str
     message: str
-    data: QualityOverviewData
+    data: list[QualityCheckInfo]         # catalogue order: structural, consistency, then timing
 
 
-class QualityCheckOutcome(ApiModel):
-    """One check's result in one run, with its definition when it still exists."""
-
-    check_name: str
-    status: str                  # passed | failed | error
-    severity: str
-    failures: int = 0
-    message: Optional[str] = None
-    details: Optional[dict] = None
-    duration_ms: Optional[int] = None
-    definition: Optional[QualityCheckInfo] = None  # None: the check has since been removed
-
-
-class QualityRunDetailData(ApiModel):
-    run: QualityRunEntry
-    checks: list[QualityCheckOutcome]    # what needs a look first: errors, failures, then passes
-    older_run_id: Optional[str] = None   # the run before this one, by start time
-    newer_run_id: Optional[str] = None
-    fetched_at: datetime
-
-
-class QualityRunDetailResponse(ApiModel):
-    """Response for GET /v1/dashboard/quality/runs/{run_id}."""
+class PlayerNamesResponse(ApiModel):
+    """Response for GET /v1/dashboard/players."""
 
     status: str
     message: str
-    data: QualityRunDetailData
-
-
-class SchedulerBucket(ApiModel):
-    """One job's runs in one column of the scheduler timeline, counted."""
-
-    job_name: str
-    start: datetime              # the column's first moment (naive UTC, as the runs' own times)
-    runs: int
-    failed: int
-    retried: int                 # succeeded, but not on the first attempt
-    first_triggered_at: datetime
-    last_triggered_at: datetime
-
-
-class SchedulerRunsData(ApiModel):
-    """Gofer job runs over a chosen window, for the scheduler timeline."""
-
-    hours: int
-    # Newest first. Up to six hours: every run in the window. Past that (`buckets`
-    # is set): only the runs a mark can open, which are each column's newest and
-    # its newest few that failed or were retried.
-    runs: list[JobRun]
-    # Past six hours: every run in the window, counted per job and column. A
-    # day of 5-second polls is too many rows to carry, and is drawn as columns.
-    buckets: Optional[list[SchedulerBucket]] = None
-    bucket_seconds: Optional[int] = None   # a column's width; set with `buckets`
-    truncated: bool              # `runs` was cut at the cap: the oldest are missing
-    fetched_at: datetime
-
-
-class SchedulerRunsResponse(ApiModel):
-    """Response for GET /v1/dashboard/scheduler."""
-
-    status: str
-    message: str
-    data: SchedulerRunsData
+    data: dict[int, str]

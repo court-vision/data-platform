@@ -9,7 +9,6 @@ import pytest
 
 from api.v1 import dashboard
 from pipelines import PIPELINE_REGISTRY
-from schemas.dashboard import QualityCheckOutcome, QualityRunEntry
 from services import freshness_service
 from datetime import date
 from decimal import Decimal
@@ -27,7 +26,6 @@ from services.data_quality_service import (
     NO_DAILY_RUN,
     STRUCTURAL_CHECKS,
     TIMING_CHECKS,
-    DataQualityService,
     _json_safe,
     timing_check_name,
     timing_expectation,
@@ -46,10 +44,8 @@ class TestCatalogue:
     def test_names_are_unique(self):
         assert len(BY_NAME) == len(CORE_SQL_CHECKS)
 
-    def test_the_service_lists_them_structural_then_consistency_then_timing(self):
-        assert DataQualityService().checks() == (
-            STRUCTURAL_CHECKS + CONSISTENCY_CHECKS + TIMING_CHECKS
-        )
+    def test_they_are_listed_structural_then_consistency_then_timing(self):
+        assert CORE_SQL_CHECKS == STRUCTURAL_CHECKS + CONSISTENCY_CHECKS + TIMING_CHECKS
 
     @pytest.mark.parametrize("check", CORE_SQL_CHECKS, ids=lambda c: c.name)
     def test_a_check_guards_a_table_some_model_declares(self, check):
@@ -205,49 +201,3 @@ class TestCheckInfo:
         sql = dashboard.quality_check_info(check).sql
         assert sql == sql.strip() and sql.upper().startswith("SELECT")
         assert not any(line.startswith("            ") for line in sql.splitlines()[:1])
-
-
-def _entry(run_id: str) -> QualityRunEntry:
-    return QualityRunEntry(run_id=run_id, status="success", started_at="2026-03-05T08:00:00")
-
-
-@pytest.mark.unit
-class TestMatrix:
-    CHECKS = (BY_NAME["player_game_stats_stat_ranges_valid"], BY_NAME["player_ownership_ran_for_last_game_night"])
-
-    def test_results_line_up_with_the_runs_newest_first(self):
-        runs = [_entry("new"), _entry("mid"), _entry("old")]
-        results = {
-            "player_game_stats_stat_ranges_valid": {"new": "passed", "mid": "passed", "old": "failed"},
-            "player_ownership_ran_for_last_game_night": {"mid": "error"},
-        }
-        ranges, ownership = dashboard.quality_matrix(self.CHECKS, runs, results)
-        assert ranges.results == ["passed", "passed", "failed"]
-        # A run that did not include the check is a gap, not a pass.
-        assert ownership.results == [None, "error", None]
-
-    def test_a_check_no_run_has_included_is_all_gaps(self):
-        rows = dashboard.quality_matrix(self.CHECKS, [_entry("a"), _entry("b")], {})
-        assert [row.results for row in rows] == [[None, None], [None, None]]
-
-    def test_no_runs_still_lists_every_check(self):
-        rows = dashboard.quality_matrix(CORE_SQL_CHECKS, [], {})
-        assert [row.name for row in rows] == [check.name for check in CORE_SQL_CHECKS]
-        assert all(row.results == [] for row in rows)
-
-
-def _outcome(name: str, status: str, severity: str) -> QualityCheckOutcome:
-    return QualityCheckOutcome(check_name=name, status=status, severity=severity)
-
-
-@pytest.mark.unit
-def test_outcomes_are_ordered_by_what_needs_a_look_first():
-    ordered = dashboard.order_outcomes([
-        _outcome("pass_a", "passed", "critical"),
-        _outcome("warn_fail", "failed", "warning"),
-        _outcome("pass_b", "passed", "warning"),
-        _outcome("crit_fail", "failed", "critical"),
-        _outcome("broken", "error", "warning"),
-    ])
-    # Could-not-run first, then failures critical before warning, then passes in run order.
-    assert [o.check_name for o in ordered] == ["broken", "crit_fail", "warn_fail", "pass_a", "pass_b"]

@@ -582,11 +582,6 @@
   tab-size: 2;
 }
 
-.preWrap {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* ---------------------------------------------------------------- key */
 
 /* Names each colour a chart uses: status never rides on colour alone. */
@@ -817,11 +812,6 @@
 
 .alignRight {
   text-align: right;
-}
-
-.lineBlock {
-  display: block;
-  margin-top: 4px;
 }
 
 /* A control with nowhere to go (the oldest run's Older). */

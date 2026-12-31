@@ -5,8 +5,7 @@ import { Link } from "react-router"
 import { Block, Rail } from "@/components/blocks"
 import { QualityMatrix, QualityMatrixKey } from "@/components/QualityMatrix"
 import { StatusBadge } from "@/components/StateBadge"
-import type { DashboardStatus } from "@/hooks/useDashboardStatus"
-import { latestResult, passedThroughout, QUALITY_LIMITS, type QualityLimit, type QualityOverview, type QualityRun } from "@/lib/quality"
+import { latestResult, passedThroughout, QUALITY_LIMITS, type QualityLimit, type QualityOutcome, type QualityOverview, type QualityRun } from "@/lib/quality"
 import { formatCentral, formatCentralLong, formatDuration, relativeTime } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "./sheet.module.css"
@@ -16,7 +15,7 @@ import d from "./data.module.css"
 interface Props {
   data: QualityOverview
   /** The latest run's failures, each with what it found. */
-  failed: DashboardStatus["quality_failed_checks"]
+  failed: readonly QualityOutcome[]
   limit: QualityLimit
   onLimit: (limit: QualityLimit) => void
   now: number
@@ -114,7 +113,7 @@ function RunsTable({ runs, now }: { runs: QualityRun[]; now: number }) {
                 </td>
                 <td className={`${s.num} ${entry.failed_checks > 0 ? s.bad : ""}`}>{entry.failed_checks}</td>
                 <td className={s.num}>{formatDuration(entry.duration_seconds)}</td>
-                <td className={s.muted}>{entry.triggered_by ?? "unknown"}</td>
+                <td className={s.muted}>{entry.triggered_by}</td>
               </tr>
             ))}
           </tbody>

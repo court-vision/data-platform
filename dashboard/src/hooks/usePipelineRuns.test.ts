@@ -1,21 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 
-import { pipelineRunsQuery } from "@/hooks/usePipelineRuns"
+import { pipelineRunsQuery, standingsQuery } from "@/hooks/usePipelineRuns"
 import { refreshAfterRun } from "@/hooks/useTriggerPipeline"
-import type { Schemas } from "@/lib/api"
+import type { PipelineRuns } from "@/lib/runs"
 
-type RunsData = Schemas["PipelineRunsData"]
-
-/** Enough of a payload to tell two apart. */
-function payload(name: string, limit: number): RunsData {
-  return { pipeline: { name }, runs: [], limit } as unknown as RunsData
-}
+const answer = (): PipelineRuns => ({ runs: [], last_success_at: null })
 
 describe("pipelineRunsQuery", () => {
   test("the window on screen stays there while another limit loads", () => {
     const client = new QueryClient()
-    const fifty = payload("player_game_stats", 50)
+    const fifty = answer()
     client.setQueryData(pipelineRunsQuery("player_game_stats", 50).queryKey, fifty)
     const observer = new QueryObserver(client, { ...pipelineRunsQuery("player_game_stats", 50), enabled: false })
     expect(observer.getCurrentResult().data).toBe(fifty)
@@ -29,7 +24,7 @@ describe("pipelineRunsQuery", () => {
 
   test("another pipeline's runs never stand in", () => {
     const client = new QueryClient()
-    client.setQueryData(pipelineRunsQuery("player_game_stats", 50).queryKey, payload("player_game_stats", 50))
+    client.setQueryData(pipelineRunsQuery("player_game_stats", 50).queryKey, answer())
     const observer = new QueryObserver(client, { ...pipelineRunsQuery("player_game_stats", 50), enabled: false })
 
     observer.setOptions({ ...pipelineRunsQuery("lineup_alerts", 50), enabled: false })
@@ -54,18 +49,19 @@ describe("refreshAfterRun", () => {
     return { seen, stop: observer.subscribe(() => {}) }
   }
 
-  test("refetches the pipeline's own page, at whatever limit, and the Overview", async () => {
+  test("refetches the pipeline's own page, at whatever limit, and both that the Data page has", async () => {
     const client = new QueryClient()
     const page = watch(client, pipelineRunsQuery("player_game_stats", 100).queryKey)
     const overview = watch(client, ["dashboard", "status"])
+    const standings = watch(client, standingsQuery.queryKey)
     const services = watch(client, ["dashboard", "services"])
 
     await refreshAfterRun(client)
 
     // The page used to stay on the pre-run state until its next poll, 30s on.
     expect(page.seen.fetches).toBe(1)
-    expect(overview.seen.fetches).toBe(1)
+    expect([overview.seen.fetches, standings.seen.fetches]).toEqual([1, 1])
     expect(services.seen.fetches).toBe(0) // a run does not change what is deployed
-    for (const { stop } of [page, overview, services]) stop()
+    for (const { stop } of [page, overview, standings, services]) stop()
   })
 })

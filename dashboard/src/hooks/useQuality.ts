@@ -1,9 +1,13 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { apiFetch, retryUnlessMissing, type Schemas } from "@/lib/api"
+import { every, retryRead, retryUnlessMissing } from "@/lib/api"
+import { askQualityOverview, askQualityRun } from "@/lib/quality"
 import { useSignedIn } from "@/lib/session"
 
 export const QUALITY_REFETCH_MS = 60_000
+
+/** After a read that was cut off: the database is busy, and the page asks again by itself, later. */
+const AFTER_CUT_OFF_MS = 5 * 60_000
 
 /** Every quality query: what a finished run of the checks invalidates. */
 export const QUALITY_KEY = ["dashboard", "quality"] as const
@@ -11,23 +15,20 @@ export const QUALITY_KEY = ["dashboard", "quality"] as const
 export function qualityOverviewQuery(limit: number) {
   return queryOptions({
     queryKey: [...QUALITY_KEY, "overview", limit] as const,
-    queryFn: async () =>
-      (await apiFetch<Schemas["QualityOverviewResponse"]>(`/v1/dashboard/quality?limit=${limit}`)).data,
-    refetchInterval: QUALITY_REFETCH_MS,
+    queryFn: () => askQualityOverview(limit),
+    refetchInterval: every(QUALITY_REFETCH_MS, AFTER_CUT_OFF_MS),
     // A new limit is a new key; the window on screen stays while it loads.
     placeholderData: (previous) => previous,
-    retry: retryUnlessMissing,
+    retry: retryRead,
   })
 }
 
 export function qualityRunQuery(runId: string) {
   return queryOptions({
     queryKey: [...QUALITY_KEY, "run", runId] as const,
-    queryFn: async () =>
-      (await apiFetch<Schemas["QualityRunDetailResponse"]>(`/v1/dashboard/quality/runs/${encodeURIComponent(runId)}`)).data,
-    // A finished run never changes; one still running is worth watching, and
-    // either may gain a newer neighbour.
-    refetchInterval: (query) => (query.state.data?.run.status === "running" ? 15_000 : QUALITY_REFETCH_MS),
+    queryFn: () => askQualityRun(runId),
+    // A run never changes, but it may gain a newer neighbour.
+    refetchInterval: every(QUALITY_REFETCH_MS, AFTER_CUT_OFF_MS),
     retry: retryUnlessMissing,
   })
 }
@@ -38,8 +39,8 @@ export function useQualityOverview(limit: number) {
   return useQuery({ ...qualityOverviewQuery(limit), enabled: signedIn })
 }
 
-/** One run: every check's outcome. */
-export function useQualityRun(runId: string) {
+/** One run: how every check went. Nothing is asked for while there is none to ask about. */
+export function useQualityRun(runId: string | undefined) {
   const signedIn = useSignedIn()
-  return useQuery({ ...qualityRunQuery(runId), enabled: signedIn })
+  return useQuery({ ...qualityRunQuery(runId ?? ""), enabled: signedIn && runId !== undefined })
 }

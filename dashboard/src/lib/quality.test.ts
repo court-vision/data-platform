@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import type { AskTotals, Kept, Total } from "typestry/metrics"
 
+import { ApiError } from "@/lib/api"
 import {
+  askQualityOverview,
+  askQualityRun,
   checksForPipeline,
   countOutcomes,
-  extraDetails,
   failedThroughout,
   failingStreak,
   groupChecks,
@@ -12,12 +15,14 @@ import {
   passedThroughout,
   resultLabel,
   sampleCell,
-  sampleRows,
   summarizeLatest,
   type CheckResult,
   type QualityCheckRow,
   type QualityOutcome,
 } from "@/lib/quality"
+import { playMoxie, stopPlaying } from "@/test-helpers"
+
+afterEach(stopPlaying)
 
 function check(overrides: Partial<QualityCheckRow> = {}): QualityCheckRow {
   return {
@@ -41,7 +46,7 @@ function outcome(overrides: Partial<QualityOutcome> = {}): QualityOutcome {
     severity: "critical",
     failures: 0,
     message: null,
-    details: null,
+    sample: [],
     duration_ms: 3,
     definition: null,
     ...overrides,
@@ -89,7 +94,7 @@ test("latestResult skips runs that left the check out", () => {
 })
 
 test("resultLabel says it in words", () => {
-  expect(["passed", "failed", "error", null].map(resultLabel)).toEqual(["passed", "failed", "could not run", "not in this run"])
+  expect((["passed", "failed", "error", null] as const).map(resultLabel)).toEqual(["passed", "failed", "could not run", "not in this run"])
 })
 
 describe("groupChecks", () => {
@@ -126,39 +131,94 @@ test("countOutcomes splits one run's failures by severity", () => {
   ).toEqual({ total: 3, passed: 1, criticalFailing: 1, warningFailing: 1 })
 })
 
-test("extraDetails drops what the row already shows", () => {
-  expect(extraDetails(outcome({ details: { failures: 37 } }))).toBeNull()
-  expect(extraDetails(outcome({ details: { error: "relation does not exist" } }))).toEqual({ error: "relation does not exist" })
-  expect(extraDetails(outcome())).toBeNull()
+test("a sampled cell is shown as text, a missing one as a dash", () => {
+  expect([sampleCell("PHX"), sampleCell(-1), sampleCell(0), sampleCell(null), sampleCell(undefined)]).toEqual(["PHX", "-1", "0", "—", "—"])
 })
 
-describe("sampleRows", () => {
-  const SAMPLE = [
-    { player: "Devin Booker", season_row: "2026-04-08", season_gp: 63, games_logged: 64, gap: -1 },
-    { player: "New Guy", season_row: null, season_gp: 0, games_logged: 1, gap: -1 },
-  ]
+/** Three runs, of two checks but the last, which was of one. */
+const RUNS = [
+  { id: "new", at: "2026-12-30T12:00:00Z", by: "dashboard", went: { ranges: "failed", orphans: "broke" } },
+  { id: "mid", at: "2026-12-30T09:00:00Z", by: "schedule", went: { ranges: "ok", orphans: "ok" } },
+  { id: "old", at: "2026-12-29T09:00:00Z", by: "schedule", went: { ranges: "ok" } },
+]
 
-  test("the offending rows a failed check kept, columns in the query's order", () => {
-    const sample = sampleRows(outcome({ details: { failures: 24, sample: SAMPLE } }))
-    expect(sample?.columns).toEqual(["player", "season_row", "season_gp", "games_logged", "gap"])
-    expect(sample?.rows).toHaveLength(2)
+/** Stands in for moxie with the points of those, and for our API with the checks' definitions. */
+function play(points: Partial<Kept>[] = [], names: Record<string, string> = {}, path = "") {
+  const totals = (ask: AskTotals): Partial<Total>[] =>
+    ask.by_labels!.includes("by")
+      ? RUNS.map(({ id, at, by, went }) => {
+          const checks = Object.values(went)
+          const ok = checks.filter((one) => one === "ok").length
+          return { labels: { run: id, by }, ok, failed: checks.length - ok, first: at, last: at, mean: 2000 }
+        }).reverse()
+      : RUNS.filter(({ at }) => at >= ask.since && (!ask.until || at < ask.until)).flatMap(({ id, went }) =>
+          Object.entries(went).map(([subject, one]) => ({ subject, labels: { run: id, broke: one === "broke" ? "yes" : "" }, ok: one === "ok" ? 1 : 0, failed: one === "ok" ? 0 : 1 })),
+        )
+  return playMoxie(
+    {
+      totals: (ask) => ({ read: "points", since: ask.since, until: "", totals: totals(ask).map((one) => ({ ok: 0, refused: 0, failed: 0, last_day: "", ...one })) }),
+      points: (ask) => ({
+        since: ask.since, until: "",
+        points: points.map((one) => ({ id: "p", at: ask.since, service: "data-platform", metric: "quality.check", subject: "ranges", outcome: "ok", stands_for: 1, value: 0, ...one })),
+      }),
+    },
+    { "/v1/dashboard/quality": [check({ name: "ranges", severity: "critical" }), check({ name: "orphans", severity: "warning" }), check({ name: "added" })], [`/v1/dashboard/players?${path}`]: names },
+  )
+}
+
+describe("askQualityOverview", () => {
+  test("every check as defined, with its result in each of the newest runs", async () => {
+    play()
+    const { runs, checks } = await askQualityOverview(20)
+    expect(checks.map(({ name, results }) => [name, results])).toEqual([
+      ["ranges", ["failed", "passed", "passed"]],
+      ["orphans", ["error", "passed", null]],
+      ["added", [null, null, null]],
+    ])
+    expect(runs[0]).toEqual({
+      run_id: "new", status: "failed", started_at: "2026-12-30T12:00:00Z", duration_seconds: 4, total_checks: 2, passed_checks: 0, failed_checks: 2, triggered_by: "dashboard",
+    })
+    expect(runs.map((run) => [run.run_id, run.status])).toEqual([["new", "failed"], ["mid", "success"], ["old", "success"]])
   })
 
-  test("nothing when there is no sample, or it is not a list of records", () => {
-    expect(sampleRows(outcome({ details: { failures: 3 } }))).toBeNull()
-    expect(sampleRows(outcome({ details: { failures: 3, sample: [] } }))).toBeNull()
-    expect(sampleRows(outcome({ details: { failures: 3, sample: "oops" } }))).toBeNull()
-    expect(sampleRows(outcome({ details: { failures: 3, sample: [1, [2]] } }))).toBeNull()
-    expect(sampleRows(outcome())).toBeNull()
+  test("only the runs asked for are looked at", async () => {
+    const asked = play()
+    expect((await askQualityOverview(2)).runs).toHaveLength(2)
+    expect(asked.map(({ body }) => (body as AskTotals).since).at(-1)).toBe("2026-12-30T09:00:00Z")
+  })
+})
+
+describe("askQualityRun", () => {
+  test("what needs a look comes first, with the names of the players in the rows it found", async () => {
+    const rows = [{ season_gp: 63, player_id: 1641705 }, { season_gp: 0, player_id: 7 }]
+    const asked = play(
+      [
+        { subject: "gone", detail: { ms: 3 } },
+        { subject: "ranges", outcome: "failed", value: 24, why: "out of range", detail: { ms: 12, sample: rows } },
+        { subject: "orphans", outcome: "failed", value: undefined, why: "the check itself broke: OperationalError", labels: { broke: "yes" } },
+        { subject: "added", outcome: "ok" },
+      ],
+      { 1641705: "Victor Wembanyama" },
+      "ids=1641705&ids=7",
+    )
+    const { run, checks, older_run_id, newer_run_id } = await askQualityRun("mid")
+    expect([run.run_id, older_run_id, newer_run_id]).toEqual(["mid", "old", "new"])
+    expect(checks.map((one) => [one.check_name, one.status, one.severity, one.failures, one.duration_ms])).toEqual([
+      ["orphans", "error", "warning", 1, null],
+      ["ranges", "failed", "critical", 24, 12],
+      ["added", "passed", "critical", 0, null],
+      ["gone", "passed", "warning", 0, 3],
+    ])
+    expect(checks[1].sample).toEqual([{ player_id: 1641705, player: "Victor Wembanyama", season_gp: 63 }, { player_id: 7, player: null, season_gp: 0 }])
+    expect([checks[1].definition?.name, checks[3].definition]).toEqual(["ranges", null])
+    expect(asked.at(-1)?.body).toMatchObject({ labels: { run: "mid" }, since: "2026-12-30T09:00:00Z", until: "2026-12-30T09:01:04.000Z" })
   })
 
-  test("the sample is the table's to show, so the key/value details leave it out", () => {
-    expect(extraDetails(outcome({ details: { failures: 24, sample: SAMPLE } }))).toBeNull()
-    expect(extraDetails(outcome({ details: { failures: 24, sample_error: "timeout" } }))).toEqual({ sample_error: "timeout" })
-  })
-
-  test("a cell is shown as text, a missing one as a dash", () => {
-    expect([sampleCell("PHX"), sampleCell(-1), sampleCell(0), sampleCell(null), sampleCell(undefined)]).toEqual(["PHX", "-1", "0", "—", "—"])
+  test("a run that isn't there any more is a 404", async () => {
+    play()
+    const error = await askQualityRun("long-gone").catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(404)
   })
 })
 

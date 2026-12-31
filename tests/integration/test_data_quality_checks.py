@@ -23,9 +23,8 @@ from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from cv_core.db.models.teams import Team
-from pipelines import PIPELINE_REGISTRY
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
-from services.data_quality_service import TIMING_CHECKS, DataQualityService, SQLQualityCheck
+from services.data_quality_service import CORE_SQL_CHECKS, TIMING_CHECKS, DataQualityService, SQLQualityCheck
 from services.pre_game_schedule import load_teams
 
 
@@ -644,7 +643,7 @@ class TestDailyTimingChecks:
     @pytest.mark.parametrize("pipeline", ["season_history", "game_start_times"])
     def test_a_pipeline_with_no_run_to_expect_has_no_check(self, pipeline):
         """season_history is run by hand once a year, and game_start_times in the check's own hour: a daily check failed them."""
-        assert not [check for check in DataQualityService().checks() if check.pipeline == pipeline]
+        assert not [check for check in CORE_SQL_CHECKS if check.pipeline == pipeline]
 
 
 # ---------------------------------------------------------------------------
@@ -653,42 +652,26 @@ class TestDailyTimingChecks:
 
 
 @pytest.mark.integration
-class TestARunReadBack:
-    """What the points of a run say, as the Quality pages read it."""
+class TestARun:
+    """What a run says it found. That each check of it is a point is tests/unit/test_quality_run.py's."""
 
     MINUTES = "player_game_stats_non_negative_minutes"
 
-    def test_every_check_of_a_run(self, proxy):
+    def test_every_check(self, integration_db):
         _seed_clean_data()
-        service = DataQualityService()
-        run, results = service.run_checks(triggered_by="test")
-        assert len(results) == EXPECTED_CHECK_COUNT
-
-        stored = service.get_run(run.id)
-        assert {check["check_name"]: check for check in stored["checks"]} == {
-            result.check_name: result.as_dict() for result in results}
-        assert (stored["status"], stored["total_checks"], stored["passed_checks"], stored["triggered_by"]) == (
+        run, results = DataQualityService().run_checks(triggered_by="test")
+        assert [result.check_name for result in results] == [check.name for check in CORE_SQL_CHECKS]
+        assert {result.status for result in results} == {"passed"}
+        assert (run.status, run.total_checks, run.passed_checks, run.triggered_by) == (
             "success", EXPECTED_CHECK_COUNT, EXPECTED_CHECK_COUNT, "test")
-        assert service.get_run("not-a-run") is None
 
-    def test_a_failed_and_a_broken_one(self, proxy):
+    def test_a_failed_and_a_broken_one(self, integration_db):
         _seed_clean_data()
         PlayerGameStats.update(min=-3).execute()
         service = DataQualityService()
         service._checks["broken"] = SQLQualityCheck("broken", "warning", "SELECT nothing FROM nowhere", "unused")
-        run, results = service.run_checks([self.MINUTES, "broken"])
+        run, (minutes, broken) = service.run_checks([self.MINUTES, "broken"])
 
-        stored = service.get_run(run.id)
-        assert (stored["status"], stored["failed_checks"], stored["passed_checks"]) == ("failed", 2, 0)
-        found = {check["check_name"]: (check["status"], check["failures"], check["severity"]) for check in stored["checks"]}
-        assert found == {self.MINUTES: ("failed", results[0].failures, "critical"), "broken": ("error", 1, "warning")}
-        assert service.results_for_runs([run.id]) == {self.MINUTES: {run.id: "failed"}, "broken": {run.id: "error"}}
-
-    def test_the_newest_run_comes_first(self, proxy):
-        _seed_clean_data()
-        service = DataQualityService()
-        first, _ = service.run_checks([self.MINUTES], triggered_by="test-1")
-        second, _ = service.run_checks([self.MINUTES], triggered_by="test-2")
-        assert [(run["run_id"], run["triggered_by"]) for run in service.list_runs(limit=10)] == [
-            (second.id, "test-2"), (first.id, "test-1")]
-        assert [run["run_id"] for run in service.list_runs(limit=1)] == [second.id]
+        assert (run.status, run.failed_checks, run.passed_checks) == ("failed", 2, 0)
+        assert (minutes.status, minutes.severity) == ("failed", "critical") and minutes.failures > 0
+        assert (broken.status, broken.failures, broken.severity) == ("error", 1, "warning")

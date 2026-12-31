@@ -1,19 +1,126 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import type { AskPoints, AskTotals, Kept, Total } from "typestry/metrics"
 
-import { chartGeometry, columnPath, formatRate, niceMax, parseLimit, roveIndex, sentryHref, stackHeights, tickLabel, ticks, type PipelineRun } from "@/lib/runs"
+import {
+  askPipelineRuns, askStandings, chartGeometry, columnPath, CUT_OFF, formatRate, niceMax, parseLimit, roveIndex, runOf, sentryHref, stackHeights, summarizeRuns, tickLabel,
+  ticks,
+} from "@/lib/runs"
+import { aRun as run, playMoxie, stopPlaying } from "@/test-helpers"
 
-function run(overrides: Partial<PipelineRun> = {}): PipelineRun {
-  return {
-    id: "r",
-    started_at: "2026-03-05T12:00:00",
-    completed_at: "2026-03-05T12:00:12",
-    status: "success",
-    duration_seconds: 12,
-    records_processed: 240,
-    why: null,
-    ...overrides,
-  }
+afterEach(stopPlaying)
+
+const point = (overrides: Partial<Kept> = {}): Kept => ({
+  id: "p", at: "2026-12-30T09:00:12.500Z", service: "data-platform", metric: "pipeline.run", subject: "news_feed", outcome: "ok", stands_for: 1, value: 12_500, ...overrides,
+})
+
+describe("runOf", () => {
+  test("a point is made as its run ends, and names it as Sentry and the logs do", () => {
+    expect(runOf(point({ detail: { run: "8f2c", records: 240 } }))).toEqual({
+      id: "8f2c", started_at: "2026-12-30T09:00:00.000Z", completed_at: "2026-12-30T09:00:12.500Z", status: "success", duration_seconds: 12.5, records_processed: 240, why: null,
+    })
+    expect(runOf(point()).id).toBe("p") // the first ones have no run
+  })
+
+  test("a source that isn't in yet is no failure, and a run that was cut off is one", () => {
+    const [early, cut, failed] = [
+      point({ outcome: "refused", why: "its source isn't in yet" }),
+      point({ outcome: "refused", why: CUT_OFF, value: undefined }),
+      point({ outcome: "failed", why: "HTTPError" }),
+    ].map(runOf)
+    expect([early.status, cut.status, failed.status]).toEqual(["not_ready", "failed", "failed"])
+    expect([cut.duration_seconds, cut.started_at, failed.why]).toEqual([null, "2026-12-30T09:00:12.500Z", "HTTPError"])
+  })
+})
+
+/** Stands in for moxie with these points, the newest first, and these days. */
+function play(points: Kept[], days: Partial<Total>[] = []) {
+  const goes = (ask: AskPoints | AskTotals, { subject, outcome }: Partial<Kept & Total>) =>
+    (!ask.subject || subject === ask.subject) && (!ask.outcomes || ask.outcomes.includes(outcome!))
+  return playMoxie({
+    points: (ask) => {
+      const its = points.filter((one) => goes(ask, one))
+      return { since: ask.since, until: "", points: (ask.each ? its.filter((one, i) => its.findIndex((other) => other.subject === one.subject) === i) : its).slice(0, ask.limit) }
+    },
+    totals: (ask) => ({
+      read: "days", since: ask.since, until: "",
+      totals: days.filter((one) => goes(ask, one) && one.last_day! >= ask.since.slice(0, 10)).map((one) => ({ ok: 0, refused: 0, failed: 0, last_day: "", ...one })),
+    }),
+  })
 }
+
+describe("askPipelineRuns", () => {
+  test("its newest runs, and when it last went well", async () => {
+    const asked = play([point({ id: "b", outcome: "failed", at: "2026-12-30T10:00:00Z" }), point({ id: "a" }), point({ id: "other", subject: "availability" })])
+    const { runs, last_success_at } = await askPipelineRuns("news_feed", 50)
+    expect(runs.map(({ id }) => id)).toEqual(["b", "a"])
+    expect(last_success_at).toBe("2026-12-30T09:00:12.500Z")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("with none among them that went well, the last one that did is looked for, and then only its day is known", async () => {
+    const failed = Array.from({ length: 3 }, (_, i) => point({ id: `f${i}`, outcome: "failed", at: "2026-12-30T10:00:00Z" }))
+    play([...failed, point()])
+    expect((await askPipelineRuns("news_feed", 2)).last_success_at).toBe("2026-12-30T09:00:12.500Z")
+    play(failed, [{ subject: "news_feed", outcome: "ok", ok: 3, last_day: "2026-10-02" }])
+    expect((await askPipelineRuns("news_feed", 2)).last_success_at).toBe("2026-10-02T12:00:00Z")
+    play(failed)
+    expect((await askPipelineRuns("news_feed", 2)).last_success_at).toBeNull()
+  })
+})
+
+describe("askStandings", () => {
+  test("each pipeline's newest run, when it last went well, and how often it failed since", async () => {
+    const asked = play(
+      [
+        point({ subject: "odds", outcome: "failed", at: "2026-12-30T10:00:00Z", why: "HTTPError" }),
+        point({ subject: "news_feed" }),
+        point({ subject: "odds", at: "2026-12-29T10:00:00Z" }),
+      ],
+      [
+        { subject: "news_feed", outcome: "ok", ok: 90, last_day: "2026-12-30" },
+        { subject: "news_feed", outcome: "failed", failed: 4, last_day: "2026-12-30" },
+        { subject: "odds", outcome: "ok", ok: 9, last_day: "2026-12-29" },
+        { subject: "odds", outcome: "failed", failed: 2, last_day: "2026-12-30" },
+      ],
+    )
+    const { news_feed: news, odds, ...others } = await askStandings()
+    expect(others).toEqual({})
+    expect([news.newest.status, news.last_success_at, news.error_streak]).toEqual(["success", "2026-12-30T09:00:12.500Z", 0])
+    expect([odds.newest.why, odds.last_success_at, odds.error_streak]).toEqual(["HTTPError", "2026-12-29T10:00:00Z", 2])
+    // Only of the one that isn't well: how often since
+    const since = asked.filter(({ what }) => what === "totals").map(({ body }) => body as AskTotals).filter(({ subject }) => subject)
+    expect(since.map((ask) => [ask.subject, ask.outcomes, ask.since])).toEqual([["odds", ["failed"], "2026-12-29T10:00:00Z"]])
+  })
+
+  test("one that last ran more than 30 days ago is known by the day", async () => {
+    play([], [
+      { subject: "playoffs", outcome: "ok", ok: 40, last_day: "2026-06-20" },
+      { subject: "playoffs", outcome: "failed", failed: 1, last_day: "2026-06-21" },
+      { subject: "awards", outcome: "refused", refused: 1, last_day: "2026-06-22" },
+    ])
+    const { playoffs, awards } = await askStandings()
+    expect([playoffs.newest.status, playoffs.newest.started_at, playoffs.last_success_at]).toEqual(["failed", "2026-06-21T12:00:00Z", "2026-06-20T12:00:00Z"])
+    expect([awards.newest.status, awards.last_success_at]).toEqual(["not_ready", null])
+  })
+})
+
+describe("summarizeRuns", () => {
+  test("the rate leaves out the runs whose source wasn't in, and the times are of those that went well", () => {
+    const summary = summarizeRuns([
+      run({ status: "not_ready", duration_seconds: 1 }), run({ status: "failed", duration_seconds: 400 }), run({ duration_seconds: 20 }),
+      run({ duration_seconds: 10, started_at: "2026-03-03T07:00:00Z" }),
+    ])
+    expect(summary).toEqual({
+      total: 4, failed: 1, not_ready: 1, success_rate: 2 / 3, median_duration_seconds: 15, max_duration_seconds: 20, oldest_started_at: "2026-03-03T07:00:00Z",
+    })
+  })
+
+  test("no runs, or none that ended, have no rate and no times", () => {
+    const nothing = { success_rate: null, median_duration_seconds: null, max_duration_seconds: null }
+    expect(summarizeRuns([])).toMatchObject({ total: 0, oldest_started_at: null, ...nothing })
+    expect(summarizeRuns([run({ status: "not_ready" })])).toMatchObject({ total: 1, ...nothing })
+  })
+})
 
 describe("niceMax", () => {
   test.each([

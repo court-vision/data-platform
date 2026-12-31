@@ -44,11 +44,3 @@ class DataQualityRunResponse(BaseModel):
     data: DataQualityRunDetail
 
     model_config = ConfigDict(use_enum_values=True)
-
-
-class DataQualityRunListResponse(BaseModel):
-    status: ApiStatus
-    message: str
-    data: list[DataQualityRunInfo]
-
-    model_config = ConfigDict(use_enum_values=True)

@@ -1,11 +1,19 @@
-import type { PipelineHealth } from "@/hooks/useDashboardStatus"
+import type { Schemas } from "@/lib/api"
+import type { Standing } from "@/lib/runs"
+
+/** A pipeline as the registry has it, and whether it runs right now. */
+export type PipelineInfo = Schemas["PipelineInfo"]
+
+/** And how it stands: null when it never ran. */
+export interface PipelineHealth extends PipelineInfo {
+  standing: Standing | null
+}
 
 export type PipelineState = "running" | "failed" | "not_ready" | "success" | "never"
 
-/** What it takes to run a pipeline from a button: the Data page's rows and the
- * detail page's PipelineInfo both have these six. */
+/** What it takes to run a pipeline from a button. */
 export type Runnable = Pick<
-  PipelineHealth,
+  PipelineInfo,
   "name" | "display_name" | "is_running" | "trigger_endpoint" | "accepts_date" | "force_on_run"
 >
 
@@ -28,7 +36,7 @@ export function runUrl(pipeline: Runnable, date?: string): string {
  */
 export function pipelineState(pipeline: PipelineHealth): PipelineState {
   if (pipeline.is_running) return "running"
-  return pipeline.last_status ?? "never"
+  return pipeline.standing?.newest.status ?? "never"
 }
 
 export type CategoryKey = "live" | "pre_game" | "post_game" | "scheduled"

@@ -1,6 +1,5 @@
-import type { PipelineHealth } from "@/hooks/useDashboardStatus"
 import { needsALook, type TableFreshness } from "@/lib/freshness"
-import { groupByCategory, pipelineState, type Category, type PipelineState } from "@/lib/pipelines"
+import { groupByCategory, pipelineState, type Category, type PipelineHealth, type PipelineState } from "@/lib/pipelines"
 
 /** A pipeline with the tables it writes. */
 export interface PipelineRow {
@@ -26,7 +25,10 @@ export function pipelineGroups(pipelines: PipelineHealth[], tables: readonly Tab
       const written = tables.filter((table) => table.pipelines.some((writer) => writer.name === pipeline.name))
       return { pipeline, state, tables: written, trouble: state === "failed" || written.some(needsALook) }
     })
-    const lastRunAt = of.reduce<string | null>((newest, { last_run_at: at }) => (at && (!newest || at > newest) ? at : newest), null)
+    const lastRunAt = of.reduce<string | null>((newest, { standing }) => {
+      const at = standing?.newest.started_at
+      return at && (!newest || at > newest) ? at : newest
+    }, null)
     return { ...category, rows, trouble: rows.filter((row) => row.trouble), lastRunAt }
   })
 }

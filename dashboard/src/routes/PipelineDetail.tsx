@@ -6,22 +6,24 @@ import { PipelineChecks } from "@/components/PipelineChecks"
 import { RunPipelineButton } from "@/components/RunPipelineButton"
 import { usePageContext } from "@/components/shell/pageContext"
 import { StatusBadge } from "@/components/StateBadge"
+import { useDashboardStatus } from "@/hooks/useDashboardStatus"
 import { useNow } from "@/hooks/useNow"
 import { RUNS_REFETCH_MS, usePipelineRuns } from "@/hooks/usePipelineRuns"
-import { ApiError } from "@/lib/api"
-import { CATEGORIES } from "@/lib/pipelines"
-import { CUT_OFF, formatRate, LIMITS, parseLimit, sentryHref, statusWord, type Limit, type PipelineInfo, type PipelineRun, type RunsSummary } from "@/lib/runs"
+import { CATEGORIES, type PipelineInfo } from "@/lib/pipelines"
+import { CUT_OFF, formatRate, LIMITS, parseLimit, sentryHref, statusWord, summarizeRuns, type Limit, type PipelineRun, type PipelineRuns } from "@/lib/runs"
 import { formatCentral, formatCentralLong, formatDuration, relativeTime } from "@/lib/time"
 import s from "@/components/sheet.module.css"
 
+/** One pipeline: what the registry says about it, and its runs, which moxie keeps. Either shows without the other. */
 export function PipelineDetail() {
   const { name = "" } = useParams()
   const [params, setParams] = useSearchParams()
   const limit = parseLimit(params.get("limit"))
   const now = useNow()
+  const status = useDashboardStatus()
   const query = usePipelineRuns(name, limit)
-  const data = query.data
-  const missing = query.error instanceof ApiError && query.error.status === 404
+  const pipeline = status.data?.pipelines.find((one) => one.name === name)
+  const missing = status.data !== undefined && !pipeline
   usePageContext(missing ? "Not found" : name)
   const limitRail = <LimitRail limit={limit} onChange={(size) => setParams(size === 50 ? {} : { limit: String(size) })} />
 
@@ -29,57 +31,57 @@ export function PipelineDetail() {
     return <Lost title={`No pipeline called ${name}`} back={{ to: "/data", label: "Back to the data" }} />
   }
 
+  const parts = [
+    ["the pipeline", status],
+    ["its runs", query],
+  ] as const
   return (
     <Page>
       <Head
         back={{ to: "/data", label: "Data" }}
-        title={data ? data.pipeline.display_name : name}
+        title={pipeline?.display_name ?? name}
         chips={
-          data && (
+          pipeline && (
             <>
-              <Tag>{categoryLabel(data.pipeline.category)}</Tag>
-              {data.pipeline.is_running && <StatusBadge status="running" />}
+              <Tag>{categoryLabel(pipeline.category)}</Tag>
+              {pipeline.is_running && <StatusBadge status="running" />}
             </>
           )
         }
         meta={<span>{name}</span>}
-        sub={data?.pipeline.description}
+        sub={pipeline?.description}
         actions={
           <>
-            {data && <RunPipelineButton pipeline={data.pipeline} />}
+            {pipeline && <RunPipelineButton pipeline={pipeline} />}
             <RefreshNote updatedAt={query.dataUpdatedAt} fetching={query.isFetching} now={now} intervalMs={RUNS_REFETCH_MS} />
           </>
         }
       />
 
-      {query.error && (
-        <Notice>
-          Could not refresh: {query.error.message}
-          {data && " Showing the last good data."}
-        </Notice>
+      {parts.map(
+        ([what, { data, error }]) =>
+          error && (
+            <Notice key={what}>
+              Could not refresh {what}: {error.message}
+              {data && " Showing the last good data."}
+            </Notice>
+          ),
       )}
 
-      {!data ? (
-        <>
-          {/* This limit's fetch failed with nothing to stand in for it. Another
-              limit may still be cached, and these are the way back to it. */}
-          {query.error && <Block title="Runs" right={limitRail} />}
-          <SheetSkeleton label="Loading pipeline" />
-        </>
+      {query.data && <SummaryTiles data={query.data} now={now} />}
+      {pipeline && <Facts pipeline={pipeline} />}
+      {query.data ? (
+        <Block title="Duration" note={`the last ${query.data.runs.length} runs, oldest on the left`} right={limitRail}>
+          <DurationChart runs={query.data.runs} />
+        </Block>
+      ) : query.error ? (
+        // Another limit may still be cached, and these are the way back to it.
+        <Block title="Runs" right={limitRail} />
       ) : (
-        <>
-          <SummaryTiles summary={data.summary} now={now} />
-          <Facts pipeline={data.pipeline} />
-
-          <Block title="Duration" note={`the last ${data.runs.length} runs, oldest on the left`} right={limitRail}>
-            <DurationChart runs={data.runs} />
-          </Block>
-
-          <PipelineChecks pipeline={data.pipeline.name} />
-
-          <RunsTable runs={data.runs} now={now} />
-        </>
+        <SheetSkeleton label="Loading the runs" />
       )}
+      <PipelineChecks pipeline={name} />
+      {query.data && <RunsTable runs={query.data.runs} now={now} />}
     </Page>
   )
 }
@@ -125,7 +127,8 @@ function Facts({ pipeline }: { pipeline: PipelineInfo }) {
   )
 }
 
-function SummaryTiles({ summary, now }: { summary: RunsSummary; now: number }) {
+function SummaryTiles({ data: { runs, last_success_at: lastSuccessAt }, now }: { data: PipelineRuns; now: number }) {
+  const summary = summarizeRuns(runs)
   const rate = summary.success_rate
   const rateTone: Tone = rate == null ? "quiet" : rate >= 0.9 ? "up" : rate >= 0.5 ? "warn" : "down"
   return (
@@ -136,9 +139,9 @@ function SummaryTiles({ summary, now }: { summary: RunsSummary; now: number }) {
         { label: "Median duration", value: formatDuration(summary.median_duration_seconds), note: summary.max_duration_seconds != null ? `max ${formatDuration(summary.max_duration_seconds)}` : "" },
         {
           label: "Last success",
-          value: summary.last_success_at ? relativeTime(summary.last_success_at, now) : "never",
-          tone: summary.last_success_at ? undefined : "down",
-          note: summary.last_success_at ? formatCentral(summary.last_success_at) : "",
+          value: lastSuccessAt ? relativeTime(lastSuccessAt, now) : "never",
+          tone: lastSuccessAt ? undefined : "down",
+          note: lastSuccessAt ? formatCentral(lastSuccessAt) : "",
         },
       ]}
     />

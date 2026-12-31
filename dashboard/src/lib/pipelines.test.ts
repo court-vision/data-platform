@@ -1,43 +1,31 @@
 import { describe, expect, test } from "bun:test"
 
-import type { PipelineHealth } from "@/hooks/useDashboardStatus"
-import { groupByCategory, pipelineState, summarize } from "@/lib/pipelines"
+import { groupByCategory, pipelineState, summarize, type PipelineHealth } from "@/lib/pipelines"
+import type { PipelineRun } from "@/lib/runs"
+import { aPipeline, aRun } from "@/test-helpers"
 
 function pipeline(overrides: Partial<PipelineHealth> = {}): PipelineHealth {
-  return {
-    name: "player_game_stats",
-    display_name: "Player Game Stats",
-    category: "post_game",
-    trigger_endpoint: "/v1/internal/pipelines/daily-player-stats",
-    last_run_at: "2026-09-21T07:04:11",
-    last_status: "success",
-    last_duration_seconds: 12.5,
-    last_records_processed: 240,
-    last_success_at: "2026-09-21T07:04:23",
-    is_running: false,
-    error_streak: 0,
-    accepts_date: true,
-    force_on_run: false,
-    ...overrides,
-  }
+  return aPipeline("player_game_stats", overrides)
 }
+
+const after = (status: PipelineRun["status"]) => pipeline({ standing: { ...aPipeline("any").standing!, newest: aRun({ status }) } })
 
 describe("pipelineState", () => {
   test("running wins over the previous run's failure", () => {
-    expect(pipelineState(pipeline({ is_running: true, last_status: "failed" }))).toBe("running")
+    expect(pipelineState({ ...after("failed"), is_running: true })).toBe("running")
   })
 
-  test("failed and success follow last_status", () => {
-    expect(pipelineState(pipeline({ last_status: "failed" }))).toBe("failed")
+  test("failed and success follow the newest run", () => {
+    expect(pipelineState(after("failed"))).toBe("failed")
     expect(pipelineState(pipeline())).toBe("success")
   })
 
   test("a source that isn't in yet is its own state, not a failure", () => {
-    expect(pipelineState(pipeline({ last_status: "not_ready" }))).toBe("not_ready")
+    expect(pipelineState(after("not_ready"))).toBe("not_ready")
   })
 
   test("no run at all is `never`, not a failure", () => {
-    expect(pipelineState(pipeline({ last_status: null, last_run_at: null }))).toBe("never")
+    expect(pipelineState(pipeline({ standing: null }))).toBe("never")
   })
 })
 
@@ -61,10 +49,10 @@ describe("groupByCategory", () => {
 test("summarize counts each pipeline once, and one that is not ready as neither healthy nor failing", () => {
   const summary = summarize([
     pipeline(),
-    pipeline({ last_status: "failed" }),
+    after("failed"),
     pipeline({ is_running: true }),
-    pipeline({ last_status: null, last_run_at: null }),
-    pipeline({ last_status: "not_ready" }),
+    pipeline({ standing: null }),
+    after("not_ready"),
   ])
   expect(summary).toEqual({ total: 5, healthy: 1, failing: 1, running: 1, neverRun: 1 })
 })
