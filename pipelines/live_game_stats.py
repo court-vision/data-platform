@@ -33,7 +33,7 @@ from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
 from cv_core.db.models.nba.games import Game, season_for, season_type_for
-from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot
+from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot, clock_seconds
 from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
@@ -189,10 +189,17 @@ def game_state(stored: Mapping, box: Mapping) -> dict:
     return state
 
 
+# How long a period is, in seconds
+REGULATION_PERIOD, OVERTIME = 12 * 60, 5 * 60
+
+
 def _being_played(state: Mapping) -> bool:
-    """Whether a period is under way. The box score also marks five a side before the tip (the starters), through
-    each break (whoever was on when the period ended) and after the final, and nobody is on the court then."""
-    return state["game_status"] == 2 and state.get("game_clock") not in (None, "", "PT00M00.00S")
+    """Whether the clock of a period has started and not run out. The box score also marks five a side before the tip
+    (the starters), after the final, and through each break: whoever was on when the period ended, while the clock says
+    0:00 and then all of the next period. Nobody is on the court then."""
+    left = clock_seconds(state.get("game_clock"))
+    whole = REGULATION_PERIOD if (state.get("period") or 0) <= 4 else OVERTIME
+    return state["game_status"] == 2 and left is not None and 0 < left < whole
 
 
 def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:

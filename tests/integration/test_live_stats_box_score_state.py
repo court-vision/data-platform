@@ -137,10 +137,10 @@ def test_a_row_and_its_snapshot_carry_the_box_scores_clock_and_score(integration
 
 
 def test_a_row_says_who_is_on_the_court_while_a_period_is_played(integration_db):
-    def lines(status: int, clock: str, *on: int) -> dict:
+    def lines(status: int, clock: str, *on: int, period: int = 2) -> dict:
         players = [_player(BRUNSON, "Jalen Brunson", 14), _player(HART, "Josh Hart", 6)]
         # The box score writes the mark as "1" or "0"
-        return _box(status, 2, clock, 49, 51, [{**p, "oncourt": "1" if p["personId"] in on else "0"} for p in players])
+        return _box(status, period, clock, 49, 51, [{**p, "oncourt": "1" if p["personId"] in on else "0"} for p in players])
 
     def on_court() -> set[int]:
         return {row.player_id for row in LivePlayerStats.select().where(LivePlayerStats.on_court)}
@@ -157,6 +157,19 @@ def test_a_row_says_who_is_on_the_court_while_a_period_is_played(integration_db)
     feed.boxes[KNICKS] = lines(2, "PT00M00.00S", HART)          # the last five stay marked through a break
     feed.poll("2026-03-05T01:05:00")
     assert on_court() == set()
+
+    for period, whole, begun in ((3, "PT12M00.00S", "PT11M52.00S"), (5, "PT05M00.00S", "PT04M58.00S")):
+        feed.boxes[KNICKS] = lines(2, whole, HART, period=period)       # which soon has the next period's clock
+        feed.poll(f"2026-03-05T01:1{period}:00")
+        assert on_court() == set()
+
+        feed.boxes[KNICKS] = lines(2, begun, BRUNSON, period=period)    # and then it starts
+        feed.poll(f"2026-03-05T01:1{period}:05")
+        assert on_court() == {BRUNSON}
+
+    feed.boxes[KNICKS] = lines(2, "PT05M00.00S", HART, period=4)        # five minutes left is no break in the fourth
+    feed.poll("2026-03-05T01:16:00")
+    assert on_court() == {HART}
 
     feed.boxes[KNICKS] = lines(3, "PT00M00.00S", HART)          # and after the final
     feed.poll("2026-03-05T01:30:00")
