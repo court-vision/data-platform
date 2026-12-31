@@ -16,7 +16,7 @@ from schemas.projections import AdjustmentEntry
 
 
 class DigestReason(ApiModel):
-    rule: str = Field(description="note_due | status_changed | new_item | teammate_change | minutes_gap | rank_gap")
+    rule: str = Field(description="note_due | long_absence | status_changed | new_item | teammate_change | minutes_gap | rank_gap")
     text: str
 
 
