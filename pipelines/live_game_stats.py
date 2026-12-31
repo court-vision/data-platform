@@ -190,7 +190,8 @@ def game_state(stored: Mapping, box: Mapping) -> dict:
 
 
 def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:
-    """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats.
+    """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats,
+    and whether the box score has him on the court (`on_court`).
 
     With `appearances`, a player the box score marks as played (`played` "1") with no time on the
     clock is kept too, with `min` 0: the game log's rule (a player sent on for a dead ball has
@@ -247,6 +248,7 @@ def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:
                     # a DNP.
                     "min": int(seconds // 60),
                     **player_stats,
+                    "on_court": str(player_data.get("oncourt") or "").strip() == "1",
                 }
             )
     return lines
@@ -315,6 +317,8 @@ def store_game(game_id: str, game_date: date, state: Mapping, lines: list[dict],
                     "period": state.get("period") or None,
                     "game_clock": state.get("game_clock") or None,
                     "game_status": state["game_status"],
+                    # The box score names five a side before the tip too, the starters
+                    "on_court": line["on_court"] and state["game_status"] == 2,
                 }
                 for line in lines
             ],

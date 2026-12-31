@@ -147,6 +147,8 @@ class LiveSheetLine(Message):
     fg3a: int
     ftm: int
     fta: int
+    on_court: Optional[bool] = None
+    """on the court when the box score was last read, while his game is in play"""
     last_updated: Optional[str]
     """when the line was written, which every run does: UTC, written without an offset"""
 

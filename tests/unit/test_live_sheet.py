@@ -25,7 +25,7 @@ def _line(player_id, name, fpts, at):
         "player_id": player_id, "espn_id": player_id + 1, "player_name": name, "game_id": "0022500901",
         "game_status": 2, "period": 3, "game_clock": "PT04M10.00S", "fpts": fpts, "pts": 20, "reb": 9,
         "ast": 3, "stl": 1, "blk": 4, "tov": 2, "min": 27, "fgm": 8, "fga": 15, "fg3m": 1, "fg3a": 4,
-        "ftm": 3, "fta": 4, "last_updated": at,
+        "ftm": 3, "fta": 4, "on_court": True, "last_updated": at,
     }
     return tuple(values[f] for f in LINE_FIELDS)
 

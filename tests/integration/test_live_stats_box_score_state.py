@@ -136,6 +136,36 @@ def test_a_row_and_its_snapshot_carry_the_box_scores_clock_and_score(integration
     assert (snapshot.home_team, snapshot.away_team) == ("NYK", "BOS")
 
 
+def test_a_row_says_who_is_on_the_court_while_the_game_is_in_play(integration_db):
+    def lines(status: int, clock: str, *on: int) -> dict:
+        players = [_player(BRUNSON, "Jalen Brunson", 14), _player(HART, "Josh Hart", 6)]
+        # The box score writes the mark as "1" or "0"
+        return _box(status, 2, clock, 49, 51, [{**p, "oncourt": "1" if p["personId"] in on else "0"} for p in players])
+
+    def on_court() -> set[int]:
+        return {row.player_id for row in LivePlayerStats.select().where(LivePlayerStats.on_court)}
+
+    feed = Feed()
+    feed.boxes[KNICKS] = lines(2, "PT04M41.00S", BRUNSON)
+    feed.poll("2026-03-05T01:00:00")
+    assert on_court() == {BRUNSON}
+
+    feed.boxes[KNICKS] = lines(2, "PT04M20.00S", HART)          # a substitution
+    feed.poll("2026-03-05T01:00:05")
+    assert on_court() == {HART}
+
+    feed.boxes[KNICKS] = lines(3, "PT00M00.00S", HART)          # the last five stay marked after the final
+    feed.poll("2026-03-05T01:30:00")
+    assert on_court() == set()
+
+    feed.boxes[KNICKS] = lines(2, "PT00M04.00S", HART)          # and a line nothing writes any more lets go of him
+    feed.poll("2026-03-05T01:31:00")
+    assert on_court() == {HART}
+    with freeze_time("2026-03-05T02:31:00"):
+        LivePlayerStats.finalize_stale_by_time(GAME_DATE, stale_minutes=30)
+    assert on_court() == set()
+
+
 def test_a_game_is_final_from_its_box_scores_final_and_settles_from_then(integration_db):
     feed = Feed()
     feed.boxes[KNICKS] = _box(2, 4, "PT00M08.00S", 108, 106, [_player(BRUNSON, "Jalen Brunson", 30)])

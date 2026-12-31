@@ -40,10 +40,12 @@ def test_ids_stay_named(doc):
 
 @pytest.mark.api
 def test_the_sheets_fields_are_always_there(doc):
-    """The live wire passes a line on through its own build's type, so what a line has is never left out."""
+    """The live wire passes a line on through its own build's type, so what a line has is never left out. A field
+    that came later (`on_court`) may be missing: a build of the wire from before it leaves it out."""
+    came_later = {"LiveSheetLine": {"on_court"}}
     for name in ("LiveSheet", "LiveSheetGame", "LiveSheetLine"):
         message = doc["components"]["schemas"][name]
-        assert set(message["required"]) == set(message["properties"])
+        assert set(message["required"]) == set(message["properties"]) - came_later.get(name, set())
 
 
 @pytest.mark.api
