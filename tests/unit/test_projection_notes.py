@@ -10,10 +10,10 @@ from typestry import features
 from cv_core.nba_calendar import EASTERN
 from cv_core.db.models.nba import PlayerProjection, ProjectionAdjustment
 from schemas.projections import NoteChange, NoteSave
-from services import projection_notes as notes
-from services.engine_client import TriedNote
-from services.projection_notes import eastern
-from services.projection_shapes import LINE_KEYS
+from services.facts import projection_notes as notes
+from services.clients.engine_client import TriedNote
+from services.facts.projection_notes import eastern
+from services.facts.projection_shapes import LINE_KEYS
 from tests import engine_standin
 from tests.features_fakes import answered
 from tests.season_facts import Facts, Line, Note, Prior

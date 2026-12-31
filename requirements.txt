@@ -35,7 +35,7 @@ tzdata==2025.3
 nba_api==1.9.0
 brotli==1.1.0
 curl_cffi==0.17.1
-# Reads the NBA's injury report PDFs (pipelines/extractors/nba_injury_report.py).
+# Reads the NBA's injury report PDFs (sources/nba_injury_report.py).
 # Pure Python; its own needs (charset-normalizer, cryptography) are pinned below.
 pdfminer.six==20260107
 
@@ -61,9 +61,9 @@ requests==2.33.0
 six==1.17.0
 urllib3==2.7.0
 yarl==1.22.0
-# What the features service and the backend take and answer, as types generated from their own code (services/service_client.py)
+# What the features service and the backend take and answer, as types generated from their own code (services/clients/service_client.py)
 typestry @ https://github.com/court-vision/typestry/archive/a3aa06a4d7a6e582f5f2b62d23864c190b0eeda9.tar.gz
-# What we measure, sent to the metrics proxy (services/ops_checks.py, services/price_checks.py). It takes its messages from
+# What we measure, sent to the metrics proxy (services/checks/ops_checks.py, services/checks/price_checks.py). It takes its messages from
 # typestry too, so the pin above has to be a commit that has the `metrics` contract
 metrics-client @ https://github.com/court-vision/moxie/archive/d0f2c1b80a06f6db3b97efaa47d05749551f4828.tar.gz#subdirectory=clients/python
 # What this service and the backend both need, the tables both use among it. Its own

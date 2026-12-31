@@ -1,8 +1,8 @@
-"""services.database_hardware against Postgres: that it reads a file of its machine for us, and says so when there is none."""
+"""services.checks.database_hardware against Postgres: that it reads a file of its machine for us, and says so when there is none."""
 
 import pytest
 
-from services import database_hardware
+from services.checks import database_hardware
 
 pytestmark = pytest.mark.integration
 

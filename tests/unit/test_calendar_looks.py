@@ -1,5 +1,5 @@
 """
-services/calendar_looks.py: when preseason-market and playoffs are next due (backend migration 0075).
+services/steps/calendar_looks.py: when preseason-market and playoffs are next due (backend migration 0075).
 Each looks only inside its stretch of the calendar, and outside it once at the stretch's start (or,
 with no postseason it can see, once a month).
 """
@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from services import calendar_looks as looks
+from services.steps import calendar_looks as looks
 
 pytestmark = pytest.mark.unit
 
@@ -60,7 +60,7 @@ def test_a_look_reads_the_night_just_played(now, postseason):
 def test_every_look_lands_on_a_morning_that_runs():
     """A look set inside or before a stretch lands inside it: the routes never wake for nothing there."""
     from cv_core.nba_calendar import nba_date_et
-    from pipelines.gates import preseason_market_window
+    from services.facts.gates import preseason_market_window
 
     now, mornings = utc(2026, 12, 18, 9, 50), 0
     while True:

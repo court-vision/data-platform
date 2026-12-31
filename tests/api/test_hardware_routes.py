@@ -8,7 +8,7 @@ from peewee import OperationalError
 
 import main
 import main_public
-from services import database_hardware
+from services.checks import database_hardware
 
 pytestmark = pytest.mark.api
 

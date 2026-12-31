@@ -1,12 +1,12 @@
 """
-A player's games ahead in the stretches a reader takes in (services/stretches.py).
+A player's games ahead in the stretches a reader takes in (services/facts/stretches.py).
 """
 
 from __future__ import annotations
 
 import pytest
 
-from services.stretches import stretches
+from services.facts.stretches import stretches
 
 pytestmark = pytest.mark.unit
 

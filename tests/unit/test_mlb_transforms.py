@@ -1,11 +1,11 @@
-"""Baseball's facts from ESPN's rows (pipelines/transformers/mlb.py)."""
+"""Baseball's facts from ESPN's rows (services/facts/transformers/mlb.py)."""
 
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from cv_core.db.models.mlb.games import FINAL, OFF, ON, TO_COME
-from pipelines.transformers import mlb
+from services.facts.transformers import mlb
 
 pytestmark = pytest.mark.unit
 

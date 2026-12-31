@@ -13,8 +13,8 @@ import responses
 from structlog.testing import capture_logs
 from typestry import features
 
-from services.engine_client import EngineClient, PricedNight
-from services.projection_shapes import LINE_KEYS
+from services.clients.engine_client import EngineClient, PricedNight
+from services.facts.projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.unit
 

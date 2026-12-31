@@ -4,7 +4,7 @@ Availability page schemas: the availability pipeline's dark-week scorecard.
 For each scratch (a player the box score lists inactive), when our verdict
 called him out against when ESPN fantasy's own status flipped, and every false
 out (out at the tip, active in the box score). Built by replaying the resolver
-over nba.availability_reports (services/availability_scorecard.py, which says
+over nba.availability_reports (services/facts/availability_scorecard.py, which says
 what each outcome means).
 """
 

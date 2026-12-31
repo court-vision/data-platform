@@ -3,7 +3,7 @@ nba.night_lines (migration 0088): every player's projected and actual line for
 a night, whole, and the steps the projection was built in.
 
 A line is a list of figures in one fixed order, `FIGURES` in
-services/model_lines.py: fantasy points, minutes, then the twelve stats. It is
+services/pages/model_lines.py: fantasy points, minutes, then the twelve stats. It is
 what he does if he plays; `chance` is that he does. `steps` holds one such list
 after each step of the model, in the order of the night's `ModelScore.steps`.
 

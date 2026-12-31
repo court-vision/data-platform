@@ -4,7 +4,7 @@ that is on and every one after it.
 
 Three requests, two of them small, and rows that say nothing new are left alone, so it can run every hour: how a player is
 today changes until kickoff. What happened comes from nflverse at night (`pipelines/nfl_stats.py`), and which of the two has
-the say on a column is `services/nfl_store.py`'s.
+the say on a column is `services/facts/nfl_store.py`'s.
 """
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ from datetime import datetime, timezone
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn_nfl import EspnNflExtractor
-from pipelines.transformers import nfl
-from services import nfl_store
+from sources.espn_nfl import EspnNflExtractor
+from services.facts.transformers import nfl
+from services.facts import nfl_store
 
 #: ESPN lists some 1,070 players at a lineup's positions. An answer with far fewer isn't the list, and going by it would take
 #: everybody else off his team

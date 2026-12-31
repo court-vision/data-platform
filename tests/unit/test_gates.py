@@ -1,5 +1,5 @@
 """
-Batch gate decisions (`pipelines/gates.py`).
+Batch gate decisions (`services/facts/gates.py`).
 
 Every test below names the defect it pins. The ESPN gate had five, and four of
 them were invisible in the old shape of the code because the decision was
@@ -13,7 +13,7 @@ from datetime import date, datetime, time
 
 import pytest
 
-from pipelines.gates import (
+from services.facts.gates import (
     CENTRAL,
     espn_batch_gate,
     espn_fallback_at,

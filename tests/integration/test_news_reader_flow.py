@@ -1,5 +1,5 @@
 """
-The news reader as the flows service runs it (services/news_reader_flow.py), against Postgres: when a look
+The news reader as the flows service runs it (services/steps/news_reader_flow.py), against Postgres: when a look
 runs it, when the next one is, and that a claim which moved a verdict brings the availability source's look.
 """
 
@@ -16,7 +16,7 @@ from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import Look
 from schemas.pipeline import PipelineResult
-from services import news_reader_flow
+from services.steps import news_reader_flow
 
 pytestmark = pytest.mark.integration
 

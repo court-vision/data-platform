@@ -36,8 +36,8 @@ from cv_core.db.models.nba.games import Game, season_type_for
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
-from pipelines.game_logs import (
+from sources import NBAApiExtractor
+from services.facts.game_logs import (
     LOADED_SEASON_TYPES,
     POSTSEASON_TYPES,
     SEASON_TYPE_PARAMS,

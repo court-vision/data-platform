@@ -16,7 +16,7 @@ from schemas.quality import (
     DataQualityRunDetail,
     DataQualityCheckResult,
 )
-from services.data_quality_service import DataQualityService
+from services.checks.data_quality_service import DataQualityService
 
 
 router = APIRouter(prefix="/quality", tags=["quality"])

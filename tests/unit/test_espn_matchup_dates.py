@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 from core.settings import settings
-from pipelines.extractors import espn as espn_mod
+from sources import espn as espn_mod
 from cv_core import schedule_service as ss
 
 

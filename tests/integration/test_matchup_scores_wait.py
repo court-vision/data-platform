@@ -1,6 +1,6 @@
 """
 The matchup scores wait for ESPN's nightly batch themselves (pipelines/daily_matchup_scores.py, and EspnDay in
-services/espn_watermark.py): what one run of a night's says at each hour, and when it has the night's own.
+services/facts/espn_watermark.py): what one run of a night's says at each hour, and when it has the night's own.
 """
 
 import json
@@ -18,7 +18,7 @@ from db.base import db
 from pipelines.context import UNASKED
 from pipelines.daily_matchup_scores import DailyMatchupScoresPipeline
 from schemas.common import ApiStatus
-from services import espn_watermark
+from services.facts import espn_watermark
 
 pytestmark = pytest.mark.integration
 

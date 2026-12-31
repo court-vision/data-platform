@@ -1,7 +1,7 @@
 """
 The pricing model's refits against Postgres: what the model-refit pipeline asks the engine and stores
 (pipelines/model_refit.py), and which stored version the engine is told to price from
-(services/model_versions.py). The engine is a stand-in; its fit, its gate and how it reads this table
+(services/facts/model_versions.py). The engine is a stand-in; its fit, its gate and how it reads this table
 are tested in the features repository.
 """
 
@@ -17,9 +17,9 @@ from db.models.nba import ModelScore, ModelVersion
 from pipelines import model_refit
 from pipelines.model_refit import ModelRefitPipeline
 from schemas.common import ApiStatus
-from services import model_versions
+from services.facts import model_versions
 from pipelines.context import UNASKED
-from services.model_versions import NoSuchVersion, NotNow
+from services.facts.model_versions import NoSuchVersion, NotNow
 from tests.features_fakes import StandIn
 from tests.schema import without
 

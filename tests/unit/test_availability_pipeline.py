@@ -32,8 +32,8 @@ from pipelines.availability import (
     report_opens,
     unmatched_names,
 )
-from pipelines.extractors.espn_injuries import EspnInjury
-from pipelines.extractors.nba_injury_report import (
+from sources.espn_injuries import EspnInjury
+from sources.nba_injury_report import (
     InjuryReport,
     NbaInjuryReportExtractor,
     ReportEntry,
@@ -41,7 +41,7 @@ from pipelines.extractors.nba_injury_report import (
     report_stamp,
     report_url,
 )
-from pipelines.transformers.availability import (
+from services.facts.transformers.availability import (
     ET,
     GameContext,
     Report,

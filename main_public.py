@@ -15,7 +15,7 @@ both processes are up, and nothing about the database.
 """
 
 # Apply NBA API patch early, before nba_api imports elsewhere
-import utils.patches  # noqa: F401 - imported for side effect (patches nba_api)
+import sources.patches  # noqa: F401 - imported for side effect (patches nba_api)
 
 import asyncio
 import time
@@ -36,7 +36,7 @@ from core.settings import settings
 from core.spa import DIST, EVERY_PATH, mount_dashboard
 from core.telemetry import init_sentry
 from db.base import close_db, init_db
-from services import database_hardware  # noqa: F401 - so that both processes say the same metrics (services/price_checks.py)
+from services.checks import database_hardware# noqa: F401 - so that both processes say the same metrics (services/checks/price_checks.py)
 from api.v1 import ai_spend, availability, by_hand, dashboard, measured, model_scores, projections, sign_in, webhooks
 
 # Sentry must be initialised before the app exists so its ASGI integration wraps it.

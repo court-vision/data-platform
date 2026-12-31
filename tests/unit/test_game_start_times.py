@@ -9,7 +9,7 @@ import requests
 from core.settings import settings
 from pipelines import game_start_times as gst
 from pipelines.context import PipelineContext
-from utils import nba_cdn
+from sources import nba_cdn
 
 SEASON = "2025-26"
 NBA_TEAMS = ("LAL", "GSW", "OKC", "HOU", "NYK")
@@ -168,7 +168,7 @@ def test_unknown_source_rejected(db, sources):
     assert sources.calls == {"cdn": 0, "static": 0}
 
 
-# ---- utils.nba_cdn ----------------------------------------------------------
+# ---- sources.nba_cdn ----------------------------------------------------------
 
 
 class _Resp:

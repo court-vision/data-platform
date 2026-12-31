@@ -45,8 +45,8 @@ from pipelines.daily_rankings import (
     stored_on as daily_rankings_stored_on,
     today_et as daily_rankings_today,
 )
-from pipelines.game_logs import GAME_HISTORY_FIRST_YEAR, SEASON_TYPE_PARAMS
-from pipelines.gates import tonight_since
+from services.facts.game_logs import GAME_HISTORY_FIRST_YEAR, SEASON_TYPE_PARAMS
+from services.facts.gates import tonight_since
 from pipelines.mlb_facts import SEASONS_FROM as BASEBALL_FROM
 from pipelines.news_claims import idle_reason as news_claims_idle_reason
 from schemas.pipeline import (
@@ -62,9 +62,10 @@ from schemas.pipeline import (
 )
 from schemas.common import ApiStatus
 from schemas.live_stats import LiveStatsResponse
-from services import live_games, model_tuning, post_game
-from services.flows_client import engine_told, poke_engine
-from services.nfl_facts import SEASONS_FROM as FOOTBALL_FROM
+from services.steps import live_games, post_game
+from services.facts import model_tuning
+from services.clients.flows_client import engine_told, poke_engine
+from services.facts.nfl_facts import SEASONS_FROM as FOOTBALL_FROM
 from cv_core.schedule_service import get_season_phase
 
 # Every pipeline can be run by hand here, from the ops dashboard's buttons or with curl. What runs them by
@@ -169,7 +170,7 @@ async def trigger_daily_matchup_scores(
     Pass ?date=YYYY-MM-DD to backfill a specific date.
 
     Direct trigger: the gate that waits for ESPN's nightly batch is the night's
-    (services/post_game.py), and doesn't hold a run from here.
+    (services/steps/post_game.py), and doesn't hold a run from here.
     """
     result = await run_pipeline("daily_matchup_scores", date_override=date)
     return PipelineResponse(
@@ -365,7 +366,7 @@ async def trigger_game_start_times(
     Loads the NBA schedule feed for settings.nba_season and upserts every
     regular-season game's tip-off time to nba.games. Used by the pre-game
     and post-game gates and the live games' list. The schedule source reads it daily by itself, as
-    ?source=cdn does (services/source_flow.py).
+    ?source=cdn does (services/steps/source_flow.py).
     """
     result = await run_pipeline(
         "game_start_times",
@@ -519,7 +520,7 @@ async def trigger_news(
 
     No gate: each run reads its share of the sources (pipelines/news_feed.py).
     What follows a stored item isn't started here: the news source's next look
-    (services/source_flow.py, every 5 minutes) finds what this run stored and
+    (services/steps/source_flow.py, every 5 minutes) finds what this run stored and
     passes it on.
     """
     result = await run_pipeline("news_feed")
@@ -545,7 +546,7 @@ async def trigger_news_claims(
     (pipelines/news_claims.py; NEWS_CLAIMS_LIVE=false keeps it in shadow).
 
     It answers when the run is done. The reader's own flow
-    (services/news_reader_flow.py) runs it as items come in, and again while
+    (services/steps/news_reader_flow.py) runs it as items come in, and again while
     a run left work; a verdict that a run from here moved is passed on by the
     availability source's next look.
     Each request costs a little, and nothing is asked without an OpenRouter
@@ -575,7 +576,7 @@ async def trigger_availability(
     Decides from the clock and the date's nba.games which sources are due (one
     query, no run row when none is) and polls only those; the rules are
     `due_sources` in pipelines/availability.py. The availability source's flow
-    does the same every 2 minutes (services/source_flow.py), and its next look
+    does the same every 2 minutes (services/steps/source_flow.py), and its next look
     passes on what a run from here moved.
     """
     due = await _availability_due(force)
@@ -1102,7 +1103,7 @@ async def trigger_playoffs(
     bracket's.
 
     Each postseason morning the calendar runs the two by itself
-    (services/calendar_flow.py).
+    (services/steps/calendar_flow.py).
     """
     result = await run_pipeline("playoff_bracket")
     _start_in_background(_run_and_tell("game_history", "the postseason's box scores were stored"))
@@ -1170,7 +1171,7 @@ async def trigger_preseason_market(
     has not rolled to the target season.
 
     Each day of the window the calendar runs the last two by itself, after
-    player-profiles' own time (services/calendar_flow.py). The response is the
+    player-profiles' own time (services/steps/calendar_flow.py). The response is the
     market run's.
     """
     options = {"league_id": league_id} if league_id is not None else None
@@ -1351,7 +1352,7 @@ async def trigger_daily_rankings(
     reads that projection) and ESPN's ranks that morning, into
     nba.daily_rankings.
 
-    A morning runs them by itself, from 03:15 ET (services/morning_flow.py);
+    A morning runs them by itself, from 03:15 ET (services/steps/morning_flow.py);
     this route is the same run on demand. Gates on the calendar and on the
     day (no run row): outside the regular season there is nothing to store, and
     once today's boards and ESPN's ranks are both in there is nothing to do. A
@@ -1377,7 +1378,7 @@ async def trigger_daily_rankings(
     Once the boards are stored, the model-score pipeline is started in the
     background: how the stored lines did on the nights since. Then what those
     nights call for, a refit of the model or a refit's trial, on the mornings
-    they call for one (services/model_tuning.py). Nothing waits for either, and
+    they call for one (services/facts/model_tuning.py). Nothing waits for either, and
     the next morning's run makes up for one that failed.
     """
     if not force:
@@ -1512,7 +1513,7 @@ async def trigger_analyst(
     user sees reads any of it.
 
     A morning runs it by itself, once the day's boards are stored
-    (services/morning_flow.py). This route is the same run on demand, and is
+    (services/steps/morning_flow.py). This route is the same run on demand, and is
     never a second bill: a player whose facts are the ones
     his last completed read saw is not read again. The run takes minutes, so
     the route answers at once unless `wait` is set; the reads show in the

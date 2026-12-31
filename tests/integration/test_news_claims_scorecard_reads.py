@@ -1,5 +1,5 @@
 """
-The news claims scorecard's reads against Postgres (services/news_claims_scorecard.py):
+The news claims scorecard's reads against Postgres (services/pages/news_claims_scorecard.py):
 the stored readings, the games, who played and the NBA report's rows in, the scorecard
 out. How one reading is graded is in tests/unit/test_news_claims_scorecard.py; this is
 the window, the result each reading is given, and what the report's lead is measured from.
@@ -26,9 +26,9 @@ from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
 from pipelines import news_claims
-from pipelines.transformers.news_claims import STATUSES
-from services import news_claims_scorecard
-from services.news_claims_scorecard import build_news_claims_scorecard
+from services.facts.transformers.news_claims import STATUSES
+from services.pages import news_claims_scorecard
+from services.pages.news_claims_scorecard import build_news_claims_scorecard
 
 pytestmark = pytest.mark.integration
 

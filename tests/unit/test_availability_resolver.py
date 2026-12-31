@@ -1,5 +1,5 @@
 """
-The availability resolver (pipelines.transformers.availability): pure, so every
+The availability resolver (services.facts.transformers.availability): pure, so every
 rule from the plan's § 2 is a list of reports in, one verdict out.
 """
 
@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from pipelines.transformers.availability import (
+from services.facts.transformers.availability import (
     GameContext,
     Report,
     StoredVerdict,

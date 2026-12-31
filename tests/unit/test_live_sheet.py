@@ -1,4 +1,4 @@
-"""The live sheet's shape (services/live_sheet.py): what the live wire streams.
+"""The live sheet's shape (services/facts/live_sheet.py): what the live wire streams.
 
 A line must read like the backend's GET /v1/live/players/today line, so a
 screen can lay a pushed line over the answer it holds; a game like a score
@@ -13,7 +13,7 @@ from datetime import date, datetime
 import pytest
 
 from schemas.live_stats import LiveSheet, LiveSheetGame, LiveSheetLine
-from services.live_sheet import GAME_FIELDS, LINE_FIELDS, sheet_from_rows
+from services.facts.live_sheet import GAME_FIELDS, LINE_FIELDS, sheet_from_rows
 
 pytestmark = pytest.mark.unit
 

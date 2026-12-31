@@ -26,9 +26,9 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import daily_rankings
 from pipelines.daily_rankings import SEASON_STATS_PIPELINE, DailyRankingsPipeline, stored_on
-from pipelines.extractors.espn import parse_draft_market_players
+from sources.espn import parse_draft_market_players
 from schemas.common import ApiStatus
-from services.valuation_client import DailyBoards
+from services.clients.valuation_client import DailyBoards
 from tests.features_fakes import day_boards, place
 
 pytestmark = pytest.mark.integration

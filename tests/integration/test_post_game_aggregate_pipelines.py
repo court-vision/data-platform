@@ -13,7 +13,7 @@ from cv_core.db.models.nba.team_stats import TeamStats
 from pipelines.player_rolling_stats import PlayerRollingStatsPipeline
 from pipelines.player_season_stats import PlayerSeasonStatsPipeline, season_totals
 from pipelines.team_stats import TeamStatsPipeline
-from pipelines.transformers import calculate_fantasy_points
+from services.facts.transformers import calculate_fantasy_points
 from schemas.common import ApiStatus
 
 
