@@ -34,7 +34,7 @@ tzdata==2025.3
 # NBA data
 nba_api==1.9.0
 brotli==1.1.0
-curl_cffi==0.7.4
+curl_cffi==0.17.1
 # Reads the NBA's injury report PDFs (pipelines/extractors/nba_injury_report.py).
 # Pure Python; its own needs (charset-normalizer, cryptography) are pinned below.
 pdfminer.six==20260107
@@ -47,7 +47,7 @@ sentry-sdk[fastapi]==2.68.1
 
 # Utilities
 attrs==25.4.0
-certifi==2025.10.5
+certifi==2026.11.20
 charset-normalizer==3.4.4
 click==8.3.0
 frozenlist==1.8.0
@@ -70,5 +70,5 @@ metrics-client @ https://github.com/court-vision/moxie/archive/d0f2c1b80a06f6db3
 # `cryptography` encrypts the stored provider credentials (cv_core.crypto).
 # Must stay version-matched with backend/requirements.txt: both services
 # decrypt the same usr.provider_connections rows.
-cv-core @ https://github.com/court-vision/cv-core/archive/f09caee50ba098006d84683c3f53c53bdd468a75.tar.gz
+cv-core @ https://github.com/court-vision/cv-core/archive/cc479443da3e6e175b7d2bb0a109c5bb514f9ee7.tar.gz
 cryptography==50.0.0

@@ -91,7 +91,6 @@ async def read(games: list[str]) -> LiveStatsResponse:
             data=LiveStatsData(
                 pipeline_name="live_game_stats",
                 status="skipped",
-                quiet=True,
                 duration_seconds=0.0,
                 **await _after(asked, standing),
             ),

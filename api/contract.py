@@ -26,7 +26,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from api.v1 import flows, live_games, live_plays, night_prices, pipelines
+from api.v1 import flows, live_games, live_plays, night_prices
 from cv_core.flows import Command
 from schemas.flows import COMMANDS
 from schemas.live_plays import LivePlaysResponse
@@ -48,7 +48,7 @@ def contract() -> dict[str, Any]:
         title="Court Vision data platform",
         version="1",
         description="What the data platform answers the services that call it, and what the live wire sends the browser.",
-        # An operation is named after its function: the reader's names come from it (trigger_live_stats).
+        # An operation is named after its function: the reader's names come from it (read_nba_games).
         generate_unique_id_function=lambda route: route.name,
         # One name is one type, whichever way it travels.
         separate_input_output_schemas=False,
@@ -56,9 +56,6 @@ def contract() -> dict[str, Any]:
     app.add_api_route("/v1/internal/live-games/{sport}", live_games.list_live_games, methods=["GET"],
                       response_model=LiveGamesResponse)
     app.add_api_route("/v1/internal/live-games/nba", live_games.read_nba_games, methods=["POST"],
-                      response_model=LiveStatsResponse)
-    # Gofer's clock names its games now. This is out of the contract once it does, and stays as a call by hand.
-    app.add_api_route("/v1/internal/pipelines/live-stats", pipelines.trigger_live_stats, methods=["POST"], deprecated=True,
                       response_model=LiveStatsResponse)
     app.add_api_route("/v1/internal/live-plays", live_plays.read_live_plays, methods=["POST"],
                       response_model=LivePlaysResponse)
