@@ -14,6 +14,7 @@ import requests  # noqa: TID251 ESPN's client
 
 from core.settings import settings
 from cv_core.espn_vocab import find_espn_team
+from cv_core.logging import get_logger
 from cv_core.resilience import (
     with_retry,
     espn_api_circuit,
@@ -49,6 +50,20 @@ def leagues_client(transport: Optional[httpx.BaseTransport] = None) -> httpx.Cli
 
 
 _leagues = leagues_client()
+log = get_logger("espn")
+
+
+def _asked(url: str, **how: Any) -> httpx.Response:
+    """ESPN's answer to a question about a league. The connections that are kept open end now and then, all at one moment. The
+    looks that were about to use them then failed together, which the circuit took for an ESPN that is down: nothing was
+    asked for a minute, about five times a day. So one that ended is asked again at once, over a new one."""
+    try:
+        return _leagues.get(url, **how)
+    except httpx.TimeoutException:
+        raise
+    except httpx.RequestError as ended:
+        log.info("espn_connection_ended", error=repr(ended))
+        return _leagues.get(url, **how)
 
 
 class ProviderAuthError(ClientError):
@@ -514,15 +529,15 @@ class ESPNExtractor(BaseExtractor):
         sign_in = {"Cookie": f"espn_s2={espn_s2 or ''}; SWID={swid or ''}"}
 
         try:
-            response = _leagues.get(
+            response = _asked(
                 ESPN_FANTASY_ENDPOINT.format(year, league_id),
                 params=params,
                 headers={**(headers or {}), **sign_in, **({"If-None-Match": etag} if etag else {})},
             )
         except httpx.TimeoutException:
             raise NetworkError("ESPN request timed out")
-        except httpx.RequestError:
-            raise NetworkError("ESPN connection failed")
+        except httpx.RequestError as exc:
+            raise NetworkError(f"ESPN connection failed ({type(exc).__name__})")
 
         if etag and response.status_code == 304:
             return LeagueAnswer(payload=None, etag=etag)
