@@ -1286,6 +1286,30 @@ def test_the_feed_before_and_now_and_what_counts_as_new():
     assert items[STAR][0].seen == NOW - timedelta(hours=4) and items[STAR][0].evidence["url"].endswith("/injury")
 
 
+def test_a_player_who_is_out_brings_the_news_of_his_injury_however_old(refs):
+    surgery = _news(STAR, "injury", "Star underwent surgery, to be re-evaluated in the spring", ago=timedelta(days=30))
+    _news(STAR, "injury", "Star underwent surgery, to be re-evaluated in the spring", ago=timedelta(days=31),
+          source="rotowire_rss")
+    _news(STAR, "performance", "Star scored 30", ago=timedelta(days=33))
+    _news(STARTER, "injury", "Starter rolled an ankle", ago=timedelta(days=30))
+    gathered = analyst_inputs.gather(SEASON, TODAY, NOW)
+    assert gathered.feed[STAR].verdict == "out" and STARTER not in gathered.feed
+    # last of his items, told once, and nothing new: it brings no read by itself
+    last = gathered.items[STAR][-1]
+    assert (last.ref, last.citable) == (surgery, True) and last.seen < gathered.since(STAR)
+    assert sum("surgery" in item.text for item in gathered.items[STAR]) == 1
+    assert not any("ankle" in item.text for item in gathered.items.get(STARTER, []))
+
+
+def test_the_day_espns_list_expects_him_back_goes_with_an_out_whoever_said_it(refs):
+    PlayerAvailability.update(expected_return=None, decided_by="nba_report").where(
+        PlayerAvailability.player == STAR).execute()
+    assert analyst_inputs.load_feed(TODAY)[STAR].expected_return is None
+    AvailabilityReport.create(player=STAR, game_date=TODAY, source="espn_injuries", status="out",
+                              expected_return=AHEAD[2], confidence=80)
+    assert analyst_inputs.load_feed(TODAY)[STAR].expected_return == AHEAD[2]
+
+
 # ---- the digest -----------------------------------------------------------------------------------
 
 

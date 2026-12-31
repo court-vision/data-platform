@@ -403,8 +403,8 @@ def test_the_box_scores_inactive_list_is_final_before_the_tip(night):
     assert (row.reason, row.detail, row.previous_verdict) == ("INACTIVE_INJURY", "Left Hamstring; Strain", "day_to_day")
     assert verdict(BRUNSON) is None and verdict(TATUM) is None
     assert tick.skips == {}
-    # player_injuries gets the box score's word, not its code for a body part.
-    assert injury_rows()[HART] == ("Out", None, "Left Hamstring; Strain")
+    # player_injuries gets the box score's word, and for its code the body part ESPN's list names.
+    assert injury_rows()[HART] == ("Out", "Hamstring", "Left Hamstring; Strain")
 
 
 def test_a_box_score_not_up_yet_is_skipped_and_a_dead_feed_costs_only_its_own_reports(night):
@@ -518,6 +518,32 @@ def test_player_injuries_gets_the_verdicts_and_clears_a_player_once_both_feeds_h
 
     # The copy is idempotent: the next run has nothing to write.
     assert write_injuries_compat(GAME_DAY, run_id=None) == 0
+
+
+def test_the_day_espn_expects_him_back_is_copied_whoever_ruled_him_out(night):
+    night.injuries = [listed(HART, reason="Hamstring", returns=date(2026, 12, 1)),
+                      listed(TATUM, reason="Ankle", returns=GAME_DAY),
+                      listed(CURRY, "day_to_day", reason="Ankle", returns=GAME_DAY)]
+    night.report = nba_report("2026-10-27T17:30", filed("NYK", line(HART, reason="Left Hamstring Strain")),
+                              filed("BOS", line(TATUM, reason="Right Ankle Sprain")))
+    night.tick("2026-10-27T21:32:00", sources=("espn_injuries", *REPORT))
+
+    def copied(pid):
+        row = PlayerInjury.get(PlayerInjury.player == pid, PlayerInjury.report_date == GAME_DAY)
+        return row.status, row.injury_type, row.expected_return
+
+    # the report decided it and gives no day; Tatum's has come without him
+    assert (verdict(HART).decided_by, verdict(HART).expected_return) == ("nba_report", None)
+    assert copied(HART) == ("Out", "Left Hamstring Strain", date(2026, 12, 1))
+    assert copied(TATUM) == ("Out", "Right Ankle Sprain", None)
+    assert copied(CURRY) == ("Questionable", "Ankle", GAME_DAY)
+
+    # the box score settles it: a code for a reason and no day, so both are ESPN's
+    game = box(2, [on_box(HART, "INACTIVE", "INACTIVE_INJURY", "Left Hamstring; Strain")], [on_box(TATUM, points=4)])
+    _live_poll("2026-10-28T00:00:00", game)
+    assert verdict(HART).decided_by == "nba_boxscore"
+    write_injuries_compat(GAME_DAY, run_id=None)
+    assert copied(HART) == ("Out", "Hamstring", date(2026, 12, 1))
 
 
 def test_with_the_copy_off_player_injuries_is_left_alone(night, monkeypatch):
@@ -1105,6 +1131,29 @@ def test_a_verdict_says_when_it_last_moved_by_the_databases_clock(night):
     # Whoever writes the next change stamps it too
     claim(TATUM, "available", "2026-10-27T18:00:00")
     assert moved(TATUM)[0] > back_later and moved(TATUM)[0] == moved(TATUM)[1]
+
+
+def test_another_day_on_espns_list_moves_prices_whoever_ruled_him_out(night):
+    november, december = date(2026, 11, 20), date(2026, 12, 20)
+    night.report = nba_report("2026-10-27T13:30", filed("NYK", line(HART)), filed("BOS", line(TATUM, "questionable")))
+    night.injuries = [listed(HART, returns=november), listed(TATUM, "day_to_day", returns=november)]
+    night.tick("2026-10-27T17:32:00", sources=("espn_injuries", *REPORT))
+    first, news = moved(HART)
+    assert verdict(HART).decided_by == "nba_report"
+
+    night.injuries = [listed(HART, returns=december), listed(TATUM, "day_to_day", returns=december)]
+    was = moved(TATUM)
+    night.tick("2026-10-27T17:42:00", sources=("espn_injuries",))
+    assert moved(HART)[0] > first and moved(HART)[1] == news     # no news: he is as out as he was
+    assert moved(TATUM) == was                                   # a day beside a softer word is not priced
+
+    # the next date's first list says the same again, and then another day
+    wednesday = GAME_DAY + timedelta(days=1)
+    night.tick("2026-10-28T11:00:00", sources=("espn_injuries",))
+    again = moved(HART, wednesday)[0]
+    night.injuries = [listed(HART, returns=november)]
+    night.tick("2026-10-28T11:10:00", sources=("espn_injuries",))
+    assert moved(HART, wednesday)[0] > again
 
 
 def test_tomorrows_verdict_has_moved_today_and_is_news_tomorrow(night):

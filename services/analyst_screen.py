@@ -6,6 +6,7 @@ The analyst reads the stored news about one player at a time, and a read costs
 money, so the list is short and is built by fixed rules, never by the model:
 
     note_due         a note of its own is due to be read again, or has ended
+    long_absence     out for weeks, and nobody has written down for how long
     status_changed   the availability feed's verdict on him changed
     new_item         a new injury, availability, lineup or transaction item
     teammate_change  a prominent teammate went out, or came back
@@ -13,7 +14,10 @@ money, so the list is short and is built by fixed rules, never by the model:
     rank_gap         one of the day's widest gaps between his rank here and ESPN's
 
 "Changed" and "new" are since his last read that came to an answer, or the
-last two days for a player never read. A rule alone is not enough: a note
+last two days for a player never read. A long absence comes near the top
+because nothing else brings it up: no news and no change of status, while he
+is priced for every game left. One read answers it for two weeks, note or no
+note. A rule alone is not enough: a note
 must cite a stored item, so a player with no citable item on file is skipped
 unless he already carries a note of the analyst's (which may need retiring).
 And the screen is for players who matter to a fantasy roster: the points
@@ -36,16 +40,20 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 NOTE_DUE = "note_due"
+LONG_ABSENCE = "long_absence"
 STATUS_CHANGED = "status_changed"
 NEW_ITEM = "new_item"
 TEAMMATE_CHANGE = "teammate_change"
 MINUTES_GAP = "minutes_gap"
 RANK_GAP = "rank_gap"
 # In order of priority: the first rule that picked a player decides his place in the list
-RULES = (NOTE_DUE, STATUS_CHANGED, NEW_ITEM, TEAMMATE_CHANGE, MINUTES_GAP, RANK_GAP)
+RULES = (NOTE_DUE, LONG_ABSENCE, STATUS_CHANGED, NEW_ITEM, TEAMMATE_CHANGE, MINUTES_GAP, RANK_GAP)
 
 # Who the screen is for: the points board ranks him this high (or he carries a note of the analyst's)
 RANKED_WITHIN = 200
+# Out this many of his team's games in a row, and how long one read of it lasts
+LONG_ABSENCE_GAMES = 8
+LONG_ABSENCE_EVERY_DAYS = 14
 # A teammate whose absence moves a rotation
 PROMINENT_MINUTES = 24.0
 # Minutes a game over his last games, against the projection's
@@ -80,6 +88,8 @@ class Subject:
     name: str
     minutes_usual: float = 0.0
     out_now: bool = False                               # the projection has him out
+    missed_in_a_row: int = 0                            # his team's games, up to the last one
+    days_since_read: Optional[int] = None               # since his last read that came to an answer
     citable_items: int = 0                              # on file, in the days a read is shown
     new_items: tuple[str, ...] = ()                     # the kinds of the citable ones that are new
     status_change: Optional[StatusChange] = None
@@ -90,6 +100,7 @@ class Subject:
     cv_rank: Optional[int] = None                       # on the points board
     espn_rank: Optional[int] = None
     has_note: bool = False                              # a live note of the analyst's
+    has_owner_note: bool = False                        # one written by hand
     note_due: Optional[str] = None                      # why that note should be read again
 
 
@@ -129,6 +140,15 @@ def status_reason(change: StatusChange) -> str:
     return f"The availability feed moved him from {change.was} to {change.now}"
 
 
+def long_absence(subject: Subject) -> bool:
+    """Out for weeks with no note on it, and not read lately."""
+    if not subject.out_now or subject.missed_in_a_row < LONG_ABSENCE_GAMES:
+        return False
+    if subject.has_note or subject.has_owner_note:
+        return False
+    return subject.days_since_read is None or subject.days_since_read >= LONG_ABSENCE_EVERY_DAYS
+
+
 def minutes_gap(subject: Subject) -> Optional[float]:
     """How far his recent minutes are from the projection's, when that is far."""
     if subject.out_now or subject.recent_games < MINUTES_GAP_GAMES:
@@ -161,6 +181,9 @@ def reasons_for(subject: Subject, widest: set[int]) -> tuple[Reason, ...]:
     out: list[Reason] = []
     if subject.has_note and subject.note_due:
         out.append(Reason(NOTE_DUE, subject.note_due))
+    if long_absence(subject):
+        out.append(Reason(LONG_ABSENCE, f"He has missed his team's last {subject.missed_in_a_row} games, "
+                                        "and no note says how long he is out"))
     if subject.status_change is not None:
         out.append(Reason(STATUS_CHANGED, status_reason(subject.status_change)))
     if subject.new_items:

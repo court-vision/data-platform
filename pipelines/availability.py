@@ -67,7 +67,8 @@ or available, for a game that has not tipped) and the teams Dime runs.
 
 nba.player_injuries keeps its readers: each run copies the date's verdicts
 there (`write_injuries_compat`, settings.availability_writes_injuries), which
-gives off days and the offseason a status. This run is that table's only
+gives off days and the offseason a status, and puts the day ESPN's list expects
+a player back beside it, whoever ruled him out. This run is that table's only
 writer: the PRE_GAME espn_injury_status pipeline, which wrote it once a game
 day from ESPN fantasy alone, ran beside it from 2026-11-03 and was retired
 2026-12 (decision 9). The Freshness page still holds the table to that
@@ -1038,6 +1039,7 @@ def write_observations(
     teams: dict[int, str] = dict(team_of or {})
     rows: list[dict] = []
     named: set[int] = set()         # who the NBA's report names for the date for the first time
+    listed: dict[int, Report] = {}  # who ESPN's list has another word on
     for o in observations:
         if o.player_id not in known:
             result.unknown_players += 1
@@ -1048,15 +1050,30 @@ def write_observations(
             continue
         if o.report.source == "nba_report" and latest.get(o.player_id, "nba_report") is None:
             named.add(o.player_id)
+        if o.report.source == "espn_injuries":
+            listed[o.player_id] = o.report
         latest.put(o.player_id, o.report)
         rows.append(_report_row(o, game_date, run_id))
+    redated = _redated(game_date, listed)
     if rows:
         AvailabilityReport.insert_many(rows).execute()
     result.reports = len(rows)
     touched = {row["player"] for row in rows} | set(also)
     if touched:
-        result.verdicts = _resolve_verdicts(game_date, touched, teams=teams, slate=slate, now=now, named=named)
+        result.verdicts = _resolve_verdicts(game_date, touched, teams=teams, slate=slate, now=now, named=named,
+                                            redated=redated)
     return result
+
+
+def _redated(game_date: date, listed: Mapping[int, Report]) -> set[int]:
+    """The players ESPN's list, as just read, expects back on another day than it last did. The day counts
+    beside its "out" alone, as the prices read it (features, engine/src/load.rs `listed_back`). Call before
+    the new reports are written. Blocking DB."""
+    if not listed:
+        return set()
+    before = {pid: on.back for pid, on in AvailabilityReport.espn_list(game_date, listed).items() if on.status == "out"}
+    return {pid for pid, r in listed.items()
+            if (r.expected_return if r.status == "out" else None) != before.get(pid)}
 
 
 def _known_players(player_ids: set[int]) -> set[int]:
@@ -1092,6 +1109,7 @@ def _resolve_verdicts(
     slate: Slate,
     now: datetime,
     named: Collection[int] = (),
+    redated: Collection[int] = (),
 ) -> list[VerdictChange]:
     ids = sorted(player_ids)
     reports: dict[int, list[Report]] = {}
@@ -1155,7 +1173,8 @@ def _resolve_verdicts(
         was = stored.get(pid)
         rows.append({
             "player": pid, "game_date": game_date, **row,
-            "moved_at": written_at if _moved(was, row, pid in named) else was.moved_at if was else None,
+            "moved_at": (written_at if _moved(was, row, pid in named, pid in redated)
+                         else was.moved_at if was else None),
             "news_at": written_at if changed and todays else was.news_at if was else None,
         })
         out.append(VerdictChange(pid, verdict.verdict, row["previous_verdict"], verdict.decided_by,
@@ -1170,23 +1189,24 @@ def _resolve_verdicts(
     return out
 
 
-def _moved(was: Optional[PlayerAvailability], row: Mapping, named: bool) -> bool:
+def _moved(was: Optional[PlayerAvailability], row: Mapping, named: bool, redated: bool) -> bool:
     """Whether what prices are read from a verdict has moved, as the engine reads the feed
     (features, engine/src/load.rs `read_feed`): each verdict for its own game.
 
     A date's first row is the first word on that game, so it moves them whatever his last game's said, but
     for an "available" that follows nothing else and ESPN fantasy's OUT after an "out", which is the last
-    game's still standing. After it they move with the verdict, with when he is expected back, and with
-    another source confirming ESPN fantasy's OUT. The NBA's report naming him for the first time (`named`)
-    always moves them: his team has filed, and that is read of everyone on it."""
-    if named:
+    game's still standing. After it they move with the verdict, and with another source confirming ESPN
+    fantasy's OUT. Two things always move them: the NBA's report naming him for the first time (`named`), since
+    his team has filed, and that is read of everyone on it; and ESPN's list giving another day for the return
+    of a player who is out (`redated`), whoever ruled him out."""
+    if named or (redated and row["verdict"] == "out"):
         return True
     floor = row["verdict"] == "out" and row["decided_by"] == "espn_fantasy"
     if was is None:
         before = row["previous_verdict"] or "available"
         return before != "available" if row["verdict"] == "available" else not (floor and before == "out")
     stood = was.verdict == "out" and was.decided_by == "espn_fantasy"
-    return (row["verdict"], row["expected_return"], floor) != (was.verdict, was.expected_return, stood)
+    return (row["verdict"], floor) != (was.verdict, stood)
 
 
 # Each team's last game date before `day`, within the lookback.
@@ -1331,22 +1351,34 @@ def write_injuries_compat(game_date: date, run_id) -> int:
     """Today's verdicts as nba.player_injuries rows (report_date = the NBA date),
     for that table's readers. Writes only rows that differ; returns how many.
 
-    Hurt players get their verdict. A player whose latest record says hurt is
-    cleared with `Available` once today says he is healthy: an `available`
-    verdict, or no verdict at all after both ESPN feeds have reported today (so
-    one feed failing never clears a player the other has out).
+    Hurt players get their verdict, with the day ESPN's list expects them back
+    while that is still to come: the NBA's report and the box score, which
+    decide most verdicts, give none, and the box score doesn't name the injury
+    either. This table is for people to read. The prices read the day from the
+    report log themselves, and make their own of it.
+
+    A player whose latest record says hurt is cleared with `Available` once
+    today says he is healthy: an `available` verdict, or no verdict at all after
+    both ESPN feeds have reported today (so one feed failing never clears a
+    player the other has out).
     """
     verdicts = {
         row.player_id: row
         for row in PlayerAvailability.select().where(PlayerAvailability.game_date == game_date)
     }
+    listed = AvailabilityReport.espn_list(game_date)
     wanted: dict[int, tuple] = {}
     for pid, v in verdicts.items():
         label = INJURY_LABELS.get(v.verdict)
         if label is None or label == "Available":
             continue
-        box = v.decided_by == "nba_boxscore"  # its reason is a code (INACTIVE_INJURY), not an injury
-        wanted[pid] = (label, None if box else v.reason, v.detail, v.expected_return)
+        on_list = listed.get(pid)
+        injury, back = (on_list.injury, on_list.back) if on_list else (None, None)
+        if back is not None and (back < game_date or (back == game_date and label == "Out")):
+            back = None                       # it has come, and he is not back
+        if v.decided_by != "nba_boxscore":    # whose reason is a code (INACTIVE_INJURY), not an injury
+            injury = v.reason
+        wanted[pid] = (label, injury, v.detail, back)
 
     on_record = dict(db.execute_sql(HURT_ON_RECORD_SQL, (game_date, game_date - INJURY_LOOKBACK)).fetchall())
     hurt_on_record = {pid for pid, status in on_record.items() if status != "Available"}

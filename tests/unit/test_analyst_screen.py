@@ -7,6 +7,9 @@ model and no database.
 import pytest
 
 from services.analyst_screen import (
+    LONG_ABSENCE,
+    LONG_ABSENCE_EVERY_DAYS,
+    LONG_ABSENCE_GAMES,
     MINUTES_GAP,
     NEW_ITEM,
     NOTE_DUE,
@@ -126,6 +129,34 @@ def test_a_gap_to_espn_is_no_reason_for_a_player_below_the_floor():
     # 201 here against 40 at ESPN is among the day's widest, but he is not who the screen is for
     assert screen([subject(1, cv_rank=201, espn_rank=40)]) == []
     assert rules(screen([subject(1, cv_rank=200, espn_rank=40)])) == {1: (RANK_GAP,)}
+
+
+def test_a_long_absence_nobody_has_written_on_is_read_ahead_of_the_mornings_changes():
+    weeks = {"out_now": True, "missed_in_a_row": 31}
+    picked = screen([
+        subject(1, new_items=("injury",), cv_rank=5),
+        subject(2, status_change=StatusChange(was="available", now="out"), cv_rank=6),
+        subject(3, cv_rank=67, **weeks),
+        subject(4, has_note=True, note_due="His note is due to be read again today"),
+    ])
+    assert [c.player_id for c in picked] == [4, 3, 2, 1]
+    assert picked[1].reasons[0].text == "He has missed his team's last 31 games, and no note says how long he is out"
+
+
+@pytest.mark.parametrize("over, read", [
+    ({}, True),
+    ({"missed_in_a_row": LONG_ABSENCE_GAMES - 1}, False),
+    ({"out_now": False}, False),
+    ({"has_note": True}, False),                                    # it is due when it says so
+    ({"has_owner_note": True}, False),
+    ({"days_since_read": LONG_ABSENCE_EVERY_DAYS - 1}, False),      # read, and there was nothing to write
+    ({"days_since_read": LONG_ABSENCE_EVERY_DAYS}, True),
+    ({"cv_rank": 260}, False),
+    ({"citable_items": 0}, False),
+])
+def test_a_long_absence_is_read_once_in_two_weeks_while_no_note_speaks_for_it(over, read):
+    him = subject(1, **{"out_now": True, "missed_in_a_row": LONG_ABSENCE_GAMES, **over})
+    assert rules(screen([him])) == ({1: (LONG_ABSENCE,)} if read else {})
 
 
 def test_a_due_reason_without_a_note_is_not_a_reason():
