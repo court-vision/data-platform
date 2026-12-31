@@ -165,7 +165,7 @@ def test_the_games_named_are_read_and_the_answer_is_the_night_they_left(client, 
         {"game_id": "g1", "starts_at": "2026-03-05T00:00:00Z", "stands": "on"},
         {"game_id": "g2", "starts_at": "2026-03-05T02:00:00Z", "stands": "ahead"},
     ]
-    assert (data["games_total"], data["all_games_complete"], data["quiet"]) == (2, False, False)
+    assert (data["games_total"], data["all_games_complete"]) == (2, False)
 
 
 def test_a_game_that_is_stored_is_not_read_again_and_the_answer_says_it_is(client, night):
@@ -272,7 +272,6 @@ def test_a_run_that_failed_or_lost_the_lock_still_says_how_the_games_stand(clien
 
     assert body["status"] == body["data"]["status"] == outcome
     assert body["data"]["sheet"] == SHEET and body["data"]["games"][0]["stands"] == "on"
-    assert body["data"]["quiet"] is False
 
 
 def test_a_read_says_which_games(client):
@@ -284,7 +283,7 @@ def test_the_reads_take_the_pipeline_token(client):
         assert client.request(method, path, json={"games": []}, headers={"Authorization": "Bearer no"}).status_code == 401
 
 
-# ---- a read by hand, and a clock from before it named its games --------------------------------
+# ---- a read by hand ---------------------------------------------------------------------------
 
 
 def test_a_call_that_names_no_games_reads_those_that_are_on_or_about_to_be(client, night, monkeypatch):
@@ -293,18 +292,17 @@ def test_a_call_that_names_no_games_reads_those_that_are_on_or_about_to_be(clien
     with freeze_time(NOW):
         body = client.post(BY_HAND).json()
 
-    assert night.runs == [(GAME_DATE, ["g1"])] and body["data"]["quiet"] is False
+    assert night.runs == [(GAME_DATE, ["g1"])] and body["data"]["status"] == "success"
 
 
-def test_with_no_game_on_it_is_quiet(client, night, monkeypatch):
-    """The clock that doesn't name its games then asks every 15 s instead of every 5."""
+def test_with_no_game_on_it_reads_nothing(client, night, monkeypatch):
     monkeypatch.setattr(live_games, "due", lambda now: [])
 
     with freeze_time(NOW):
         body = client.post(BY_HAND).json()
 
     assert night.runs == [] and body["status"] == "success"
-    assert (body["data"]["status"], body["data"]["quiet"]) == ("skipped", True)
+    assert body["data"]["status"] == "skipped"
 
 
 # ---- the list ------------------------------------------------------------------------------
