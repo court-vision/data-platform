@@ -47,6 +47,11 @@ def played(season: int) -> set[int]:
     return {game_id for game_id, in query.tuples()}
 
 
+def statuses(season: int) -> dict[int, int]:
+    """How each game of a season stands."""
+    return dict(Game.select(Game.id, Game.status).where(Game.season == season).tuples())
+
+
 def store_games(games: Sequence[Mapping[str, Any]], season: int) -> int:
     """The schedule. A game that has gone from ESPN's before anybody played it is off."""
     written = upsert(Game, games, take("season", "scoring_period", "day", "starts_at", "home_team", "away_team", "status"))
@@ -60,7 +65,10 @@ def store_games(games: Sequence[Mapping[str, Any]], season: int) -> int:
 
 def store_starters(said: Mapping[int, Mapping[int, mlb.Said]], games: Sequence[Mapping[str, Any]], now: datetime) -> int:
     """A row where ESPN says something else than when it was last asked, of the games that aren't over. Once a game has begun,
-    ESPN having nothing more to say of it takes nothing back."""
+    ESPN having nothing more to say of it takes nothing back. Nor does an answer without a word on any game, past ones
+    included: that is one ESPN sent without them."""
+    if not any(said.values()):
+        return 0
     open_games = {game["id"]: game["status"] for game in games if game["status"] == TO_COME or (
         game["status"] == ON and game["starts_at"] and now - game["starts_at"] < mlb.OVER)}
     stands: dict[tuple[int, int], mlb.Said] = {
@@ -81,5 +89,7 @@ def store_projections(lines: Mapping[int, Mapping[str, float]], day: date) -> in
     newest = (Projection.select(Projection.player_id, Projection.line).distinct(Projection.player_id)
               .where(Projection.day.between(date(day.year, 1, 1), day)).order_by(Projection.player_id, Projection.day.desc()))
     stands = dict(newest.tuples())
+    if any(stands.values()) and not any(lines.values()):
+        raise RuntimeError("ESPN sent no projection of anybody, which would empty all of them")
     return upsert(Projection, [{"player_id": player_id, "day": day, "line": line} for player_id, line in lines.items()
                                if line != stands.get(player_id, {})], take("line"))

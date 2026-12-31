@@ -1259,7 +1259,7 @@ async def trigger_mlb_facts(
     """
     Trigger the mlb-facts pipeline.
 
-    Baseball's players, schedule, starting pitchers, ESPN's projections and the last days' lines, into schema mlb. A few
+    Baseball's players, schedule, starting pitchers, ESPN's projections and the lines of each team's last games, into schema mlb. A few
     seconds, and rows that say nothing new are left alone. With seasons named, it reads every line of those instead: about a
     minute a season.
     """

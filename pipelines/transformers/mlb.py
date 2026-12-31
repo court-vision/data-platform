@@ -4,14 +4,16 @@ Baseball's facts, from ESPN's fantasy API to the rows of schema `mlb` (backend m
 Everything here is pure: ESPN's rows in, rows shaped like the tables out. What is ESPN's and what is not:
 
 - **A game's day** is its own Eastern date, which is ESPN's scoring period by its date in every season since 2019.
-- **Whether a game is over** ESPN doesn't say (`statsOfficial` is false of nearly every game of a season long finished). It is
-  over when it has lines and began a good while ago. It wasn't played when nobody has a line a day after it, while other games
-  of its day have theirs. A day without a line at all is one we haven't read, and its games stay as begun.
 - **A line without a stat** is ESPN saying that he sat out his team's game.
+- **Whether a game is over** ESPN doesn't say (`statsOfficial` is false of nearly every game of a season long finished). It is
+  over when somebody has a line of it and it began a good while ago. It wasn't played when ESPN, a day after it, says of both
+  teams that everybody sat out. A game that it says nothing of any more, because we missed some days, stays as it was: that
+  nobody has a line of it here is no sign that nobody played.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -27,8 +29,11 @@ Said = tuple[Optional[str], Optional[int]]
 
 #: A game that began this long ago is over: the longest of a season is under six hours
 OVER = timedelta(hours=6)
-#: One that began this long ago and has nobody's line wasn't played
+#: One that began this long ago and that everybody sat out wasn't played
 NEVER = timedelta(hours=24)
+#: That many empty lines are both teams'. An unplayed game has some 200, and a player who has moved on brings a few of his old
+#: team's games
+EVERYBODY = 100
 
 TEAMS: dict[int, str] = {team_id: code for team_id, code in MLB.pro_teams.items() if team_id}
 #: ESPN's kinds of split: a season's projection, and what he did in one game
@@ -49,25 +54,34 @@ def day_of(game: Row) -> date:
     return _begins(game).astimezone(EASTERN).date()
 
 
-def games(of_espn: Mapping[int, Row], season: int, played: Collection[int], now: datetime) -> list[dict]:
-    """The schedule as we keep it. `played`: the games somebody has a line of."""
-    days_read = {day_of(of_espn[game_id]) for game_id in played if game_id in of_espn}
+def sat_out(rows: Iterable[Row]) -> Counter[int]:
+    """How many players sat out each game, by the lines ESPN sent (`player_games`)."""
+    return Counter(row["game_id"] for row in rows if not row["line"])
+
+
+def games(of_espn: Mapping[int, Row], season: int, now: datetime, stood: Mapping[int, int], played: Collection[int],
+          sat_out: Mapping[int, int]) -> list[dict]:
+    """The schedule as we keep it. `stood`: the statuses we have. `played`: the games somebody has a line of. `sat_out`: how
+    many have an empty one, in what ESPN just said."""
     return [{
         "id": game_id, "season": season, "scoring_period": int(game["scoringPeriodId"]), "day": day_of(game),
         "starts_at": None if game.get("startTimeTBD") else _begins(game),
         "home_team": TEAMS[game["homeProTeamId"]], "away_team": TEAMS[game["awayProTeamId"]],
-        "status": _status(game, game_id in played, day_of(game) in days_read, now),
+        "status": _status(game, now, stood.get(game_id), game_id in played, sat_out.get(game_id, 0) >= EVERYBODY),
     } for game_id, game in of_espn.items()]
 
 
-def _status(game: Row, played: bool, day_read: bool, now: datetime) -> int:
+def _status(game: Row, now: datetime, stood: Optional[int], played: bool, all_sat_out: bool) -> int:
     since = now - _begins(game)
+    if game.get("startTimeTBD"):
+        since -= timedelta(hours=24)        # it is sent with a made-up hour, early on its day: by the next one it has begun
     if played:
         return FINAL if since >= OVER else ON
-    if not game.get("validForLocking", True) or (since >= NEVER and day_read):
+    if not game.get("validForLocking", True):
         return OFF
-    # a game without an hour is sent with a made-up one, early on its day
-    return ON if since >= (NEVER if game.get("startTimeTBD") else timedelta(0)) else TO_COME
+    if since < timedelta(0):
+        return TO_COME
+    return OFF if stood == OFF or (all_sat_out and since >= NEVER) else ON
 
 
 def players(listed: Iterable[Row]) -> list[dict]:

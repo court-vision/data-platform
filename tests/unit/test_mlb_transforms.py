@@ -33,16 +33,20 @@ def player(player_id: int, *stats: dict, position: int = 10, team: int = LAD, **
             "eligibleSlots": [12, 11, 16, 17], "stats": list(stats), **more}
 
 
-def status(now: datetime, played=(), others=(), **game) -> int:
-    schedule = mlb.schedule(pro_teams(espn_game(1, **game)) + [{"proGamesByScoringPeriod": {"1": list(others)}}])
-    return next(g["status"] for g in mlb.games(schedule, 2026, set(played), now) if g["id"] == 1)
+def stored(game: dict, now: datetime, stood=None, played=False, sat_out=0) -> dict:
+    row, = mlb.games(mlb.schedule(pro_teams(game)), 2026, now, {1: stood} if stood is not None else {}, {1} if played else set(), {1: sat_out})
+    return row
+
+
+def status(now: datetime, stood=None, played=False, sat_out=0, **game) -> int:
+    return stored(espn_game(1, **game), now, stood, played, sat_out)["status"]
 
 
 class TestGames:
     def test_a_late_game_is_of_the_day_it_begins_on_in_the_east(self):
-        game, = mlb.games(mlb.schedule(pro_teams(espn_game(1))), 2026, set(), FIRST_PITCH - timedelta(days=1))
-        assert game == {"id": 1, "season": 2026, "scoring_period": 69, "day": date(2026, 6, 1), "starts_at": FIRST_PITCH,
-                        "home_team": "LAD", "away_team": "DET", "status": TO_COME}
+        assert stored(espn_game(1), FIRST_PITCH - timedelta(days=1)) == {
+            "id": 1, "season": 2026, "scoring_period": 69, "day": date(2026, 6, 1), "starts_at": FIRST_PITCH,
+            "home_team": "LAD", "away_team": "DET", "status": TO_COME}
 
     def test_a_game_that_is_not_between_two_teams_is_left_out(self):
         assert mlb.schedule(pro_teams(espn_game(1, home=31), espn_game(2, date=None))) == {}
@@ -50,24 +54,37 @@ class TestGames:
     def test_it_is_over_when_somebody_has_a_line_and_it_began_a_while_ago(self):
         assert status(FIRST_PITCH - timedelta(minutes=1)) == TO_COME
         assert status(FIRST_PITCH) == ON
-        assert status(FIRST_PITCH + timedelta(hours=2), played=[1]) == ON
-        assert status(FIRST_PITCH + timedelta(hours=6), played=[1]) == FINAL
+        assert status(FIRST_PITCH + timedelta(hours=2), played=True, sat_out=150) == ON
+        assert status(FIRST_PITCH + timedelta(hours=6), played=True, sat_out=150) == FINAL
 
-    def test_it_was_not_played_when_only_the_others_of_its_day_have_lines(self):
-        other = espn_game(2, home=1, away=2)
-        assert status(FIRST_PITCH + timedelta(hours=23), played=[2], others=[other]) == ON
-        assert status(FIRST_PITCH + timedelta(hours=24), played=[2], others=[other]) == OFF
-        # nobody has a line of that day: we haven't read it, and don't know
-        assert status(FIRST_PITCH + timedelta(days=9), others=[other]) == ON
+    def test_it_was_not_played_when_a_day_later_both_teams_sat_out(self):
+        assert status(FIRST_PITCH + timedelta(hours=23), sat_out=200) == ON
+        assert status(FIRST_PITCH + timedelta(hours=24), sat_out=200) == OFF
+        # ESPN's last games of each player have moved on, and it says nothing of this one any more
+        assert status(FIRST_PITCH + timedelta(days=9), stood=OFF) == OFF
+        assert status(FIRST_PITCH + timedelta(days=9), stood=OFF, played=True) == FINAL
+
+    def test_after_days_we_missed_a_game_nobody_has_a_line_of_is_not_called_off(self):
+        assert status(FIRST_PITCH + timedelta(days=9), stood=TO_COME) == ON
+        # somebody who has left the team since still brings his old games
+        assert status(FIRST_PITCH + timedelta(days=9), stood=TO_COME, sat_out=3) == ON
 
     def test_one_espn_has_put_off_is_off_unless_it_was_played(self):
         assert status(FIRST_PITCH - timedelta(hours=1), validForLocking=False) == OFF
-        assert status(FIRST_PITCH + timedelta(days=1), validForLocking=False, played=[1]) == FINAL
+        assert status(FIRST_PITCH + timedelta(days=1), validForLocking=False, played=True) == FINAL
+        assert status(FIRST_PITCH - timedelta(hours=1), stood=OFF) == TO_COME      # it has a new date, and is to come again
 
-    def test_without_an_hour_it_begins_at_none(self):
-        placeholder = datetime(2026, 9, 27, 7, 1, tzinfo=timezone.utc)
-        game, = mlb.games(mlb.schedule(pro_teams(espn_game(1, placeholder, startTimeTBD=True))), 2026, set(), placeholder + timedelta(hours=12))
-        assert (game["starts_at"], game["day"], game["status"]) == (None, date(2026, 9, 27), TO_COME)
+    def test_without_an_hour_it_has_none_and_is_not_over_by_a_made_up_one(self):
+        made_up = datetime(2026, 9, 27, 7, 1, tzinfo=timezone.utc)
+        game, afternoon = espn_game(1, made_up, startTimeTBD=True), made_up + timedelta(hours=12)
+        row = stored(game, afternoon)
+        assert (row["starts_at"], row["day"], row["status"]) == (None, date(2026, 9, 27), TO_COME)
+        assert stored(game, afternoon, played=True)["status"] == ON
+        assert stored(game, made_up + timedelta(hours=30), played=True)["status"] == FINAL
+
+
+def test_how_many_sat_out_a_game():
+    assert mlb.sat_out([{"game_id": 1, "line": {}}, {"game_id": 1, "line": {"g": 1}}, {"game_id": 1, "line": {}}, {"game_id": 2, "line": {"g": 1}}]) == {1: 2}
 
 
 class TestPlayers:

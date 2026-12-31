@@ -13,6 +13,7 @@ from db.base import db
 from pipelines import mlb_facts, run_pipeline
 from pipelines.extractors import espn_mlb
 from pipelines.extractors.espn_mlb import EspnMlbExtractor
+from pipelines.transformers import mlb
 from schemas.common import ApiStatus
 from services import mlb_store
 from tests.unit.test_mlb_transforms import DET, FIRST_PITCH, OHTANI, SKUBAL, espn_game, player, pro_teams, split
@@ -23,6 +24,8 @@ TABLES = [Player, Game, Starter, PlayerGame, Projection]
 TONIGHT, TOMORROW = 1, 2
 AFTERNOON = datetime(2026, 6, 1, 18, tzinfo=timezone.utc)
 AT_BAT = {"81": 1.0, "0": 4.0, "1": 2.0}
+#: What ESPN still says of a game in April, when it says nothing of the ones ahead
+PAST_WORDS = {99: {"starterStatus": "PROBABLE", "lineupOrder": None}}
 
 
 def _empty():
@@ -115,7 +118,7 @@ def test_who_starts_is_kept_each_time_espn_changes_its_mind(espn):
     espn.run()
     espn.starts[TONIGHT] = {"starterStatus": "NOTSTARTING", "lineupOrder": None}
     espn.run(AFTERNOON + timedelta(hours=1))
-    espn.starts = {}
+    espn.starts = PAST_WORDS
     espn.run(AFTERNOON + timedelta(hours=2))
     assert espn.run(AFTERNOON + timedelta(hours=3)) == 0
     assert said_of_tonight() == ["PROBABLE", "NOTSTARTING", None]
@@ -124,12 +127,35 @@ def test_who_starts_is_kept_each_time_espn_changes_its_mind(espn):
 
 def test_once_a_game_has_begun_silence_takes_nobody_off_the_mound(espn):
     espn.run()
-    espn.starts = {}
+    espn.starts = PAST_WORDS
     espn.run(FIRST_PITCH + timedelta(hours=1))
     assert said_of_tonight() == ["PROBABLE"]
     espn.starts = {TONIGHT: {"starterStatus": "NOTSTARTING", "lineupOrder": None}}
     espn.run(FIRST_PITCH + timedelta(hours=7))              # long over: what ESPN says now is not what it said before it
     assert said_of_tonight() == ["PROBABLE"]
+
+
+def test_an_answer_without_what_espn_says_of_anybody_takes_nothing_back(espn):
+    espn.run()
+    espn.starts, espn.projected = {}, {}
+    with pytest.raises(AssertionError, match="no projection of anybody"):
+        espn.run(AFTERNOON + timedelta(days=1))
+    assert said_of_tonight() == ["PROBABLE"]
+    assert all(row.line for row in Projection.select())
+
+
+def test_a_game_nobody_played_and_one_of_a_day_we_missed(espn, monkeypatch):
+    monkeypatch.setattr(mlb, "EVERYBODY", 2)
+    espn.run()
+    espn.lines = {(OHTANI, TONIGHT): {}, (SKUBAL, TONIGHT): {}}
+    espn.run(FIRST_PITCH + timedelta(hours=25))
+    assert Game.get_by_id(TONIGHT).status == OFF
+    espn.lines = {}                                         # their last games are others by now, and we never read tomorrow's
+    espn.run(FIRST_PITCH + timedelta(days=9))
+    assert (Game.get_by_id(TONIGHT).status, Game.get_by_id(TOMORROW).status) == (OFF, ON)
+    espn.lines = {(OHTANI, TONIGHT): {}, (SKUBAL, TONIGHT): {}, (OHTANI, TOMORROW): AT_BAT, (SKUBAL, TOMORROW): {}}
+    espn.run(FIRST_PITCH + timedelta(days=9), seasons=[2026])
+    assert (Game.get_by_id(TONIGHT).status, Game.get_by_id(TOMORROW).status) == (OFF, FINAL)
 
 
 def test_a_projection_is_kept_on_the_days_it_changes(espn):

@@ -12,9 +12,9 @@ from pipelines.extractors.espn_fantasy import EspnFantasyExtractor
 
 #: More than ESPN lists (5,690 in 2024, the most yet)
 PLAYERS = 10_000
-#: The last days of a team's games whose lines come with the players: ESPN corrects a line for a day or two after its game
+#: How many of his team's last games each player comes with his lines of: ESPN corrects a line for a day or two after its game
 RECENT = 4
-#: More than a season has scoring periods
+#: More than a season has games or scoring periods
 SEASON = 220
 #: How many players' whole season one answer holds: some 5 MB
 PAGE = 100
