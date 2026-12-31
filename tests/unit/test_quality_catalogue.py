@@ -9,17 +9,17 @@ import pytest
 
 from api.v1 import dashboard
 from pipelines import PIPELINE_REGISTRY
-from services import freshness_service
+from services.pages import freshness_service
 from datetime import date
 from decimal import Decimal
 
-from services.consistency_checks import (
+from services.checks.consistency_checks import (
     CONSISTENCY_CHECKS,
     LAST_DUE_NIGHT_SQL,
     _fill,
     build_consistency_checks,
 )
-from services.data_quality_service import (
+from services.checks.data_quality_service import (
     CORE_SQL_CHECKS,
     DAILY,
     GAME_NIGHT,

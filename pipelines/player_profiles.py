@@ -12,8 +12,8 @@ from cv_core.db.models.nba import Player, PlayerProfile
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
-from pipelines.transformers import normalize_name
+from sources import NBAApiExtractor
+from services.facts.transformers import normalize_name
 
 # Batch size for bulk DB upserts
 BATCH_SIZE = 100

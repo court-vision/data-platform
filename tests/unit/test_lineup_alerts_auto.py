@@ -26,7 +26,7 @@ from cv_core.db.models.users import User
 from pipelines import lineup_alerts as module
 from pipelines.context import PipelineContext
 from pipelines.lineup_alerts import LineupAlertsPipeline
-from services.backend_client import LineupEvaluation
+from services.clients.backend_client import LineupEvaluation
 from tests.notifier_fakes import FakeNotifier
 
 MODELS = [User, ProviderConnection, League, Team, NotificationPreference, NotificationLog, NotificationTeamPreference]

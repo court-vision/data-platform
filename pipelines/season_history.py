@@ -29,7 +29,7 @@ from cv_core.db.models.nba import PlayerHistory
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
+from sources import NBAApiExtractor
 
 # nba_api column -> nba.player_history column, all season totals.
 TOTAL_COLUMNS: dict[str, str] = {

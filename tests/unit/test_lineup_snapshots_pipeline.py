@@ -23,7 +23,7 @@ from cv_core.crypto import CredentialDecryptionError
 from pipelines import lineup_snapshots as module
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn import ProviderAuthError
+from sources.espn import ProviderAuthError
 from pipelines.lineup_snapshots import GAP_FILL_PERIODS, LeagueKey, LineupSnapshotsPipeline, RefreshResult, WriteResult
 from cv_core import schedule_service
 

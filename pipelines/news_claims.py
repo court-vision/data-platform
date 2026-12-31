@@ -9,7 +9,7 @@ stores the items. This asks Jev (TypeSafe's "System One" model, through
 OpenRouter: cv_core.jev) two questions about each one and each
 player it is about: does the text say whether he plays his team's next game,
 and which of the NBA report's five words does it give him for it
-(pipelines/transformers/news_claims.py has the questions and how an answer is
+(services/facts/transformers/news_claims.py has the questions and how an answer is
 read). Every answer is a row of nba.news_claims.
 
 **Live since 2026-12-11 (James's pick, after four days in shadow).** An answer
@@ -18,10 +18,10 @@ is written to the report log (nba.availability_reports) as a `news_claim`
 under that game's date, timed by when the item was written. The resolver
 weighs it by that time against the NBA's report and ESPN's dated notes: news
 moves the verdict first, and the report takes over when it speaks
-(pipelines/transformers/availability.py; pipelines/availability.py for what
+(services/facts/transformers/availability.py; pipelines/availability.py for what
 the report does about a claim it never repeats). A verdict a claim moves is
 passed on like any other, by the availability source's next look
-(services/source_flow.py). `NEWS_CLAIMS_LIVE=false` puts the reader
+(services/steps/source_flow.py). `NEWS_CLAIMS_LIVE=false` puts the reader
 back in shadow: it keeps asking and storing, writes no claim to the log, and
 the availability job takes the claims already there out of the verdicts on its
 next tick.
@@ -42,8 +42,8 @@ comes without its cost is counted as `UNKNOWN_COST_USD`, several times a usual
 request, so a change in the API's shape cannot quietly switch the cap off.
 
 It has no clock: the news source's look tells the reader's flow when it stored an
-item that this reads (`reads`; services/source_flow.py), and the flow runs it
-(services/news_reader_flow.py) unless nothing is unread (`idle_reason`). So an item
+item that this reads (`reads`; services/steps/source_flow.py), and the flow runs it
+(services/steps/news_reader_flow.py) unless nothing is unread (`idle_reason`). So an item
 is read within the tick that stored it, and a run that failed is looked at again.
 
 One run:
@@ -96,8 +96,8 @@ from pipelines.availability import NEXT_GAME_REACH, Observation, record_claims
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.transformers.availability import ET, Report
-from pipelines.transformers.news_claims import (
+from services.facts.transformers.availability import ET, Report
+from services.facts.transformers.news_claims import (
     CLAIM_KINDS,
     QUESTIONS,
     Reading,
@@ -408,7 +408,7 @@ class NewsClaimsPipeline(BasePipeline):
         target_table="nba.news_claims",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="news-claims",
-        cron_job="news-claims",         # the reader's flow (services/news_reader_flow.py)
+        cron_job="news-claims",         # the reader's flow (services/steps/news_reader_flow.py)
         # Its route skips while nothing is unread; the dashboard's Run runs anyway.
         force_on_run=True,
         timeout_seconds=180,

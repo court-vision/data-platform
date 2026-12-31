@@ -2,7 +2,7 @@
 Live plays
 
 What gofer calls for the games a live-stats answer named in `plays_due`: each
-game's play-by-play is read from the NBA, kept (services/game_plays.py), and what
+game's play-by-play is read from the NBA, kept (services/facts/game_plays.py), and what
 changed is the answer, which gofer hands to the live wire. Takes the pipeline
 bearer token.
 
@@ -20,7 +20,7 @@ from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.common import ApiStatus
 from schemas.live_plays import LivePlaysData, LivePlaysRequest, LivePlaysResponse
-from services import game_plays
+from services.facts import game_plays
 
 router = APIRouter(prefix="/live-plays", tags=["live"])
 

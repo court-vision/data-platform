@@ -1,5 +1,5 @@
 """
-The pure parts of what a read is shown (services.analyst_inputs): the bounds a
+The pure parts of what a read is shown (services.facts.analyst_inputs): the bounds a
 note is held to, when the analyst's own note comes due, the fingerprint that
 decides whether a player is read again, and what the screen and a read's
 packet take from the pricing engine's reading of the season. No database: a
@@ -15,11 +15,11 @@ import pytest
 from typestry import features
 
 from cv_core.db.models.nba import ProjectionAdjustment
-from services import analyst_inputs as inputs
-from services import engine_client
-from services.analyst_inputs import IN_FORCE, REVIEW_DUE, Item, bounds, fingerprint, note_due, note_packet, own_state
-from services.analyst_screen import Candidate, Reason, TeammateChange
-from services.engine_client import Reading
+from services.facts import analyst_inputs as inputs
+from services.clients import engine_client
+from services.facts.analyst_inputs import IN_FORCE, REVIEW_DUE, Item, bounds, fingerprint, note_due, note_packet, own_state
+from services.facts.analyst_screen import Candidate, Reason, TeammateChange
+from services.clients.engine_client import Reading
 
 pytestmark = pytest.mark.unit
 
@@ -282,7 +282,7 @@ class TestTheMorningTheEngineBuilt:
 class TestTheSeasonAsTheEngineReadsIt:
     """Since step 6c of "Facts in Python, processing in Rust" no model runs in this service:
     what each player usually plays, how long he has been missing and who his team's regulars
-    are come with the morning the engine built (`services.engine_client.Reading`). The screen's
+    are come with the morning the engine built (`services.clients.engine_client.Reading`). The screen's
     subjects and a read's packet are that reading beside the stored facts, nothing worked out
     here but the rounding."""
 

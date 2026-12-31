@@ -1,4 +1,4 @@
-"""The live sheet's two queries against Postgres (services/live_sheet.py).
+"""The live sheet's two queries against Postgres (services/facts/live_sheet.py).
 
 The sheet is the night as a live run left it, for the live wire: every line of
 the date with its player's name and ESPN id, and each game's newest snapshot.
@@ -14,7 +14,7 @@ from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapsho
 from cv_core.db.models.nba.live_player_stats import LivePlayerStats
 from cv_core.db.models.nba.players import Player
 from schemas.live_stats import LiveSheet
-from services.live_sheet import live_sheet
+from services.facts.live_sheet import live_sheet
 
 pytestmark = pytest.mark.integration
 

@@ -14,7 +14,7 @@ from freezegun import freeze_time
 
 import pytest
 
-from services import espn_watermark
+from services.facts import espn_watermark
 
 
 def _payload(period=135, matchup_period=22, home=1234.5, away=1200.0):

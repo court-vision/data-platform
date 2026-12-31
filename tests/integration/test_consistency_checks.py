@@ -24,8 +24,8 @@ from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
 from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.nba.team_stats import TeamStats
-from services.consistency_checks import CONSISTENCY_CHECKS, build_consistency_checks
-from services.data_quality_service import DataQualityService
+from services.checks.consistency_checks import CONSISTENCY_CHECKS, build_consistency_checks
+from services.checks.data_quality_service import DataQualityService
 
 pytestmark = pytest.mark.integration
 

@@ -1,6 +1,6 @@
 """
-How the news reader's answers are graded (services/news_claims_scorecard.py and
-`grade` in pipelines/transformers/news_claims.py): a status against who played,
+How the news reader's answers are graded (services/pages/news_claims_scorecard.py and
+`grade` in services/facts/transformers/news_claims.py): a status against who played,
 the model against our own text reader, the report's lead, and the page's counts.
 The reads are in tests/integration/test_news_claims_scorecard_reads.py.
 """
@@ -12,8 +12,8 @@ from typing import Optional
 
 import pytest
 
-from pipelines.transformers.news_claims import STATES_MIN, STATUSES, Reading, claim_of, grade
-from services.news_claims_scorecard import (
+from services.facts.transformers.news_claims import STATES_MIN, STATUSES, Reading, claim_of, grade
+from services.pages.news_claims_scorecard import (
     FLOORS,
     HEADLINE_CHARS,
     Stored,

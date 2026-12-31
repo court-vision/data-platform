@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import data_quality_service as dq_module
-from services.data_quality_service import CORE_SQL_CHECKS, QUALITY, DataQualityService, SQLQualityCheck
+from services.checks import data_quality_service as dq_module
+from services.checks.data_quality_service import CORE_SQL_CHECKS, QUALITY, DataQualityService, SQLQualityCheck
 
 CHECKS = {
     "crit_fail": SQLQualityCheck("crit_fail", "critical", "SELECT crit_fail", "null player ids", sample_sql="SELECT its rows"),

@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 import pytest
 import pytz
 
-from pipelines.gates import (
+from services.facts.gates import (
     GateDecision,
     NightPipeline,
     earliest_run_at,

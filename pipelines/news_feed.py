@@ -21,7 +21,7 @@ stored again (the injury list's note, ESPN's Rotowire item and Rotowire's own ar
 words, and the ESPN sources are read first, so an ESPN id link wins over a name). An item that names no
 player or team Court Vision knows is not stored. `raw` is cleared after 30 days.
 
-What follows a stored item is the news source's look (services/source_flow.py), which reads
+What follows a stored item is the news source's look (services/steps/source_flow.py), which reads
 the items stored since its last one: the news reader hears of those it reads
 (`news_claims.reads`), and each team Dime runs of those about its players.
 
@@ -50,10 +50,10 @@ from pipelines.availability import PlayerIndex
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
-from pipelines.extractors.news_feeds import (NewsFetcher, RawItem, items_from_injuries, player_news_proxies,
+from sources.espn_injuries import ESPNInjuriesExtractor
+from sources.news_feeds import (NewsFetcher, RawItem, items_from_injuries, player_news_proxies,
                                              watch_slice)
-from pipelines.transformers.news import NameScanner, content_hash, kind_for, linked_teams
+from services.facts.transformers.news import NameScanner, content_hash, kind_for, linked_teams
 
 TICK_SECONDS = 300
 DEDUP_WINDOW = timedelta(days=3)

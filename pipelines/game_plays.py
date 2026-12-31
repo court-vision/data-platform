@@ -36,7 +36,7 @@ from cv_core.season import season_for_date
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from services import game_plays
+from services.facts import game_plays
 
 # How long a run goes on starting reads. The rest of a season to fill in waits for the next night.
 FILL_SECONDS = 240.0

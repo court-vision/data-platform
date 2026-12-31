@@ -1,6 +1,6 @@
 """
 Projected against actual, for the dashboard's Model page: the season's nights,
-one night's players and one player's nights. Built by services/model_lines.py.
+one night's players and one player's nights. Built by services/pages/model_lines.py.
 
 A line is a list of numbers in the order of `LineSeason.figures`, and says what
 a player does if he plays.

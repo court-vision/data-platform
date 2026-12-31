@@ -66,7 +66,7 @@ def no_database(request):
 def no_season_game_log():
     import pandas as pd
 
-    from pipelines.extractors.nba_api import NBAApiExtractor
+    from sources.nba_api import NBAApiExtractor
 
     # Its own patcher, not the `monkeypatch` fixture: asking for that here would
     # set it up before every test module's own autouse fixtures, and so undo a
@@ -87,7 +87,7 @@ def no_season_game_log():
 # ---------------------------------------------------------------------------
 # What the code measures, and what it tells the owners: nothing leaves the box.
 # `measured("pipeline.run")` are the points of that metric since the test began,
-# `told` is each message for the owners, as services.owners.tell was given it.
+# `told` is each message for the owners, as services.clients.owners.tell was given it.
 # ---------------------------------------------------------------------------
 
 
@@ -101,7 +101,7 @@ def measured():
 
 @pytest.fixture
 def told(monkeypatch):
-    from services import owners
+    from services.clients import owners
 
     messages = []
 

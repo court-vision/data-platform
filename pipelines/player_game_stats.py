@@ -23,7 +23,7 @@ from cv_core.db.models.nba.games import FANTASY_SEASON_TYPES, Game
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import ESPNExtractor, NBAApiExtractor
+from sources import ESPNExtractor, NBAApiExtractor
 from pipelines.game_log_corrections import (
     READ_TIMEOUT,
     corrections,
@@ -33,9 +33,9 @@ from pipelines.game_log_corrections import (
     read_log_back,
     stored_lines,
 )
-from pipelines.game_logs import STAT_COLUMNS, box_score_stats
-from pipelines.transformers import calculate_fantasy_points, normalize_name
-from services import ops_checks
+from services.facts.game_logs import STAT_COLUMNS, box_score_stats
+from services.facts.transformers import calculate_fantasy_points, normalize_name
+from services.checks import ops_checks
 
 # Why a run is partial when the night's lines are stored but the season's were
 # not all brought up to date with the log (the failure reasons counted).

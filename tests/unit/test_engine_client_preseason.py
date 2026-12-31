@@ -1,5 +1,5 @@
 """
-`services.engine_client`: the projection of the season ahead. The pricing engine works it out; this
+`services.clients.engine_client`: the projection of the season ahead. The pricing engine works it out; this
 platform sends everything it is built from and stores, or shows, what comes back.
 
 What matters here is that the question carries every fact in the order it was read, and that an answer is either the whole league asked about or nothing:
@@ -18,9 +18,9 @@ import requests
 import responses
 from typestry import features
 
-from services.engine_client import BuiltPreseason, EngineClient, preseason_request
-from services.projection_inputs import load_coefficients
-from services.projection_shapes import LINE_KEYS, RATE_KEYS, Adjustment, Coefficients, EspnLine, HistoryRow
+from services.clients.engine_client import BuiltPreseason, EngineClient, preseason_request
+from services.facts.projection_inputs import load_coefficients
+from services.facts.projection_shapes import LINE_KEYS, RATE_KEYS, Adjustment, Coefficients, EspnLine, HistoryRow
 from tests import engine_standin
 
 pytestmark = pytest.mark.unit

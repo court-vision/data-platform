@@ -1,5 +1,5 @@
 """
-`services.pre_game_schedule`: each team's pre-game times (the indirect-triggers sweep's second chunk).
+`services.steps.pre_game_schedule`: each team's pre-game times (the indirect-triggers sweep's second chunk).
 
 The windows (daily actions from 150 min before the first tip to the tip, the lineup alert from the
 team's own minutes to 15 min before it) and what one look at a team decides: run now, the next
@@ -19,8 +19,8 @@ from cv_core.db.models.notifications import NotificationLog, NotificationPrefere
 from cv_core.db.models.provider_connections import ProviderConnection
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
-from services import pre_game_schedule as schedule
-from services.pre_game_schedule import DAILY_ACTIONS, LINEUP_ALERTS, TeamLook, TeamPreGame, look_at_team, windows
+from services.steps import pre_game_schedule as schedule
+from services.steps.pre_game_schedule import DAILY_ACTIONS, LINEUP_ALERTS, TeamLook, TeamPreGame, look_at_team, windows
 
 ET = pytz.timezone("US/Eastern")
 UTC = pytz.utc

@@ -42,11 +42,11 @@ from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
-from pipelines.extractors.nba_injury_report import InjuryReport as Report
-from pipelines.extractors.nba_injury_report import NbaInjuryReportExtractor, ReportEntry, ReportLayoutError
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from pipelines.transformers import normalize_name
-from services.projection_shapes import season_label, season_start
+from sources.nba_injury_report import InjuryReport as Report
+from sources.nba_injury_report import NbaInjuryReportExtractor, ReportEntry, ReportLayoutError
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.facts.transformers import normalize_name
+from services.facts.projection_shapes import season_label, season_start
 
 FIRST_SEASON = 2019             # the league's archive starts with 2018-19, whose layout says too little
 BATCH_SIZE = 500

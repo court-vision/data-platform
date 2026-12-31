@@ -10,7 +10,7 @@ import pytest
 from typestry import features
 
 from pipelines.model_score import Averages, BoxLine, line_of, mornings_to_score, nights_over
-from services.projection_shapes import LINE_KEYS
+from services.facts.projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.unit
 

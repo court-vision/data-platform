@@ -1,5 +1,5 @@
 """
-The Availability page's reads against Postgres (services/availability_scorecard.py):
+The Availability page's reads against Postgres (services/facts/availability_scorecard.py):
 the report log, the slate and the players in, the scorecard out. Which outcome
 each pattern of reports gets is tested in tests/unit/test_availability_scorecard.py;
 this is the window, the dates it scores, and what each call is told about its player.
@@ -21,8 +21,8 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
-from pipelines.transformers import normalize_name
-from services.availability_scorecard import build_scorecard
+from services.facts.transformers import normalize_name
+from services.facts.availability_scorecard import build_scorecard
 
 pytestmark = pytest.mark.integration
 

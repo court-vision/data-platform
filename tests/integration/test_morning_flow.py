@@ -1,5 +1,5 @@
 """
-A day's rankings as the flows service runs them (services/morning_flow.py), against Postgres's run table:
+A day's rankings as the flows service runs them (services/steps/morning_flow.py), against Postgres's run table:
 what each look runs, and when the next one is, from the day's turn to the analyst's last try.
 """
 
@@ -16,7 +16,7 @@ from pipelines.daily_rankings import Stored
 from schemas.common import ApiStatus
 from schemas.flows import Look
 from schemas.pipeline import PipelineResult
-from services import morning_flow
+from services.steps import morning_flow
 
 pytestmark = pytest.mark.integration
 

@@ -2,7 +2,7 @@
 Partial success: `increment_failed` makes a successful run `partial` and the
 result carries the counters. Each run is measured as it ends: `pipeline.run`
 says whether it went through, `pipeline.whole` whether it got nearly all of
-what it went for (services/ops_checks.py). A raising pipeline goes through
+what it went for (services/checks/ops_checks.py). A raising pipeline goes through
 `BasePipeline._run_sync` to `mark_failed` -> Sentry and a failed point, unless
 what it raised is `DataNotReady`: a failed run still, but a normal no and
 nothing to Sentry.

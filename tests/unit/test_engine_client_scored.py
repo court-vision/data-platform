@@ -13,7 +13,7 @@ import pytest
 import responses
 from typestry import features
 
-from services.engine_client import FIGURES, EngineClient, ScoredNight
+from services.clients.engine_client import FIGURES, EngineClient, ScoredNight
 
 pytestmark = pytest.mark.unit
 

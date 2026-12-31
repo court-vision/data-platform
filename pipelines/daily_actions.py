@@ -13,9 +13,9 @@ automation. A team whose row is at AI (Dime does it) is answered `skipped` by th
 backend, which knows the autopilot rows.
 
 Its window opens with the pre-game window, 150 min before the night's first tip,
-and closes at that tip (`services.pre_game_schedule.windows`). The calendar's
+and closes at that tip (`services.steps.pre_game_schedule.windows`). The calendar's
 pre-game job runs it on the teams whose window has opened (`team_ids`;
-services/pre_game_flow.py); run without them (by hand) it takes every team at Act. It
+services/steps/pre_game_flow.py); run without them (by hand) it takes every team at Act. It
 runs before lineup_alerts, so when both are due on a team the pickup is already
 on the roster when auto-lineup fills the slots. One `usr.notification_log` row
 per (user, team, 'daily_actions', day): applied, rejected, noop and skipped settle
@@ -41,8 +41,8 @@ from cv_core.db.models.users import User
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from services.backend_client import OUTCOME_UNAVAILABLE, DailyActionsRun, backend_client_from_settings
-from services.notifier import notifier_from_settings
+from services.clients.backend_client import OUTCOME_UNAVAILABLE, DailyActionsRun, backend_client_from_settings
+from services.clients.notifier import notifier_from_settings
 
 NOTIFICATION_TYPE = "daily_actions"
 ACT = "act"

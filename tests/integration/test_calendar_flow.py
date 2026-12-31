@@ -1,6 +1,6 @@
 """
-The calendar's jobs (services/calendar_flow.py) and the times the flows service reads when it starts
-(services/flow_timers.py), against Postgres.
+The calendar's jobs (services/steps/calendar_flow.py) and the times the flows service reads when it starts
+(services/steps/flow_timers.py), against Postgres.
 """
 
 import asyncio
@@ -16,7 +16,8 @@ from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import Look, Timer
 from schemas.pipeline import PipelineResult
-from services import calendar_flow, flow_timers, morning_flow, schedule_change
+from services.steps import calendar_flow, flow_timers, morning_flow
+from services.facts import schedule_change
 
 pytestmark = pytest.mark.integration
 

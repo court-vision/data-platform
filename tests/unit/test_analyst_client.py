@@ -1,5 +1,5 @@
 """
-`services.analyst_client`: the analyst pipeline's one call per read and the
+`services.clients.analyst_client`: the analyst pipeline's one call per read and the
 month's spend. A 200 envelope reads into how the read went; anything else (no
 base URL, a refused token, a provider failure, a timeout, an answer the contract
 doesn't have) is `unavailable` with the reason, never an exception.
@@ -11,7 +11,7 @@ import pytest
 import requests
 import responses
 
-from services.analyst_client import UNAVAILABLE, AnalystClient, Month, ReadResult, analyst_client_from_settings
+from services.clients.analyst_client import UNAVAILABLE, AnalystClient, Month, ReadResult, analyst_client_from_settings
 from tests.backend_fakes import envelope, proposal, read
 
 pytestmark = pytest.mark.unit

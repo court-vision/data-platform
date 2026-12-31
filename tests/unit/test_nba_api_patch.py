@@ -1,5 +1,5 @@
 """
-`utils.patches`: what the curl_cffi replacement for nba_api's request does with
+`sources.patches`: what the curl_cffi replacement for nba_api's request does with
 a bad stats.nba.com answer.
 
 stats.nba.com answers HTTP 500 with an empty body often enough that a
@@ -31,8 +31,8 @@ from nba_api.stats.library.http import NBAStatsHTTP
 from structlog.testing import capture_logs
 
 from cv_core.resilience import NetworkError, RetryableError, ServerError
-from pipelines.extractors.nba_api import NBAApiExtractor
-from utils import patches
+from sources.nba_api import NBAApiExtractor
+from sources import patches
 
 pytestmark = pytest.mark.unit
 

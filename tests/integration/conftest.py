@@ -54,9 +54,9 @@ def engine(monkeypatch):
 
 @pytest.fixture
 def late_scratches(integration_db):
-    """What the availability source's look passes on to the late-scratch swap (services/source_flow.py), whoever
+    """What the availability source's look passes on to the late-scratch swap (services/steps/source_flow.py), whoever
     wrote it: ask it with the time of the look (UTC), and it answers with what is new since it was last asked."""
-    from services import source_flow
+    from services.steps import source_flow
 
     (began,), = db.execute_sql("SELECT clock_timestamp()").fetchall()
     mark = began.isoformat()                                    # the database's clock is never frozen

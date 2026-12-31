@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 from typestry import backend_jobs
 
 from api.v1 import ai_spend
-from services.ai_spend_client import AiSpendClient
-from services.service_client import NoAnswer
+from services.clients.ai_spend_client import AiSpendClient
+from services.clients.service_client import NoAnswer
 from tests.ai_spend_answers import BILL, CAP, REPORT
 from tests.backend_fakes import StandIn
 from tests.dashboard_sign_in import signed_in

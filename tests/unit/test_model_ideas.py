@@ -1,6 +1,6 @@
 """
 The Ideas page's list: what the engine's build carries (`EngineClient.experiments`), in the
-page's shape (services/model_ideas.py). The engine says how the model did with an idea's values
+page's shape (services/facts/model_ideas.py). The engine says how the model did with an idea's values
 in it; for a part that is live those take it away, so the page turns the comparison round.
 """
 
@@ -11,8 +11,8 @@ import pytest
 import responses
 from typestry import features
 
-from services import model_ideas
-from services.engine_client import EngineClient
+from services.facts import model_ideas
+from services.clients.engine_client import EngineClient
 
 pytestmark = pytest.mark.unit
 
