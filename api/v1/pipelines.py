@@ -47,6 +47,7 @@ from pipelines.daily_rankings import (
 )
 from pipelines.game_logs import GAME_HISTORY_FIRST_YEAR, SEASON_TYPE_PARAMS
 from pipelines.gates import tonight_since
+from pipelines.mlb_facts import SEASONS_FROM as BASEBALL_FROM
 from pipelines.news_claims import idle_reason as news_claims_idle_reason
 from schemas.pipeline import (
     PipelineResponse,
@@ -1244,6 +1245,28 @@ async def trigger_nfl_stats(
         if season < FOOTBALL_FROM:
             raise HTTPException(status_code=422, detail=f"football's seasons are read from {FOOTBALL_FROM} on, got {season}")
     result = await run_pipeline("nfl_stats", options={"seasons": seasons} if seasons else None)
+    return PipelineResponse(status=result.status, message=result.message, data=result)
+
+
+@router.post("/mlb-facts", response_model=PipelineResponse)
+async def trigger_mlb_facts(
+    _: str = Security(verify_pipeline_token),
+    seasons: list[int] = Query(
+        default=[],
+        description="Seasons to load whole, e.g. `seasons=2025&seasons=2026`. Omit for how things stand now.",
+    ),
+) -> PipelineResponse:
+    """
+    Trigger the mlb-facts pipeline.
+
+    Baseball's players, schedule, starting pitchers, ESPN's projections and the lines of each team's last games, into schema mlb. A few
+    seconds, and rows that say nothing new are left alone. With seasons named, it reads every line of those instead: about a
+    minute a season.
+    """
+    for season in seasons:
+        if season < BASEBALL_FROM:
+            raise HTTPException(status_code=422, detail=f"baseball's seasons are read from {BASEBALL_FROM} on, got {season}")
+    result = await run_pipeline("mlb_facts", options={"seasons": seasons} if seasons else None)
     return PipelineResponse(status=result.status, message=result.message, data=result)
 
 

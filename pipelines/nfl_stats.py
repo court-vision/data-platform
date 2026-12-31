@@ -17,7 +17,7 @@ from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.extractors.espn_nfl import EspnNflExtractor
 from pipelines.extractors.nflverse import NflverseExtractor
-from pipelines.transformers.nfl import EASTERN
+from pipelines.transformers.lines import EASTERN
 from services import nfl_store
 from services.nfl_facts import Everybody, espn_lines, read_season
 

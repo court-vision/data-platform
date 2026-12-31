@@ -60,7 +60,7 @@ def main() -> None:
     asked.add_argument("--out", type=Path, required=True)
     args = asked.parse_args()
     espn = EspnNflExtractor()
-    newest, _ = espn.current_week()
+    newest, _ = espn.now()
     everybody = Everybody.read(NflverseExtractor(), args.since)
     seasons = range(args.since, newest + 1)
     with ProcessPoolExecutor(4, initializer=_start, initargs=(everybody,)) as pool:
