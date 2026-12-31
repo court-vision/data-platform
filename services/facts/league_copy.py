@@ -1,7 +1,7 @@
 """
 Our one live copy of each fantasy league (Backboard row `next-infra-project`): asking ESPN whether a league has
-changed, and storing what did. The only place that writes `league.league_copies` and `league.league_copy_days`;
-`cv_core.db.league_copy` reads them.
+changed, and storing what did. The only place that writes `league.league_copies`, `league.league_copy_days` and
+`league.league_readers`; `cv_core.db.league_copy` reads them.
 
     refresh(league)     ask, and store what has changed
 
@@ -24,6 +24,9 @@ one of them reads ESPN itself until they have had it. The look that saw the move
 moment later (TRAILS): ESPN's answers can trail a move by that, and one that did would stand for an hour.
 
 **A period that ends is read once more**, as it ended, and then never again.
+
+**Every account in the league may see the copy**, if its own sign-in reads the league at ESPN. The copy is read with one
+of them, and the others are asked about beside it every few minutes (READERS_EVERY) with the smallest read there is.
 
 **The version goes up when something kept has changed**, not whenever ESPN says so. What isn't kept: the
 matchups' own roster lists, whose order ESPN shuffles and which nothing reads; when a player was last in the news,
@@ -53,11 +56,12 @@ from core.settings import settings
 from cv_core.crypto import CredentialDecryptionError
 from cv_core.db import credentials
 from cv_core.db.league_copy import FREE_AGENTS
-from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
+from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay, LeagueReader
 from cv_core.db.models.leagues import League
 from cv_core.db.models.teams import Team
 from cv_core.db.saved_teams import of_an_account
 from cv_core.logging import get_logger
+from cv_core.resilience import CircuitBreakerError, ClientError, RetryableError
 from cv_core.season import season_from_year
 from cv_core.season_calendar import date_for_espn_scoring_period
 from db.base import db, run_in_db_thread
@@ -68,6 +72,7 @@ log = get_logger("league_copy")
 NO_SEASON = 1900            # ESPN leaves out a player's stat lines only when asked for a season he didn't play
 VIEWS = ("mTeam", "mMatchup", "mSettings", "mTransactions2", "mStandings", "mSchedule")
 AHEAD_VIEWS = ("mMatchup",)
+READER_VIEWS = ("mStatus",)     # half a kilobyte
 # mMatchup comes with the season's matchups: none of them, for the rosters alone
 NO_MATCHUPS = {"x-fantasy-filter": json.dumps({"schedule": {"filterMatchupPeriodIds": {"value": [999]}}})}
 
@@ -88,6 +93,8 @@ AHEAD = 14
 BEHIND = 14
 # How often every period ahead is asked about when nothing says one has changed
 AHEAD_EVERY = timedelta(hours=1)
+# How often the other accounts' sign-ins are asked about: well within the time that an answer holds (cv_core's READS_FOR)
+READERS_EVERY = timedelta(minutes=10)
 # How far ESPN's answers may trail a move: a second at most in the 80 we sent in the week to Dec 28, 2026
 TRAILS = timedelta(seconds=5)
 # ESPN reads at once, for the periods ahead
@@ -115,8 +122,10 @@ class LeagueUnreadable(Exception):
 @dataclass(frozen=True)
 class SignIn:
     team_id: int
+    user_id: int
     espn_s2: str
     swid: str
+    asked_at: Optional[datetime] = None     # when ESPN was last asked about it beside another one
 
 
 @dataclass(frozen=True)
@@ -147,6 +156,7 @@ class Reading:
     period: int
     periods: dict[int, LeagueAnswer]
     ahead_asked: bool                   # every period ahead, not the next one alone
+    readers: dict[int, bool]            # {team: whether its account reads the league too}, of those asked about
 
 
 @dataclass(frozen=True)
@@ -198,7 +208,9 @@ def _load(league_id: int) -> Optional[Known]:
             .where(LeagueCopy.league == league_id).namedtuples().first())
     teams = sorted(Team.select().where((Team.league == league_id) & of_an_account()).order_by(Team.team_id),
                    key=lambda team: copy is None or team.team_id != copy.read_as)
-    sign_ins = tuple(s for s in map(_sign_in, teams) if s is not None)
+    asked = dict(LeagueReader.select(LeagueReader.team, LeagueReader.asked_at)
+                 .where(LeagueReader.league == league_id).tuples()) if len(teams) > 1 else {}
+    sign_ins = tuple(s for s in (_sign_in(team, asked.get(team.team_id)) for team in teams) if s is not None)
     if not sign_ins:
         return None
     known = Known(league_id, int(league.provider_league_id), league.season, sign_ins)
@@ -212,32 +224,48 @@ def _load(league_id: int) -> Optional[Known]:
                    ahead_checked_at=copy.days_checked_at, etags=dict(etags))
 
 
-def _sign_in(team: Team) -> Optional[SignIn]:
+def _sign_in(team: Team, asked_at: Optional[datetime]) -> Optional[SignIn]:
     """A member's sign-in at ESPN, empty for one who gave none (a public league reads without)."""
     try:
         info = credentials.hydrate(team, json.loads(team.league_info or "{}"))
     except (CredentialDecryptionError, ValueError):
         log.warning("league_copy_sign_in_unreadable", team_id=team.team_id)
         return None
-    return SignIn(team.team_id, info.get("espn_s2") or "", info.get("swid") or "")
+    return SignIn(team.team_id, team.user_id_id, info.get("espn_s2") or "", info.get("swid") or "", asked_at)
 
 
 # ------------------------------- asking ESPN ------------------------------- #
 
 
 def _ask(known: Known, now: datetime, espn: ESPNExtractor) -> Reading:
+    refused: dict[int, bool] = {}
     for sign_in in known.sign_ins:
         try:
-            return _ask_as(sign_in, known, now, espn)
-        except ProviderAuthError as refused:
+            reading = _ask_as(sign_in, known, now, espn)
+        except ProviderAuthError as no:
             log.warning("league_copy_refused", league_id=known.league_id, team_id=sign_in.team_id,
-                        status_code=refused.status_code)
+                        status_code=no.status_code)
+            refused[sign_in.team_id] = False
+        else:
+            return replace(reading, readers={**reading.readers, **refused})
     raise LeagueUnreadable(f"ESPN refused all {len(known.sign_ins)} sign-ins for league {known.league_id}")
 
 
 def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor) -> Reading:
     def ask(views: Iterable[str], period: Optional[int] = None, **how) -> LeagueAnswer:
         return espn.ask_league(known.espn_id, sign_in.espn_s2, sign_in.swid, known.season, tuple(views), period, **how)
+
+    def reads(other: SignIn) -> Optional[bool]:
+        """Whether this sign-in reads the league too; None when ESPN didn't say. The look waits for it, so it is
+        asked once: the next look asks again."""
+        try:
+            espn.ask_league_once(known.espn_id, other.espn_s2, other.swid, known.season, READER_VIEWS)
+        except ProviderAuthError:
+            return False
+        except (RetryableError, ClientError, CircuitBreakerError) as unanswered:
+            log.warning("league_reader_not_asked", league_id=known.league_id, team_id=other.team_id, error=str(unanswered))
+            return None
+        return True
 
     with ThreadPoolExecutor(AT_ONCE) as pool:
         def ask_days(periods: Iterable[int]) -> dict[int, Future[LeagueAnswer]]:
@@ -256,8 +284,12 @@ def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor) -
         wanted = range(period + 1, min(furthest, last or furthest) + 1)
         ended = range(max(known.period, period - BEHIND), period) if known.period is not None else range(0)
         asked = ask_days((*ended, *wanted))
+        others = {other.team_id: pool.submit(reads, other) for other in known.sign_ins
+                  if other.user_id != sign_in.user_id
+                  and (other.asked_at is None or now - other.asked_at >= READERS_EVERY)}
+    said = {team: answer.result() for team, answer in others.items()}
     return Reading(sign_in, league, free_agents.result(), period, {p: answer.result() for p, answer in asked.items()},
-                   ahead_due)
+                   ahead_due, {team: answer for team, answer in said.items() if answer is not None})
 
 
 def _ahead_due(known: Known, now: datetime) -> bool:
@@ -386,6 +418,11 @@ def store(known: Known, reading: Reading, now: datetime) -> Optional[Copied]:
             LeagueCopy.update(**row).where(LeagueCopy.league == known.league_id).execute()
         elif LeagueCopy.insert(league=known.league_id, **row).on_conflict_ignore().execute() is None:
             return None
+        if reading.readers:
+            LeagueReader.insert_many([{"team": team, "league": known.league_id, "reads": reads, "asked_at": now}
+                                      for team, reads in reading.readers.items()]).on_conflict(
+                conflict_target=[LeagueReader.team],
+                preserve=[LeagueReader.league, LeagueReader.reads, LeagueReader.asked_at]).execute()
         season = season_from_year(known.season - 1)
         for p, teams in found.items():
             # The league's own read fills the period it is in, so that one gets no fingerprint

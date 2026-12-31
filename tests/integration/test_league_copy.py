@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import date, datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 from freezegun import freeze_time
@@ -10,7 +11,7 @@ from metrics_client import recording
 
 from core.settings import settings
 from cv_core.db import league_copy as copies
-from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay
+from cv_core.db.models.league_copies import LeagueCopy, LeagueCopyDay, LeagueReader
 from cv_core.db.models.leagues import League
 from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
@@ -441,11 +442,83 @@ def test_a_look_that_was_overtaken_reads_again(league, espn):
     assert lineup(league)[3] == (11, "ACTIVE") and kept(league).version == 2
 
 
-def test_the_last_check_says_when_and_whose_sign_in(league, espn):
+def test_the_last_check_says_when_and_who_may_see_it(league, espn):
     assert copies.last_check(league) is None
     look(league)
-    assert copies.last_check(league) == copies.Check(NOW, 1)
-    assert copies.read(league).user_id == 1             # and the copy says so itself
+    assert copies.last_check(league) == copies.Check(NOW, frozenset({1}))
+    assert copies.read(league).readers == {1}           # and the copy says so itself
+    assert LeagueReader.select().count() == 0           # with one account in it there is nobody else to ask about
+
+
+def readers(league_id: int, at: datetime) -> frozenset[int]:
+    with freeze_time(at):
+        return copies.last_check(league_id).readers
+
+
+def test_every_account_whose_own_sign_in_reads_the_league_may_see_the_copy(espn):
+    espn.members = {"one", "two"}
+    league = a_league(member(1, "one"), member(2, "two"), member(3, "expired"))
+    look(league)
+    assert readers(league, NOW) == {1, 2}
+    assert espn.asked.count((league_copy.READER_VIEWS, None, True)) == 1        # ESPN turned the third one down
+
+    espn.asked.clear()
+    look(league, NOW + timedelta(minutes=9))        # an answer holds for a while
+    assert not [views for views, *_ in espn.asked if views == league_copy.READER_VIEWS]
+
+    espn.members = {"one", "renewed"}               # one signed in again, and the other's sign-in has ended
+    Team.update(league_info=json.dumps({"provider": "espn", "espn_s2": "renewed", "swid": "{1}"})).where(Team.team_id == 3).execute()
+    look(league, NOW + timedelta(minutes=15))
+    assert readers(league, NOW + timedelta(minutes=15)) == {1, 3} and kept(league).version == 1
+
+
+def test_a_sign_in_that_a_look_was_refused_with_may_not_see_it_from_then_on(espn):
+    espn.members = {"two"}
+    league = a_league(member(1, "one"), member(2, "two"))
+    look(league)
+    assert readers(league, NOW) == {2}              # ESPN refused the first in the very look
+    espn.members = {"one", "two"}
+    look(league, NOW + timedelta(minutes=10))
+    assert readers(league, NOW + timedelta(minutes=10)) == {1, 2} and kept(league).read_as_team_id == 2
+    look(league, NOW + timedelta(minutes=20))
+    espn.members = {"one"}                          # the one it is read with ends, minutes after a yes
+    LeagueReader.insert(team=2, league=league, reads=True, asked_at=NOW + timedelta(minutes=20)).execute()
+    look(league, NOW + timedelta(minutes=21))
+    assert kept(league).read_as_team_id == 1 and readers(league, NOW + timedelta(minutes=21)) == {1}
+
+
+def test_an_answer_about_a_sign_in_holds_for_an_hour(espn):
+    league = a_league(member(1), member(2))
+    look(league)
+    assert readers(league, NOW + timedelta(minutes=59)) == {1, 2}
+    assert readers(league, NOW + timedelta(minutes=61)) == {1}      # nobody has asked since
+
+
+def test_an_account_that_took_its_team_elsewhere_may_not_see_it(espn):
+    league = a_league(member(1), member(2))
+    look(league)
+    a_league(2, number="777")
+    assert readers(league, NOW) == {1}
+
+
+def test_espn_not_answering_about_another_sign_in_holds_nothing_up(espn, monkeypatch):
+    league = a_league(member(1, "one"), member(2, "two"))
+    answers = espn.ask_league
+
+    def slow_about_the_second(league_id, espn_s2, *rest, **how):
+        if espn_s2 == "two":
+            raise NetworkError("ESPN request timed out")
+        return answers(league_id, espn_s2, *rest, **how)
+
+    monkeypatch.setattr(espn, "ask_league", slow_about_the_second)
+    once = Mock(wraps=espn.ask_league_once)
+    monkeypatch.setattr(espn, "ask_league_once", once)
+    look(league)
+    assert kept(league).version == 1 and readers(league, NOW) == {1}
+    assert once.call_count == 1                     # and not a second time while the look waits
+    monkeypatch.setattr(espn, "ask_league", answers)
+    look(league, NOW + timedelta(seconds=10))       # it is asked again with the next look
+    assert readers(league, NOW + timedelta(seconds=10)) == {1, 2}
 
 
 # ---- when it is looked at -------------------------------------------------------------------

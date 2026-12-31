@@ -118,5 +118,8 @@ class EspnLeague:
         self.asked.append((tuple(views), scoring_period_id, changed))
         return LeagueAnswer(payload=json.loads(json.dumps(said)) if changed else None, etag=fingerprint)
 
+    def ask_league_once(self, *who, **how):
+        return self.ask_league(*who, **how)
+
     def get_league(self, league_id, espn_s2, swid, year, views, scoring_period_id=None):
         return self.ask_league(league_id, espn_s2, swid, year, views, scoring_period_id).payload

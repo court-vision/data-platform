@@ -477,13 +477,8 @@ class ESPNExtractor(BaseExtractor):
 
         return None
 
-    @with_retry(
-        max_attempts=settings.retry_max_attempts,
-        base_delay=settings.retry_base_delay,
-        max_delay=settings.retry_max_delay,
-    )
     @espn_api_circuit
-    def ask_league(
+    def ask_league_once(
         self,
         league_id: int,
         espn_s2: str,
@@ -510,7 +505,8 @@ class ESPNExtractor(BaseExtractor):
         next pair. Public leagues read with empty cookies.
 
         Whatever else keeps ESPN from answering is a `ClientError` (a league that is
-        gone) or a `RetryableError`, never an error of the HTTP library.
+        gone) or a `RetryableError`, never an error of the HTTP library. `ask_league`
+        asks again after the latter.
         """
         params: dict[str, Any] = {"view": list(views)}
         if scoring_period_id is not None:
@@ -543,6 +539,12 @@ class ESPNExtractor(BaseExtractor):
             return LeagueAnswer(payload=response.json(), etag=response.headers.get("ETag"))
         except ValueError:
             raise ServerError("ESPN's answer can't be read", status_code=response.status_code)
+
+    ask_league = with_retry(
+        max_attempts=settings.retry_max_attempts,
+        base_delay=settings.retry_base_delay,
+        max_delay=settings.retry_max_delay,
+    )(ask_league_once)
 
     def get_league(
         self,
