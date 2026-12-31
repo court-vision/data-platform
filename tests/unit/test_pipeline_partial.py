@@ -146,6 +146,7 @@ def test_mark_failed_reports_sentry_and_a_failed_point(measured, lifecycle, monk
     result = Boom()._run_sync()
 
     assert result.status == "error"
+    assert result.message == "demo failed: ValueError"  # stands beside the pipeline in Restate
     assert "ValueError: bad row" in result.error
     assert [type(e).__name__ for e in captured] == ["ValueError"]
     assert FakePipelineRun.instances[0].status == "failed"
