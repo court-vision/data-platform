@@ -5,7 +5,6 @@ import os
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-import metrics_client
 import pytest
 from freezegun import freeze_time
 from psycopg2 import OperationalError
@@ -17,7 +16,6 @@ from cv_core.db.models.teams import Team
 from cv_core.db.models.users import User
 from cv_core.service_role import owner_for_tests
 
-from tests import metric_tables as metric_tables_module
 from tests.schema import migrate
 
 
@@ -41,27 +39,6 @@ def integration_db():
 
     if not db.is_closed():
         db.close()
-
-
-@pytest.fixture
-def metric_tables(integration_db):
-    """The metrics proxy's tables, empty."""
-    metric_tables_module.empty()
-    yield
-    metric_tables_module.empty()
-
-
-@pytest.fixture
-def proxy(metric_tables, monkeypatch):
-    """The metrics proxy, stood in for: what is measured is in its tables once `metrics_client.flush` returns."""
-    with metrics_client.recording() as points:
-        def flush(timeout):
-            metric_tables_module.keep(points)
-            points.clear()
-            return True
-
-        monkeypatch.setattr(metrics_client, "flush", flush)
-        yield
 
 
 @pytest.fixture

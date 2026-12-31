@@ -3,24 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import { DurationChart } from "@/components/DurationChart"
 import type { PipelineRun } from "@/lib/runs"
+import { aRun as run } from "@/test-helpers"
 
 // No DOM here: the chart is rendered to markup and read as text. What needs a
 // browser (focus, the arrow keys) is in lib/runs.test.ts as far as it is pure.
 
-function run(overrides: Partial<PipelineRun> = {}): PipelineRun {
-  return {
-    id: "r",
-    started_at: "2026-03-05T12:00:00",
-    completed_at: "2026-03-05T12:00:12",
-    status: "success",
-    duration_seconds: 12,
-    records_processed: 240,
-    why: null,
-    ...overrides,
-  }
-}
-
-/** Newest first, as the API sends them. */
+/** Newest first. */
 function runs(count: number): PipelineRun[] {
   return Array.from({ length: count }, (_, i) => run({ id: `r${i}` }))
 }

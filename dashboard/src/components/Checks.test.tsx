@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router"
 
 import { CheckDefinition } from "@/components/CheckDefinition"
 import { Checks } from "@/components/Checks"
-import type { QualityCheckRow, QualityLimit, QualityOverview, QualityRun } from "@/lib/quality"
+import type { CheckResult, QualityCheckRow, QualityLimit, QualityOverview, QualityRun } from "@/lib/quality"
 import { pressed } from "@/test-helpers"
 
 // No DOM: the block is rendered to markup and read as text.
@@ -16,18 +16,16 @@ function run(id: string, overrides: Partial<QualityRun> = {}): QualityRun {
     run_id: id,
     status: "success",
     started_at: "2026-03-05T08:00:00",
-    completed_at: "2026-03-05T08:00:48",
     duration_seconds: 48,
     total_checks: 2,
     passed_checks: 2,
     failed_checks: 0,
     triggered_by: "schedule",
-    error_message: null,
     ...overrides,
   }
 }
 
-function check(name: string, results: Array<string | null>, overrides: Partial<QualityCheckRow> = {}): QualityCheckRow {
+function check(name: string, results: CheckResult[], overrides: Partial<QualityCheckRow> = {}): QualityCheckRow {
   return {
     name,
     severity: "critical",
@@ -42,7 +40,7 @@ function check(name: string, results: Array<string | null>, overrides: Partial<Q
   }
 }
 
-// Newest first, as the API sends them.
+// Newest first.
 const RUNS = [
   run("new", { status: "failed", started_at: "2026-03-05T08:00:00", passed_checks: 0, failed_checks: 2, triggered_by: "dashboard" }),
   run("mid", { status: "failed", started_at: "2026-03-04T08:00:00", passed_checks: 1, failed_checks: 1 }),
@@ -62,7 +60,6 @@ const DATA: QualityOverview = {
     }),
   ],
   limit: 20,
-  fetched_at: "2026-03-05T12:00:30Z",
 }
 
 type Failed = Parameters<typeof Checks>[0]["failed"]
@@ -117,8 +114,8 @@ describe("Checks", () => {
       ...DATA,
       runs,
       checks: [
-        check("ranges_valid", runs.map(() => "failed")),
-        check("minutes_valid", ["failed", "failed", ...runs.slice(2).map(() => "passed")]),
+        check("ranges_valid", runs.map(() => "failed" as const)),
+        check("minutes_valid", ["failed", "failed", ...runs.slice(2).map(() => "passed" as const)]),
       ],
     }
     const html = render(full)
@@ -145,7 +142,7 @@ describe("Checks", () => {
 
   test("the head says how many pass, and what the latest run found is above the squares", () => {
     const html = render(DATA, {
-      failed: [{ check_name: "ranges_valid", status: "failed", severity: "critical", failures: 3, message: "3 lines are out of range", duration_ms: 40 }],
+      failed: [{ check_name: "ranges_valid", status: "failed", severity: "critical", failures: 3, message: "3 lines are out of range", sample: [], duration_ms: 40, definition: null }],
     })
     expect(html).toContain(">0 of 2 pass</span>")
     expect(html).toContain("the last 3 runs")

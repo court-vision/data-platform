@@ -13,10 +13,10 @@ interface TriggerArgs {
 }
 
 /**
- * Refetch what a run changes: the Data page's rows, the pipeline's own page,
- * which holds a Run button too and would otherwise show the state from before
- * the run until its next poll, and the model's pages, whose scores and refits
- * are what two of the pipelines make.
+ * Refetch what a run changes: which pipelines are running, how they went (the
+ * Data page's rows and the pipeline's own page, which holds a Run button too and
+ * would otherwise show the state from before the run until its next poll), and
+ * the model's pages, whose scores and refits are what two of the pipelines make.
  */
 export function refreshAfterRun(queryClient: QueryClient) {
   return Promise.all([

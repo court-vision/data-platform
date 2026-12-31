@@ -293,29 +293,6 @@ details[open] > summary .chevron {
   color: var(--down);
 }
 
-.extra {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-}
-
-.extra > div {
-  display: flex;
-  gap: 8px;
-}
-
-.extra dt {
-  flex-shrink: 0;
-  color: var(--text-3);
-}
-
-.extra dd {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* The rows a failed check kept. */
 .sample {
   display: flex;

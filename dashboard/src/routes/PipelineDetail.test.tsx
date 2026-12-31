@@ -5,67 +5,22 @@ import { MemoryRouter, Route, Routes } from "react-router"
 
 import { pipelineRunsQuery } from "@/hooks/usePipelineRuns"
 import { qualityOverviewQuery } from "@/hooks/useQuality"
-import { ApiError, type Schemas } from "@/lib/api"
-import type { QualityCheckRow, QualityOverview } from "@/lib/quality"
-import type { PipelineInfo, PipelineRun } from "@/lib/runs"
+import { ApiError } from "@/lib/api"
+import type { PipelineInfo } from "@/lib/pipelines"
+import type { CheckResult, QualityCheckRow, QualityOverview } from "@/lib/quality"
+import type { PipelineRun } from "@/lib/runs"
 import { PipelineDetail } from "@/routes/PipelineDetail"
-import { pressed } from "@/test-helpers"
+import { aPipeline, aRun as run, pressed } from "@/test-helpers"
 
 // No DOM and no network: the page is rendered to markup from a query cache
 // filled by hand, as the server would render it, and read as text.
 
 const NAME = "lineup_alerts"
 
-function run(overrides: Partial<PipelineRun> = {}): PipelineRun {
-  return {
-    id: "r",
-    started_at: "2026-03-05T12:00:00",
-    completed_at: "2026-03-05T12:00:12",
-    status: "success",
-    duration_seconds: 12,
-    records_processed: 240,
-    why: null,
-    ...overrides,
-  }
-}
-
-function payload(runs: PipelineRun[], pipeline: Partial<PipelineInfo> = {}, summary: Partial<Schemas["RunsSummary"]> = {}): Schemas["PipelineRunsData"] {
-  return {
-    pipeline: {
-      name: NAME,
-      display_name: "Lineup Alerts",
-      description: "Tells managers who is out before lock.",
-      category: "pre_game",
-      target_table: "usr.notifications",
-      trigger_endpoint: "/v1/internal/pipelines/lineup-alerts",
-      accepts_date: false,
-      force_on_run: false,
-      cron_job: "pre-game",
-      depends_on: [],
-      allow_concurrent: false,
-      espn_gated: false,
-      earliest_run_time_cst: null,
-      pre_game_window_minutes: 90,
-      is_running: false,
-      ...pipeline,
-    },
-    runs,
-    summary: {
-      total: runs.length,
-      succeeded: 1,
-      failed: 0,
-      not_ready: 0,
-      success_rate: 1,
-      median_duration_seconds: 12,
-      max_duration_seconds: 12,
-      last_success_at: "2026-03-05T12:00:12",
-      oldest_started_at: "2026-03-05T12:00:00",
-      ...summary,
-    },
-    limit: 50,
-    fetched_at: "2026-03-05T12:00:30Z",
-  }
-}
+const PIPELINE = aPipeline(NAME, {
+  display_name: "Lineup Alerts", description: "Tells managers who is out before lock.", category: "pre_game", target_table: "usr.notifications", cron_job: "pre-game",
+  accepts_date: false, pre_game_window_minutes: 90,
+})
 
 function render(client: QueryClient, search = ""): string {
   return renderToStaticMarkup(
@@ -79,9 +34,11 @@ function render(client: QueryClient, search = ""): string {
   )
 }
 
-function loaded(data: Schemas["PipelineRunsData"], limit = 50): QueryClient {
+/** The page's two answers: these runs, and the registry. */
+function loaded(runs: PipelineRun[], pipeline: Partial<PipelineInfo> = {}): QueryClient {
   const client = new QueryClient()
-  client.setQueryData(pipelineRunsQuery(NAME, limit).queryKey, data)
+  client.setQueryData(pipelineRunsQuery(NAME, 50).queryKey, { runs, last_success_at: "2026-03-05T12:00:12Z" })
+  client.setQueryData(["dashboard", "status"], { pipelines: [{ ...PIPELINE, ...pipeline }], recent_jobs: [] })
   return client
 }
 
@@ -92,7 +49,7 @@ function runsTable(html: string): string {
 describe("PipelineDetail", () => {
   test("a failed run says what kind of error it was, and where the whole of it is", () => {
     const failed = run({ id: "8f2c", status: "failed", started_at: "2026-03-02T12:00:00", records_processed: null, why: "HTTPError" })
-    const html = render(loaded(payload([run({ id: "ok" }), failed], {}, { failed: 1 })))
+    const html = render(loaded([run({ id: "ok" }), failed]))
     const row = runsTable(html).split("<tr").find((cells) => cells.includes("Mar 2,"))!
     expect(row).toContain("HTTPError")
     expect(row).toContain("run_id%3A8f2c")
@@ -101,7 +58,7 @@ describe("PipelineDetail", () => {
 
   test("a run that a deploy cut off failed, and Sentry has nothing of it", () => {
     const cut = run({ id: "cut", status: "failed", started_at: "2026-03-02T12:00:00", duration_seconds: null, records_processed: null, why: "it was cut off" })
-    const html = render(loaded(payload([run({ id: "ok" }), cut], {}, { failed: 1 })))
+    const html = render(loaded([run({ id: "ok" }), cut]))
     const row = runsTable(html).split("<tr").find((cells) => cells.includes("Mar 2,"))!
     expect(row).toContain("it was cut off")
     expect(row).toContain('data-tone="down"')
@@ -110,7 +67,7 @@ describe("PipelineDetail", () => {
 
   test("a run whose source wasn't in says so, in no failure's colour and with nothing to open", () => {
     const early = run({ id: "early", status: "not_ready", started_at: "2026-03-02T12:00:00", records_processed: null, why: "its source isn't in yet" })
-    const html = render(loaded(payload([run({ id: "ok" }), early], {}, { not_ready: 1 })))
+    const html = render(loaded([run({ id: "ok" }), early]))
     const row = runsTable(html).split("<tr").find((cells) => cells.includes("Mar 2,"))!
     expect(row).toContain("not ready</span>")
     expect(row).not.toContain('data-tone="down"')
@@ -120,29 +77,48 @@ describe("PipelineDetail", () => {
   })
 
   test("the pre-game window is the one the API sends, and none is made up", () => {
-    expect(render(loaded(payload([run()])))).toContain("90 min before first tip-off")
+    expect(render(loaded([run()]))).toContain("90 min before first tip-off")
     // The page used to fill a missing window with a literal 150.
-    expect(render(loaded(payload([run()], { pre_game_window_minutes: null })))).not.toContain("min before first tip-off")
+    expect(render(loaded([run()], { pre_game_window_minutes: null }))).not.toContain("min before first tip-off")
   })
 
   test("no timeout is listed among the facts: nothing enforces one", () => {
-    expect(render(loaded(payload([run()])))).not.toContain("Timeout")
+    expect(render(loaded([run()]))).not.toContain("Timeout")
   })
 
   test("a limit whose fetch failed still offers the way back to another", () => {
-    const client = loaded(payload([run()]))
+    const client = loaded([run()])
     const failed = client.getQueryCache().build(client, { queryKey: pipelineRunsQuery(NAME, 100).queryKey })
     failed.setState({ status: "error", error: new ApiError(502, "Bad Gateway"), fetchStatus: "idle" })
 
     const html = render(client, "?limit=100")
 
-    expect(html).toContain("Could not refresh: Bad Gateway")
+    expect(html).toContain("Could not refresh its runs: Bad Gateway")
     expect(html).toContain('aria-label="How many runs"')
     expect(html).toMatch(pressed("100"))
   })
 
+  test("what the registry says is there without the runs, and the runs without it", () => {
+    const client = loaded([run()])
+    client.removeQueries({ queryKey: pipelineRunsQuery(NAME, 50).queryKey })
+    const registry = render(client)
+    expect(registry).toContain("Tells managers who is out before lock.")
+    expect(registry).toContain("Run")
+    expect(registry).toContain('aria-label="Loading the runs"')
+
+    const other = loaded([run()])
+    other.removeQueries({ queryKey: ["dashboard", "status"] })
+    expect(runsTable(render(other))).toContain("Mar 5,")
+  })
+
+  test("a pipeline that the registry doesn't have is a page that says so, with the way back", () => {
+    const html = render(loaded([], { name: "another" }))
+    expect(html).toContain(`No pipeline called ${NAME}`)
+    expect(html).toContain('href="/data"')
+  })
+
   describe("the checks on this pipeline's data", () => {
-    function check(name: string, results: Array<string | null>, overrides: Partial<QualityCheckRow> = {}): QualityCheckRow {
+    function check(name: string, results: CheckResult[], overrides: Partial<QualityCheckRow> = {}): QualityCheckRow {
       return {
         name,
         severity: "warning",
@@ -158,12 +134,11 @@ describe("PipelineDetail", () => {
     }
 
     function withQuality(checks: QualityCheckRow[], runIds = ["new", "old"]): QueryClient {
-      const client = loaded(payload([run()]))
+      const client = loaded([run()])
       const runs = runIds.map((run_id) => ({
-        run_id, status: "failed", started_at: "2026-03-05T08:00:00", completed_at: null, duration_seconds: 1,
-        total_checks: 2, passed_checks: 1, failed_checks: 1, triggered_by: "schedule", error_message: null,
+        run_id, status: "failed" as const, started_at: "2026-03-05T08:00:00Z", duration_seconds: 1, total_checks: 2, passed_checks: 1, failed_checks: 1, triggered_by: "schedule",
       }))
-      const overview: QualityOverview = { runs, checks, limit: 20, fetched_at: "2026-03-05T12:00:30Z" }
+      const overview: QualityOverview = { runs, checks, limit: 20 }
       client.setQueryData(qualityOverviewQuery(20).queryKey, overview)
       return client
     }
@@ -191,8 +166,8 @@ describe("PipelineDetail", () => {
     test("a streak that fills the window it is counted over is at least that long, and says so", () => {
       const window = Array.from({ length: 20 }, (_, i) => `r${i}`)
       const html = render(withQuality([
-        check("alerts_match_schedule", window.map(() => "failed")),
-        check("alerts_ran", ["failed", "failed", ...window.slice(2).map(() => "passed")]),
+        check("alerts_match_schedule", window.map(() => "failed" as const)),
+        check("alerts_ran", ["failed", "failed", ...window.slice(2).map(() => "passed" as const)]),
       ], window))
       const row = (name: string) => html.split("<li").find((item) => item.includes(`data-check="${name}"`))!
       // Older runs are not on the page: "20 runs" would read as the streak's length.
@@ -202,7 +177,7 @@ describe("PipelineDetail", () => {
     })
 
     test("is absent while quality has not answered, and for a pipeline no check looks at", () => {
-      expect(render(loaded(payload([run()])))).not.toContain("Checks on this data")
+      expect(render(loaded([run()]))).not.toContain("Checks on this data")
       expect(render(withQuality([check("someone_elses", ["passed"], { pipelines: ["team_stats"] })]))).not.toContain("Checks on this data")
     })
   })

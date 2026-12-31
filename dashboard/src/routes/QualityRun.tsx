@@ -8,7 +8,7 @@ import { StatusBadge } from "@/components/StateBadge"
 import { useNow } from "@/hooks/useNow"
 import { useQualityRun } from "@/hooks/useQuality"
 import { ApiError } from "@/lib/api"
-import { countOutcomes, extraDetails, sampleCell, sampleRows, type QualityOutcome, type QualityRunDetail, type Sample } from "@/lib/quality"
+import { countOutcomes, sampleCell, type QualityOutcome, type QualityRunDetail } from "@/lib/quality"
 import { formatCentralLong, formatDuration, relativeTime } from "@/lib/time"
 import dk from "@/from-frontend/components/desk/desk.module.css"
 import s from "@/components/sheet.module.css"
@@ -66,17 +66,12 @@ function Header({ data, now }: { data: QualityRunDetail; now: number }) {
           <Sep />
           <span>{relativeTime(run.started_at, now)}</span>
           <Sep />
-          <span>{run.status === "running" ? "still running" : `took ${formatDuration(run.duration_seconds)}`}</span>
+          <span>took {formatDuration(run.duration_seconds)}</span>
           <Sep />
-          <span>triggered by {run.triggered_by ?? "unknown"}</span>
+          <span>triggered by {run.triggered_by}</span>
         </>
       }
-      sub={
-        <>
-          <span className={`${s.mono} ${s.muted}`}>{run.run_id}</span>
-          {run.error_message && <span className={`${s.bad} ${s.lineBlock}`}>The run itself failed: {run.error_message}</span>}
-        </>
-      }
+      sub={<span className={`${s.mono} ${s.muted}`}>{run.run_id}</span>}
       actions={
         <nav className={q.steps} aria-label="Neighbouring runs">
           <Step to={data.older_run_id} label="Older">
@@ -151,8 +146,6 @@ function Outcomes({ outcomes }: { outcomes: QualityOutcome[] }) {
 
 function Outcome({ outcome }: { outcome: QualityOutcome }) {
   const failing = outcome.status !== "passed"
-  const extra = extraDetails(outcome)
-  const sample = sampleRows(outcome)
   return (
     <li data-check={outcome.check_name} data-status={outcome.status}>
       <details open={failing}>
@@ -174,18 +167,7 @@ function Outcome({ outcome }: { outcome: QualityOutcome }) {
         </summary>
         <div className={q.outcomeBody}>
           {outcome.message && <p className={q.outcomeMessage}>{outcome.message}</p>}
-          {sample && <OffendingRows sample={sample} failures={outcome.failures} />}
-          {extra && (
-            <dl className={`${s.pre} ${s.preWrap} ${q.extra}`}>
-              {Object.entries(extra).map(([key, value]) => (
-                <div key={key}>
-                  <dt>{key}</dt>
-                  {/* A string is shown as it is: through JSON its quotes would come out escaped. */}
-                  <dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
+          {outcome.sample.length > 0 && <OffendingRows rows={outcome.sample} failures={outcome.failures} />}
           {outcome.definition ? (
             <CheckDefinition definition={outcome.definition} />
           ) : (
@@ -198,8 +180,9 @@ function Outcome({ outcome }: { outcome: QualityOutcome }) {
 }
 
 /** The rows a failed check kept: which player, which night, not just how many. */
-function OffendingRows({ sample, failures }: { sample: Sample; failures: number }) {
-  const shown = sample.rows.length
+function OffendingRows({ rows, failures }: { rows: QualityOutcome["sample"]; failures: number }) {
+  const shown = rows.length
+  const columns = Object.keys(rows[0]) // in the query's order: every row has them all
   return (
     <figure className={q.sample}>
       <figcaption className={q.sampleCaption}>
@@ -209,7 +192,7 @@ function OffendingRows({ sample, failures }: { sample: Sample; failures: number 
         <table className={q.sampleTable}>
           <thead>
             <tr>
-              {sample.columns.map((column) => (
+              {columns.map((column) => (
                 <th key={column} scope="col">
                   {column}
                 </th>
@@ -217,9 +200,9 @@ function OffendingRows({ sample, failures }: { sample: Sample; failures: number 
             </tr>
           </thead>
           <tbody>
-            {sample.rows.map((row, i) => (
+            {rows.map((row, i) => (
               <tr key={i}>
-                {sample.columns.map((column) => (
+                {columns.map((column) => (
                   <td key={column}>{sampleCell(row[column])}</td>
                 ))}
               </tr>

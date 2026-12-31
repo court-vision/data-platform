@@ -1,7 +1,7 @@
 """
 Data Quality Service
 
-Runs SQL-based data quality checks, and reads back what they found.
+Runs SQL-based data quality checks.
 
 Check groups:
   STRUCTURAL_CHECKS   — schema integrity, referential consistency, field validity
@@ -13,8 +13,8 @@ Each check of a run is a point of the metric `quality.check` in the metrics prox
 moxie), whose value is how many rows were wrong. A failed check that knows how (`sample_sql`)
 sends its first few offending rows along, and the points of one run share the label `run`. A
 critical check that fails, or that could not run, reaches the owners at once; a warning one is
-in the morning's email. The dashboard's quality pages read the points, which are kept for 30
-days. Running the checks only reads, so running them twice does no harm.
+in the morning's email. The dashboard asks moxie for the points, which are kept for 30 days.
+Running the checks only reads, so running them twice does no harm.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from typing import Any, Optional
 import metrics_client
 from metrics_client import in_a_row, metric, silent
 
-from cv_core.db.models.nba.players import Player
 from cv_core.logging import get_logger
 from db.base import db
 from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
@@ -440,37 +439,11 @@ class QualityRun:
         return run if results is None else {**run, "checks": [result.as_dict() for result in results]}
 
 
-_OF_THE_CHECKS = "FROM ops.metric_points WHERE service = 'data-platform' AND metric = 'quality.check'"
-_RUNS_SQL = f"""
-    SELECT labels->>'run', min(labels->>'by'), min(at),
-           max(at + make_interval(secs => coalesce((detail->>'ms')::float8, 0) / 1000)),
-           count(*), count(*) FILTER (WHERE outcome = 'ok')
-    {_OF_THE_CHECKS}
-    GROUP BY 1
-    ORDER BY 3 DESC
-    LIMIT %s
-"""
-_STATUS_SQL = "CASE WHEN outcome = 'ok' THEN 'passed' WHEN labels ? 'broke' THEN 'error' ELSE 'failed' END"
-_RESULTS_SQL = f"SELECT subject, labels->>'run', {_STATUS_SQL} {_OF_THE_CHECKS} AND labels->>'run' = ANY(%s)"
-_RUN_SQL = f"""
-    SELECT subject, at, {_STATUS_SQL}, value, why, detail
-    {_OF_THE_CHECKS} AND labels->>'run' = %s
-    ORDER BY at, subject
-"""
-
-
 class DataQualityService:
-    """Runs and retrieves SQL-backed quality checks."""
+    """Runs SQL-backed quality checks."""
 
     def __init__(self) -> None:
         self._checks = {c.name: c for c in CORE_SQL_CHECKS}
-
-    def list_available_checks(self) -> list[str]:
-        return sorted(self._checks.keys())
-
-    def checks(self) -> tuple[SQLQualityCheck, ...]:
-        """Every check as defined, in catalogue order: structural, consistency, timing."""
-        return CORE_SQL_CHECKS
 
     def run_checks(
         self,
@@ -533,7 +506,7 @@ class DataQualityService:
     def _record(run: QualityRun, result: CheckResult) -> None:
         labels: dict[str, Any] = {"check": result.check_name, "run": run.id, "by": run.triggered_by}
         detail: dict[str, Any] = {"ms": result.duration_ms}
-        if result.sample:       # a point holds ids: `_named` finds the names again
+        if result.sample:       # a point holds ids: the dashboard asks for the names (GET /v1/dashboard/players)
             detail["sample"] = [{name: cell for name, cell in row.items() if name != "player"} for row in result.sample]
         if result.status == "passed":
             QUALITY.ok(value=0, detail=detail, at=result.at, **labels)
@@ -541,56 +514,6 @@ class DataQualityService:
             QUALITY.failed(result.message or "", value=result.failures, detail=detail, at=result.at, **labels)
         else:
             QUALITY.failed(result.message or "", detail=detail, at=result.at, broke="yes", **labels)
-
-    def list_runs(self, limit: int | None = 20) -> list[dict[str, Any]]:
-        """The newest runs first, or every one there is."""
-        return [run.as_dict() for run in self._runs(limit)]
-
-    @staticmethod
-    def _runs(limit: int | None) -> list[QualityRun]:
-        return [QualityRun(*row) for row in db.execute_sql(_RUNS_SQL, (limit,)).fetchall()]
-
-    def results_for_runs(self, run_ids: list[str]) -> dict[str, dict[str, str]]:
-        """check_name -> {run_id: status} across the given runs, in one query."""
-        if not run_ids:
-            return {}
-        results: dict[str, dict[str, str]] = {}
-        for check_name, run_id, status in db.execute_sql(_RESULTS_SQL, (run_ids,)).fetchall():
-            results.setdefault(check_name, {})[run_id] = status
-        return results
-
-    def neighbours(self, run_id: str) -> tuple[str | None, str | None]:
-        """(the run before, the run after) by start time: for stepping through runs."""
-        ids = [run.id for run in self._runs(None)]
-        if run_id not in ids:
-            return None, None
-        at = ids.index(run_id)
-        return (ids[at + 1] if at + 1 < len(ids) else None, ids[at - 1] if at else None)
-
-    def get_run(self, run_id: str) -> dict[str, Any] | None:
-        run = next((run for run in self._runs(None) if run.id == run_id), None)
-        if run is None:
-            return None
-        results = []
-        for check_name, at, status, wrong, why, detail in db.execute_sql(_RUN_SQL, (run_id,)).fetchall():
-            check, detail = self._checks.get(check_name), detail or {}
-            results.append(CheckResult(
-                check_name=check_name, at=at, status=status, severity=check.severity if check else "warning",
-                failures=1 if wrong is None else int(wrong), message=why, sample=detail.get("sample"),
-                duration_ms=int(detail.get("ms") or 0)))
-        self._named([row for result in results for row in result.sample or []])
-        return run.as_dict(results)
-
-    @staticmethod
-    def _named(rows: list[dict[str, Any]]) -> None:
-        """Puts each player's name in his row, beside the id that the point has."""
-        ids = {row["player_id"] for row in rows if row.get("player_id") is not None}
-        names = dict(Player.select(Player.id, Player.name).where(Player.id.in_(ids)).tuples()) if ids else {}
-        for row in rows:
-            if (player := row.get("player_id")) in names:
-                cells = [(name, cell) for name, cell in row.items() if name != "player_id"]
-                row.clear()
-                row.update([("player_id", player), ("player", names[player]), *cells])
 
     @staticmethod
     def _coerce_failures(value: Any) -> int:

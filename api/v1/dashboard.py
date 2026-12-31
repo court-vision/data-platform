@@ -7,32 +7,29 @@ sign-in (core/dashboard_auth.py).
 
 Routes:
     GET  /v1/dashboard           — redirect to /, where the app lives (no auth)
-    GET  /v1/dashboard/status    — pipeline health, job runs, quality, jobs (signed in)
+    GET  /v1/dashboard/status    — every pipeline as registered, which are running, background jobs (signed in)
     GET  /v1/dashboard/services  — running version of each deployed service (signed in)
     GET  /v1/dashboard/freshness — what date each pipeline's table runs through (signed in)
-    GET  /v1/dashboard/pipelines/{name}/runs — one pipeline's config and run history (signed in)
-    GET  /v1/dashboard/quality   — every check's definition and its result in recent runs (signed in)
-    GET  /v1/dashboard/quality/runs/{run_id} — one run: every check's outcome (signed in)
+    GET  /v1/dashboard/quality   — every check as it is defined (signed in)
+    GET  /v1/dashboard/players   — the names of these players (signed in)
+
+How the pipelines, gofer's jobs and the checks went isn't here: the page asks moxie, which keeps it (api/v1/measured.py).
 """
 
 import asyncio
-import statistics
 import textwrap
-import uuid
-from collections import Counter
-from datetime import datetime, timedelta, timezone
-from typing import Iterable, Optional
+from datetime import datetime, timezone
 
 import httpx  # noqa: TID251 asks the backend whether it is up
-from fastapi import APIRouter, HTTPException, Query, Security
+from fastapi import APIRouter, Query, Security
 from fastapi.responses import RedirectResponse
 
 from api.v1.pipelines import router as pipelines_router
 from core.health import service_info
 from core.job_manager import get_job_manager
 from core.locks import held
-from cv_core.logging import get_logger
 from core.dashboard_auth import signed_in
+from cv_core.db.models.nba.players import Player
 from core.settings import settings
 from db.base import run_in_db_thread
 from pipelines import PIPELINE_REGISTRY, PipelineCategory, PipelineConfig
@@ -40,35 +37,19 @@ from schemas.dashboard import (
     DashboardStatusData,
     DashboardStatusResponse,
     FreshnessResponse,
-    JobRun,
     PipelineInfo,
-    PipelineRunEntry,
-    PipelineRunsData,
-    PipelineRunsResponse,
-    RunsSummary,
-    PipelineHealthEntry,
-    QualityRunEntry,
-    QualityCheckEntry,
+    PlayerNamesResponse,
     QualityCheckInfo,
-    QualityCheckOutcome,
-    QualityCheckRow,
-    QualityOverviewData,
-    QualityOverviewResponse,
-    QualityRunDetailData,
-    QualityRunDetailResponse,
-    SchedulerRunsData,
-    SchedulerRunsResponse,
+    QualityChecksResponse,
     ServiceInfo,
     ServicesData,
     ServicesResponse,
 )
 from schemas.pipeline import PipelineJobInfo
-from services import job_runs, pipeline_runs
-from services.data_quality_service import DataQualityService, SQLQualityCheck
+from services.data_quality_service import CORE_SQL_CHECKS, SQLQualityCheck
 from services.freshness_service import build_freshness
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
-log = get_logger("dashboard_api")
 
 
 # Where main.py mounts api.v1.pipelines.router. A pipeline's own trigger route is
@@ -109,19 +90,10 @@ async def get_dashboard_status(
     _: None = Security(signed_in),
 ) -> DashboardStatusResponse:
     """
-    Return pipeline health summary and recent job history.
-
-    For each registered pipeline: last run time, status, duration,
-    records processed, last success, current running state, and
-    consecutive error streak.
-
-    Also returns the last 10 background jobs from the in-memory job manager.
+    Every pipeline as the registry has it, whether it runs right now, and the last 10 background
+    jobs from the in-memory job manager.
     """
-    pipeline_entries, quality_payload, runs = await asyncio.gather(
-        run_in_db_thread(_build_pipeline_health),
-        run_in_db_thread(_build_quality_status),
-        run_in_db_thread(_build_job_runs),
-    )
+    pipelines = await run_in_db_thread(_pipelines)
 
     job_manager = get_job_manager()
     raw_jobs = await job_manager.list_jobs(limit=10)
@@ -143,15 +115,8 @@ async def get_dashboard_status(
 
     return DashboardStatusResponse(
         status="success",
-        message=f"Dashboard status for {len(pipeline_entries)} pipelines",
-        data=DashboardStatusData(
-            pipelines=pipeline_entries,
-            recent_jobs=recent_jobs,
-            quality_latest=quality_payload["quality_latest"],
-            recent_quality_runs=quality_payload["recent_quality_runs"],
-            quality_failed_checks=quality_payload["quality_failed_checks"],
-            job_runs=runs,
-        ),
+        message=f"Dashboard status for {len(pipelines)} pipelines",
+        data=DashboardStatusData(pipelines=pipelines, recent_jobs=recent_jobs),
     )
 
 
@@ -250,28 +215,10 @@ def _backend_card(response: httpx.Response) -> ServiceInfo:
     )
 
 
-RUNS_DEFAULT_LIMIT = 50
-RUNS_MAX_LIMIT = 200
-
-
-@router.get("/pipelines/{name}/runs", response_model=PipelineRunsResponse)
-async def get_pipeline_runs(
-    name: str,
-    limit: int = Query(RUNS_DEFAULT_LIMIT, ge=1, le=RUNS_MAX_LIMIT, description="Newest runs to return"),
-    _: None = Security(signed_in),
-) -> PipelineRunsResponse:
-    """
-    One pipeline's page: what the registry says about it (trigger, cron job,
-    gates, dependencies) and its newest runs with a summary over that window.
-    """
-    if name not in PIPELINE_REGISTRY:
-        raise HTTPException(status_code=404, detail=f"Unknown pipeline '{name}'")
-    data = await run_in_db_thread(_build_runs, name, limit)
-    return PipelineRunsResponse(
-        status="success",
-        message=f"{len(data.runs)} runs of {name}",
-        data=data,
-    )
+def _pipelines() -> list[PipelineInfo]:
+    """Runs synchronously — caller must wrap in run_in_db_thread."""
+    running = held(PIPELINE_REGISTRY)
+    return [pipeline_info(name, is_running=name in running) for name in PIPELINE_REGISTRY]
 
 
 def pipeline_info(name: str, *, is_running: bool = False) -> PipelineInfo:
@@ -306,149 +253,26 @@ def pipeline_info(name: str, *, is_running: bool = False) -> PipelineInfo:
     )
 
 
-def summarize_runs(runs: list[PipelineRunEntry], *, last_success_at: Optional[datetime] = None) -> RunsSummary:
-    """
-    Counts and durations over the window. Pure: tested without a database.
-
-    Durations are those of the runs that worked: a failed run's is how long it
-    took to fail.
-
-    `last_success_at` is the caller's, from all time: a window of nothing but
-    failures does not mean the pipeline has never succeeded.
-    """
-    count = Counter(r.status for r in runs)
-    durations = [r.duration_seconds for r in runs if r.status == "success" and r.duration_seconds is not None]
-    judged = count["success"] + count["failed"]
-    return RunsSummary(
-        total=len(runs),
-        succeeded=count["success"],
-        failed=count["failed"],
-        not_ready=count["not_ready"],
-        success_rate=count["success"] / judged if judged else None,
-        median_duration_seconds=statistics.median(durations) if durations else None,
-        max_duration_seconds=max(durations, default=None),
-        last_success_at=last_success_at,
-        oldest_started_at=min((r.started_at for r in runs), default=None),
-    )
+@router.get("/quality", response_model=QualityChecksResponse)
+async def get_quality(_: None = Security(signed_in)) -> QualityChecksResponse:
+    """Every check as it is defined: what it asserts, the table and pipelines it guards, its SQL."""
+    checks = [quality_check_info(check) for check in CORE_SQL_CHECKS]
+    return QualityChecksResponse(status="success", message=f"{len(checks)} checks", data=checks)
 
 
-def _build_runs(name: str, limit: int) -> PipelineRunsData:
+@router.get("/players", response_model=PlayerNamesResponse)
+async def get_player_names(
+    ids: list[int] = Query(max_length=100, description="Their NBA ids"),
+    _: None = Security(signed_in),
+) -> PlayerNamesResponse:
+    """The names of these players, by id. What our services measure says ids only."""
+    names = await run_in_db_thread(_player_names, ids)
+    return PlayerNamesResponse(status="success", message=f"{len(names)} players", data=names)
+
+
+def _player_names(ids: list[int]) -> dict[int, str]:
     """Runs synchronously — caller must wrap in run_in_db_thread."""
-    # A run goes by config.name, which can differ from the registry key.
-    db_name = PIPELINE_REGISTRY[name].config.name
-    runs = pipeline_runs.newest(db_name, limit)
-    # All time, as the Data page's row reads it: not only the runs above.
-    standing = pipeline_runs.latest([db_name]).get(db_name)
-    return PipelineRunsData(
-        pipeline=pipeline_info(name, is_running=bool(held([db_name]))),
-        runs=runs,
-        summary=summarize_runs(runs, last_success_at=standing.last_success_at if standing else None),
-        limit=limit,
-        fetched_at=datetime.now(timezone.utc),
-    )
-
-
-# The scheduler timeline: the status payload carries the last 6 hours; a longer
-# look comes from /scheduler, with the runs counted per column instead of
-# carried. gofer's jobs run about 7,000 times a day on a game night (live-stats
-# every 5 seconds while a game is on and every 15 the rest of its 16 hours,
-# some 6,000 of them; then availability every two minutes and news every five;
-# the rest run only when there is something to do), and 11,000 on a day
-# of noon tips, so even one day is megabytes of JSON, while the timeline draws
-# one mark per column. Until live-stats went to 5 seconds a day came as rows,
-# capped at 8,000, which a day of noon tips still passes.
-SCHEDULER_DEFAULT_HOURS = 6
-SCHEDULER_MAX_HOURS = 7 * 24
-# A window of up to 6 hours (?hours=1..6; the Data page's own six ride on the
-# status payload) still comes as rows: at most some 5,000 at the 5-second tick.
-SCHEDULER_MAX_RUNS = 8000
-SCHEDULER_ROWS_MAX_HOURS = SCHEDULER_DEFAULT_HOURS
-
-QUALITY_DEFAULT_LIMIT = 20
-QUALITY_MAX_LIMIT = 100
-
-
-@router.get("/scheduler", response_model=SchedulerRunsResponse)
-async def get_scheduler_runs(
-    hours: int = Query(
-        24, ge=1, le=SCHEDULER_MAX_HOURS,
-        description="How far back to look, in hours (up to a week)",
-    ),
-    _: None = Security(signed_in),
-) -> SchedulerRunsResponse:
-    """
-    gofer's job runs over a longer window than the status payload's
-    six hours, for the Data page's range selector. Newest first.
-
-    Up to 6 hours: every run, and `truncated` says the window held more than
-    the cap. Past that (the selector's 24 hours, 3 and 7 days): `buckets`
-    counts every run per job and column of the timeline, and `runs` carries
-    only the ones a mark can open (each column's newest run, and its newest few
-    that failed or were retried).
-    """
-    if hours > SCHEDULER_ROWS_MAX_HOURS:
-        data = await run_in_db_thread(job_runs.counted, hours)
-        counted = sum(bucket.runs for bucket in data.buckets or [])
-        return SchedulerRunsResponse(
-            status="success",
-            message=f"{counted} job runs in the last {hours} hours",
-            data=data,
-        )
-    # One over the cap is how a full page is told from a cut one. The raising
-    # read: a query that failed must not answer as a window with no runs in it.
-    runs = await run_in_db_thread(job_runs.recent, hours, SCHEDULER_MAX_RUNS + 1)
-    truncated = len(runs) > SCHEDULER_MAX_RUNS
-    return SchedulerRunsResponse(
-        status="success",
-        message=f"{min(len(runs), SCHEDULER_MAX_RUNS)} job runs in the last {hours} hours",
-        data=SchedulerRunsData(
-            hours=hours,
-            runs=runs[:SCHEDULER_MAX_RUNS],
-            truncated=truncated,
-            fetched_at=datetime.now(timezone.utc),
-        ),
-    )
-
-
-@router.get("/quality", response_model=QualityOverviewResponse)
-async def get_quality(
-    limit: int = Query(QUALITY_DEFAULT_LIMIT, ge=1, le=QUALITY_MAX_LIMIT, description="Newest runs to return"),
-    _: None = Security(signed_in),
-) -> QualityOverviewResponse:
-    """
-    The quality page: every check as it is defined (what it asserts, the table
-    and pipelines it guards, its SQL) with its result in each of the newest
-    runs, so a failure can be read as "new tonight" or "failing for a week".
-    """
-    data = await run_in_db_thread(_build_quality_overview, limit)
-    return QualityOverviewResponse(
-        status="success",
-        message=f"{len(data.checks)} checks over {len(data.runs)} runs",
-        data=data,
-    )
-
-
-@router.get("/quality/runs/{run_id}", response_model=QualityRunDetailResponse)
-async def get_quality_run(
-    run_id: str,
-    _: None = Security(signed_in),
-) -> QualityRunDetailResponse:
-    """One run: every check's outcome, not only the failures, each with its definition."""
-    try:
-        # Postgres is asked for the id as Python read it, not as it was typed:
-        # uuid.UUID also takes "0x…", a sign, "_" and padding, none of which cast.
-        canonical = str(uuid.UUID(run_id))
-    except ValueError:
-        # Not an id at all. Asked of Postgres it would be a cast error, a 500.
-        raise HTTPException(status_code=404, detail=f"Quality run '{run_id}' not found")
-    data = await run_in_db_thread(_build_quality_run, canonical)
-    if data is None:
-        raise HTTPException(status_code=404, detail=f"Quality run '{run_id}' not found")
-    return QualityRunDetailResponse(
-        status="success",
-        message=f"{len(data.checks)} checks, {data.run.failed_checks} failed",
-        data=data,
-    )
+    return dict(Player.select(Player.id, Player.name).where(Player.id.in_(ids)).tuples())
 
 
 def table_writers() -> dict[str, list[str]]:
@@ -459,16 +283,14 @@ def table_writers() -> dict[str, list[str]]:
     return writers
 
 
-def quality_check_info(
-    check: SQLQualityCheck, writers: Optional[dict[str, list[str]]] = None
-) -> QualityCheckInfo:
+def quality_check_info(check: SQLQualityCheck) -> QualityCheckInfo:
     """A check's definition as the page shows it. A timing check watches one
     pipeline; any other check judges tables, so its pipelines are the writers
     of the table it guards and of the tables it compares that one against."""
-    writers = table_writers() if writers is None else writers
     if check.pipeline:
         pipelines = [check.pipeline]
     else:
+        writers = table_writers()
         pipelines = list(dict.fromkeys(
             name
             for table in (check.table, *check.against)
@@ -484,181 +306,3 @@ def quality_check_info(
         failure_message=check.failure_message,
         sql=textwrap.dedent(check.sql).strip(),
     )
-
-
-def quality_matrix(
-    checks: Iterable[SQLQualityCheck],
-    runs: list[QualityRunEntry],
-    results: dict[str, dict[str, str]],
-) -> list[QualityCheckRow]:
-    """One row per defined check, its results lined up with `runs`. Pure."""
-    writers = table_writers()
-    return [
-        QualityCheckRow(
-            **quality_check_info(check, writers).model_dump(),
-            results=[results.get(check.name, {}).get(run.run_id) for run in runs],
-        )
-        for check in checks
-    ]
-
-
-_OUTCOME_RANK = {"error": 0, "failed": 1}
-_SEVERITY_RANK = {"critical": 0, "warning": 1}
-
-
-def order_outcomes(outcomes: list[QualityCheckOutcome]) -> list[QualityCheckOutcome]:
-    """What needs a look first: checks that could not run, then failures
-    (critical before warning), then passes; the run's own order within each."""
-    return sorted(
-        outcomes,
-        key=lambda outcome: (
-            _OUTCOME_RANK.get(outcome.status, 2),
-            _SEVERITY_RANK.get(outcome.severity, 2) if outcome.status != "passed" else 0,
-        ),
-    )
-
-
-def _build_quality_overview(limit: int) -> QualityOverviewData:
-    """Runs synchronously — caller must wrap in run_in_db_thread."""
-    service = DataQualityService()
-    runs = [QualityRunEntry(**run) for run in service.list_runs(limit)]
-    results = service.results_for_runs([run.run_id for run in runs])
-    return QualityOverviewData(
-        runs=runs,
-        checks=quality_matrix(service.checks(), runs, results),
-        limit=limit,
-        fetched_at=datetime.now(timezone.utc),
-    )
-
-
-def _build_quality_run(run_id: str) -> Optional[QualityRunDetailData]:
-    """Runs synchronously — caller must wrap in run_in_db_thread."""
-    service = DataQualityService()
-    detail = service.get_run(run_id)
-    if detail is None:
-        return None
-    definitions = {check.name: check for check in service.checks()}
-    writers = table_writers()
-    outcomes = [
-        QualityCheckOutcome(
-            **check,
-            definition=(
-                quality_check_info(definitions[check["check_name"]], writers)
-                if check["check_name"] in definitions else None
-            ),
-        )
-        for check in detail["checks"]
-    ]
-    older, newer = service.neighbours(run_id)
-    return QualityRunDetailData(
-        run=QualityRunEntry(**{key: value for key, value in detail.items() if key != "checks"}),
-        checks=order_outcomes(outcomes),
-        older_run_id=older,
-        newer_run_id=newer,
-        fetched_at=datetime.now(timezone.utc),
-    )
-
-
-def _build_job_runs() -> list[JobRun]:
-    """The last six hours of the scheduler timeline, for the status payload. A failed query is an empty list here, so one
-    broken section does not cost the payload its others; /scheduler, whose whole answer this is, raises."""
-    try:
-        return job_runs.recent(SCHEDULER_DEFAULT_HOURS)
-    except Exception as exc:
-        log.warning("dashboard_job_runs_failed", error=str(exc))
-        return []
-
-
-def _build_pipeline_health() -> list[PipelineHealthEntry]:
-    """
-    How each registered pipeline stands: its newest run (services/pipeline_runs.py), or the newest run of its gofer job
-    (services/job_runs.py) where that is more recent. A job can be asked and find nothing for the pipeline to do. The
-    record count and the failures in a row are always the pipeline's own, and a job's success never hides that its last run
-    failed or found its source not ready: several pipelines share a job, and the run that went well may not have been this one's.
-
-    Runs synchronously — caller must wrap in run_in_db_thread.
-    """
-    configs = {name: cls.config for name, cls in PIPELINE_REGISTRY.items()}
-    # Category-triggered pipelines share a job: gofer fires one endpoint
-    # that runs every pipeline in the group.
-    job_latest = job_runs.latest({config.cron_job_name for config in configs.values()} - {None})
-    # A run goes by config.name, which can differ from the registry key.
-    names = {config.name for config in configs.values()}
-    standing, running = pipeline_runs.latest(names), held(names)
-
-    entries: list[PipelineHealthEntry] = []
-    for name, config in configs.items():
-        own = standing.get(config.name)
-        entry = PipelineHealthEntry(
-            name=name,
-            display_name=config.display_name,
-            category=config.category.value,
-            trigger_endpoint=trigger_endpoint(config),
-            is_running=config.name in running,
-            accepts_date=trigger_accepts_date(config),
-            force_on_run=config.force_on_run,
-        )
-        if own is not None:
-            entry.last_run_at = own.newest.started_at
-            entry.last_status = own.newest.status
-            entry.last_duration_seconds = own.newest.duration_seconds
-            entry.last_records_processed = own.newest.records_processed
-            entry.last_success_at = own.last_success_at
-            entry.error_streak = own.error_streak
-        job_run = job_latest.get(config.cron_job_name) if config.cron_job_name else None
-        newer = job_run is not None and (entry.last_run_at is None or job_run.triggered_at > entry.last_run_at)
-        if newer and not (job_run.result == "success" and entry.last_status in ("failed", "not_ready")):
-            entry.last_run_at = job_run.triggered_at
-            entry.last_status = "success" if job_run.result == "success" else "failed"
-            entry.last_duration_seconds = job_run.duration_seconds
-            if job_run.result == "success":
-                entry.last_success_at = job_run.triggered_at + timedelta(seconds=job_run.duration_seconds)
-        entries.append(entry)
-
-    return entries
-
-
-def _build_quality_status() -> dict:
-    """
-    Build quality run summary payload for the dashboard.
-
-    Returns:
-        Dict with keys:
-            quality_latest: Optional[QualityRunEntry]
-            recent_quality_runs: list[QualityRunEntry]
-            quality_failed_checks: list[QualityCheckEntry]
-    """
-    service = DataQualityService()
-    latest: QualityRunEntry | None = None
-    failed_checks: list[QualityCheckEntry] = []
-    recent: list[QualityRunEntry] = []
-
-    try:
-        recent_runs = service.list_runs(limit=5)
-        recent = [QualityRunEntry(**r) for r in recent_runs]
-        latest = recent[0] if recent else None
-
-        if latest and latest.failed_checks > 0:
-            detail = service.get_run(latest.run_id)
-            raw_checks = detail.get("checks", []) if detail else []
-            for check in raw_checks:
-                if check.get("status") == "passed":
-                    continue
-                failed_checks.append(
-                    QualityCheckEntry(
-                        check_name=check.get("check_name", "unknown_check"),
-                        status=check.get("status", "error"),
-                        severity=check.get("severity", "critical"),
-                        failures=check.get("failures", 0),
-                        message=check.get("message"),
-                        duration_ms=check.get("duration_ms"),
-                    )
-                )
-    except Exception as exc:
-        log.warning("dashboard_quality_status_failed", error=str(exc))
-
-    return {
-        "quality_latest": latest,
-        "recent_quality_runs": recent,
-        "quality_failed_checks": failed_checks[:10],
-    }
