@@ -15,12 +15,16 @@ pytestmark = pytest.mark.unit
 
 
 class Espn(BaseHTTPRequestHandler):
-    """Tells a league as changed once, sets a cookie on every answer, and refuses the sign-in `expired`."""
+    """Tells a league as changed once, sets a cookie on every answer, and refuses the sign-in `expired`. Ends the connections
+    in `hang_up_on` at their next question."""
 
     protocol_version = "HTTP/1.1"       # connections stay open
 
     def do_GET(self):
         self.server.heard.append((self.path, self.headers["Cookie"], self.client_address))
+        if self.server.hang_up_on.pop(self.client_address, False):
+            self.close_connection = True        # and no answer
+            return
         stands = self.headers["If-None-Match"] == '"1"'
         body = b"" if stands else b'{"id": 555}'
         self.send_response(401 if "expired" in self.headers["Cookie"] else 304 if stands else 200)
@@ -45,7 +49,7 @@ def circuit():
 def server(monkeypatch):
     with ThreadingHTTPServer(("127.0.0.1", 0), Espn) as server:
         server.daemon_threads = True
-        server.heard = []
+        server.heard, server.hang_up_on = [], {}
         threading.Thread(target=server.serve_forever, daemon=True).start()
         monkeypatch.setattr(espn, "ESPN_FANTASY_ENDPOINT", f"http://127.0.0.1:{server.server_port}/{{}}/{{}}")
         with espn.leagues_client() as client:
@@ -68,6 +72,17 @@ def test_one_connection_serves_them_all_and_no_sign_in_goes_with_the_next(server
     assert sign_ins == ("espn_s2=mine; SWID={1}", "espn_s2=yours; SWID={2}", "espn_s2=expired; SWID={3}", "espn_s2=; SWID=")
     assert len(set(connections)) == 1
     assert not [*espn._leagues.cookies.jar]         # none is kept, for whichever of ESPN's hosts
+
+
+def test_a_kept_connection_that_espn_has_ended_is_no_failure(server):
+    """Not for the circuit either, or the looks at five leagues that use one each would stop all looks for a minute."""
+    ask = ESPNExtractor().ask_league_once
+    ask(555, "mine", "{1}", 2027, ("mTeam",))
+    kept = server.heard[0][2]
+    server.hang_up_on[kept] = True
+    assert ask(555, "mine", "{1}", 2027, ("mTeam",)).payload == {"id": 555}
+    assert [connection == kept for *_, connection in server.heard] == [True, True, False]
+    assert CircuitBreakerMonitor.get("espn_api").failure_count == 0
 
 
 def answers(monkeypatch, handler) -> None:
