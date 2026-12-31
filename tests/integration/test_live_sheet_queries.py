@@ -29,11 +29,11 @@ def _player(player_id: int, name: str, espn_id: int | None) -> None:
     Player.create(id=player_id, name=name, name_normalized=name.lower(), espn_id=espn_id)
 
 
-def _line(player_id: int, game_id: str, game_date: date, fpts: int, at: datetime) -> None:
+def _line(player_id: int, game_id: str, game_date: date, fpts: int, at: datetime, on_court: bool = False) -> None:
     LivePlayerStats.create(
         player=player_id, game_id=game_id, game_date=game_date, period=3, game_clock="PT04M10.00S",
         game_status=2, fpts=fpts, pts=fpts // 2, reb=8, ast=3, stl=1, blk=4, tov=2, min=27,
-        fgm=8, fga=15, fg3m=1, fg3a=4, ftm=3, fta=4, last_updated=at,
+        fgm=8, fga=15, fg3m=1, fg3a=4, ftm=3, fta=4, on_court=on_court, last_updated=at,
     )
 
 
@@ -48,7 +48,7 @@ def _snapshot(game_id: str, game_date: date, status: int, home: int, away: int, 
 def test_the_sheet_holds_every_line_and_each_games_newest_snapshot():
     _player(WEMBY, "Victor Wembanyama", 5104157)
     _player(FOX, "De'Aaron Fox", None)
-    _line(WEMBY, SPURS, GAME_DATE, 52, datetime(2026, 3, 5, 1, 30, 2))
+    _line(WEMBY, SPURS, GAME_DATE, 52, datetime(2026, 3, 5, 1, 30, 2), on_court=True)
     _line(FOX, SPURS, GAME_DATE, 31, datetime(2026, 3, 5, 1, 30, 2, 400000))
     _line(FOX, "0022500801", date(2026, 3, 3), 40, datetime(2026, 3, 4, 3, 0))  # last night: not on it
     _snapshot(SPURS, GAME_DATE, 2, 70, 66, datetime(2026, 3, 5, 1, 29, 47))
@@ -57,9 +57,9 @@ def test_the_sheet_holds_every_line_and_each_games_newest_snapshot():
 
     sheet = live_sheet(GAME_DATE, [SPURS, LATE])
 
-    assert [(line["player_name"], line["fpts"], line["espn_id"]) for line in sheet["lines"]] == [
-        ("Victor Wembanyama", 52, 5104157),
-        ("De'Aaron Fox", 31, None),
+    assert [(line["player_name"], line["fpts"], line["espn_id"], line["on_court"]) for line in sheet["lines"]] == [
+        ("Victor Wembanyama", 52, 5104157, True),
+        ("De'Aaron Fox", 31, None, False),
     ]
     assert sheet["lines"][0]["game_date"] == "2026-03-04"
     games = {game["game_id"]: game for game in sheet["games"]}

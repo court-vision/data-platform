@@ -40,7 +40,7 @@ from db.base import db
 SHEET_LINES_SQL = """
     SELECT l.player_id, p.espn_id, p.name, l.game_id, l.game_status, l.period,
            l.game_clock, l.fpts, l.pts, l.reb, l.ast, l.stl, l.blk, l.tov, l.min,
-           l.fgm, l.fga, l.fg3m, l.fg3a, l.ftm, l.fta, l.last_updated
+           l.fgm, l.fga, l.fg3m, l.fg3a, l.ftm, l.fta, l.on_court, l.last_updated
     FROM nba.live_player_stats l
     JOIN nba.players p ON p.id = l.player_id
     WHERE l.game_date = %(game_date)s
@@ -67,7 +67,7 @@ SHEET_GAMES_SQL = """
 LINE_FIELDS = (
     "player_id", "espn_id", "player_name", "game_id", "game_status", "period",
     "game_clock", "fpts", "pts", "reb", "ast", "stl", "blk", "tov", "min",
-    "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "last_updated",
+    "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "on_court", "last_updated",
 )
 
 GAME_FIELDS = (

@@ -33,7 +33,7 @@ from core.settings import settings
 from db.base import db
 from cv_core.db.models.nba import Player, LivePlayerStats, LiveGameScoreSnapshot
 from cv_core.db.models.nba.games import Game, season_for, season_type_for
-from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot
+from cv_core.db.models.nba.live_game_score_snapshots import LatestSnapshot, clock_seconds
 from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
@@ -189,8 +189,22 @@ def game_state(stored: Mapping, box: Mapping) -> dict:
     return state
 
 
+# How long a period is, in seconds
+REGULATION_PERIOD, OVERTIME = 12 * 60, 5 * 60
+
+
+def _being_played(state: Mapping) -> bool:
+    """Whether the clock of a period has started and not run out. The box score also marks five a side before the tip
+    (the starters), after the final, and through each break: whoever was on when the period ended, while the clock says
+    0:00 and then all of the next period. Nobody is on the court then."""
+    left = clock_seconds(state.get("game_clock"))
+    whole = REGULATION_PERIOD if (state.get("period") or 0) <= 4 else OVERTIME
+    return state["game_status"] == 2 and left is not None and 0 < left < whole
+
+
 def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:
-    """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats.
+    """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats,
+    and whether the box score has him on the court (`on_court`).
 
     With `appearances`, a player the box score marks as played (`played` "1") with no time on the
     clock is kept too, with `min` 0: the game log's rule (a player sent on for a dead ball has
@@ -247,6 +261,7 @@ def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:
                     # a DNP.
                     "min": int(seconds // 60),
                     **player_stats,
+                    "on_court": str(player_data.get("oncourt") or "").strip() == "1",
                 }
             )
     return lines
@@ -315,6 +330,7 @@ def store_game(game_id: str, game_date: date, state: Mapping, lines: list[dict],
                     "period": state.get("period") or None,
                     "game_clock": state.get("game_clock") or None,
                     "game_status": state["game_status"],
+                    "on_court": line["on_court"] and _being_played(state),
                 }
                 for line in lines
             ],

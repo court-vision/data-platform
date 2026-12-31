@@ -46,6 +46,7 @@ LAKERS = "0022500902"
 SUNS = "0022500903"
 BRUNSON = 1628973
 HART = 1628404
+TOWNS = 1626157
 JAMES = 2544
 BOOKER = 1626164
 
@@ -134,6 +135,53 @@ def test_a_row_and_its_snapshot_carry_the_box_scores_clock_and_score(integration
     assert _snapshots(KNICKS) == [(2, 2, "PT04M41.00S", 49, 51)]
     snapshot = LiveGameScoreSnapshot.get()
     assert (snapshot.home_team, snapshot.away_team) == ("NYK", "BOS")
+
+
+def test_a_row_says_who_is_on_the_court_while_a_period_is_played(integration_db):
+    def lines(status: int, clock: str, *on: int, period: int = 2) -> dict:
+        players = [_player(HART, "Josh Hart", 14), _player(TOWNS, "Karl-Anthony Towns", 6)]
+        # The box score writes the mark as "1" or "0"
+        return _box(status, period, clock, 49, 51, [{**p, "oncourt": "1" if p["personId"] in on else "0"} for p in players])
+
+    def on_court() -> set[int]:
+        return {row.player_id for row in LivePlayerStats.select().where(LivePlayerStats.on_court)}
+
+    feed = Feed()
+    feed.boxes[KNICKS] = lines(2, "PT04M41.00S", HART)
+    feed.poll("2026-03-05T01:00:00")
+    assert on_court() == {HART}
+
+    feed.boxes[KNICKS] = lines(2, "PT04M20.00S", TOWNS)          # a substitution
+    feed.poll("2026-03-05T01:00:05")
+    assert on_court() == {TOWNS}
+
+    feed.boxes[KNICKS] = lines(2, "PT00M00.00S", TOWNS)          # the last five stay marked through a break
+    feed.poll("2026-03-05T01:05:00")
+    assert on_court() == set()
+
+    for period, whole, begun in ((3, "PT12M00.00S", "PT11M52.00S"), (5, "PT05M00.00S", "PT04M58.00S")):
+        feed.boxes[KNICKS] = lines(2, whole, TOWNS, period=period)       # which soon has the next period's clock
+        feed.poll(f"2026-03-05T01:1{period}:00")
+        assert on_court() == set()
+
+        feed.boxes[KNICKS] = lines(2, begun, HART, period=period)    # and then it starts
+        feed.poll(f"2026-03-05T01:1{period}:05")
+        assert on_court() == {HART}
+
+    feed.boxes[KNICKS] = lines(2, "PT05M00.00S", TOWNS, period=4)        # five minutes left is no break in the fourth
+    feed.poll("2026-03-05T01:16:00")
+    assert on_court() == {TOWNS}
+
+    feed.boxes[KNICKS] = lines(3, "PT00M00.00S", TOWNS)          # and after the final
+    feed.poll("2026-03-05T01:30:00")
+    assert on_court() == set()
+
+    feed.boxes[KNICKS] = lines(2, "PT00M04.00S", TOWNS)          # and a line nothing writes any more lets go of him
+    feed.poll("2026-03-05T01:31:00")
+    assert on_court() == {TOWNS}
+    with freeze_time("2026-03-05T02:31:00"):
+        LivePlayerStats.finalize_stale_by_time(GAME_DATE, stale_minutes=30)
+    assert on_court() == set()
 
 
 def test_a_game_is_final_from_its_box_scores_final_and_settles_from_then(integration_db):
