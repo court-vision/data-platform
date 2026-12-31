@@ -13,6 +13,8 @@ export interface PipelineRow {
 export interface PipelineGroup extends Category {
   rows: PipelineRow[]
   trouble: PipelineRow[]
+  /** How all of its pipelines went is known. */
+  known: boolean
   /** The newest run of any of them. */
   lastRunAt: string | null
 }
@@ -29,6 +31,6 @@ export function pipelineGroups(pipelines: PipelineHealth[], tables: readonly Tab
       const at = standing?.newest.started_at
       return at && (!newest || at > newest) ? at : newest
     }, null)
-    return { ...category, rows, trouble: rows.filter((row) => row.trouble), lastRunAt }
+    return { ...category, rows, trouble: rows.filter((row) => row.trouble), known: of.every(({ standing }) => standing !== undefined), lastRunAt }
   })
 }

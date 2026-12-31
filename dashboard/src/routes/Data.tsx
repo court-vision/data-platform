@@ -42,8 +42,9 @@ export function Data() {
   const found = useQualityRun(latest && latest.failed_checks > 0 ? latest.run_id : undefined)
   const runs = useSchedulerRuns(range.hours)
   const now = useNow()
-  const pipelines = standings.data && status.data?.pipelines.map((one): PipelineHealth => ({ ...one, standing: standings.data[one.name] ?? null }))
-  const loading = !pipelines && !status.isError && !standings.isError
+  // What a pipeline is and its Run button don't wait for how it went
+  const pipelines = status.data?.pipelines.map((one): PipelineHealth => ({ ...one, standing: standings.data && (standings.data[one.name] ?? null) }))
+  const loading = !pipelines && !status.isError
   useOpenAt(CHECKS, !loading && !freshness.isPending && quality.data !== undefined)
 
   const parts = [
@@ -133,6 +134,7 @@ function SeasonLine({ data }: { data: FreshnessData }) {
 
 function Totals({ pipelines: all, freshness, quality, now }: { pipelines?: PipelineHealth[]; freshness?: FreshnessData; quality?: QualityOverview; now: number }) {
   const pipelines = all && summarize(all)
+  const known = pipelines && all.every(({ standing }) => standing !== undefined)
   const tables = freshness && summarizeFreshness(freshness.tables)
   // A table that can't be read needs a look as much as one that is behind
   const behind = tables ? tables.stale + tables.error + tables.empty : 0
@@ -143,9 +145,9 @@ function Totals({ pipelines: all, freshness, quality, now }: { pipelines?: Pipel
       tiles={[
         {
           label: "Pipelines",
-          value: pipelines ? `${pipelines.total - pipelines.failing} of ${pipelines.total}` : "—",
-          tone: !pipelines ? "quiet" : pipelines.failing > 0 ? "down" : "up",
-          note: pipelines && (pipelines.failing > 0 ? `${pipelines.failing} failing` : "none failing"),
+          value: known ? `${pipelines.total - pipelines.failing} of ${pipelines.total}` : "—",
+          tone: !known ? "quiet" : pipelines.failing > 0 ? "down" : "up",
+          note: known ? (pipelines.failing > 0 ? `${pipelines.failing} failing` : "none failing") : undefined,
         },
         {
           label: "Tables",

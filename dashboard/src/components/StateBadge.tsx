@@ -8,6 +8,7 @@ const STATES: Record<PipelineState, { label: string; tone: Tone }> = {
   success: { label: "OK", tone: "up" },
   never: { label: "Never run", tone: "quiet" },
   not_ready: { label: "Not ready", tone: "quiet" },
+  unknown: { label: "Not known", tone: "quiet" },
 }
 
 export function StateBadge({ state }: { state: PipelineState }) {

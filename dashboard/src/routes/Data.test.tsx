@@ -167,13 +167,28 @@ describe("Data", () => {
     expect(row(html, "rankings")).toBeUndefined()
     expect(tile(html, "Tables")).toContain(">—<")
     expect(html).toContain('aria-label="Loading the checks"')
-    expect(render({ more: (client) => client.removeQueries({ queryKey: standingsQuery.queryKey }) })).toMatch(/Loading the pipelines[^]*Checks on the data/)
+  })
+
+  test("until moxie has said how the pipelines went, and while it is down, they are there with their Run buttons", () => {
+    const search = "?open=Post-game"
+    const waiting = render({ search, more: (client) => client.removeQueries({ queryKey: standingsQuery.queryKey }) })
+    const down = render({ search, lost: { standings: new Error("moxie is gone") } })
+    expect(down).toContain("Could not refresh how they went: moxie is gone")
+    for (const html of [waiting, down]) {
+      expect(row(html, "game_stats")).toContain(">Not known<")
+      expect(row(html, "game_stats")).toMatch(/<button[^>]*>[^]*Run/)
+      expect(row(html, "rankings")).toContain(" 2d behind")
+      expect(html).not.toContain("All well")
+      expect(html).not.toContain(" · last run ")
+      expect(tile(html, "Pipelines")).toContain(">—<")
+      expect(tile(html, "Running now")).toContain(">0<")
+      expect(html).not.toContain("Loading")
+    }
   })
 
   test("while the pipelines can't be read, their tables, the scheduler and the checks still are", () => {
-    expect(render({ lost: { status: new Error("the status timed out") } })).toContain("Could not refresh the pipelines: the status timed out")
-    const html = render({ lost: { standings: new Error("moxie is gone") } })
-    expect(html).toContain("Could not refresh how they went: moxie is gone")
+    const html = render({ lost: { status: new Error("the status timed out") } })
+    expect(html).toContain("Could not refresh the pipelines: the status timed out")
     expect(tile(html, "Pipelines")).toContain(">—<")
     expect(tile(html, "Tables")).toContain('data-tone="down">2 behind<')
     const tables = html.split('aria-label="Tables"')[1].split("</section>")[0]

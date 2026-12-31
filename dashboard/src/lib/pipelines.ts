@@ -4,12 +4,12 @@ import type { Standing } from "@/lib/runs"
 /** A pipeline as the registry has it, and whether it runs right now. */
 export type PipelineInfo = Schemas["PipelineInfo"]
 
-/** And how it stands: null when it never ran. */
+/** And how it stands: null when it never ran, and undefined while moxie hasn't said. */
 export interface PipelineHealth extends PipelineInfo {
-  standing: Standing | null
+  standing: Standing | null | undefined
 }
 
-export type PipelineState = "running" | "failed" | "not_ready" | "success" | "never"
+export type PipelineState = "running" | "failed" | "not_ready" | "success" | "never" | "unknown"
 
 /** What it takes to run a pipeline from a button. */
 export type Runnable = Pick<
@@ -36,6 +36,7 @@ export function runUrl(pipeline: Runnable, date?: string): string {
  */
 export function pipelineState(pipeline: PipelineHealth): PipelineState {
   if (pipeline.is_running) return "running"
+  if (pipeline.standing === undefined) return "unknown"
   return pipeline.standing?.newest.status ?? "never"
 }
 

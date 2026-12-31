@@ -71,9 +71,14 @@ export function PipelinesTable({ groups, open, onOpen, now }: {
                       <ChevronRight size={13} className={d.groupArrow} aria-hidden />
                       <span className={d.groupName}>{group.label}</span>
                       <span className={d.groupCount}>{group.rows.length}</span>
-                      {group.trouble.length > 0 ? <Chip tone="down">{group.trouble.length} to look at</Chip> : <Chip tone="up">All well</Chip>}
+                      {group.trouble.length > 0 ? (
+                        <Chip tone="down">{group.trouble.length} to look at</Chip>
+                      ) : (
+                        group.known && <Chip tone="up">All well</Chip>
+                      )}
                       <span className={d.groupNote}>
-                        {group.description} · last run {relativeTime(group.lastRunAt, now)}
+                        {group.description}
+                        {group.known && ` · last run ${relativeTime(group.lastRunAt, now)}`}
                       </span>
                     </button>
                   </th>
@@ -92,7 +97,7 @@ export function PipelinesTable({ groups, open, onOpen, now }: {
 
 function Row({ row: { pipeline, state, tables }, now }: { row: PipelineRow; now: number }) {
   const { newest, last_success_at: lastSuccessAt = null, error_streak: streak = 0 } = pipeline.standing ?? {}
-  const went = state === "success" || state === "running" || state === "never"
+  const trouble = state === "failed" || state === "not_ready"
   return (
     <tr>
       <th scope="row" className={s.top}>
@@ -113,7 +118,7 @@ function Row({ row: { pipeline, state, tables }, now }: { row: PipelineRow; now:
       </td>
       <td className={`${s.mono} ${s.top}`} title={formatCentral(newest?.started_at)}>
         {relativeTime(newest?.started_at, now)}
-        {!went && (
+        {trouble && (
           <span className={s.under} title={formatCentral(lastSuccessAt)}>
             {lastSuccessAt ? `went well ${relativeTime(lastSuccessAt, now)}` : "never went well"}
           </span>

@@ -24,8 +24,10 @@ describe("pipelineState", () => {
     expect(pipelineState(after("not_ready"))).toBe("not_ready")
   })
 
-  test("no run at all is `never`, not a failure", () => {
+  test("no run at all is `never`, not a failure, and while nobody has said it is `unknown`", () => {
     expect(pipelineState(pipeline({ standing: null }))).toBe("never")
+    expect(pipelineState(pipeline({ standing: undefined }))).toBe("unknown")
+    expect(pipelineState(pipeline({ standing: undefined, is_running: true }))).toBe("running")
   })
 })
 
