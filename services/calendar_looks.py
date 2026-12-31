@@ -14,7 +14,7 @@ be no concept of a no-op event").
                       season stored, or past the postseason, again in 30 days (the next season's schedule is
                       read over the summer, and the season setting moves with it).
 
-When `pre-game` is due is the teams' to say (services/pre_game_schedule.py).
+`pre-game` isn't due any more: a team's daily actions and lineup are the backend's.
 """
 
 from __future__ import annotations

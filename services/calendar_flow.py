@@ -7,7 +7,8 @@ one look at a job does, by its name.
     data-quality      7:00 AM ET: the morning check, once last night's tables are due
     preseason-market  11:00 UTC each day of the draft-prep window: ESPN's draft market, then our projection
     playoffs          06:00 UTC each postseason morning: the bracket, then the postseason's box scores
-    pre-game          when the next team's daily actions or lineup alert is due (services/pre_game_flow.py)
+    pre-game          nothing: a team's daily actions and lineup are the backend's, at the team's own times. The flows
+                      service may still hold a time for it, and this answer lets go of that
 
 Each answers when it comes round next, which for a job with a season is the day that opens
 (services/calendar_looks.py), so no look finds that it has nothing to do. What a look runs is decided by the
@@ -24,7 +25,7 @@ from db.base import run_in_db_thread
 from pipelines import run_pipeline
 from pipelines.gates import preseason_market_window
 from schemas.flows import CalendarJob, Look, LookAnswer
-from services import calendar_looks, flow_timers, pre_game_flow, schedule_change
+from services import calendar_looks, flow_timers, schedule_change
 from services.data_quality_service import DataQualityService
 
 
@@ -73,7 +74,12 @@ async def _playoffs(due: datetime, now: datetime, mark: Optional[str]) -> LookAn
     # The box scores bring the games they are of, where the schedule hadn't them
     found = await run_in_db_thread(schedule_change.read, mark, now)
     return LookAnswer(did=did, due_at=next_at, reprice=found.moved,
-                      timed=await run_in_db_thread(schedule_change.follows, now) if found.moved else [], mark=found.mark)
+                      timed=await run_in_db_thread(flow_timers.on_the_schedule, now) if found.moved else [], mark=found.mark,
+                      came_in=schedule_change.TOLD if found.moved else None)
+
+
+async def _pre_game(due: datetime, now: datetime, mark: Optional[str]) -> LookAnswer:
+    return LookAnswer(did="the backend has this now, a team at a time", timed=[])
 
 
 _JOBS = {
@@ -81,5 +87,5 @@ _JOBS = {
     "data-quality": _data_quality,
     "preseason-market": _preseason_market,
     "playoffs": _playoffs,
-    "pre-game": pre_game_flow.look,
+    "pre-game": _pre_game,
 }

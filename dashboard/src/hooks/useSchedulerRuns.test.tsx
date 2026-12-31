@@ -69,7 +69,7 @@ describe("schedulerWindow", () => {
     const html = renderToStaticMarkup(<SchedulerTimeline now={now} range={parseRange("7d")} {...shown} />)
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain(">…</span>") // the count is not known yet
-    expect(html.match(/loading…/g)).toHaveLength(3)
+    expect(html.match(/loading…/g)).toHaveLength(2)
     expect(html).not.toContain("post-game success at")
     expect(html).not.toContain("the oldest runs in this window are not shown")
   })

@@ -22,7 +22,7 @@ from pipelines.gates import GateDecision
 from schemas.common import ApiStatus
 from schemas.flows import Look, NightMemory
 from schemas.pipeline import PipelineResult
-from services import espn_watermark, night_flow, post_game
+from services import espn_watermark, night_flow, post_game, schedule_change
 
 pytestmark = pytest.mark.integration
 
@@ -63,7 +63,7 @@ class Flow:
 
 
 @pytest.fixture
-def night(integration_db, teams, monkeypatch):
+def night(integration_db, monkeypatch):
     for model in (PipelineBatch, PipelineRun, Game):
         model.delete().execute()
     for game_id, day, tip in (("0022500901", NIGHT, time(19, 0)), ("0022500902", NIGHT, time(22, 0)),
@@ -250,34 +250,29 @@ def test_a_day_without_games_has_no_night(night):
     assert _rows() == []
 
 
-def test_a_game_that_a_pipeline_moved_is_passed_on_once_by_the_look_that_ran_it(night, teams):
-    teams.dime(5)
-    teams.add(9, account={"daily_actions_level": "act"})
+def test_a_game_that_a_pipeline_moved_is_passed_on_once_by_the_look_that_ran_it(night):
     night.memory = NightMemory(final=True)
     night.state["stores"]["game_schedule"] = lambda: Game.update(game_date=date(2026, 3, 5)).where(
         Game.game_id == "0022500910").execute()               # the next game, a day earlier
     night.run(et(0, 40), until=et(1, 30))
     [told] = [answer for _, answer in night.told() if answer.did.startswith("game_schedule")]
     assert told.reprice
-    timed = {(t.object, t.key): t.due_at for t in told.timed}
-    assert timed["Calendar", "pre-game"] == et(16, 30) and timed["Calendar", "day-turn"] == et(3, 5)
-    assert set(timed) == {("Calendar", "pre-game"), ("Calendar", "day-turn"), ("Team", "5")}
+    assert {(t.object, t.key): t.due_at for t in told.timed} == {("Calendar", "day-turn"): et(3, 5)}
+    assert told.came_in == schedule_change.TOLD
     assert len(night.told()) == 2                              # that, and the box scores
     assert night.memory.schedule == told.night.schedule
 
 
-def test_a_moved_game_is_passed_on_even_when_the_look_that_moved_it_is_lost(night, teams):
-    teams.dime(5)
+def test_a_moved_game_is_passed_on_even_when_the_look_that_moved_it_is_lost(night):
     _begun(night)
     night.state["stores"]["player_game_stats"] = lambda: Game.update(start_time_et=time(18)).where(
         Game.game_id == "0022500910").execute()
     assert night.look(et(0, 40)).reprice             # its answer never arrives, so the memory is what it was
     again = night.look(et(0, 41))
-    assert again.did == "player_ownership: success" and again.reprice and "Team" in {t.object for t in again.timed}
+    assert again.did == "player_ownership: success" and again.reprice and again.came_in == schedule_change.TOLD
 
 
-def test_what_a_lost_answer_had_to_tell_is_told_by_the_look_that_closes_the_night_and_after(night, teams):
-    teams.dime(5)
+def test_what_a_lost_answer_had_to_tell_is_told_by_the_look_that_closes_the_night_and_after(night):
     night.memory = NightMemory(final=True)
     night.state["fail"] = {"team_stats"}             # so the night is open until its window closes
     waits = night.run(et(0, 40), until=et(4, 20))
@@ -288,7 +283,7 @@ def test_what_a_lost_answer_had_to_tell_is_told_by_the_look_that_closes_the_nigh
     after = night.look(et(4, 32))                    # and that one is lost too
     assert after.did == "closed: the night is closed already"
     for answer in (closed, after):
-        assert answer.reprice and {t.object for t in answer.timed} == {"Calendar", "Team"}
+        assert answer.reprice and {t.object for t in answer.timed} == {"Calendar"} and answer.came_in == schedule_change.TOLD
     night.memory = after.night
     assert not night.look(et(4, 33)).reprice
 
@@ -300,11 +295,11 @@ def test_a_night_another_road_closed_has_nothing_to_tell(night):
     assert (answer.did, answer.reprice, answer.timed) == ("closed: the night is closed already", False, [])
 
 
-def test_the_box_scores_and_a_moved_game_found_by_one_look_are_both_told(night, teams):
-    teams.dime(5)
+def test_the_box_scores_and_a_moved_game_found_by_one_look_are_both_told(night):
     night.memory = NightMemory(final=True)
     night.state["stores"]["player_season_stats"] = lambda: Game.update(start_time_et=time(18)).where(
         Game.game_id == "0022500910").execute()
     night.run(et(0, 40), until=et(1, 30))
     [(_, told)] = night.told()
-    assert told.night.game_logs and {t.object for t in told.timed} == {"Morning", "Calendar", "Team"}
+    assert told.night.game_logs and {t.object for t in told.timed} == {"Morning", "Calendar"}
+    assert told.came_in == schedule_change.TOLD

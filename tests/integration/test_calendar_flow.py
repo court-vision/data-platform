@@ -16,7 +16,7 @@ from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import Look, Timer
 from schemas.pipeline import PipelineResult
-from services import calendar_flow, flow_timers, morning_flow
+from services import calendar_flow, flow_timers, morning_flow, schedule_change
 
 pytestmark = pytest.mark.integration
 
@@ -37,7 +37,7 @@ class Ran(list):
 
 
 @pytest.fixture
-def calendar(integration_db, teams, monkeypatch):
+def calendar(integration_db, monkeypatch):
     for model in (PipelineBatch, Game):
         model.delete().execute()
     for n, (day, tip) in enumerate([(DAY - timedelta(days=1), time(22, 0)), (DAY, time(19, 30)),
@@ -121,29 +121,25 @@ def test_the_playoffs_run_the_bracket_and_then_the_box_scores(calendar):
     assert calendar == [("playoff_bracket", None), ("game_history", date(2026, 4, 19))] and answer.due_at == at + timedelta(days=1)
 
 
-def test_a_playoff_game_the_schedule_hadnt_is_followed_by_what_is_timed_by_it(calendar, teams):
-    teams.dime(5)
-    teams.add(9, account={"lineup_alerts_enabled": True, "alert_minutes_before": 60})
+def test_a_playoff_game_the_schedule_hadnt_is_followed_by_what_is_timed_by_it(calendar):
     at = datetime(2026, 4, 20, 6, tzinfo=timezone.utc)             # 2 AM ET on the 20th, EDT
     quiet = _look("playoffs", at, mark=_look("playoffs", at).mark)
-    assert not quiet.reprice and quiet.timed == [] and quiet.mark
+    assert not quiet.reprice and quiet.timed == [] and quiet.came_in is None and quiet.mark
 
     calendar.stores["game_history"] = lambda: Game.create(
         game_id="0042500101", game_date=date(2026, 4, 22), season="2025-26", home_team="BOS", away_team="MIA",
         start_time_et=time(19))
     told = _look("playoffs", at + timedelta(days=1), mark=quiet.mark)
     assert told.reprice and told.mark != quiet.mark
-    assert _times(told.timed) == {
-        ("Calendar", "day-turn"): datetime(2026, 4, 21, 7, 5, tzinfo=timezone.utc),
-        ("Calendar", "pre-game"): datetime(2026, 4, 22, 22, tzinfo=timezone.utc),
-        ("Team", "5"): at + timedelta(days=1),
-    }
+    assert _times(told.timed) == {("Calendar", "day-turn"): datetime(2026, 4, 21, 7, 5, tzinfo=timezone.utc)}
+    assert told.came_in == schedule_change.TOLD
 
 
-def test_the_pre_game_job_is_the_calendars_too(calendar, teams):
-    teams.add(9, account={"daily_actions_level": "act"})
-    answer = _look("pre-game", et(12), mark="{}")
-    assert (answer.did, answer.due_at, answer.mark) == ("no team is due", et(17), "{}")
+def test_a_time_the_flows_still_hold_for_pre_game_is_let_go(calendar, teams):
+    """A team's daily actions and lineup are the backend's: nothing runs here, whatever a team has on."""
+    teams.add(9, account={"daily_actions_level": "act", "lineup_alerts_enabled": True})
+    answer = _look("pre-game", et(17), mark='{"9":"2026-03-05T22:00:00+00:00"}')
+    assert (answer.due_at, answer.timed, answer.mark, calendar) == (None, [], None, [])
 
 
 def test_outside_its_stretch_a_job_only_says_when_that_opens(calendar):
@@ -171,12 +167,12 @@ def test_every_time_that_is_set_can_be_read_back(calendar):
     assert after["Night", "2026-03-05"] == et(23) and after["Morning", "2026-03-05"] == et(12)
 
 
-def test_a_team_with_something_on_and_news_to_read_are_read_back_too(calendar, teams, monkeypatch):
+def test_news_to_read_is_read_back_too_and_no_teams_time(calendar, teams, monkeypatch):
     monkeypatch.setattr(flow_timers.news_claims, "idle_reason", lambda now=None: None)
     teams.add(9, account={"daily_actions_level": "act"})
     with freeze_time(et(12)):
         timers = _times(asyncio.run(flow_timers.timers()).timers)
-    assert timers["Calendar", "pre-game"] == et(17) and timers["NewsReader", "nba"] == et(12)
+    assert timers["NewsReader", "nba"] == et(12) and ("Calendar", "pre-game") not in timers
 
 
 def test_a_reader_that_holds_off_is_read_back_for_when_it_asks_again(calendar, monkeypatch):

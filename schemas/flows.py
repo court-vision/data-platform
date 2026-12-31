@@ -49,7 +49,8 @@ type TimedObject = Annotated[
         "Calendar": "a job of the calendar, by its name",
         "Source": "an outside source, by its name: read on the clock's beat",
         "NewsReader": "what the stored news says about a player's next game, read by a model. The key is `nba`",
-        "Team": "a team Dime runs, by its id: its check-ins (the backend's steps)",
+        "Team": "a team somebody saved, by its id. Not given a time from here any more: the backend is told what came "
+                "in, and says whose times it moves",
         "League": "a fantasy league somebody here has a team in, by its id: whether ESPN's answer about it has changed",
     }),
 ]
@@ -63,7 +64,8 @@ type CalendarJob = Annotated[
         "data-quality": "7:00 AM ET: the morning check",
         "preseason-market": "11:00 UTC each day of the draft-prep window: ESPN's draft market, then our projection",
         "playoffs": "06:00 UTC each postseason morning: the bracket, then the postseason's box scores",
-        "pre-game": "when the next team's daily actions or lineup alert falls due: runs what is due on every team",
+        "pre-game": "gone: a team's daily actions and lineup are its own object's, which the backend answers for. A look "
+                    "at it does nothing and times no other",
     }),
 ]
 
@@ -156,8 +158,19 @@ class VerdictKey(Message):
     """the night, an Eastern date"""
 
 
+class CameIn(Message):
+    """What a look found that somebody's team may be about. Whose it is, is the backend's to say."""
+
+    verdicts: list[VerdictKey]
+    """the players whose verdict became news before their game's tip"""
+    news: list[NewsItemId]
+    """the news items stored that are about a player"""
+    schedule_moved: bool = False
+    """a game was added, dropped or moved to another day or time"""
+
+
 class Heard(Message):
-    """What has come in about the players on a team Dime listens for."""
+    """What has come in about the players on a team Dime listens for. No answer has one any more (CameIn)."""
 
     team_id: TeamId
     """which team"""
@@ -232,8 +245,10 @@ class LookAnswer(Message):
     the mark it was sent, so one that is lost loses nothing"""
     late_scratches: list[LateScratch] = []
     """the verdict changes teams may want a swap for, oldest first: each goes to its LateScratch object"""
-    heard: list[Heard] = []
-    """what Dime hears, by team: each goes to its Team object"""
+    heard: Annotated[list[Heard], Field(deprecated=True)] = []
+    """what Dime hears, by team. The backend works that out now, from what came in"""
+    came_in: Optional[CameIn] = None
+    """what the backend is told, for the teams it is about; none: nothing of that kind"""
     league: Optional[LeagueAt] = None
     """a League's: where our copy of it stands now, whether or not this look changed it, so that a version that
     didn't get through to the open pages goes with the next look; none: there is no copy, or ESPN didn't answer"""

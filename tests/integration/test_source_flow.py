@@ -22,7 +22,7 @@ from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import news_claims
 from schemas.common import ApiStatus
-from schemas.flows import Look
+from schemas.flows import CameIn, Look, VerdictKey
 from schemas.pipeline import PipelineResult
 from services import schedule_change, source_flow
 
@@ -66,7 +66,7 @@ class Pipelines:
 
 
 @pytest.fixture
-def source(integration_db, teams, monkeypatch):
+def source(integration_db, monkeypatch):
     for pid, (name, team) in PLAYERS.items():
         Player.create(id=pid, name=name, name_normalized=name.lower(), espn_id=pid + 1)
         PlayerProfile.create(player=pid, team=team, to_year=None)
@@ -115,11 +115,7 @@ def test_a_look_polls_what_is_due_at_its_beat(source):
     assert source.ran == []
 
 
-def test_a_verdict_goes_to_the_engine_the_late_scratch_and_the_teams_that_listen(source, teams):
-    teams.dime(5, WEMBANYAMA, JOKIC)
-    teams.dime(6, WEMBANYAMA)
-    teams.dime(7, WEMBANYAMA, paused=True)
-    teams.dime(8, WEMBANYAMA, listens=False)
+def test_a_verdict_goes_to_the_engine_the_late_scratch_and_the_backend(source):
     source.stores["availability"] = lambda: verdict(WEMBANYAMA, "out", et(18, 0, day=3))
     answer = _look("availability", et(18), mark=et(17, 58).isoformat())
 
@@ -128,13 +124,12 @@ def test_a_verdict_goes_to_the_engine_the_late_scratch_and_the_teams_that_listen
     assert (scratch.player_id, scratch.game_date, scratch.verdict, scratch.previous_verdict) == (
         WEMBANYAMA, NIGHT, "out", "available")
     assert (scratch.reason, scratch.source, scratch.changed_at) == ("Left ankle; sprain", "nba_report", et(18))
-    assert [(h.team_id, [(v.player_id, v.game_date) for v in h.verdicts], h.news) for h in answer.heard] == [
-        (5, [(WEMBANYAMA, NIGHT)], []), (6, [(WEMBANYAMA, NIGHT)], [])]
+    assert answer.came_in == CameIn(verdicts=[VerdictKey(player_id=WEMBANYAMA, game_date=NIGHT)], news=[])
     assert datetime.fromisoformat(answer.mark) == et(18)
     # The next look has nothing to pass on, and the mark stands
     source.stores.clear()
     after = _look("availability", et(18, 2), mark=answer.mark)
-    assert (after.reprice, after.late_scratches, after.heard, after.mark) == (False, [], [], None)
+    assert (after.reprice, after.late_scratches, after.came_in, after.mark) == (False, [], None, None)
 
 
 def test_what_live_stats_or_a_claim_wrote_is_passed_on_by_the_next_look(source):
@@ -159,7 +154,7 @@ def test_only_news_of_tonight_before_its_tip_is_a_late_scratch(source):
     verdict(JOKIC, "out", et(19, 31), day=NIGHT + timedelta(days=1), game="0022500810", news=False)
     verdict(DONCIC, "available", et(19, 31), game=None)                       # no game
     answer = _look("availability", et(19, 32), mark=et(19, 30).isoformat())
-    assert answer.reprice and answer.late_scratches == [] and answer.heard == []
+    assert answer.reprice and answer.late_scratches == [] and answer.came_in is None
 
 
 def test_a_return_that_moved_reprices_and_is_no_news(source):
@@ -168,13 +163,12 @@ def test_a_return_that_moved_reprices_and_is_no_news(source):
     assert answer.reprice and answer.late_scratches == []
 
 
-def test_news_without_a_move_reaches_the_teams_and_not_the_engine(source, teams):
+def test_news_without_a_move_reaches_the_backend_and_not_the_engine(source):
     """The league's report wrote him out the evening before; the first look on the day is when it is news."""
-    teams.dime(5, WEMBANYAMA)
     verdict(WEMBANYAMA, "out", et(8), changed_at=_naive(et(17, day=2)), moved_at=_naive(et(17, day=2)))
     answer = _look("availability", et(8), mark=et(7, 58).isoformat())
     assert not answer.reprice and [s.changed_at for s in answer.late_scratches] == [et(17, day=2)]
-    assert [h.team_id for h in answer.heard] == [5]
+    assert [v.player_id for v in answer.came_in.verdicts] == [WEMBANYAMA]
 
 
 def test_without_a_mark_the_last_ten_minutes_are_passed_on(source):
@@ -196,21 +190,20 @@ def _item(n: int, player=None, kind="injury", at=None):
     return item.id
 
 
-def test_new_items_start_the_reader_and_reach_the_teams(source, teams):
-    teams.dime(5, WEMBANYAMA)
+def test_new_items_start_the_reader_and_those_about_a_player_reach_the_backend(source):
     old = _item(1, WEMBANYAMA)
     stored = []
     source.stores["news_feed"] = lambda: stored.extend(
-        [_item(2, WEMBANYAMA), _item(3, JOKIC), _item(4, WEMBANYAMA, kind="rumor")])
+        [_item(2, WEMBANYAMA), _item(3, JOKIC), _item(4, WEMBANYAMA, kind="rumor"), _item(5)])
     answer = asyncio.run(source_flow.look("news", Look(mark=str(old))))        # the function reads the real clock
     assert [name for name, _ in source.ran] == ["news_feed"]
     assert answer.mark == str(stored[-1]) and not answer.reprice and answer.due_at is None
     assert [(t.object, t.key) for t in answer.timed] == [("NewsReader", "nba")]
-    assert [(h.team_id, h.verdicts, h.news) for h in answer.heard] == [(5, [], [stored[0]])]
+    assert answer.came_in == CameIn(verdicts=[], news=stored[:3])
 
     source.stores.clear()
     after = asyncio.run(source_flow.look("news", Look(mark=answer.mark)))
-    assert (after.mark, after.timed, after.heard) == (None, [], [])
+    assert (after.mark, after.timed, after.came_in) == (None, [], None)
 
 
 def test_items_the_reader_passes_over_dont_start_it(source, monkeypatch):
@@ -220,6 +213,7 @@ def test_items_the_reader_passes_over_dont_start_it(source, monkeypatch):
     last = _item(4)
     answer = _look("news", et(12), mark=str(first))
     assert answer.timed == [] and answer.mark == str(last)
+    assert _look("news", et(12), mark=str(last - 1)).came_in is None      # about no player: nobody's
     _item(5, WEMBANYAMA)
     monkeypatch.setattr(news_claims, "idle_reason", lambda now=None: "switched_off")
     assert _look("news", et(12), mark=answer.mark).timed == []
@@ -270,15 +264,12 @@ def test_the_daily_source_comes_back_after_a_failure_for_half_a_day(source):
     assert _look("profiles", et(6, day=5)).due_at == et(6, 5, day=5)
 
 
-def test_a_moved_game_is_followed_by_everything_timed_by_a_tip(source, teams):
-    teams.dime(5)
-    teams.dime(6, paused=True)
-    teams.add(9, account={"daily_actions_level": "act"})
+def test_a_moved_game_is_followed_by_everything_timed_by_a_tip(source):
     stands = _look("schedule", et(12))
     assert source.ran == [("game_start_times", {"source": "cdn", "include_preseason": False})]
     assert stands.reprice and stands.mark                         # the first look of all: counted as moved
     same = _look("schedule", et(12), mark=stands.mark)
-    assert (same.reprice, same.timed, same.mark) == (False, [], stands.mark)
+    assert (same.reprice, same.timed, same.came_in, same.mark) == (False, [], None, stands.mark)
 
     source.stores["game_start_times"] = lambda: Game.update(start_time_et=time(18)).where(Game.game_id == EARLY).execute()
     moved = _look("schedule", et(12), mark=same.mark)
@@ -286,9 +277,8 @@ def test_a_moved_game_is_followed_by_everything_timed_by_a_tip(source, teams):
     assert {(t.object, t.key): t.due_at for t in moved.timed} == {
         ("Calendar", "day-turn"): et(3, 5, day=4),
         ("Night", "2026-03-03"): et(23, 0) + timedelta(hours=2, minutes=30),
-        ("Calendar", "pre-game"): et(15, 30),                     # 150 minutes before the first tip, now 6 PM
-        ("Team", "5"): et(12),
     }
+    assert moved.came_in == schedule_change.TOLD                  # and the backend, for the teams' own times
 
 
 def test_a_night_whose_fallback_has_gone_by_is_looked_at_now_unless_its_looks_have_begun(source):
