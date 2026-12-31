@@ -140,12 +140,12 @@ function outcomeOf({ subject, outcome, value, why, labels, detail }: Kept, defin
   }
 }
 
-/** A point holds ids only: the names of the players in the samples, each beside his id. */
+/** A point holds ids only: the names of the players in the samples, each beside his id. Without them the ids still say who. */
 async function withNames(outcomes: QualityOutcome[]): Promise<QualityOutcome[]> {
   const ids = new Set(outcomes.flatMap(({ sample }) => sample.map((row) => row.player_id)).filter((id) => typeof id === "number"))
   if (ids.size === 0) return outcomes
   const asked = new URLSearchParams([...ids].slice(0, 100).map((id) => ["ids", String(id)]))
-  const { data: names } = await apiFetch<Schemas["PlayerNamesResponse"]>(`/v1/dashboard/players?${asked}`)
+  const { data: names } = await apiFetch<Schemas["PlayerNamesResponse"]>(`/v1/dashboard/players?${asked}`).catch(() => ({ data: {} as Record<string, string> }))
   return outcomes.map((outcome) => ({
     ...outcome,
     sample: outcome.sample.map(({ player_id: id, ...rest }) => (id === undefined ? rest : { player_id: id, player: names[String(id)] ?? null, ...rest })),

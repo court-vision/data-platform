@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { AskPoints, AskTotals } from "typestry/metrics"
@@ -9,7 +9,10 @@ import { ApiError } from "@/lib/api"
 import { buildLanes, parseRange, type Column } from "@/lib/timeline"
 import { playMoxie, stopPlaying } from "@/test-helpers"
 
-afterEach(stopPlaying)
+afterEach(() => {
+  stopPlaying()
+  setSystemTime()
+})
 
 const now = Date.parse("2026-09-24T18:00:00Z")
 const HOUR_MS = 3_600_000
@@ -32,6 +35,8 @@ function pressed(from: SchedulerRuns, toHours: number) {
 }
 
 describe("askScheduler", () => {
+  beforeEach(() => void setSystemTime(now))
+
   const totals = ({ since, until }: AskTotals) => ({
     read: "points" as const, since, until: until ?? "",
     totals: [{ subject: "news", at: since, ok: 1, refused: 0, failed: 0, last_day: since.slice(0, 10), first: since, last: since }],
@@ -40,7 +45,7 @@ describe("askScheduler", () => {
 
   test("a day is one question, in columns of a 96th of it", async () => {
     const asked = playMoxie({ totals })
-    const { columnMs, columns } = await askScheduler(new QueryClient(), 24, now)
+    const { columnMs, columns } = await askScheduler(new QueryClient(), 24)
     expect(asked.map(({ body }) => body)).toEqual([{ metrics: ["job.run"], by: ["subject"], by_labels: ["retried"], slice: 900, since: "2026-09-23T18:00:00.000Z" }])
     expect([columnMs, columns.length]).toEqual([900_000, 1])
   })
@@ -48,7 +53,7 @@ describe("askScheduler", () => {
   test("several days are asked for one by one, the newest first, and one that is over only once", async () => {
     const asked = playMoxie({ totals })
     const client = new QueryClient()
-    expect((await askScheduler(client, 72, now)).columns).toHaveLength(4)
+    expect((await askScheduler(client, 72)).columns).toHaveLength(4)
     expect(windows(asked)).toEqual([
       ["2026-09-24T00:00:00.000Z", "2026-09-25T00:00:00.000Z"],
       ["2026-09-23T00:00:00.000Z", "2026-09-24T00:00:00.000Z"],
@@ -56,16 +61,20 @@ describe("askScheduler", () => {
       ["2026-09-21T00:00:00.000Z", "2026-09-22T00:00:00.000Z"],
     ])
     asked.length = 0
-    await askScheduler(client, 72, now)
+    await askScheduler(client, 72)
     expect(windows(asked)).toEqual([["2026-09-24T00:00:00.000Z", "2026-09-25T00:00:00.000Z"]])
   })
 
-  test("a day that was over just now is asked for again: its last runs can still come", async () => {
+  test("a day that was over just now is asked for until an hour has passed: its last runs can still come", async () => {
     const asked = playMoxie({ totals })
     const client = new QueryClient()
-    const midnight = Date.parse("2026-09-24T00:00:00Z")
-    for (const at of [midnight + HOUR_MS / 2, midnight + HOUR_MS / 2]) await askScheduler(client, 72, at)
-    expect(windows(asked).filter(([since]) => since === "2026-09-23T00:00:00.000Z")).toHaveLength(2)
+    const times: number[] = []
+    for (const minutes of [30, 50, 61, 62]) {
+      setSystemTime(Date.parse("2026-09-24T00:00:00Z") + minutes * 60_000)
+      await askScheduler(client, 72)
+      times.push(windows(asked).filter(([since]) => since === "2026-09-23T00:00:00.000Z").length)
+    }
+    expect(times).toEqual([1, 2, 3, 3])
   })
 })
 

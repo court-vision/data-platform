@@ -93,8 +93,10 @@ describe("buildLanes", () => {
     expect(last.position).toBeCloseTo(100 - 100 / 96 / 4)
   })
 
-  test("a lone run before the window isn't drawn, though its column reaches into it", () => {
+  test("runs before the window aren't drawn, one or several, though their column reaches into it", () => {
     expect(marks([column("2026-09-24T12:00:01Z")], now + 60_000)).toEqual([])
+    expect(marks([column("2026-09-24T12:00:01Z", { runs: 2, last: "2026-09-24T12:00:59Z" })], now + 60_000)).toEqual([])
+    expect(marks([column("2026-09-24T12:00:01Z", { runs: 2, last: "2026-09-24T12:01:00Z" })], now + 60_000)).toHaveLength(1)
   })
 })
 

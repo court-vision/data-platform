@@ -30,12 +30,13 @@ async function count(slice: number, since: string, until?: string): Promise<Tota
   return (await readTotals({ ...JOB_RUNS, by: ["subject"], by_labels: ["retried"], slice, since, until })).totals
 }
 
-/** One day's, in UTC. A run is told of when it is over, so a day's last ones can come some time after it. */
-function dayQuery(slice: number, day: number, now: number) {
+/** One day's, in UTC. A run is told of when it is over, so a day's last ones can come some time after it: an answer is kept for good only
+ *  when it was asked for an hour past the day's end. */
+function dayQuery(slice: number, day: number) {
   return queryOptions({
     queryKey: [...KEY, "day", slice, day] as const,
     queryFn: () => count(slice, new Date(day).toISOString(), new Date(day + DAY_MS).toISOString()),
-    staleTime: now > day + DAY_MS + HOUR_MS ? Infinity : 0,
+    staleTime: ({ state }) => (state.dataUpdatedAt > day + DAY_MS + HOUR_MS ? Infinity : 0),
     gcTime: HOUR_MS,
   })
 }
@@ -44,14 +45,15 @@ function dayQuery(slice: number, day: number, now: number) {
  * The timeline's runs. moxie reads the points of a day at most when it is asked for slices of less than a day, so several days are
  * asked for one by one, and a day that is over only once.
  */
-export async function askScheduler(client: QueryClient, hours: number, now = Date.now()): Promise<SchedulerRuns> {
+export async function askScheduler(client: QueryClient, hours: number): Promise<SchedulerRuns> {
+  const now = Date.now()
   const slice = (hours * 3600) / SLOTS
   const totals: Total[] = []
   if (hours <= 24) {
     totals.push(...(await count(slice, hoursAgo(hours, now))))
   } else {
     for (let day = Date.parse(firstOf(1, now)); day + DAY_MS > now - hours * HOUR_MS; day -= DAY_MS) {
-      totals.push(...(await client.fetchQuery(dayQuery(slice, day, now))))
+      totals.push(...(await client.fetchQuery(dayQuery(slice, day))))
     }
   }
   return { hours, columnMs: slice * 1000, columns: columnsOf(totals) }

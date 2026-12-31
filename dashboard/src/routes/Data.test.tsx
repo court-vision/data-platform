@@ -210,5 +210,11 @@ describe("Data", () => {
       })
     expect(found(1)).toContain("3 rows out of range")
     expect(found(1)).not.toContain("not said")
+    const lost = render({
+      quality: { ...QUALITY, runs: [{ ...run, failed_checks: 1 }] },
+      more: (client) => client.getQueryCache().build(client, { queryKey: qualityRunQuery("new").queryKey }).setState({ status: "error", error: new Error("moxie is gone") }),
+    })
+    expect(lost).toContain("Could not refresh what the checks found: moxie is gone")
+    expect(lost).toContain('aria-label="Checks on the data"')
   })
 })

@@ -92,6 +92,12 @@ describe("askStandings", () => {
     expect(since.map((ask) => [ask.subject, ask.outcomes, ask.since])).toEqual([["odds", ["failed"], "2026-12-29T10:00:00Z"]])
   })
 
+  test("failures are counted from the day after, when only the day is known on which it last went well", async () => {
+    const asked = play([point({ subject: "odds", outcome: "failed" })], [{ subject: "odds", outcome: "ok", ok: 1, last_day: "2026-10-31" }])
+    expect((await askStandings()).odds.last_success_at).toBe("2026-10-31T12:00:00Z")
+    expect((asked.at(-1)?.body as AskTotals).since).toBe("2026-11-01T00:00:00.000Z")
+  })
+
   test("one that last ran more than 30 days ago is known by the day", async () => {
     play([], [
       { subject: "playoffs", outcome: "ok", ok: 40, last_day: "2026-06-20" },

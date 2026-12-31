@@ -214,6 +214,11 @@ describe("askQualityRun", () => {
     expect(asked.at(-1)?.body).toMatchObject({ labels: { run: "mid" }, since: "2026-12-30T09:00:00Z", until: "2026-12-30T09:01:04.000Z" })
   })
 
+  test("when the names can't be looked up, the ids still say who", async () => {
+    play([{ outcome: "failed", value: 1, detail: { sample: [{ player_id: 7 }] } }], {}, "ids=8")
+    expect((await askQualityRun("mid")).checks[0].sample).toEqual([{ player_id: 7, player: null }])
+  })
+
   test("a run that isn't there any more is a 404", async () => {
     play()
     const error = await askQualityRun("long-gone").catch((error: unknown) => error)

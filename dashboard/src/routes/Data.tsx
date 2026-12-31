@@ -52,6 +52,7 @@ export function Data() {
     ["how they went", standings],
     ["the tables", freshness],
     ["the checks", quality],
+    ["what the checks found", found],
   ] as const
   const missing = parts.filter(([, { error }]) => error)
 

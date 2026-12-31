@@ -47,6 +47,8 @@ const askRuns = async (what: Omit<AskPoints, "since">) => (await readPoints({ ..
 
 /** A day's total has no hour. */
 const noon = (day: string) => `${day}T12:00:00Z`
+/** From when on to count what came after a day: the totals count a day whole, so what went before its last good run too. */
+const midnightAfter = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString()
 
 /** The last day that any of them has. */
 const lastDay = (totals: readonly Total[]) => totals.reduce<string | null>((last, { last_day: day }) => (last && last > day ? last : day), null)
@@ -97,7 +99,7 @@ export async function askStandings(): Promise<Record<string, Standing>> {
     return [name, {
       newest: point ? runOf(point) : olderRun(name, days),
       last_success_at: success,
-      error_streak: point && point.outcome !== "ok" ? await failedSince(name, success) : 0,
+      error_streak: point && point.outcome !== "ok" ? await failedSince(name, good ? good.at : goodDay && midnightAfter(goodDay)) : 0,
     }]
   })
   return Object.fromEntries(await Promise.all(standings))
@@ -111,8 +113,8 @@ function olderRun(pipeline: string, days: readonly Total[]): PipelineRun {
   return { id: `${pipeline} ${day}`, started_at: noon(day), completed_at: noon(day), status, duration_seconds: null, records_processed: null, why: null }
 }
 
-async function failedSince(pipeline: string, success: string | null): Promise<number> {
-  const { totals } = await readTotals({ ...RUNS, subject: pipeline, by: ["outcome"], outcomes: ["failed"], since: success ?? firstOf(DAYS_OF_TOTALS) })
+async function failedSince(pipeline: string, since: string | null): Promise<number> {
+  const { totals } = await readTotals({ ...RUNS, subject: pipeline, by: ["outcome"], outcomes: ["failed"], since: since ?? firstOf(DAYS_OF_TOTALS) })
   return totals.reduce((sum, { failed }) => sum + failed, 0)
 }
 

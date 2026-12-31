@@ -173,7 +173,7 @@ function markOf(column: Column, columnMs: number, now: number, windowMs: number)
   const start = now - windowMs
   const left = Math.max(column.at, start)
   const right = Math.min(column.at + columnMs, now)
-  if (right <= left) return null
+  if (right <= left || Date.parse(column.last) < start) return null
   const position = column.runs === 1 ? markerPosition(column.first, now, windowMs) : ((left + right) / 2 - start) / windowMs * 100
   if (position === null) return null
   const tone = column.failed > 0 ? "failure" : column.retried > 0 ? "retried" : "success"
