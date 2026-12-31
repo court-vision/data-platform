@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Security
 
 from cv_core.pipeline_auth import verify_pipeline_token
 from schemas.common import ApiStatus, BaseResponse
-from services import flows_client
+from services.clients import flows_client
 
 router = APIRouter(prefix="/engine", tags=["engine"])
 

@@ -28,12 +28,12 @@ from cv_core.db.models.nba import ProjectionAdjustment
 from schemas.analyst import AnalystDigest, DigestRead, DigestSide
 from schemas.pipeline import PipelineResult
 from schemas.projections import EvidenceItem
-from services import analyst_digest
-from services import projection_editor as editor
-from services import projection_notes as notes
-from services.analyst_client import Month
-from services.projection_inputs import ProjectionInputs
-from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
+from services.pages import analyst_digest
+from services.pages import projection_editor as editor
+from services.facts import projection_notes as notes
+from services.clients.analyst_client import Month
+from services.facts.projection_inputs import ProjectionInputs
+from services.facts.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
 from tests import engine_standin
 from tests.dashboard_sign_in import signed_in
 from tests.features_fakes import ranked_by_minutes

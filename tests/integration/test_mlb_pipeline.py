@@ -1,4 +1,4 @@
-"""Baseball's pipeline on the real tables (pipelines/mlb_facts.py, services/mlb_store.py): what an hour's run changes, and what it leaves alone."""
+"""Baseball's pipeline on the real tables (pipelines/mlb_facts.py, services/facts/mlb_store.py): what an hour's run changes, and what it leaves alone."""
 
 import asyncio
 import json
@@ -11,11 +11,11 @@ from cv_core.db.models.mlb import Game, Player, PlayerGame, Projection, Starter
 from cv_core.db.models.mlb.games import FINAL, OFF, ON, TO_COME
 from db.base import db
 from pipelines import mlb_facts, run_pipeline
-from pipelines.extractors import espn_mlb
-from pipelines.extractors.espn_mlb import EspnMlbExtractor
-from pipelines.transformers import mlb
+from sources import espn_mlb
+from sources.espn_mlb import EspnMlbExtractor
+from services.facts.transformers import mlb
 from schemas.common import ApiStatus
-from services import mlb_store
+from services.facts import mlb_store
 from tests.unit.test_mlb_transforms import DET, FIRST_PITCH, OHTANI, SKUBAL, espn_game, player, pro_teams, split
 
 pytestmark = pytest.mark.integration

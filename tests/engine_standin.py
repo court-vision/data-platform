@@ -2,7 +2,7 @@
 A stand-in for the pricing engine (the features service) in this repository's tests.
 
 The engine prices every player: the morning pipeline, the analyst and the projections editor's
-preview ask it for the live projection (services.engine_client), the cv-projection pipeline and the
+preview ask it for the live projection (services.clients.engine_client), the cv-projection pipeline and the
 editor's page for the preseason one. It is Rust, lives in the features repository, and its
 arithmetic is tested there, on whole mornings and leagues with the answers recorded. The tests here
 are about this platform's side: when a morning may be built, what is asked, how the answer is
@@ -38,9 +38,9 @@ from typing import Callable, Iterable, Mapping, NamedTuple, Optional, Sequence
 from typestry import Route, features
 
 from db.base import db
-from services.engine_client import ANALYST, RECENT_GAMES
-from services.projection_shapes import LINE_KEYS, RATE_KEYS
-from services.status_refit import table_exists
+from services.clients.engine_client import ANALYST, RECENT_GAMES
+from services.facts.projection_shapes import LINE_KEYS, RATE_KEYS
+from services.facts.status_refit import table_exists
 from tests.features_fakes import StandIn
 from tests.season_facts import (
     IN_FORCE,

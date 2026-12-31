@@ -18,7 +18,7 @@ external = ["E", "F", "BLE"] # the older notes, for linters that don't run here
 [lint.per-file-ignores]
 "{tests,scripts}/**" = ["TID251"]
 # The NBA's client. Its library is slow to load, so each question imports its own part, and the bracket's two are paced.
-"pipelines/extractors/nba_api.py" = ["TID251"]
+"sources/nba_api.py" = ["TID251"]
 
 [lint.flake8-tidy-imports.banned-api]
 # Waiting
@@ -41,7 +41,7 @@ external = ["E", "F", "BLE"] # the older notes, for linters that don't run here
 "curl_cffi".msg = "Only a client opens a connection: ask the service's client"
 "http.client".msg = "Only a client opens a connection: ask the service's client"
 "httpx".msg = "Only a client opens a connection: ask the service's client"
-"nba_api".msg = "Only a client opens a connection: pipelines/extractors/nba_api.py has the NBA's"
+"nba_api".msg = "Only a client opens a connection: sources/nba_api.py has the NBA's"
 "requests".msg = "Only a client opens a connection: ask the service's client"
 "socket".msg = "Only a client opens a connection: ask the service's client"
 "urllib.request".msg = "Only a client opens a connection: ask the service's client"

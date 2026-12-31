@@ -15,7 +15,7 @@ import main
 import main_public
 from core import health as health_module
 from core.settings import settings
-from services import ops_checks
+from services.checks import ops_checks
 
 DB_OK = {"ok": True, "latency_ms": 1.0}
 DB_DOWN = {"ok": False, "error": "OperationalError"}

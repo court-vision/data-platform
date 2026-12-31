@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import quality
-from services.data_quality_service import CheckResult, QualityRun
+from services.checks.data_quality_service import CheckResult, QualityRun
 
 
 class _FakeService:

@@ -1,5 +1,5 @@
 """
-`services.backend_client`: the one call per team the lineup-alerts pipeline
+`services.clients.backend_client`: the one call per team the lineup-alerts pipeline
 makes to the backend. A 200 envelope reads into `LineupEvaluation`; a 404
 `TEAM_NOT_FOUND` is `skipped`; every other status, an answer the contract doesn't have, a timeout
 or a connection error is `unavailable` — and there is exactly one request, no
@@ -13,8 +13,8 @@ import pytest
 import requests
 import responses
 
-from services import service_client
-from services.backend_client import BackendClient, backend_client_from_settings
+from services.clients import service_client
+from services.clients.backend_client import BackendClient, backend_client_from_settings
 from tests.backend_fakes import envelope
 
 BASE = "http://api.railway.internal:8080"

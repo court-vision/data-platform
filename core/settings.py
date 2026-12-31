@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     espn_player_news_via_proxy: bool = True
 
     # The NBA's official injury report (ak-static.cms.nba.com, one PDF each quarter
-    # hour; pipelines/extractors/nba_injury_report.py) loads from a cloud host as it
+    # hour; sources/nba_injury_report.py) loads from a cloud host as it
     # is, so it goes direct. True sends it through the proxy above, should the host
     # ever turn this service's egress away: about 90 KB a report, 96 a day.
     nba_report_via_proxy: bool = False
@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     availability_reads_nba_report: bool = True
 
     # cdn.nba.com (the live scoreboard and box scores) over kept connections
-    # rather than a new one per file (utils/patches.py). False is the old
+    # rather than a new one per file (sources/patches.py). False is the old
     # behaviour, should the proxy or the CDN ever mishandle a reused connection.
     nba_cdn_keep_connections: bool = True
 
@@ -113,7 +113,7 @@ class Settings(BaseSettings):
     #   staging:    http://api-staging.railway.internal:8080
     backend_internal_url: Optional[str] = None
     # The features service (the Rust valuation the standard boards and the projections
-    # editor's ranks are asked of first, services/valuation_client.py; "Facts in Python,
+    # editor's ranks are asked of first, services/clients/valuation_client.py; "Facts in Python,
     # processing in Rust" step 3a). Both set, or the backend answers as before. The token
     # is the one the backend and gofer send it (FEATURES_TOKEN). Railway private
     # networking only (validator below): production http://features.railway.internal:8080.
@@ -121,10 +121,10 @@ class Settings(BaseSettings):
     features_token: Optional[SecretStr] = None
     # Restate's ingress, where a change made by hand (a forced post-game run, a backfill, the
     # dashboard's "Reprice now") tells the durable flows to have the engine price again
-    # (services/flows_client.py; Backboard row restate-flows). Unset, nothing is told. Railway
+    # (services/clients/flows_client.py; Backboard row restate-flows). Unset, nothing is told. Railway
     # private networking only (validator below): production http://restate.railway.internal:8080.
     restate_ingress_url: Optional[str] = None
-    # Our own metrics (the repo moxie; services/ops_checks.py and services/price_checks.py): where the
+    # Our own metrics (the repo moxie; services/checks/ops_checks.py and services/checks/price_checks.py): where the
     # metrics proxy is, over private networking on Railway, and the token it takes. Without both,
     # nothing is kept or sent, and nothing else changes.
     metrics_url: Optional[str] = None
@@ -155,7 +155,7 @@ class Settings(BaseSettings):
     post_game_pipeline_window_minutes: int = 210  # window after estimated end to attempt trigger
     # Retry budget per night for ESPN-gated pipelines. The gate used to return
     # "run" on every ESPN error, so an outage meant a failing run every 15
-    # minutes for the whole window; this bounds it. See pipelines/gates.py.
+    # minutes for the whole window; this bounds it. See services/facts/gates.py.
     # 6 rather than 3 since the write-side pairing guard landed: a run that
     # skips because ESPN's period advanced ahead of its totals still counts
     # against this budget, so the budget is also the tolerance for that lag
@@ -177,7 +177,7 @@ class Settings(BaseSettings):
     # again, in the pipeline's own thread.
     live_box_score_workers: int = 8
 
-    # A game's plays (cdn.nba.com, pipelines/extractors/nba_plays.py) are read directly: the
+    # A game's plays (cdn.nba.com, sources/nba_plays.py) are read directly: the
     # backend has read the box scores beside them that way all along. True sends them through
     # the proxy above, should the CDN ever turn this service's egress away. That costs money:
     # 34 KB a game each time its file changes, every few seconds while it is on.
@@ -255,7 +255,7 @@ class Settings(BaseSettings):
     sentry_traces_sample_rate: float = 0.0
 
     # The app's owners: usr.users ids, comma-separated ("11" or "11,12"). They hear at once when Railway
-    # says that something broke, and of news (services/owners.py), on production only. Who hears of what is
+    # says that something broke, and of news (services/clients/owners.py), on production only. Who hears of what is
     # measured is the metrics proxy's own setting (ALERT_USER_IDS there).
     ops_alert_user_ids: str = ""
     # The notification service (`notifier`, in the repo gofer), over private networking on Railway, and the

@@ -24,8 +24,8 @@ from cv_core.db.models.nba import PlayerProjection
 from db.models.nba import ModelScore, NightPrice
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.players import Player
-from services import model_scores, night_prices
-from services.projection_shapes import LINE_KEYS, season_start
+from services.facts import model_scores, night_prices
+from services.facts.projection_shapes import LINE_KEYS, season_start
 from tests.features_fakes import StandIn
 
 pytestmark = pytest.mark.integration

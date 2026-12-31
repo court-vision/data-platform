@@ -6,7 +6,7 @@ the chance he plays, for every game his team has left. This scores those rows
 against the box scores of the nights since, and stores the sums in
 nba.model_scores. The dashboard's Model page reads them, and so does the alert
 this sends when the model starts to miss in a way that lasts
-(services/model_scores.py says what counts as one).
+(services/facts/model_scores.py says what counts as one).
 
 One night is judged on up to three mornings' rows (`DAYS_AHEAD`): its own,
 the week before's and the one four weeks before. The first is what tonight's
@@ -60,11 +60,11 @@ from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
 from pipelines.live_projection import LIVE_STATS_PIPELINE, SOURCE
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services import ops_checks
-from services.engine_client import ScoredNight, engine_client_from_settings
-from services.model_scores import DAYS_AHEAD, findings, lately_found, stored_nights
-from services.projection_shapes import LINE_KEYS, season_label, season_start
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.checks import ops_checks
+from services.clients.engine_client import ScoredNight, engine_client_from_settings
+from services.facts.model_scores import DAYS_AHEAD, findings, lately_found, stored_nights
+from services.facts.projection_shapes import LINE_KEYS, season_label, season_start
 
 # The NBA corrects its box scores for a few days
 RESCORE_DAYS = 3

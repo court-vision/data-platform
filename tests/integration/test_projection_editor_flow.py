@@ -36,7 +36,7 @@ from cv_core.db.models.nba import (
 )
 from cv_core.db.models.nba.players import Player
 from schemas.common import ApiStatus
-from services.projection_shapes import season_label, season_start
+from services.facts.projection_shapes import season_label, season_start
 from tests.dashboard_sign_in import signed_in
 from tests.features_fakes import ranked_by_minutes
 

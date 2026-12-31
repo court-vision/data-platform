@@ -24,7 +24,7 @@ from tests.dashboard_sign_in import signed_in
 
 # Routes that get no connection, none of which reads the database. `/health`
 # probes it on its own thread (core.health), as `/hardware/database` asks it
-# (services.database_hardware); the rest are liveness, docs and the
+# (services.checks.database_hardware); the rest are liveness, docs and the
 # dashboard, down to its /v1 routes that only read settings and the backend.
 NO_DB_ROUTES = {
     "/",

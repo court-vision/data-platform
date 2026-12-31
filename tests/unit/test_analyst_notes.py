@@ -1,5 +1,5 @@
 """
-What becomes of a read (services.analyst_notes.judge): the checks a proposal
+What becomes of a read (services.facts.analyst_notes.judge): the checks a proposal
 has to pass before it is a note. No source, no note; bounds; every note
 expires; and a note kept is the parts of it that still hold. No database: the
 analyst's own note is an unsaved row.
@@ -11,8 +11,8 @@ import pytest
 from typestry import features
 
 from cv_core.db.models.nba import ProjectionAdjustment
-from services.analyst_inputs import Item
-from services.analyst_notes import KEEP, NOTHING, REFUSED, RETIRE, WRITE, judge, same_note
+from services.facts.analyst_inputs import Item
+from services.facts.analyst_notes import KEEP, NOTHING, REFUSED, RETIRE, WRITE, judge, same_note
 
 pytestmark = pytest.mark.unit
 

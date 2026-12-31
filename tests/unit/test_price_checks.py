@@ -1,5 +1,5 @@
 """
-services.price_checks: when a board, or tonight's prices, count as short, and that both of the service's processes
+services.checks.price_checks: when a board, or tonight's prices, count as short, and that both of the service's processes
 declare the same metrics. That they are called where the prices are written: the integration tests of both.
 """
 
@@ -11,9 +11,9 @@ import pytest
 from metrics_client import recording
 
 from cv_core.db.models.nba.daily_rankings import BOARD_CATEGORIES, BOARD_POINTS, SOURCE_CV, SOURCE_ESPN
-from services import price_checks
-from services.engine_client import Price, PricedNight
-from services.night_prices import ToPrice
+from services.checks import price_checks
+from services.clients.engine_client import Price, PricedNight
+from services.facts.night_prices import ToPrice
 
 pytestmark = pytest.mark.unit
 

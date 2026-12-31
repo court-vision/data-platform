@@ -23,7 +23,7 @@ only when the step itself could not be taken (a 5xx, a dropped connection). Each
 twice: what was done is read from the database first.
 
 A night and a morning are moving from a look, which works out here what runs next and when, to a plan: this service
-says what there is to run, and the flow has each of it run, waited for and tried again (services/plans.py).
+says what there is to run, and the flow has each of it run, waited for and tried again (services/steps/plans.py).
 """
 
 from datetime import date
@@ -45,7 +45,7 @@ from schemas.flows import (
     SourceName,
     TimersStepResp,
 )
-from services import (
+from services.steps import (
     calendar_flow,
     flow_timers,
     league_flow,

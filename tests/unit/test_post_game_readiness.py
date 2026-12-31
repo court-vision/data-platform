@@ -24,7 +24,7 @@ from cv_core.db.models.nba.team_stats import TeamStats
 from pipelines.base import DataNotReady
 from pipelines.context import PipelineContext
 from pipelines.player_season_stats import PlayerSeasonStatsPipeline, season_totals
-from pipelines.transformers import calculate_fantasy_points
+from services.facts.transformers import calculate_fantasy_points
 from pipelines.team_stats import TeamStatsPipeline
 
 NIGHT = date(2026, 4, 8)

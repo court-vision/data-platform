@@ -8,9 +8,9 @@ instead of changing a column's vocabulary.
 
 import pytest
 
-from pipelines.extractors.espn_injuries import ESPN_TO_NBA_TRICODE
-from pipelines.transformers.availability import FANTASY_STATUSES, INJURY_LABELS, VERDICTS
-from pipelines.transformers.category_scores import espn_scoring_format
+from sources.espn_injuries import ESPN_TO_NBA_TRICODE
+from services.facts.transformers.availability import FANTASY_STATUSES, INJURY_LABELS, VERDICTS
+from services.facts.transformers.category_scores import espn_scoring_format
 
 pytestmark = pytest.mark.unit
 

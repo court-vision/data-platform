@@ -1,4 +1,4 @@
-"""services.owners: each owner is sent a message once under our own name for it, and what goes wrong is said and never raised."""
+"""services.clients.owners: each owner is sent a message once under our own name for it, and what goes wrong is said and never raised."""
 
 import json
 
@@ -8,7 +8,7 @@ from pydantic import SecretStr
 from structlog.testing import capture_logs
 
 from core.settings import settings
-from services import owners
+from services.clients import owners
 
 pytestmark = pytest.mark.unit
 

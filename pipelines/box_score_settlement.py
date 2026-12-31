@@ -67,10 +67,10 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
-from pipelines.game_logs import STAT_COLUMNS
+from services.facts.game_logs import STAT_COLUMNS
 from pipelines.live_game_stats import box_score_lines
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from pipelines.transformers import calculate_fantasy_points
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.facts.transformers import calculate_fantasy_points
 
 # The numbers a season row and a game line both hold.
 STATS = tuple(STAT_COLUMNS)

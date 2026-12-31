@@ -14,10 +14,10 @@ import pytest
 
 from cv_core.db.models.nba import ProjectionAdjustment
 from schemas.projections import AdjustmentChange
-from services import projection_editor as editor
-from services.projection_inputs import ProjectionInputs
-from services.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
-from services.valuation_client import Valuation
+from services.pages import projection_editor as editor
+from services.facts.projection_inputs import ProjectionInputs
+from services.facts.projection_shapes import LINE_KEYS, Coefficients, EspnLine, HistoryRow
+from services.clients.valuation_client import Valuation
 from tests import engine_standin
 from tests.features_fakes import ranked
 

@@ -1,5 +1,5 @@
 """
-services.database_hardware: what Postgres's container takes, from the files that the database reads for us. How the files are
+services.checks.database_hardware: what Postgres's container takes, from the files that the database reads for us. How the files are
 read into numbers is the metrics client's to test.
 """
 
@@ -10,7 +10,7 @@ from metrics_client import recording
 from metrics_client.hardware import Container
 from peewee import ProgrammingError
 
-from services import database_hardware
+from services.checks import database_hardware
 
 pytestmark = pytest.mark.unit
 

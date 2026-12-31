@@ -5,7 +5,7 @@ Every NFL season since a year, as files: what the football model is fitted and t
 
 Four gzipped files with a JSON object a line, each shaped like a row of the table it is named after: `players`, `games`,
 `player_weeks` and `week_reports` (schema `nfl`). They are made by the code that fills the tables
-(`services/nfl_facts.py`), from the public files of nflverse and from ESPN, and no database is read or written. Fifteen seasons take
+(`services/facts/nfl_facts.py`), from the public files of nflverse and from ESPN, and no database is read or written. Fifteen seasons take
 about a minute.
 """
 
@@ -26,10 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("DATABASE_URL", "postgresql://nobody@localhost/none")
 os.environ.setdefault("PIPELINE_API_TOKEN", "none")
 
-from pipelines.extractors.espn_nfl import EspnNflExtractor  # noqa: E402
-from pipelines.extractors.nflverse import NflverseExtractor  # noqa: E402
-from pipelines.transformers import nfl  # noqa: E402
-from services.nfl_facts import Everybody, Season, espn_lines, merge_players, read_season  # noqa: E402
+from sources.espn_nfl import EspnNflExtractor  # noqa: E402
+from sources.nflverse import NflverseExtractor  # noqa: E402
+from services.facts.transformers import nfl  # noqa: E402
+from services.facts.nfl_facts import Everybody, Season, espn_lines, merge_players, read_season  # noqa: E402
 
 _everybody: list[Everybody] = []
 

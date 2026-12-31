@@ -18,10 +18,10 @@ from typing import Any, Optional, Sequence
 from pydantic import TypeAdapter
 from typestry import Route, features
 
-from services.board_facts import DailyFacts
-from services.engine_client import EngineClient
-from services.features_client import NoAnswer
-from services.valuation_client import DailyBoards, Valuation
+from services.facts.board_facts import DailyFacts
+from services.clients.engine_client import EngineClient
+from services.clients.features_client import NoAnswer
+from services.clients.valuation_client import DailyBoards, Valuation
 
 
 def answered(route: Route[Any, Any], answer: Any) -> Any:

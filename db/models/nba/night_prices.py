@@ -4,7 +4,7 @@ game that night, each time it changed its mind.
 
 The first row of a night is the price he had once the morning's projection was
 stored; every later one is a price that had moved enough to matter, kept until
-his game tips off (data-platform's `services/night_prices.py` decides both).
+his game tips off (data-platform's `services/facts/night_prices.py` decides both).
 The engine holds only its newest states, in memory, so a price that is not
 kept here is gone.
 

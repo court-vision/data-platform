@@ -35,7 +35,7 @@ from cv_core.db.models.nba import Game
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
+from sources import NBAApiExtractor
 
 # Why a game in the log was not stored as final (also the skip reasons counted).
 IN_PLAY = "in_play_in_game_log"

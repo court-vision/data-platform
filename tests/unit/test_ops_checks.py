@@ -1,5 +1,5 @@
 """
-services.ops_checks: how many failures of what are an alert, and what a point says. That each is recorded where the thing
+services.checks.ops_checks: how many failures of what are an alert, and what a point says. That each is recorded where the thing
 happens: the tests of those places (test_pipeline_partial, test_lineup_alerts_auto, test_health and test_post_game_batch).
 """
 
@@ -9,7 +9,8 @@ import pytest
 
 from pipelines import PIPELINE_REGISTRY, get_pipelines_by_category
 from pipelines.config import PipelineCategory
-from services import ops_checks, post_game
+from services.checks import ops_checks
+from services.steps import post_game
 
 pytestmark = pytest.mark.unit
 

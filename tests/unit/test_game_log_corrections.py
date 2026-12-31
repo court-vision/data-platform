@@ -21,7 +21,7 @@ from pipelines.game_log_corrections import (
     log_rows,
     read_log_back,
 )
-from pipelines.game_logs import box_score_stats
+from services.facts.game_logs import box_score_stats
 
 NOV_20 = date(2026, 11, 20)
 THROUGH = date(2026, 12, 3)

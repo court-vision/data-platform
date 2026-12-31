@@ -10,7 +10,7 @@ the regular season this stores, in nba.daily_rankings:
 - **Court Vision's two standard boards** (`source='cv'`, boards `points` and
   `categories`), exactly as the Draft lab shows them to a room with no league.
   They are one call (`ValuationClient.daily_boards`): this platform reads the
-  facts (`services.board_facts`) and the features service values them (POST
+  facts (`services.facts.board_facts`) and the features service values them (POST
   /v1/boards/daily, the Rust `fantasy` crate, since step 3a of "Facts in
   Python, processing in Rust"). Since step 2 of the Live rankings plan the
   boards are built on the morning's live projection, which this platform writes
@@ -78,10 +78,10 @@ from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors import ESPNExtractor
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.price_checks import board_stored
-from services.valuation_client import DailyBoards, valuation_client_from_settings
+from sources import ESPNExtractor
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.checks.price_checks import board_stored
+from services.clients.valuation_client import DailyBoards, valuation_client_from_settings
 
 EASTERN = pytz.timezone("US/Eastern")
 

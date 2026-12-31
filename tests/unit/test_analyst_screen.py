@@ -1,12 +1,12 @@
 """
-The analyst's morning screen (services.analyst_screen): which players get a
+The analyst's morning screen (services.facts.analyst_screen): which players get a
 read, why, and in what order. Fixed rules over what changed for a player; no
 model and no database.
 """
 
 import pytest
 
-from services.analyst_screen import (
+from services.facts.analyst_screen import (
     LONG_ABSENCE,
     LONG_ABSENCE_EVERY_DAYS,
     LONG_ABSENCE_GAMES,

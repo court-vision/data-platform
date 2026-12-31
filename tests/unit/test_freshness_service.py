@@ -13,7 +13,7 @@ import pytest
 
 from pipelines import PIPELINE_REGISTRY
 from pipelines.config import PipelineCategory
-from services import freshness_service as fs
+from services.pages import freshness_service as fs
 
 
 def _target(

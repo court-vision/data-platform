@@ -1,5 +1,5 @@
 """
-Pre-game as the flows service runs it (services/pre_game_flow.py), against Postgres: one look runs one
+Pre-game as the flows service runs it (services/steps/pre_game_flow.py), against Postgres: one look runs one
 automation on the teams it is due on, and the looks that follow from the answers take every team through its
 day. The pipelines are faked; what they log (usr.notification_log) is what settles a team's day.
 
@@ -17,7 +17,7 @@ from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
-from services import pre_game_flow
+from services.steps import pre_game_flow
 
 pytestmark = pytest.mark.integration
 

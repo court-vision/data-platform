@@ -1,7 +1,7 @@
 """
 Versions page schemas: the pricing model's numbers fitted again, how each refit
 did on past seasons, and which of them the engine prices from
-(services/model_versions.py).
+(services/facts/model_versions.py).
 """
 
 from __future__ import annotations

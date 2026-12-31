@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from api.v1 import availability
 from schemas.news_claims import NewsClaimsScorecard, NewsClaimTally
-from services.news_claims_scorecard import summarize
+from services.pages.news_claims_scorecard import summarize
 from tests.dashboard_sign_in import signed_in
 
 pytestmark = pytest.mark.api

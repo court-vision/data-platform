@@ -1,5 +1,5 @@
 """
-A plan read from the database (services/plans.py): when a night has one, and what a morning's is.
+A plan read from the database (services/steps/plans.py): when a night has one, and what a morning's is.
 """
 
 import asyncio
@@ -9,8 +9,9 @@ import pytest
 from freezegun import freeze_time
 
 from cv_core.db.models.nba.games import Game
-from pipelines.extractors.nba_api import NBAApiExtractor
-from services import plan_times, plans, schedule_change
+from sources.nba_api import NBAApiExtractor
+from services.steps import plan_times, plans
+from services.facts import schedule_change
 
 pytestmark = pytest.mark.integration
 

@@ -1,4 +1,4 @@
-"""Our copy of a fantasy league (services/league_copy.py and what looks at it), against Postgres and a made-up ESPN."""
+"""Our copy of a fantasy league (services/facts/league_copy.py and what looks at it), against Postgres and a made-up ESPN."""
 
 import asyncio
 import json
@@ -17,7 +17,9 @@ from cv_core.db.models.users import User
 from cv_core.resilience import ClientError, NetworkError
 from db.base import db
 from schemas.flows import LeagueAt, Look
-from services import league_copy, league_copy_check, league_flow
+from services.facts import league_copy
+from services.checks import league_copy_check
+from services.steps import league_flow
 from tests.espn_league import EspnLeague
 
 pytestmark = pytest.mark.integration

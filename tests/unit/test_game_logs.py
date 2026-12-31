@@ -1,4 +1,4 @@
-"""PlayerGameLogs rows -> stored lines and games (pipelines/game_logs.py), and
+"""PlayerGameLogs rows -> stored lines and games (services/facts/game_logs.py), and
 the game-id rules both models derive season and season type from."""
 
 from datetime import date
@@ -7,7 +7,7 @@ import pytest
 
 from cv_core.db.models.nba.games import season_for, season_type_for
 from pipelines.game_history import build_rows, postseason_window
-from pipelines.game_logs import SEASON_TYPE_PARAMS, box_score_stats, games_from_logs, parse_game_date, team_id
+from services.facts.game_logs import SEASON_TYPE_PARAMS, box_score_stats, games_from_logs, parse_game_date, team_id
 from pipelines.player_advanced_stats import _fraction_of_100
 
 

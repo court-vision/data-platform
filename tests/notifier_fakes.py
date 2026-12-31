@@ -5,8 +5,8 @@ from __future__ import annotations
 from pydantic import TypeAdapter
 from typestry import notifier
 
-from services.notifier import Notifier
-from services.service_client import NoAnswer
+from services.clients.notifier import Notifier
+from services.clients.service_client import NoAnswer
 
 NOTIFICATION = TypeAdapter(notifier.Notification)
 

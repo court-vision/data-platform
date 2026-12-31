@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from pipelines.transformers import calculate_fantasy_points
-from pipelines.transformers.category_scores import (
+from services.facts.transformers import calculate_fantasy_points
+from services.facts.transformers.category_scores import (
     espn_category_scores,
     espn_scoring_format,
     yahoo_category_scores,

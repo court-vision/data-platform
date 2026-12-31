@@ -11,7 +11,7 @@ import pytest
 import requests
 import responses
 
-from services.ai_spend_client import AiSpendClient, BackendRefused, BackendUnavailable
+from services.clients.ai_spend_client import AiSpendClient, BackendRefused, BackendUnavailable
 from tests.ai_spend_answers import BILL, CAP, REPORT
 from tests.backend_fakes import envelope
 

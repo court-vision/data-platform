@@ -26,10 +26,11 @@ from pipelines import model_score
 from pipelines.live_projection import LIVE_STATS_PIPELINE
 from pipelines.model_score import ModelScorePipeline
 from schemas.common import ApiStatus
-from services import model_lines, model_scores
-from services.engine_client import FIGURES
-from services.features_client import NoAnswer
-from services.projection_shapes import LINE_KEYS, season_label, season_start
+from services.pages import model_lines
+from services.facts import model_scores
+from services.clients.engine_client import FIGURES
+from services.clients.features_client import NoAnswer
+from services.facts.projection_shapes import LINE_KEYS, season_label, season_start
 from tests.features_fakes import StandIn
 from tests.schema import without
 

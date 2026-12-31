@@ -1,5 +1,5 @@
 """
-`services.board_facts` against Postgres: what the standard boards are valued on, read as the
+`services.facts.board_facts` against Postgres: what the standard boards are valued on, read as the
 features service's request. The newest preseason projection with each player's last qualifying
 season's team, each player's newest row of this season, the newest live projection no older than
 two days (the analyst's own for the shadow pair), where each player plays now, and today's flags
@@ -18,7 +18,7 @@ from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.player_projections import PlayerProjection
 from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
-from services import board_facts
+from services.facts import board_facts
 
 pytestmark = pytest.mark.integration
 

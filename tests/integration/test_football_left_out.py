@@ -16,8 +16,8 @@ from pipelines import lineup_snapshots
 from pipelines.context import PipelineContext
 from pipelines.daily_actions import DailyActionsPipeline
 from pipelines.daily_matchup_scores import DailyMatchupScoresPipeline
-from services import espn_watermark, league_copy, ledger_rebuild
-from services.pre_game_schedule import load_teams
+from services.facts import espn_watermark, league_copy, ledger_rebuild
+from services.steps.pre_game_schedule import load_teams
 
 pytestmark = pytest.mark.integration
 

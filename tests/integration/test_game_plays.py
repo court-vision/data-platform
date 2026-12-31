@@ -1,4 +1,4 @@
-"""A game's plays kept as the NBA's file has them (services/game_plays.py), and the night's settling of them
+"""A game's plays kept as the NBA's file has them (services/facts/game_plays.py), and the night's settling of them
 (pipelines/game_plays.py), against Postgres."""
 
 import asyncio
@@ -9,12 +9,12 @@ import pytest
 from cv_core.db.models.nba.game_plays import GamePlay, GamePlayFeed
 from cv_core.db.models.nba.games import Game
 from pipelines import game_plays as pipeline
-from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
+from sources.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
 from pipelines.game_plays import GamePlaysPipeline
 from schemas.common import ApiStatus
 from schemas.live_plays import PlaysChange
 from schemas.live_stats import LiveSheetGame
-from services import game_plays
+from services.facts import game_plays
 from tests.plays_file import BOARD, CASTLE, DUNK, END, MISS, TIP, WEMBY, action
 
 pytestmark = pytest.mark.integration

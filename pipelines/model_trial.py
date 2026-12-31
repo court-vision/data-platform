@@ -11,7 +11,7 @@ dashboard's Refits page.
 James, 2026-12-25: "if a refit passes whatever statistical measure you put in place, I'm fine with them going
 live automatically".
 
-Started when a refit on trial has a new night (services/model_tuning.py says when), so never without work.
+Started when a refit on trial has a new night (services/facts/model_tuning.py says when), so never without work.
 """
 
 from __future__ import annotations
@@ -26,9 +26,9 @@ from db.models.nba import ModelVersion
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from services import model_tuning, model_versions
-from services import owners
-from services.engine_client import engine_client_from_settings
+from services.facts import model_tuning, model_versions
+from services.clients import owners
+from services.clients.engine_client import engine_client_from_settings
 
 PAGE = "https://data.courtvision.dev/model/versions"
 

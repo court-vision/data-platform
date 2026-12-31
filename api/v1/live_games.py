@@ -36,10 +36,10 @@ from schemas.live_stats import (
     LiveStatsData,
     LiveStatsResponse,
 )
-from services import live_games
-from services.game_plays import plays_due
-from services.live_sheet import live_sheet
-from services.night_state import night_state
+from services.steps import live_games
+from services.facts.game_plays import plays_due
+from services.facts.live_sheet import live_sheet
+from services.steps.night_state import night_state
 
 router = APIRouter(tags=["live"])
 log = get_logger("live_games_api")
@@ -71,7 +71,7 @@ async def read_nba_games(ask: LiveGamesAsk, _: str = Security(verify_pipeline_to
     to be. A game that is stored for good isn't read again, and one that was
     moved to another day isn't read today; the answer's `games` says so.
 
-    After a read the answer carries the night's `sheet` (services/live_sheet.py),
+    After a read the answer carries the night's `sheet`,
     which gofer hands to the live wire for the open screens, and names the games
     whose plays are due (`plays_due`), which gofer then asks for on their own. It
     also says where the night stands (`night`): gofer hands that to the night's
@@ -111,7 +111,7 @@ async def read(games: list[str]) -> LiveStatsResponse:
         log.info("live_stats_slate_final", game_date=str(asked.night), games=len(standing.games))
 
     # The night as this run left it, for the live wire: gofer hands it on, and the
-    # wire streams what changed to the open screens (services/live_sheet.py). The
+    # wire streams what changed to the open screens (services/facts/live_sheet.py). The
     # answer is the push, so no one watches the tables. A sheet that can't be read,
     # or doesn't hold together as one (a row that fails validation), leaves the
     # run's answer as it was: the screens' own reads still find the rows.

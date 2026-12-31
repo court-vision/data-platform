@@ -16,7 +16,7 @@ from freezegun import freeze_time
 from api.v1 import webhooks as webhooks_api
 from api.v1.webhooks import railway_broke
 from core.settings import settings
-from services import owners
+from services.clients import owners
 
 PATH = "/v1/webhooks/railway"
 TOKEN = "railway-webhook-secret"

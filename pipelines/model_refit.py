@@ -15,7 +15,7 @@ the coefficients a past season's preseason projection is made again on; the
 engine reads the seasons from the tables itself.
 
 Started after the morning's scores, when they call for one
-(services/model_tuning.py says when), and from the Refits page. Two or three
+(services/facts/model_tuning.py says when), and from the Refits page. Two or three
 minutes, nearly all of it the engine's.
 """
 
@@ -31,11 +31,11 @@ from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
 from pipelines.daily_rankings import today_et
 from pipelines.injury_report_history import FIRST_SEASON
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services import model_tuning, model_versions
-from services.engine_client import engine_client_from_settings
-from services.projection_inputs import load_coefficients
-from services.projection_shapes import season_label
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.facts import model_tuning, model_versions
+from services.clients.engine_client import engine_client_from_settings
+from services.facts.projection_inputs import load_coefficients
+from services.facts.projection_shapes import season_label
 
 
 class ModelRefitFailed(RuntimeError):

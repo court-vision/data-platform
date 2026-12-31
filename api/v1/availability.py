@@ -4,13 +4,13 @@ Availability
 The API behind the dashboard's /availability page: the availability
 pipeline's dark-week scorecard. For each scratch, when our verdict called him
 out against when ESPN fantasy's own status flipped, and every false out.
-Replayed from nba.availability_reports (services/availability_scorecard.py).
+Replayed from nba.availability_reports (services/facts/availability_scorecard.py).
 Takes the dashboard's sign-in (core/dashboard_auth.py).
 
 The page's second half is the shadow news reader's scorecard: what a decision
 model read each stored news item as saying about a player's next game, against
 who played, against our own text reader and against the NBA's injury report
-(services/news_claims_scorecard.py).
+(services/pages/news_claims_scorecard.py).
 
 Routes:
     GET /v1/dashboard/availability              — the last `days` game dates, today's included
@@ -25,8 +25,8 @@ from core.dashboard_auth import signed_in
 from db.base import run_in_db_thread
 from schemas.availability import AvailabilityResponse
 from schemas.news_claims import NewsClaimsResponse
-from services.availability_scorecard import MAX_DAYS, build_scorecard
-from services.news_claims_scorecard import build_news_claims_scorecard
+from services.facts.availability_scorecard import MAX_DAYS, build_scorecard
+from services.pages.news_claims_scorecard import build_news_claims_scorecard
 
 router = APIRouter(
     prefix="/dashboard/availability",

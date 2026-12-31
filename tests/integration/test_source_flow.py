@@ -1,5 +1,5 @@
 """
-The outside sources as the flows service reads them (services/source_flow.py), against Postgres: what a look
+The outside sources as the flows service reads them (services/steps/source_flow.py), against Postgres: what a look
 runs, and what it answers with of all that was written since the mark it was sent. The pipelines are faked by
 what they would have stored; the tests of each write what they do.
 
@@ -24,7 +24,8 @@ from pipelines import news_claims
 from schemas.common import ApiStatus
 from schemas.flows import CameIn, Look, VerdictKey
 from schemas.pipeline import PipelineResult
-from services import schedule_change, source_flow
+from services.facts import schedule_change
+from services.steps import source_flow
 
 pytestmark = pytest.mark.integration
 

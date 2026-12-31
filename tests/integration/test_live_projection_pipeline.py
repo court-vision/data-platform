@@ -33,7 +33,7 @@ from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines import live_projection
 from pipelines.live_projection import BOX_SCORES_PIPELINE, SOURCE, LiveProjectionPipeline, stored_on
 from schemas.common import ApiStatus
-from services.projection_shapes import LINE_KEYS, season_label, season_start
+from services.facts.projection_shapes import LINE_KEYS, season_label, season_start
 from tests.engine_standin import CHANCE, VERSION, expand
 from tests.schema import without
 
@@ -437,7 +437,7 @@ def status_chances():
 def _graded(monkeypatch, early: float, late: float):
     """The refit's samples: questionable regulars over nine dates, playing `early` of the time on the
     first six and `late` on the last three."""
-    from services import status_refit
+    from services.facts import status_refit
 
     dates = [TODAY - timedelta(days=10 - i) for i in range(9)]
     samples = [{"player_id": STARTER, "game_date": day.isoformat(), "status": "questionable",
@@ -485,7 +485,7 @@ def test_a_refit_that_loses_to_the_hand_set_table_is_stored_and_not_read(monkeyp
 
 
 def test_the_page_shows_the_chances_prices_use(monkeypatch, status_chances, engine):
-    from services.status_chances import build
+    from services.facts.status_chances import build
 
     # no fit yet: every chance is the one set by hand
     shown = build()
@@ -515,7 +515,7 @@ def test_the_page_shows_the_chances_prices_use(monkeypatch, status_chances, engi
 
 
 def test_a_refit_that_fails_leaves_the_table_in_use(monkeypatch, status_chances):
-    from services import status_refit
+    from services.facts import status_refit
 
     db.execute_sql(
         "INSERT INTO nba.status_chances (fitted_on, read, chances, samples, adopted) "

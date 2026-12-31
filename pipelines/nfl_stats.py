@@ -15,11 +15,11 @@ from cv_core.sports.nfl import season_on
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn_nfl import EspnNflExtractor
-from pipelines.extractors.nflverse import NflverseExtractor
-from pipelines.transformers.lines import EASTERN
-from services import nfl_store
-from services.nfl_facts import Everybody, espn_lines, read_season
+from sources.espn_nfl import EspnNflExtractor
+from sources.nflverse import NflverseExtractor
+from services.facts.transformers.lines import EASTERN
+from services.facts import nfl_store
+from services.facts.nfl_facts import Everybody, espn_lines, read_season
 
 
 class NflStatsPipeline(BasePipeline):
