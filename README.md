@@ -400,8 +400,8 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/internal/flows/nights/{night}/look` | A game night: the next `POST_GAME` pipeline that is due, or the time one is, or the night's close with its sweep (`services/night_flow.py`). First asked when live stats says the night is over, and at the window's estimated opening if it never does |
-| `POST` | `/v1/internal/flows/mornings/{day}/look` | A day's rankings: the projection and boards, then the scores of the nights since, then the analyst (`services/morning_flow.py`). First asked at the day turn, and again when the night's game logs are stored |
+| `POST` | `/v1/internal/flows/nights/{night}/look` | A game night: the next `POST_GAME` pipeline that is due, or the time one is, or the night's close with its sweep (`services/night_flow.py`). First asked when live stats says the night is over, and at the window's estimated opening if it never does. From `FROM` in `services/plan_times.py` on, a night is a plan (the `plans` routes), and a look at one only passes its time on |
+| `POST` | `/v1/internal/flows/mornings/{day}/look` | A day's rankings: the projection and boards, then the scores of the nights since, then the analyst (`services/morning_flow.py`). First asked at the day turn, and again when the night's game logs are stored. From the same date on, a morning is a plan too |
 | `POST` | `/v1/internal/flows/plans/{plan}/{day}/read` | What a night (`plan` is `night`, `day` the game night) or a morning (`morning`) has to run: its pipelines, each with the ones it comes after, the hour from which it goes ahead without them, the hour its source has it, and its own tries; or when to ask, while the games are on (`services/plans.py`) |
 | `POST` | `/v1/internal/flows/plans/{plan}/{day}/run` | One of those pipelines, run now, and how it went in one word: `done`, `not_ready` (its source doesn't have it yet, with a time when it knows one), `failed` or `busy`. A `done` with a time stored what there was and has more then. When it is run again is gofer's to say |
 | `POST` | `/v1/internal/flows/calendar/{job}/look` | `day-turn` (3:05 AM ET: the engine prices the new day, and the day's morning and night get their times), `data-quality` (7 AM ET), `preseason-market`, `playoffs` (`services/calendar_flow.py`). `pre-game` does nothing any more: a team's daily actions and lineup are the backend's, a team at a time |
@@ -548,7 +548,7 @@ class MyPipeline(BasePipeline):
 
 | Category | Trigger | Gofer job |
 |---|---|---|
-| `POST_GAME` | Once every game is final and stored, then as ESPN's batch lands (to ~4:30 AM ET) | the Night flow (reported as `post-game`) |
+| `POST_GAME` | Once every game is final and stored, then as ESPN's batch lands (to ~4:30 AM ET) | the Night flow, or the night's Plan from its first date on (reported as `post-game`) |
 | `PRE_GAME` | By hand only: a team's daily actions and lineup are the backend's | none (`team-looks` are the backend's) |
 | `LIVE` | Every 5 s for each game, from half an hour before its tip until it is stored | `live-stats`, on gofer's `clock` |
 | `SCHEDULED` | Its own time or beat (`cron_job` in its config) | the Morning, Calendar, Source and news-reader flows |

@@ -10,7 +10,7 @@ from freezegun import freeze_time
 
 from cv_core.db.models.nba.games import Game
 from pipelines.extractors.nba_api import NBAApiExtractor
-from services import plans, schedule_change
+from services import plan_times, plans, schedule_change
 
 pytestmark = pytest.mark.integration
 
@@ -92,14 +92,14 @@ def test_the_nights_marks_are_the_schedule_as_it_was_when_the_plan_was_read(nigh
 
 
 def test_a_mornings_plan(night, monkeypatch):
-    monkeypatch.setattr(plans, "_in_season", lambda day: True)
+    monkeypatch.setattr(plan_times, "in_season", lambda day: True)
     early = read(et(2), "morning", MORNING)
     assert early.plan is None and early.until == et(3, 15)
     plan = read(et(3, 15), "morning", MORNING).plan
     assert {step.pipeline for step in plan.steps} == {"live_projection", "daily_rankings", "model_score", "analyst"}
     assert plan.closes_at == et(23)
     assert read(et(1, day=6), "morning", MORNING).plan.steps == []      # the day is over
-    monkeypatch.setattr(plans, "_in_season", lambda day: False)
+    monkeypatch.setattr(plan_times, "in_season", lambda day: False)
     assert read(et(4), "morning", MORNING).plan.steps == []
 
 

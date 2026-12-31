@@ -17,13 +17,12 @@ hears of them.
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from core.eastern import at_et
 from cv_core.logging import get_logger
 from cv_core.nba_calendar import EASTERN
-from cv_core.schedule_service import get_season_phase
 from db.base import run_in_db_thread
 from cv_core.db.models.nba.games import Game
 from pipelines import PIPELINE_REGISTRY, run_pipeline
@@ -34,13 +33,10 @@ from pipelines.gates import earliest_run_at
 from schemas.common import ApiStatus
 from schemas.flows import CameIn, Outcome, Plan, PlanAnswer, PlanName, PlanStep, RunAnswer, RunPipeline, Timer
 from schemas.pipeline import PipelineResult
-from services import flow_timers, live_games, model_tuning, post_game, schedule_change
+from services import flow_timers, live_games, model_tuning, plan_times, post_game, schedule_change
 from services.cut_runs import close_cut_runs
 
 log = get_logger("plans")
-
-MORNING_STARTS_ET = time(3, 15)     # after the fantasy day's turn at 3 AM ET, and the engine's rerun for it
-MORNING_CLOSES_ET = time(23, 0)     # the next day starts fresh
 
 
 def pipelines_of(plan: PlanName) -> list[PipelineConfig]:
@@ -91,12 +87,12 @@ def _morning(day: date, now: datetime) -> PlanAnswer:
     """A day's rankings. Its pipelines wait for the night's box scores themselves. Blocking DB."""
     if day < now.astimezone(EASTERN).date():
         return _nothing("the day is over", now)
-    if not _in_season(day):
+    if not plan_times.in_season(day):
         return _nothing("out of season", now)
-    if now < (starts := at_et(day, MORNING_STARTS_ET)):
+    if now < (starts := at_et(day, plan_times.MORNING_STARTS_ET)):
         return PlanAnswer(said="the day hasn't begun", until=starts)
     steps = [_step(config, day) for config in pipelines_of("morning")]
-    return PlanAnswer(said="the day has begun", plan=Plan(steps=steps, closes_at=at_et(day, MORNING_CLOSES_ET)))
+    return PlanAnswer(said="the day has begun", plan=Plan(steps=steps, closes_at=at_et(day, plan_times.MORNING_CLOSES_ET)))
 
 
 def _nothing(why: str, now: datetime) -> PlanAnswer:
@@ -114,13 +110,6 @@ def _step(config: PipelineConfig, day: date, mark: Optional[str] = None) -> Plan
         retry_minutes=config.retry_minutes,
         mark=mark if config.moves_games else None,
     )
-
-
-def _in_season(day: date) -> bool:
-    try:
-        return get_season_phase(day) == "regular"
-    except (FileNotFoundError, ValueError):
-        return True                         # no calendar on this box: what the pipelines find decides
 
 
 # ------------------------------- one run ------------------------------- #
@@ -149,7 +138,7 @@ async def run(plan: PlanName, day: date, ask: RunPipeline) -> RunAnswer:
         reprice, came_in = True, schedule_change.TOLD
     if ask.pipeline in (model_tuning.REFIT, model_tuning.TRIAL):
         # Since the morning began, not since this run did: the answer of the one that put it in force can be lost
-        reprice = await run_in_db_thread(model_tuning.went_live, at_et(day, MORNING_STARTS_ET))
+        reprice = await run_in_db_thread(model_tuning.went_live, at_et(day, plan_times.MORNING_STARTS_ET))
     if ask.pipeline == "model_score" and outcome == "done":
         then = await run_in_db_thread(_tuning, day)
     log.info("plan_ran", plan=plan, day=str(day), pipeline=ask.pipeline, outcome=outcome, said=result.message,

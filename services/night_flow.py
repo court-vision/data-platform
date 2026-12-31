@@ -17,6 +17,8 @@ the box scores is brought forward by it). And when one of the night's pipelines 
 schedule, what is timed by it is told (services/schedule_change.py). An answer can be lost, so each look
 tells what no answer has yet, the one that closes the night and any after it included.
 
+The nights from services/plan_times.FROM on are run as plans instead (services/plans.py).
+
 A run by hand and a backfill are the post-game route's (api/v1/pipelines.py), which has no part in this: a look
 finds in the database what one of them did.
 """
@@ -36,7 +38,7 @@ from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.gates import POST_GAME_RETRY
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, NightMemory
-from services import flow_timers, morning_flow, post_game, schedule_change
+from services import flow_timers, morning_flow, plan_times, post_game, schedule_change
 from services.cut_runs import close_cut_runs
 from services.espn_watermark import probe_espn_watermark
 
@@ -48,6 +50,8 @@ LOCK_WAIT = timedelta(minutes=2)
 
 async def look(night: date, req: Look) -> LookAnswer:
     """One look at one night, and what its pipelines have changed that hasn't been told."""
+    if plan_times.takes(night):
+        return plan_times.hand_over("night", night)
     now = datetime.now(timezone.utc)
     memory = req.night or NightMemory()
     times = await run_in_db_thread(post_game.times, night, now)

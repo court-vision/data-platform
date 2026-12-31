@@ -258,7 +258,7 @@ class PipelineContext:
 
         return PipelineResult(
             status=ApiStatus.ERROR,
-            message=f"{self.pipeline_name} isn't ready: {error}" if waiting else f"{self.pipeline_name} failed",
+            message=f"{self.pipeline_name} isn't ready: {error}" if waiting else f"{self.pipeline_name} failed: {type(error).__name__}",
             records_processed=self.records_processed,
             waiting=waiting,
             until=getattr(error, "until", None) if waiting else None,
