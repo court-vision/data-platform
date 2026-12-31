@@ -208,9 +208,8 @@ class Look(Message):
     """the object's mark, as its last answer gave it; none: it has none yet"""
     open_until: Optional[AwareDatetime] = None
     """a League's: somebody has it open until then; none: nobody has"""
-    asked_at: Optional[AwareDatetime] = None
-    """a League's: somebody has been waiting since then to draw it, so only what they need is asked for, and
-    nothing is if it has been since; none: the look is the beat's own"""
+    asked_at: Annotated[Optional[AwareDatetime], Field(deprecated=True)] = None
+    """a League's: somebody has been waiting since then to draw it. Nobody waits for a look any more"""
 
 
 class LeagueAt(Message):

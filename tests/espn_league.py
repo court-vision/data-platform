@@ -27,6 +27,7 @@ class EspnLeague:
         self.live = 0                       # stat lines, which only mRoster carries
         self.noted = 0                      # when each player was last in the news
         self.waivers: dict[int, int] = {}   # {player: when his waivers clear}, of who was dropped lately
+        self.most_owned = list(NAMES)       # the order ESPN lists the free agents in, worked out anew every hour
         self.moves: list[dict] = []
         self.points = 100.0                 # of the matchup, settled overnight
         self.scored = {period - 1: 60.0}    # {period: what each player scored on it}: today's moves all through games
@@ -101,8 +102,8 @@ class EspnLeague:
                  **({"waiverProcessDate": self.waivers[player]} if player in self.waivers else {}),
                  "lineupLocked": True, "ratings": {},
                  "player": {**self._entry(player, 0, 0, False)["playerPoolEntry"]["player"],
-                            "ownership": {"percentOwned": 10.0 - player}, "seasonOutlook": "He may play."}}
-                for player in NAMES if player not in taken]
+                            "ownership": {"percentOwned": 10.0 - n}, "seasonOutlook": "He may play."}}
+                for n, player in enumerate(self.most_owned) if player not in taken]
 
     # ---- the extractor's two calls ----
 

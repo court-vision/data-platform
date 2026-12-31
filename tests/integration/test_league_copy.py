@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import threading
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -353,6 +352,20 @@ def test_the_free_agents_are_kept_with_what_is_said_of_them_now(league, espn):
     assert (dropped["id"], dropped["status"], dropped["waiverProcessDate"]) == (3, "WAIVERS", 1798300800000)
 
 
+def test_free_agents_in_another_order_are_stored_and_are_no_new_version(league, espn):
+    espn.lineups = {1: {1: {1: 4}, 2: {4: 4, 5: 0}}}
+    look(league)
+    assert [p["id"] for p in copies.read(league).free_agents] == [2, 3, 6, 7]
+    espn.most_owned.reverse()
+    answer = look(league, NOW + timedelta(seconds=10))
+    assert [p["id"] for p in copies.read(league).free_agents] == [7, 6, 3, 2]
+    assert (kept(league).version, kept(league).changed_at) == (1, NOW) and "nothing has changed" in answer.did
+    espn.most_owned.reverse()
+    espn.words[7] = "OUT"           # one of them is hurt, too
+    look(league, NOW + timedelta(seconds=20))
+    assert [p["id"] for p in copies.read(league).free_agents] == [2, 3, 6, 7] and kept(league).version == 2
+
+
 def test_the_log_names_the_fields_that_moved_and_not_what_they_say(league, espn, monkeypatch):
     lines = []
     monkeypatch.setattr(league_copy.log, "info", lambda event, **more: lines.append((event, more)), raising=False)
@@ -363,7 +376,7 @@ def test_the_log_names_the_fields_that_moved_and_not_what_they_say(league, espn,
     first, second = [more for event, more in lines if event == "league_copy_changed"]
     assert (first["copy_version"], first["moved"]) == (1, ()) and second["copy_version"] == 2
     assert second["moved"] == (
-        "free_agents.player.injuryStatus", "schedule.home.totalPoints",
+        "free_agents.#.player.injuryStatus", "schedule.home.totalPoints",
         "teams.roster.entries.playerPoolEntry.player.injured", "teams.roster.entries.playerPoolEntry.player.injuryStatus")
 
 
@@ -424,77 +437,6 @@ def test_a_look_that_was_overtaken_reads_again(league, espn):
     look(league, NOW + timedelta(seconds=10))
     assert league_copy.store(known, stale, NOW) is None
     assert lineup(league)[3] == (11, "ACTIVE") and kept(league).version == 2
-
-
-# ---- somebody who waits ---------------------------------------------------------------------
-
-
-def test_who_waits_gets_the_league_as_it_is_now_and_the_next_day_and_the_others_come_after(league, espn):
-    look(league)
-    espn.set_lineup(1, {3: 11})
-    espn.asked.clear()
-    at = NOW + timedelta(minutes=5)
-    answer = look(league, at, asked_at=at, open_until=at + timedelta(minutes=3), mark=None)
-    assert sorted(espn.asked) == sorted([(league_copy.VIEWS, None, True), (league_copy.AHEAD_VIEWS, 67, True), FREE_STOOD])
-    assert [lineup(league, p)[3] for p in (66, 67, 68)] == [(11, "ACTIVE"), (11, "ACTIVE"), (12, "ACTIVE")]
-    assert (kept(league).checked_at, kept(league).days_checked_at) == (at, None)
-    at += timedelta(seconds=6)
-    assert answer.due_at == at and answer.mark is None      # the comparison isn't theirs to wait for either
-    espn.asked.clear()
-    assert look(league, at, open_until=at + timedelta(minutes=3)).due_at == at + timedelta(seconds=10)
-    assert len(espn.asked) == 2 + 14 and lineup(league, 68)[3] == (11, "ACTIVE")
-    assert kept(league).days_checked_at == at
-
-
-def test_who_waits_for_a_league_that_stands_leaves_the_days_as_they_were(league, espn):
-    look(league)
-    at = NOW + timedelta(minutes=5)
-    espn.asked.clear()
-    answer = look(league, at, asked_at=at, open_until=at + timedelta(minutes=3))
-    assert sorted(espn.asked) == sorted([(league_copy.VIEWS, None, False), (league_copy.AHEAD_VIEWS, 67, False), FREE_STOOD])
-    assert answer.due_at == at + timedelta(seconds=10) and kept(league).days_checked_at == NOW
-
-
-def test_the_next_day_is_asked_about_beside_the_league_and_not_after_it(league, espn, monkeypatch):
-    look(league)
-    tomorrow, answers = threading.Event(), espn.ask_league
-
-    def ask(league_id, espn_s2, swid, year, views, period=None, **how):
-        if period == 67:
-            tomorrow.set()
-        elif period is None:
-            assert tomorrow.wait(5), "the league's answer came first"
-        return answers(league_id, espn_s2, swid, year, views, period, **how)
-
-    monkeypatch.setattr(espn, "ask_league", ask)
-    look(league, NOW + timedelta(minutes=5), asked_at=NOW + timedelta(minutes=5))
-
-
-def test_who_waits_as_the_day_turns_gets_the_new_day_and_the_one_after(league, espn):
-    look(league)
-    espn.set_lineup(1, {3: 11}, 67)
-    espn.set_lineup(1, {2: 12}, 68)
-    espn.turn()
-    at = NOW + timedelta(minutes=5)
-    look(league, at, asked_at=at)
-    assert kept(league).scoring_period_id == 67
-    assert [lineup(league, p)[3][0] for p in (66, 67, 68)] == [12, 11, 11]
-    assert [lineup(league, p)[2][0] for p in (66, 67, 68)] == [0, 0, 12]
-
-
-def test_a_look_made_since_they_began_to_wait_answers_them_too(league, espn):
-    look(league, NOW)
-    espn.asked.clear()
-    look(league, NOW + timedelta(seconds=1), asked_at=NOW - timedelta(milliseconds=5))
-    assert espn.asked == [] and kept(league).checked_at == NOW
-
-
-def test_who_waits_for_a_league_never_read_has_it_read(league, espn):
-    answer = look(league, asked_at=NOW, open_until=NOW + timedelta(minutes=3))
-    assert set(versions(league)) == {66, 67} and kept(league).days_checked_at is None
-    assert answer.due_at == NOW + timedelta(seconds=6)
-    look(league, answer.due_at)
-    assert set(versions(league)) == set(range(66, 81)) and kept(league).days_checked_at == answer.due_at
 
 
 def test_the_last_check_says_when_and_whose_sign_in(league, espn):

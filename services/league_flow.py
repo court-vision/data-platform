@@ -2,9 +2,8 @@
 A fantasy league as a durable flow on Restate (Backboard row `next-infra-project`): the League object, keyed by
 the league, which holds when ESPN is next asked whether it has changed.
 
-    backend  ->  League/{league}/open       somebody has it open: asked about every few seconds until then
-    backend  ->  League/{league}/refresh    a page is about to draw it, and waits: asked about now
-    flows    ->  here, a look               services/league_copy.py asks, and stores what has changed
+    backend  ->  League/{league}/open   somebody has it open: asked about every few seconds until then
+    flows    ->  here, a look           services/league_copy.py asks, and stores what has changed
 
 After a move the periods ahead are owed a read, a moment later (`OWED`). The desks and Dime read the copy (the
 backend's services/league_reader.py). Whatever checks or sends a move still reads ESPN itself, so the two are held
@@ -43,7 +42,7 @@ async def look(league_id: int, req: Look) -> LookAnswer:
     now = datetime.now(timezone.utc)
     is_open = req.open_until is not None and req.open_until > now
     try:
-        copied = await league_copy.refresh(league_id, _espn, since=req.asked_at)
+        copied = await league_copy.refresh(league_id, _espn)
     except league_copy.LeagueUnreadable as refused:
         # Its members have to sign in at ESPN again: asking faster changes nothing
         log.warning("league_unreadable", league_id=league_id, error=str(refused))
@@ -57,7 +56,7 @@ async def look(league_id: int, req: Look) -> LookAnswer:
         return _answer("no league of ours this season", None)
     did = f"version {copied.version}, changed: {', '.join(copied.changed)}" if copied.changed else "nothing has changed"
     checked = None
-    if not copied.ahead_owed and not req.asked_at:
+    if not copied.ahead_owed:
         checked, copied = await league_copy_check.when_due(league_id, copied, _espn, req.mark)
     if copied.ahead_owed:
         return _answer(f"{did}; the periods ahead are next", datetime.now(timezone.utc) + OWED, checked, copied)
