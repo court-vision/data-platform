@@ -103,7 +103,7 @@ class PipelineConfig:
     retry_minutes: Optional[int] = None         # None: as soon as the flow tries any again
     reprices: bool = False                      # the engine is poked once it has stored something
     moves_games: bool = False                   # what is timed by a tip-off is looked at again when it moved one
-    only_now: bool = False                      # a night's is run up to the day after it, and never for an older one
+    only_now: bool = False                      # a night's is run until the next games begin, and never for an older one
 
     # ESPN batch gate (only meaningful for POST_GAME pipelines).
     # When True, the night's looks delay this pipeline until ESPN's

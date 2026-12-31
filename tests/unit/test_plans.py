@@ -14,7 +14,7 @@ from pipelines.config import PipelineCategory
 from schemas.common import ApiStatus
 from schemas.flows import RunAnswer, RunPipeline, Timer
 from schemas.pipeline import PipelineResult
-from services import flow_timers, model_tuning, plans, schedule_change
+from services import flow_timers, live_games, model_tuning, plans, schedule_change
 
 pytestmark = pytest.mark.unit
 
@@ -86,7 +86,8 @@ def ran(monkeypatch):
     monkeypatch.setattr(schedule_change, "read", lambda mark, now: schedule_change.Reading(state["moved"], "new"))
     monkeypatch.setattr(flow_timers, "on_the_schedule", lambda now: [NEXT_TURN])
     monkeypatch.setattr(model_tuning, "next_run", lambda since=None: state["tune"])
-    monkeypatch.setattr(model_tuning, "went_live", lambda since: state.get("live", False))
+    monkeypatch.setattr(model_tuning, "went_live", lambda since: "live" in state and state["live"] >= since)
+    monkeypatch.setattr(live_games, "first_start", lambda day: state.get("first"))
     today = datetime.now(plans.EASTERN).date()
     state["run"] = lambda name, plan="night", day=today, mark=None: asyncio.run(
         plans.run(plan, day, RunPipeline(pipeline=name, mark=mark)))
@@ -108,9 +109,9 @@ def test_a_run_goes_one_of_four_ways(ran, result, outcome, until):
 
 
 def test_a_nights_run_is_for_the_night_and_a_mornings_goes_by_the_day(ran):
-    ran["run"]("team_stats", day=NIGHT)
+    ran["run"]("player_game_stats", day=NIGHT)
     ran["run"]("live_projection", plan="morning")
-    assert ran["asked"] == [("team_stats", {"nba_date": NIGHT, "options": {"unasked": True}}),
+    assert ran["asked"] == [("player_game_stats", {"nba_date": NIGHT, "options": {"unasked": True}}),
                             ("live_projection", {"nba_date": None, "options": {"unasked": True}})]
 
 
@@ -141,7 +142,8 @@ def test_the_scores_call_for_the_tuning_that_is_due(ran):
     [step] = ran["run"]("model_score", plan="morning").then
     assert (step.pipeline, step.after, step.tries) == ("model_refit", [], 1)
     assert not ran["run"]("model_refit", plan="morning").reprice
-    ran["live"] = True
+    # Put in force by a run whose answer was lost: the next one says so
+    ran["live"] = plans.at_et(datetime.now(plans.EASTERN).date(), plans.MORNING_STARTS_ET) + timedelta(seconds=1)
     assert ran["run"]("model_trial", plan="morning").reprice
     ran["result"] = {"status": ApiStatus.ERROR, "error": "no"}
     assert ran["run"]("model_score", plan="morning").then == []
@@ -149,12 +151,18 @@ def test_the_scores_call_for_the_tuning_that_is_due(ran):
 
 def test_what_can_only_be_read_now_isnt_stored_under_an_old_night(ran):
     only_now = {name for name, cls in PIPELINE_REGISTRY.items() if cls.config.only_now}
-    assert only_now == {"daily_matchup_scores", "player_ownership"}
+    assert only_now == {"daily_matchup_scores", "player_ownership", "player_season_stats", "player_advanced_stats", "team_stats"}
     today = datetime.now(plans.EASTERN).date()
     for name in only_now:
         assert ran["run"](name, day=today - timedelta(days=2)).outcome == "failed"
     assert ran["asked"] == []
-    assert ran["run"]("player_ownership", day=today - timedelta(days=1)).outcome == "done"
+    last_night = today - timedelta(days=1)
+    assert ran["run"]("player_ownership", day=last_night).outcome == "done"
+    ran["first"] = datetime.now(timezone.utc) + timedelta(minutes=1)
+    assert ran["run"]("team_stats", day=last_night).outcome == "done"
+    ran["first"] = datetime.now(timezone.utc) - timedelta(minutes=1)     # tonight's games are in the totals from here on
+    assert ran["run"]("team_stats", day=last_night).outcome == "failed"
+    assert ran["run"]("player_game_stats", day=last_night).outcome == "done"
 
 
 def test_a_pipeline_this_build_doesnt_have_is_a_failure(ran):

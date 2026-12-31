@@ -134,8 +134,8 @@ async def run(plan: PlanName, day: date, ask: RunPipeline) -> RunAnswer:
     cls, now = PIPELINE_REGISTRY.get(ask.pipeline), datetime.now(timezone.utc)
     if cls is None:
         return RunAnswer(outcome="failed", said=f"this build has no pipeline {ask.pipeline}")
-    if plan == "night" and cls.config.only_now and now.astimezone(EASTERN).date() > day + timedelta(days=1):
-        return RunAnswer(outcome="failed", said=f"{ask.pipeline} can only read what stands now, and {day} is long over")
+    if plan == "night" and cls.config.only_now and await run_in_db_thread(_gone_by, day, now):
+        return RunAnswer(outcome="failed", said=f"{ask.pipeline} can only read what stands now, and {day} is gone by")
     await run_in_db_thread(close_cut_runs)
     result = await run_pipeline(ask.pipeline, nba_date=day if plan == "night" else None, options=UNASKED)
     outcome = _outcome(result)
@@ -148,12 +148,21 @@ async def run(plan: PlanName, day: date, ask: RunPipeline) -> RunAnswer:
         timed = await run_in_db_thread(flow_timers.on_the_schedule, datetime.now(timezone.utc))
         reprice, came_in = True, schedule_change.TOLD
     if ask.pipeline in (model_tuning.REFIT, model_tuning.TRIAL):
-        reprice = await run_in_db_thread(model_tuning.went_live, now)
+        # Since the morning began, not since this run did: the answer of the one that put it in force can be lost
+        reprice = await run_in_db_thread(model_tuning.went_live, at_et(day, MORNING_STARTS_ET))
     if ask.pipeline == "model_score" and outcome == "done":
         then = await run_in_db_thread(_tuning, day)
     log.info("plan_ran", plan=plan, day=str(day), pipeline=ask.pipeline, outcome=outcome, said=result.message,
              until=str(result.until or ""), reprice=reprice, then=[step.pipeline for step in then])
     return RunAnswer(outcome=outcome, said=result.message, until=result.until, reprice=reprice, timed=timed, came_in=came_in, then=then)
+
+
+def _gone_by(night: date, now: datetime) -> bool:
+    """Whether what stands now is no longer how a night left it: the next day's games have begun, or that day is over.
+    Blocking DB."""
+    after = night + timedelta(days=1)
+    first = live_games.first_start(after)
+    return now.astimezone(EASTERN).date() > after or (first is not None and now >= first)
 
 
 def _outcome(result: PipelineResult) -> Outcome:

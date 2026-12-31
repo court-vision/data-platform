@@ -48,6 +48,7 @@ class TeamStatsPipeline(BasePipeline):
         description="Daily team pace, ratings, and per-game stats for all 30 NBA teams",
         target_table="nba.team_stats",
         category=PipelineCategory.POST_GAME,
+        only_now=True,      # the season's totals as they stand
         trigger_slug="team-stats",
         # player_game_stats: the night's game log is what says who played.
         # game_schedule: marks earlier nights' games final, which is what the

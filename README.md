@@ -565,7 +565,7 @@ A night's and a morning's pipelines as a list, which gofer's `Plan` runs through
 | `earliest_run_time_cst` | the hour its source has the night's data |
 | `tries`, `retry_minutes` | when it may fail only so often, or is to rest longer than usual after a failure |
 | `reprices`, `moves_games` | what follows from a run: the pricing engine prices again; the games' times are read again if one moved |
-| `only_now` | its source has no past, so a night long over isn't run |
+| `only_now` | its source has no past (ownership, the season's totals), so it isn't run for a night once the next games have begun |
 
 Whether its source has the night's data yet is the pipeline's own to say, by raising `DataNotReady` when it is run by a plan (`ctx.unasked`): `daily_matchup_scores` asks ESPN which scoring period it has closed, `live_projection` waits for the box scores. Nothing of a plan is stored here: a run by hand and a backfill never count for one.
 

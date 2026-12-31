@@ -101,3 +101,12 @@ def test_a_mornings_plan(night, monkeypatch):
     assert read(et(1, day=6), "morning", MORNING).plan.steps == []      # the day is over
     monkeypatch.setattr(plans, "_in_season", lambda day: False)
     assert read(et(4), "morning", MORNING).plan.steps == []
+
+
+def test_what_stands_now_is_a_nights_until_the_next_games_begin(night):
+    assert not plans._gone_by(NIGHT, et(23, 59)) and plans._gone_by(NIGHT, et(0, 0, day=6))     # no games on the 5th
+    Game.create(game_id="0022500903", game_date=MORNING, season="2025-26", home_team="LAL", away_team="SAS",
+                status="scheduled", start_time_et=time(0, 0))       # its time isn't set yet, which isn't midnight
+    assert not plans._gone_by(NIGHT, et(11)) and plans._gone_by(NIGHT, et(12))
+    Game.update(start_time_et=time(19, 30)).where(Game.game_id == "0022500903").execute()
+    assert not plans._gone_by(NIGHT, et(19, 29)) and plans._gone_by(NIGHT, et(19, 30))
