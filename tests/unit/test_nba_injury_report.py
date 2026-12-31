@@ -1,5 +1,5 @@
 """
-The NBA injury report's parser and stamp rules (pipelines/extractors/nba_injury_report.py),
+The NBA injury report's parser and stamp rules (sources/nba_injury_report.py),
 against real reports kept as they were published
 (tests/fixtures/nba_injury_report/):
 
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from pipelines.extractors.nba_injury_report import (
+from sources.nba_injury_report import (
     InjuryReport,
     NbaInjuryReportExtractor,
     ReportLayoutError,
@@ -33,7 +33,7 @@ from pipelines.extractors.nba_injury_report import (
     report_stamp,
     report_url,
 )
-from pipelines.transformers.availability import ET
+from services.facts.transformers.availability import ET
 
 pytestmark = pytest.mark.unit
 
@@ -222,7 +222,7 @@ _HEADER = {"date": "GameDate", "time": "GameTime", "matchup": "Matchup", "team":
 def _made_page(monkeypatch, *rows: dict[str, str]) -> None:
     """The parser's page, made by hand: a title, the header, then one table row per dict
     (column -> its cell's text), each with its rule under it."""
-    from pipelines.extractors import nba_injury_report as module
+    from sources import nba_injury_report as module
 
     def word(text: str, x: float, top: float) -> module._Word:
         return module._Word(text, x, x + 4.0 * len(text), top, top + 8)
@@ -251,7 +251,7 @@ def test_a_made_page_reads_like_a_real_one(monkeypatch):
 
 
 def test_a_footer_whose_count_is_a_line_of_its_own_is_no_row(monkeypatch):
-    from pipelines.extractors import nba_injury_report as module
+    from sources import nba_injury_report as module
 
     _made_page(monkeypatch, TATUM_ROW)
     [(words, rules)] = module._pages(b"")
@@ -282,7 +282,7 @@ def test_a_date_that_is_no_day_costs_its_rows_not_the_report(monkeypatch):
 
 
 def test_whatever_goes_wrong_in_the_parse_is_a_layout_error(monkeypatch):
-    from pipelines.extractors import nba_injury_report as module
+    from sources import nba_injury_report as module
 
     def broken(pdf):
         raise RuntimeError("a page the reader choked on")
@@ -343,7 +343,7 @@ def _fetch(monkeypatch, response: _Response, seen: list | None = None):
         if seen is not None:
             seen.append((url, kwargs))
         return response
-    monkeypatch.setattr("pipelines.extractors.nba_injury_report.requests.get", get)
+    monkeypatch.setattr("sources.nba_injury_report.requests.get", get)
     return NbaInjuryReportExtractor().fetch(STAMP)
 
 

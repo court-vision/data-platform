@@ -12,7 +12,7 @@ import copy
 import hashlib
 import json
 
-from pipelines.extractors.espn import LeagueAnswer, ProviderAuthError
+from sources.espn import LeagueAnswer, ProviderAuthError
 
 NAMES = {1: "Wembanyama", 2: "Castle", 3: "Vassell", 4: "Jokic", 5: "Murray", 6: "Gordon", 7: "Free Agent"}
 

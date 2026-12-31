@@ -1,5 +1,5 @@
 """
-`services.engine_client`: the two questions this platform asks the pricing engine since step 6a
+`services.clients.engine_client`: the two questions this platform asks the pricing engine since step 6a
 of "Facts in Python, processing in Rust". The engine builds each morning's live projection and
 prices a note tried on a player; this platform decides when to ask and stores the answer. Since
 step 6c a morning can be asked for with the season as the engine's model reads it, which is what
@@ -26,7 +26,7 @@ from pydantic import SecretStr
 from typestry import features
 
 from cv_core.db.models.nba import PlayerProjection
-from services.engine_client import (
+from services.clients.engine_client import (
     ANALYST,
     HAND,
     BuiltMorning,

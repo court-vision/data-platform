@@ -8,7 +8,7 @@ Railway signs nothing: the webhook carries `Authorization: Bearer <RAILWAY_WEBHO
 custom header (set in the webhook form on Railway). That token is the route's own and the only one
 it takes: the pipeline token, which starts pipelines, never goes to Railway, and the webhook's can
 be changed without touching anything else. Each event that says something broke goes to the owners
-at once (services.owners), one push per service and kind every half hour, so a crash loop is not a
+at once (services.clients.owners), one push per service and kind every half hour, so a crash loop is not a
 push a restart. Anything else Railway sends (a deploy that went live, a build starting) is answered
 200 and dropped, so the webhook can be widened without a change here. Served on the public port
 (data.courtvision.dev), where Railway reaches us, and without the per-request database connection
@@ -29,7 +29,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from cv_core.logging import get_logger
 from core.settings import settings
-from services import owners
+from services.clients import owners
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 log = get_logger("webhooks")

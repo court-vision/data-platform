@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from pipelines.extractors.espn_injuries import nba_tricode, parse_espn_injuries
-from pipelines.transformers.availability import GameContext, Report, resolve
+from sources.espn_injuries import nba_tricode, parse_espn_injuries
+from services.facts.transformers.availability import GameContext, Report, resolve
 
 pytestmark = pytest.mark.unit
 
@@ -106,7 +106,7 @@ class _Answer:
 
 
 def _capture_get(monkeypatch):
-    import pipelines.extractors.espn_injuries as espn_injuries
+    import sources.espn_injuries as espn_injuries
 
     calls = []
 
@@ -121,7 +121,7 @@ def _capture_get(monkeypatch):
 def test_the_list_goes_through_the_proxy_when_one_is_set(monkeypatch):
     """ESPN answers the service's cloud egress with 403 (since 2026-12-02), so the list takes the NBA calls' proxy."""
     from core.settings import settings
-    from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
+    from sources.espn_injuries import ESPNInjuriesExtractor
 
     monkeypatch.setattr(settings, "nba_api_proxy_url", "http://user:pass@proxy.test:8000")
     monkeypatch.setattr(settings, "espn_injuries_via_proxy", True)
@@ -134,7 +134,7 @@ def test_the_list_goes_through_the_proxy_when_one_is_set(monkeypatch):
 @pytest.mark.parametrize("proxy_url, via_proxy", [(None, True), ("http://proxy.test:8000", False)])
 def test_the_list_goes_direct_without_a_proxy_or_when_turned_off(monkeypatch, proxy_url, via_proxy):
     from core.settings import settings
-    from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor
+    from sources.espn_injuries import ESPNInjuriesExtractor
 
     monkeypatch.setattr(settings, "nba_api_proxy_url", proxy_url)
     monkeypatch.setattr(settings, "espn_injuries_via_proxy", via_proxy)

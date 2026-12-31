@@ -19,10 +19,10 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from pipelines import injury_report_history
-from pipelines.extractors.nba_injury_report import NbaInjuryReportExtractor
+from sources.nba_injury_report import NbaInjuryReportExtractor
 from pipelines.injury_report_history import InjuryReportHistoryPipeline
 from schemas.common import ApiStatus
-from services.projection_shapes import LINE_KEYS
+from services.facts.projection_shapes import LINE_KEYS
 
 pytestmark = pytest.mark.integration
 

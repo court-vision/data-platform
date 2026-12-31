@@ -18,7 +18,7 @@ The box scores are read together and each game is written in three statements
 statements a player, a run took about 8 s on an 8-game night.
 
 Which games there are, how each one stands and when to read it are not its
-business: see services/live_games.py and gofer's clock.
+business: see services/steps/live_games.py and gofer's clock.
 """
 
 import contextvars
@@ -38,10 +38,10 @@ from pipelines.availability import record_boxscore
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
-from pipelines.game_logs import LOADED_SEASON_TYPES, STAT_COLUMNS
-from pipelines.transformers import calculate_fantasy_points, normalize_name
-from pipelines.transformers.minutes import seconds_played
+from sources import NBAApiExtractor
+from services.facts.game_logs import LOADED_SEASON_TYPES, STAT_COLUMNS
+from services.facts.transformers import calculate_fantasy_points, normalize_name
+from services.facts.transformers.minutes import seconds_played
 
 
 # Which of a night's games already have their final box score stored.

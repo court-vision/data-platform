@@ -8,8 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import live_plays
-from pipelines.extractors.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
-from services import game_plays
+from sources.nba_plays import PlaysFile, PlaysRefused, PlaysUnread
+from services.facts import game_plays
 from tests.plays_file import DUNK, TIP
 
 pytestmark = pytest.mark.api

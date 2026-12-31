@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from pipelines.extractors import espn_box_score
-from pipelines.extractors.espn_box_score import (
+from sources import espn_box_score
+from sources.espn_box_score import (
     ESPN_SCOREBOARD_URL,
     ESPN_SUMMARY_URL,
     ESPNBoxScoreExtractor,

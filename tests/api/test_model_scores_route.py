@@ -20,7 +20,8 @@ from schemas.model_lines import LineNightDetail, LinePlayer, LinePlayerDetail, L
 from schemas.model_scores import ModelNightDetail, ModelNightPlayer, ModelPrice
 from schemas.model_status import ModelStatusChance, ModelStatusChances, ModelStatusRole
 from schemas.model_versions import ModelVersions
-from services import model_ideas, model_lines, model_scores, model_versions, status_chances
+from services.facts import model_ideas, model_scores, model_versions, status_chances
+from services.pages import model_lines
 from tests.dashboard_sign_in import signed_in
 from tests.unit.test_model_scores import _night
 

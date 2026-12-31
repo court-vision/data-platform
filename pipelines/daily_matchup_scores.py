@@ -17,9 +17,9 @@ from cv_core.db.models.stats.daily_matchup_score import DailyMatchupScore
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import ESPNExtractor, YahooExtractor
+from sources import ESPNExtractor, YahooExtractor
 from cv_core.schedule_service import get_current_matchup
-from services import espn_watermark
+from services.facts import espn_watermark
 
 
 WRITE = "write"          # store the snapshot, watermark included
@@ -192,7 +192,7 @@ class DailyMatchupScoresPipeline(BasePipeline):
     3. For each team, fetches matchup data from ESPN or Yahoo based on provider
     4. Records daily score snapshots for visualization
 
-    ESPN's nightly batch is what it stores, and only ESPN says when that is in (services/espn_watermark.py). A
+    ESPN's nightly batch is what it stores, and only ESPN says when that is in (services/facts/espn_watermark.py). A
     night's own run waits for it, and says when to come back while a team, or the night, isn't in it yet. A
     run by hand stores what there is.
     """

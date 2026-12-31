@@ -1,7 +1,7 @@
 import pytest
 
-from pipelines.transformers import minutes_to_int
-from pipelines.transformers.minutes import seconds_played
+from services.facts.transformers import minutes_to_int
+from services.facts.transformers.minutes import seconds_played
 
 
 @pytest.mark.unit

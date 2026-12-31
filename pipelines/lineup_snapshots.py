@@ -79,8 +79,8 @@ from cv_core.sports import NBA
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn import ESPNExtractor, ProviderAuthError
-from pipelines.transformers.lineup_snapshots import (
+from sources.espn import ESPNExtractor, ProviderAuthError
+from services.facts.transformers.lineup_snapshots import (
     LeagueDay,
     LeagueDiscovery,
     TeamLineup,

@@ -75,13 +75,13 @@ from schemas.projections import (
     PreviewResponse,
     ProjectionsResponse,
 )
-from services import analyst_digest
-from services import projection_editor as editor
-from services import projection_notes as notes
-from services.analyst_client import analyst_client_from_settings
-from services.engine_client import TriedNote, engine_client_from_settings
-from services.flows_client import engine_told
-from services.valuation_client import Valuation, valuation_client_from_settings
+from services.pages import analyst_digest
+from services.pages import projection_editor as editor
+from services.facts import projection_notes as notes
+from services.clients.analyst_client import analyst_client_from_settings
+from services.clients.engine_client import TriedNote, engine_client_from_settings
+from services.clients.flows_client import engine_told
+from services.clients.valuation_client import Valuation, valuation_client_from_settings
 
 router = APIRouter(
     prefix="/dashboard/projections",

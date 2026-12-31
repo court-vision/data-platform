@@ -30,7 +30,7 @@ from cv_core.db.models.nba.player_profiles import PlayerProfile
 from cv_core.db.models.nba.players import Player
 from pipelines import news_claims
 from pipelines.news_claims import UNKNOWN_COST_USD, NewsClaimsPipeline, idle_reason, month_spend, unread
-from pipelines.transformers.news_claims import QUESTIONS, STATUSES
+from services.facts.transformers.news_claims import QUESTIONS, STATUSES
 from schemas.common import ApiStatus
 
 pytestmark = pytest.mark.integration

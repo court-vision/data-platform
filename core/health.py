@@ -7,7 +7,7 @@ Body: `service`, `version` (git SHA[:7], "dev" locally), `environment`,
 `uptime_s`, `checks` = {name: {"ok": bool, "latency_ms"?, "error"?, ...}}.
 `database` gates the status; `calendar` is informational. Extra checks a
 caller passes (the data-platform public port's `private_server`) gate too.
-What gates is measured as well: the metric `health` (services/ops_checks.py).
+What gates is measured as well: the metric `health` (services/checks/ops_checks.py).
 `/ping` never touches the database: Railway's health check asks the public
 port's, which answers for both processes (main_public.py). The watcher and CI
 use `/health` (CI: `.status == "ok"`).
@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from cv_core.logging import get_logger
 from core.settings import settings
 from db.base import db
-from services import ops_checks
+from services.checks import ops_checks
 from cv_core.schedule_service import get_max_week
 
 DB_TIMEOUT_S = 2.0

@@ -1,7 +1,7 @@
 """
 Ideas page schemas: what has been tried on the pricing model, and what came of
 it. The engine keeps the list and the log (the features repo's
-`engine/experiments/`); services/model_ideas.py puts them in the page's shape.
+`engine/experiments/`); services/facts/model_ideas.py puts them in the page's shape.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Football's two pipelines on one database: what each source has the say on (services/nfl_store.py), whichever ran last."""
+"""Football's two pipelines on one database: what each source has the say on (services/facts/nfl_store.py), whichever ran last."""
 
 import asyncio
 from datetime import datetime, timezone
@@ -9,10 +9,10 @@ from freezegun import freeze_time
 from cv_core.db.models.nfl import Game, Player, PlayerWeek, WeekReport
 from db.base import db
 from pipelines import nfl_week, run_pipeline
-from pipelines.extractors.espn_nfl import EspnNflExtractor
-from pipelines.extractors.nflverse import NflverseExtractor, NotPublished
+from sources.espn_nfl import EspnNflExtractor
+from sources.nflverse import NflverseExtractor, NotPublished
 from schemas.common import ApiStatus
-from services import nfl_store, upserts
+from services.facts import nfl_store, upserts
 from tests.unit.test_nfl_transforms import BIJAN, KELCE, MAHOMES, PEOPLE, game, roster, stats
 
 pytestmark = pytest.mark.integration

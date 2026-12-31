@@ -19,8 +19,8 @@ from cv_core.db.models.nba.team_stats import TeamStats
 from pipelines.base import BasePipeline, DataNotReady
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
-from pipelines.extractors import NBAApiExtractor
-from pipelines.readiness import REGULAR_SEASON_PREFIX, regular_season_game_rows
+from sources import NBAApiExtractor
+from services.facts.readiness import REGULAR_SEASON_PREFIX, regular_season_game_rows
 
 
 class TeamStatsPipeline(BasePipeline):

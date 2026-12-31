@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1 import dashboard
-from services.data_quality_service import CORE_SQL_CHECKS
+from services.checks.data_quality_service import CORE_SQL_CHECKS
 from tests.dashboard_sign_in import signed_in
 
 _AUTH = signed_in()

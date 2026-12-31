@@ -1,0 +1,46 @@
+# Who may import whom: a folder only from those below it. Each folder's __init__.py says what belongs in it.
+#
+# The list under it can only get shorter: an import that is gone has to leave it too, and a new one that goes against the order
+# is refused. `lint-imports` says which.
+[importlinter]
+root_packages =
+    api
+    services
+    pipelines
+    sources
+    core
+    db
+    schemas
+
+[importlinter:contract:order]
+name = Who may import whom
+type = layers
+layers =
+    api
+    services.pages
+    services.steps
+    pipelines
+    services.checks
+    services.facts
+    sources
+    services.clients
+    db
+    core
+ignored_imports =
+    core.db_middleware -> db.base
+    core.health -> db.base
+    core.health -> services.checks.ops_checks
+    core.locks -> db.base
+    core.middleware -> db.base
+    pipelines.lineup_alerts -> services.steps.pre_game_schedule
+    services.checks.data_quality_service -> pipelines
+    services.clients.engine_client -> services.facts.projection_shapes
+    services.clients.valuation_client -> services.facts.board_facts
+    services.facts.availability_scorecard -> pipelines.availability
+    services.facts.cut_runs -> services.checks.ops_checks
+    services.facts.night_prices -> pipelines.live_projection
+    services.facts.status_refit -> pipelines.availability
+    sources.espn -> services.facts.transformers
+    sources.espn -> services.facts.transformers.category_scores
+    sources.nba_injury_report -> services.facts.transformers.availability
+    sources.yahoo -> services.facts.transformers.category_scores

@@ -16,7 +16,7 @@ rates has no `near`, and every game reads `rates`.
 
 The numbers are the pricing engine's (the features service). This pipeline
 decides when the morning may be built and writes it; it asks the engine for the
-rows (services.engine_client), and the engine reads the tables itself, as it
+rows (services.clients.engine_client), and the engine reads the tables itself, as it
 does for the state the desks are priced from. No other model stands behind it:
 when the engine can't answer, the run fails and the next tick asks again.
 
@@ -52,7 +52,7 @@ would keep a snapshot short of last night's games all day, and it reads the
 note anyway when it builds.
 
 Before it asks for the build, the morning has the engine refit the chance
-behind each injury status once a day (services/status_refit.py, pricing engine
+behind each injury status once a day (services/facts/status_refit.py, pricing engine
 step 8b) and stores the table, adopted or not; the engine reads the newest
 adopted one. A refit that fails is logged and the table in use stays.
 
@@ -90,8 +90,8 @@ from pipelines.daily_rankings import (
     now_eastern,
     today_et,
 )
-from pipelines.readiness import REGULAR_SEASON_PREFIX
-from services.engine_client import ANALYST, HAND, BuiltMorning, engine_client_from_settings, stored_rows
+from services.facts.readiness import REGULAR_SEASON_PREFIX
+from services.clients.engine_client import ANALYST, HAND, BuiltMorning, engine_client_from_settings, stored_rows
 
 if TYPE_CHECKING:
     from typestry import features
@@ -320,7 +320,7 @@ class LiveProjectionPipeline(BasePipeline):
         """The day's status refit (`refit_once`). One that fails leaves the table in use, and the build goes on."""
         # here, not at the top: the refit reads the availability pipeline's replay, which imports
         # the pipeline registry this module is part of
-        from services.status_refit import refit_once
+        from services.facts.status_refit import refit_once
 
         try:
             refitted = refit_once(day, datetime.now(timezone.utc), self.engine, ctx.run_id)

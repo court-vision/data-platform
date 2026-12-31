@@ -1,5 +1,5 @@
 """
-The plans as data (services/plans.py): what a night and a morning have to run, and the four words of one run. That
+The plans as data (services/steps/plans.py): what a night and a morning have to run, and the four words of one run. That
 each is run once, in its order and at its time is the flow's (gofer's internal/flows/plan.go).
 """
 
@@ -14,7 +14,8 @@ from pipelines.config import PipelineCategory
 from schemas.common import ApiStatus
 from schemas.flows import RunAnswer, RunPipeline, Timer
 from schemas.pipeline import PipelineResult
-from services import flow_timers, live_games, model_tuning, plan_times, plans, schedule_change
+from services.steps import flow_timers, live_games, plan_times, plans
+from services.facts import model_tuning, schedule_change
 
 pytestmark = pytest.mark.unit
 

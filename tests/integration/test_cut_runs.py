@@ -1,5 +1,5 @@
 """
-Runs that were cut off (services/cut_runs.py). During a deploy two containers are up, and only the pipeline's
+Runs that were cut off (services/facts/cut_runs.py). During a deploy two containers are up, and only the pipeline's
 lock tells a run the old one is still on from one that died. `rival` is that other container's session.
 """
 
@@ -13,8 +13,8 @@ from freezegun import freeze_time
 from core.locks import NAMESPACE, held, lock_key
 from core.settings import settings
 from cv_core.db.models.pipeline_run import PipelineRun
-from services import cut_runs
-from services.cut_runs import CUT_OFF, close_cut_runs
+from services.facts import cut_runs
+from services.facts.cut_runs import CUT_OFF, close_cut_runs
 from tests.integration.test_morning_flow import et, morning  # noqa: F401 - a fixture
 
 pytestmark = pytest.mark.integration

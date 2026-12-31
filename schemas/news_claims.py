@@ -4,7 +4,7 @@ News claims scorecard schemas: the news reader's answers, graded.
 For each stored reading (one news item about one player, against his team's
 next game): what the decision model read, what our own text reader made of the
 same words, whether he played, and when the NBA's injury report first gave him
-the same word. Built by services/news_claims_scorecard.py, which says how each
+the same word. Built by services/pages/news_claims_scorecard.py, which says how each
 is judged; shown on the dashboard's Availability page.
 """
 

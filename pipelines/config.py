@@ -15,7 +15,7 @@ class PipelineCategory(str, Enum):
 
     PRE_GAME  — runs before today's games, by hand: the backend does these now, a team at a time
     LIVE      — reads each game every 5 s while it is on (gofer's clock, POST /live-games/nba)
-    POST_GAME — runs once the night's games are final (the night's flow, services/night_flow.py)
+    POST_GAME — runs once the night's games are final (the night's flow, services/steps/night_flow.py)
     SCHEDULED — runs at times of its own: a source's beat, the morning, a calendar day
     """
 
@@ -95,7 +95,7 @@ class PipelineConfig:
     # Dependencies (other pipeline names that must complete first)
     depends_on: tuple[str, ...] = field(default_factory=tuple)
 
-    # The plan it is run by (services/plans.py). Read it through `plan_name`. When it is run, tried again and given
+    # The plan it is run by (services/steps/plans.py). Read it through `plan_name`. When it is run, tried again and given
     # up on is the flow's to say (gofer's internal/flows/plan.go): what stands here is what only this side knows.
     plan: Optional[str] = None
     without_them_at_et: Optional[time] = None   # None: never without what it depends on

@@ -3,10 +3,10 @@ CV Projection Pipeline
 
 Court Vision's own projection for the coming season, written to
 nba.player_projections with source='cv' — the table's `source` column exists
-for exactly this. The inputs are services.projection_inputs (history, ESPN's
+for exactly this. The inputs are services.facts.projection_inputs (history, ESPN's
 line, the live adjustments, the current roster). The math is the pricing
 engine's (step 6b of "Facts in Python, processing in Rust"): this pipeline
-sends it the inputs (services.engine_client), and writes what comes back.
+sends it the inputs (services.clients.engine_client), and writes what comes back.
 
 There is no Python build behind the engine. When it can't answer, the run
 fails and stores nothing: the snapshot the board reads stays the last one
@@ -31,10 +31,10 @@ from cv_core.db.models.nba import PlayerProjection
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.gates import preseason_market_window
-from services.engine_client import engine_client_from_settings
-from services.projection_inputs import load_inputs
-from services.projection_shapes import season_label
+from services.facts.gates import preseason_market_window
+from services.clients.engine_client import engine_client_from_settings
+from services.facts.projection_inputs import load_inputs
+from services.facts.projection_shapes import season_label
 
 SOURCE = "cv"
 BATCH_SIZE = 500

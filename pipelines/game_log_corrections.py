@@ -63,7 +63,7 @@ from peewee import fn
 
 from cv_core.db.models.nba.games import FANTASY_SEASON_TYPES, Game, season_type_for
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
-from pipelines.game_logs import (
+from services.facts.game_logs import (
     EXTRA_COLUMNS,
     STAT_COLUMNS,
     box_score_stats,

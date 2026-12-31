@@ -3,7 +3,7 @@ Night prices
 
 What gofer calls once the pricing engine has priced the league again: the
 prices of tonight's games still to come are read from the engine, and those
-that moved enough to matter are kept (services/night_prices.py). Takes the
+that moved enough to matter are kept (services/facts/night_prices.py). Takes the
 pipeline bearer token.
 
 Routes:
@@ -22,8 +22,9 @@ from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
 from schemas.common import ApiStatus
 from schemas.model_scores import NightPricesKept, NightPricesResponse
-from services import night_prices, price_checks
-from services.engine_client import engine_client_from_settings
+from services.facts import night_prices
+from services.checks import price_checks
+from services.clients.engine_client import engine_client_from_settings
 
 router = APIRouter(prefix="/night-prices", tags=["model"])
 

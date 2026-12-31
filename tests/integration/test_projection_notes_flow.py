@@ -37,8 +37,8 @@ from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.player_game_stats import PlayerGameStats
 from cv_core.db.models.nba.players import Player
 from pipelines import live_projection
-from services import projection_notes as notes
-from services.projection_shapes import season_label, season_start
+from services.facts import projection_notes as notes
+from services.facts.projection_shapes import season_label, season_start
 from tests.dashboard_sign_in import signed_in
 from tests.engine_standin import CHANCE, expand
 from tests.features_fakes import ranked_by_minutes

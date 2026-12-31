@@ -28,7 +28,7 @@ from pipelines.live_game_stats import LiveGameStatsPipeline
 from pipelines.live_projection import games_missing
 from pipelines.model_score import live_written_games
 from schemas.common import ApiStatus
-from services.night_state import night_state
+from services.steps.night_state import night_state
 
 pytestmark = pytest.mark.integration
 

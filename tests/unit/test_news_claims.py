@@ -1,5 +1,5 @@
 """
-The news-claims reader's rules (pipelines/transformers/news_claims.py): which game
+The news-claims reader's rules (services/facts/transformers/news_claims.py): which game
 a note is read against, the content and questions a request carries, how an answer
 is read, and what counts as a claim.
 """
@@ -10,8 +10,8 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from pipelines.transformers.availability import ET
-from pipelines.transformers.news_claims import (
+from services.facts.transformers.availability import ET
+from services.facts.transformers.news_claims import (
     QUESTIONS,
     STATES_MIN,
     STATUSES,

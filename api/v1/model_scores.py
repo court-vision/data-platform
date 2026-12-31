@@ -3,11 +3,11 @@ Model scores
 
 The API behind the dashboard's /model page: how the pricing model's stored
 lines did against what happened, from nba.model_scores (written each morning
-by pipelines/model_score.py, read by services/model_scores.py), every line whole
-beside what happened (nba.night_lines: services/model_lines.py), the
-chance it gives each injury status (services/status_chances.py), what has been
-tried on it (/model/ideas, which the engine keeps: services/model_ideas.py)
-and its refits (/model/versions, from nba.model_versions: services/model_versions.py).
+by pipelines/model_score.py, read by services/facts/model_scores.py), every line whole
+beside what happened (nba.night_lines: services/pages/model_lines.py), the
+chance it gives each injury status (services/facts/status_chances.py), what has been
+tried on it (/model/ideas, which the engine keeps: services/facts/model_ideas.py)
+and its refits (/model/versions, from nba.model_versions: services/facts/model_versions.py).
 Takes the dashboard's sign-in (core/dashboard_auth.py).
 
 Routes:
@@ -38,8 +38,9 @@ from schemas.model_lines import LineNightResponse, LinePlayerResponse, LineSeaso
 from schemas.model_scores import ModelNightResponse, ModelScorecardResponse
 from schemas.model_status import ModelStatusChancesResponse
 from schemas.model_versions import ModelVersions, ModelVersionsResponse
-from services import model_ideas, model_lines, model_scores, model_versions, status_chances
-from services.flows_client import poke_engine
+from services.facts import model_ideas, model_scores, model_versions, status_chances
+from services.pages import model_lines
+from services.clients.flows_client import poke_engine
 
 Got = TypeVar("Got")
 

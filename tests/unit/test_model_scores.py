@@ -1,5 +1,5 @@
 """
-`services.model_scores`: nights of sums added up into what the dashboard's
+`services.facts.model_scores`: nights of sums added up into what the dashboard's
 Model page shows, and what of it has lasted long enough to call out. The sums
 are the pricing engine's (features, `engine/src/scorecard.rs`); every night
 here is made up.
@@ -9,8 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from services import model_scores as ms
-from services.model_scores import Miss, Night, Score
+from services.facts import model_scores as ms
+from services.facts.model_scores import Miss, Night, Score
 
 pytestmark = pytest.mark.unit
 

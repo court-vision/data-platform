@@ -18,5 +18,5 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["libs*", "db*", "utils*", "core*"]
+include = ["libs*", "db*", "sources*", "core*"]
 

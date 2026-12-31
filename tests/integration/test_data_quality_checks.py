@@ -22,8 +22,8 @@ from cv_core.db.models.nba.player_rolling_stats import PlayerRollingStats
 from cv_core.db.models.nba.player_season_stats import PlayerSeasonStats
 from cv_core.db.models.nba.players import Player
 from cv_core.db.models.pipeline_run import PipelineRun
-from services.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
-from services.data_quality_service import CORE_SQL_CHECKS, TIMING_CHECKS, DataQualityService, SQLQualityCheck
+from services.checks.consistency_checks import CONSISTENCY_CHECKS, LAST_DUE_NIGHT_SQL
+from services.checks.data_quality_service import CORE_SQL_CHECKS, TIMING_CHECKS, DataQualityService, SQLQualityCheck
 
 
 # ---------------------------------------------------------------------------

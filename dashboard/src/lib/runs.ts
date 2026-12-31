@@ -27,7 +27,7 @@ const DAYS_OF_TOTALS = 400
 /** The most that moxie gives at once: with the newest of each pipeline, room for all of them. */
 const ALL = 1000
 
-/** What a run that a deploy or a crash ended says for its why (services/ops_checks.py). It raised nothing, so Sentry has nothing. */
+/** What a run that a deploy or a crash ended says for its why (services/checks/ops_checks.py). It raised nothing, so Sentry has nothing. */
 export const CUT_OFF = "it was cut off"
 
 export function runOf({ id, at, outcome, value, why, detail }: Kept): PipelineRun {

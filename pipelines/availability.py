@@ -3,7 +3,7 @@ Availability pipeline: who is out, doubtful or available for each game, from
 every free source, as one verdict per player and date
 (docs/NEWS_AND_INJURY_PIPELINES_PLAN.md § 2).
 
-The availability source is looked at every 2 minutes (services/source_flow.py). The
+The availability source is looked at every 2 minutes (services/steps/source_flow.py). The
 look decides from the clock and the date's nba.games which sources are due
 (`due_sources`) and starts no run when none is:
 
@@ -50,7 +50,7 @@ reason or wording changed, so a quiet poll writes nothing. ESPN's lists name onl
 hurt, so a player a list stops naming gets an `available` report; that is the
 only healthy row an ESPN source writes. A report row keeps the stamp of the
 report that first read that way, which is the time the resolver weighs it by. Every player with a new report is
-re-resolved (pipelines/transformers/availability.py) into his
+re-resolved (services/facts/transformers/availability.py) into his
 nba.player_availability row. The writes run under one transaction-scoped
 advisory lock, so this pipeline and live-stats never interleave a read of the
 latest reports with the writes that depend on it.
@@ -61,7 +61,7 @@ Each verdict row also says when it last moved for what prices are read from
 migration 0083). A verdict the report wrote for tomorrow's game is news to the
 first run of that game's own date, if it differs from his last game's
 (`written_ahead`). Nothing here tells anyone: the availability source's flow
-(services/source_flow.py) reads what changed from the two, whichever run wrote
+(services/steps/source_flow.py) reads what changed from the two, whichever run wrote
 it, and passes it on to the pricing engine, the late-scratch swap (out, doubtful
 or available, for a game that has not tipped) and the teams Dime runs.
 
@@ -72,7 +72,7 @@ a player back beside it, whoever ruled him out. This run is that table's only
 writer: the PRE_GAME espn_injury_status pipeline, which wrote it once a game
 day from ESPN fantasy alone, ran beside it from 2026-11-03 and was retired
 2026-12 (decision 9). The Freshness page still holds the table to that
-pipeline's cadence (services/freshness_service.py, `SIDE_TABLES`).
+pipeline's cadence (services/pages/freshness_service.py, `SIDE_TABLES`).
 
 Counters: records = report rows written. Skipped = an entry matched to no NBA
 player, a box score or a report not up yet, a report row that made no sense.
@@ -103,10 +103,10 @@ from cv_core.db.models.nba import (
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineCategory, PipelineConfig
 from pipelines.context import PipelineContext
-from pipelines.extractors.espn import ESPNExtractor
-from pipelines.extractors.espn_injuries import ESPNInjuriesExtractor, EspnInjury
-from pipelines.extractors.nba_api import NBAApiExtractor
-from pipelines.extractors.nba_injury_report import (
+from sources.espn import ESPNExtractor
+from sources.espn_injuries import ESPNInjuriesExtractor, EspnInjury
+from sources.nba_api import NBAApiExtractor
+from sources.nba_injury_report import (
     REPORT_EVERY,
     InjuryReport,
     NbaInjuryReportExtractor,
@@ -115,8 +115,8 @@ from pipelines.extractors.nba_injury_report import (
     parse_injury_report,
     report_stamp,
 )
-from pipelines.transformers import normalize_name
-from pipelines.transformers.availability import (
+from services.facts.transformers import normalize_name
+from services.facts.transformers.availability import (
     CONFIDENCE,
     ET,
     INJURY_LABELS,
@@ -1137,7 +1137,7 @@ def _resolve_verdicts(
         game_date, [pid for pid in ids if pid not in current or pid in ahead], teams,
     )
 
-    # What the source's flow finds the changes by (services/source_flow.py): the database's clock, read while
+    # What the source's flow finds the changes by (services/steps/source_flow.py): the database's clock, read while
     # this transaction holds the write lock, so a later time is always a later commit.
     (written_at,), = db.execute_sql("SELECT clock_timestamp()").fetchall()
     todays = game_date == nba_date_et(now)

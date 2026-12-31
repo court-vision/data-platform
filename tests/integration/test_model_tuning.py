@@ -1,5 +1,5 @@
 """
-How a refit starts and goes live without anyone (services/model_tuning.py, pipelines/model_trial.py),
+How a refit starts and goes live without anyone (services/facts/model_tuning.py, pipelines/model_trial.py),
 against Postgres: when one is due, which nights it is tried on, and what each end of a trial does. The
 engine is a stand-in; how it holds a refit to the live numbers is tested in the features repository.
 """
@@ -19,9 +19,9 @@ from db.models.nba import ModelScore, ModelVersion, MorningInputs
 from pipelines import model_trial
 from pipelines.model_trial import ModelTrialPipeline
 from schemas.common import ApiStatus
-from services import model_tuning, model_versions
-from services.model_tuning import REFIT, TRIAL
-from services.model_versions import NotNow
+from services.facts import model_tuning, model_versions
+from services.facts.model_tuning import REFIT, TRIAL
+from services.facts.model_versions import NotNow
 from tests.features_fakes import StandIn
 from tests.integration.test_model_versions import FILE, refit
 

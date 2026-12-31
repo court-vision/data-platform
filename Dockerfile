@@ -39,7 +39,7 @@ COPY pyproject.toml .
 COPY requirements.txt .
 COPY db/ ./db/
 COPY static/ ./static/
-COPY utils/ ./utils/
+COPY sources/ ./sources/
 COPY core/ ./core/
 COPY schemas/ ./schemas/
 COPY api/ ./api/

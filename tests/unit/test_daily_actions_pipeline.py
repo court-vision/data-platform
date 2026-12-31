@@ -27,8 +27,8 @@ from cv_core.db.models.users import User
 from pipelines import daily_actions as module
 from pipelines.context import PipelineContext
 from pipelines.daily_actions import DailyActionsPipeline
-from services.backend_client import BackendClient, DailyActionsRun
-from services.service_client import CONNECT_TIMEOUT_SECONDS
+from services.clients.backend_client import BackendClient, DailyActionsRun
+from services.clients.service_client import CONNECT_TIMEOUT_SECONDS
 from tests.backend_fakes import envelope
 from tests.notifier_fakes import FakeNotifier
 
