@@ -136,7 +136,7 @@ def test_a_row_and_its_snapshot_carry_the_box_scores_clock_and_score(integration
     assert (snapshot.home_team, snapshot.away_team) == ("NYK", "BOS")
 
 
-def test_a_row_says_who_is_on_the_court_while_the_game_is_in_play(integration_db):
+def test_a_row_says_who_is_on_the_court_while_a_period_is_played(integration_db):
     def lines(status: int, clock: str, *on: int) -> dict:
         players = [_player(BRUNSON, "Jalen Brunson", 14), _player(HART, "Josh Hart", 6)]
         # The box score writes the mark as "1" or "0"
@@ -154,7 +154,11 @@ def test_a_row_says_who_is_on_the_court_while_the_game_is_in_play(integration_db
     feed.poll("2026-03-05T01:00:05")
     assert on_court() == {HART}
 
-    feed.boxes[KNICKS] = lines(3, "PT00M00.00S", HART)          # the last five stay marked after the final
+    feed.boxes[KNICKS] = lines(2, "PT00M00.00S", HART)          # the last five stay marked through a break
+    feed.poll("2026-03-05T01:05:00")
+    assert on_court() == set()
+
+    feed.boxes[KNICKS] = lines(3, "PT00M00.00S", HART)          # and after the final
     feed.poll("2026-03-05T01:30:00")
     assert on_court() == set()
 

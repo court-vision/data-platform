@@ -189,6 +189,12 @@ def game_state(stored: Mapping, box: Mapping) -> dict:
     return state
 
 
+def _being_played(state: Mapping) -> bool:
+    """Whether a period is under way. The box score also marks five a side before the tip (the starters), through
+    each break (whoever was on when the period ended) and after the final, and nobody is on the court then."""
+    return state["game_status"] == 2 and state.get("game_clock") not in (None, "", "PT00M00.00S")
+
+
 def box_score_lines(box: Mapping, appearances: bool = False) -> list[dict]:
     """The stat line of every player in a box score who has played: `player_id`, `name`, `min`, `fpts` and the stats,
     and whether the box score has him on the court (`on_court`).
@@ -317,8 +323,7 @@ def store_game(game_id: str, game_date: date, state: Mapping, lines: list[dict],
                     "period": state.get("period") or None,
                     "game_clock": state.get("game_clock") or None,
                     "game_status": state["game_status"],
-                    # The box score names five a side before the tip too, the starters
-                    "on_court": line["on_court"] and state["game_status"] == 2,
+                    "on_court": line["on_court"] and _being_played(state),
                 }
                 for line in lines
             ],
