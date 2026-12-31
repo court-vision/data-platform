@@ -238,23 +238,28 @@ def _sign_in(team: Team, asked_at: Optional[datetime]) -> Optional[SignIn]:
 
 
 def _ask(known: Known, now: datetime, espn: ESPNExtractor) -> Reading:
+    refused: dict[int, bool] = {}
     for sign_in in known.sign_ins:
         try:
-            return _ask_as(sign_in, known, now, espn)
-        except ProviderAuthError as refused:
+            reading = _ask_as(sign_in, known, now, espn)
+        except ProviderAuthError as no:
             log.warning("league_copy_refused", league_id=known.league_id, team_id=sign_in.team_id,
-                        status_code=refused.status_code)
+                        status_code=no.status_code)
+            refused[sign_in.team_id] = False
+        else:
+            return replace(reading, readers={**reading.readers, **refused})
     raise LeagueUnreadable(f"ESPN refused all {len(known.sign_ins)} sign-ins for league {known.league_id}")
 
 
 def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor) -> Reading:
-    def ask(views: Iterable[str], period: Optional[int] = None, *, who: SignIn = sign_in, **how) -> LeagueAnswer:
-        return espn.ask_league(known.espn_id, who.espn_s2, who.swid, known.season, tuple(views), period, **how)
+    def ask(views: Iterable[str], period: Optional[int] = None, **how) -> LeagueAnswer:
+        return espn.ask_league(known.espn_id, sign_in.espn_s2, sign_in.swid, known.season, tuple(views), period, **how)
 
     def reads(other: SignIn) -> Optional[bool]:
-        """Whether this sign-in reads the league too; None when ESPN didn't say. It holds nothing else up."""
+        """Whether this sign-in reads the league too; None when ESPN didn't say. The look waits for it, so it is
+        asked once: the next look asks again."""
         try:
-            ask(READER_VIEWS, who=other)
+            espn.ask_league_once(known.espn_id, other.espn_s2, other.swid, known.season, READER_VIEWS)
         except ProviderAuthError:
             return False
         except (RetryableError, ClientError, CircuitBreakerError) as unanswered:

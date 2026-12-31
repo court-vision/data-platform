@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import date, datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 from freezegun import freeze_time
@@ -469,6 +470,21 @@ def test_every_account_whose_own_sign_in_reads_the_league_may_see_the_copy(espn)
     assert readers(league, NOW + timedelta(minutes=15)) == {1, 3} and kept(league).version == 1
 
 
+def test_a_sign_in_that_a_look_was_refused_with_may_not_see_it_from_then_on(espn):
+    espn.members = {"two"}
+    league = a_league(member(1, "one"), member(2, "two"))
+    look(league)
+    assert readers(league, NOW) == {2}              # ESPN refused the first in the very look
+    espn.members = {"one", "two"}
+    look(league, NOW + timedelta(minutes=10))
+    assert readers(league, NOW + timedelta(minutes=10)) == {1, 2} and kept(league).read_as_team_id == 2
+    look(league, NOW + timedelta(minutes=20))
+    espn.members = {"one"}                          # the one it is read with ends, minutes after a yes
+    LeagueReader.insert(team=2, league=league, reads=True, asked_at=NOW + timedelta(minutes=20)).execute()
+    look(league, NOW + timedelta(minutes=21))
+    assert kept(league).read_as_team_id == 1 and readers(league, NOW + timedelta(minutes=21)) == {1}
+
+
 def test_an_answer_about_a_sign_in_holds_for_an_hour(espn):
     league = a_league(member(1), member(2))
     look(league)
@@ -493,8 +509,11 @@ def test_espn_not_answering_about_another_sign_in_holds_nothing_up(espn, monkeyp
         return answers(league_id, espn_s2, *rest, **how)
 
     monkeypatch.setattr(espn, "ask_league", slow_about_the_second)
+    once = Mock(wraps=espn.ask_league_once)
+    monkeypatch.setattr(espn, "ask_league_once", once)
     look(league)
     assert kept(league).version == 1 and readers(league, NOW) == {1}
+    assert once.call_count == 1                     # and not a second time while the look waits
     monkeypatch.setattr(espn, "ask_league", answers)
     look(league, NOW + timedelta(seconds=10))       # it is asked again with the next look
     assert readers(league, NOW + timedelta(seconds=10)) == {1, 2}

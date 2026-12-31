@@ -1,6 +1,5 @@
 """The questions about a league go to ESPN over connections that stay open, each with its own sign-in alone."""
 
-import inspect
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -72,9 +71,8 @@ def test_one_connection_serves_them_all_and_no_sign_in_goes_with_the_next(server
 
 
 def answers(monkeypatch, handler) -> None:
-    """ESPN answers this way, and a question that failed isn't asked again."""
+    """ESPN answers this way."""
     monkeypatch.setattr(espn, "_leagues", espn.leagues_client(httpx.MockTransport(handler)))
-    monkeypatch.setattr(ESPNExtractor, "ask_league", inspect.unwrap(ESPNExtractor.ask_league))
 
 
 def raises(error: Exception):
@@ -94,5 +92,5 @@ def raises(error: Exception):
 def test_whatever_keeps_espn_from_answering_is_an_error_its_callers_know(monkeypatch, handler, error, status):
     answers(monkeypatch, handler)
     with pytest.raises(error) as failed:
-        ESPNExtractor().ask_league(555, "mine", "{1}", 2027, ("mTeam",))
+        ESPNExtractor().ask_league_once(555, "mine", "{1}", 2027, ("mTeam",))
     assert getattr(failed.value, "status_code", None) == status
