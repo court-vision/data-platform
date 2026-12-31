@@ -65,8 +65,12 @@ from cv_core.resilience import NetworkError, ServerError
 from core.settings import settings
 from utils.nba_cdn import nba_cdn_headers
 
-# curl_cffi 0.7.x supports impersonation targets up to "chrome124".
+# The browser whose TLS and HTTP/2 a request is made to look like. curl_cffi knows newer ones too: this is the one both
+# hosts are known to accept with the headers of `utils.nba_cdn`, so a change of it is tried against them first.
 IMPERSONATE = "chrome124"
+# A redirect is followed, but never to an inside address: loopback, a private network, a cloud's metadata. Without
+# this curl_cffi follows it there, in every version (CVE-2026-33752: 0.15 only brought the word for it).
+REDIRECTS = "safe"
 
 STATS_HOST = "stats.nba.com"
 # Requests per send_api_request call for a stats.nba.com response that is a
@@ -111,6 +115,15 @@ CDN_KEPT = 16
 # keeps reusing the same warm connections rather than cycling through cold ones.
 _kept: dict[str | None, list] = {}
 _kept_lock = threading.Lock()
+
+
+def _shape(proxy_url: str | None) -> dict:
+    """What every request here is sent with, whichever host it is for."""
+    return {
+        "impersonate": IMPERSONATE,
+        "allow_redirects": REDIRECTS,
+        "proxies": {"http": proxy_url, "https": proxy_url} if proxy_url else None,
+    }
 
 
 def _new_session():
@@ -210,8 +223,7 @@ def get_cdn_file(url: str, *, proxy_url: str | None, headers: dict[str, str], ti
         timeout=timeout,
         endpoint=urlsplit(url).path.rsplit("/", 1)[-1],
         headers={**nba_cdn_headers(CDN_HOST), **headers},
-        impersonate=IMPERSONATE,
-        proxies={"http": proxy_url, "https": proxy_url} if proxy_url else None,
+        **_shape(proxy_url),
     )
 
 
@@ -269,7 +281,6 @@ def browser_impersonation_request(
     clean_params = {k: v for k, v in parameters.items() if v is not None}
 
     proxy_url = proxy or settings.nba_api_proxy_url
-    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
 
     host = urlsplit(base_url).netloc
     is_stats = host == STATS_HOST
@@ -281,12 +292,7 @@ def browser_impersonation_request(
     failure = None
 
     for attempt in range(1, attempts + 1):
-        request = dict(
-            params=clean_params,
-            headers=request_headers,
-            impersonate=IMPERSONATE,
-            proxies=proxies,
-        )
+        request = dict(params=clean_params, headers=request_headers, **_shape(proxy_url))
         try:
             if is_cdn:
                 response = _cdn_get(

@@ -21,6 +21,7 @@ connection (`TestTheSecondAsk`): the proxy's entry nodes go silent now and then.
 import json
 import threading
 from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from circuitbreaker import CircuitBreakerMonitor
@@ -586,6 +587,54 @@ class TestThroughTheExtractor:
         # Two requests per attempt, not four: 3 x 20 s plus with_retry's 2 s + 4 s.
         assert len(stats.urls) == 2 * settings.retry_max_attempts
         assert stats.elapsed == 3 * patches.STATS_BUDGET + 6
+
+
+
+class TestRedirects:
+    """An answer that sends the reader to an inside address is not followed (CVE-2026-33752), on the real curl_cffi and
+    a server of this machine. The first address may be an inside one, or there would be nothing to try it on."""
+
+    @pytest.fixture
+    def server(self):
+        """What it was asked for; it sends every reader on to /secret, on itself."""
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path.split("?")[0])
+                inside = self.path == "/secret"
+                self.send_response(200 if inside else 302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/secret")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format, *args): ...
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            httpd.asked = asked
+            httpd.address = f"http://127.0.0.1:{httpd.server_port}"
+            yield httpd
+            httpd.shutdown()
+        patches.close_kept_sessions()
+
+    @pytest.mark.parametrize("kept", [True, False])
+    def test_a_file_of_the_cdn(self, server, monkeypatch, kept):
+        monkeypatch.setattr(patches.settings, "nba_cdn_keep_connections", kept)
+
+        with pytest.raises(patches.requests.exceptions.ConnectionError, match="internal IP"):
+            patches.get_cdn_file(f"{server.address}/plays.json", proxy_url=None, headers={}, timeout=5)
+
+        assert server.asked == ["/plays.json"] * 2          # no answer that can be read: asked again, as any broken request
+
+    def test_a_call_of_nba_api(self, server, monkeypatch):
+        monkeypatch.setattr(patches.settings, "nba_api_proxy_url", None)
+        monkeypatch.setattr(NBAStatsHTTP, "base_url", server.address + "/{endpoint}")
+
+        with pytest.raises(patches.requests.exceptions.ConnectionError, match="internal IP"):
+            _send()
+
+        assert server.asked == ["/playerindex"]
 
 
 LOG_BODY = json.dumps({
