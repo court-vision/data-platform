@@ -101,14 +101,15 @@ export function rangeMs(range: TimelineRange): number {
   return range.hours * HOUR_MS
 }
 
-/** gofer's jobs in display order. The batch three always get a lane;
+/** gofer's jobs in display order. The two every game night needs always get a lane;
  * the rest appear when they have fired inside the window. */
 export const LANES = [
-  "pre-game", "live-stats", "post-game", "live-games", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
-  "availability", "late-scratch", "news", "news-claims", "scheduled-pickups", "stream-lanes", "dime-checkins", "dime-asks",
+  "live-stats", "post-game", "live-games", "day-turn", "daily-rankings", "engine-rerun", "night-prices", "data-quality",
+  "availability", "late-scratch", "news", "news-claims", "came-in", "team-looks", "scheduled-pickups", "stream-lanes",
+  "dime-checkins", "dime-asks",
   "player-profiles", "schedule-sync", "playoffs", "preseason-market", "metrics-morning", "metrics-clean-up",
 ] as const
-export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["pre-game", "live-stats", "post-game"])
+export const ALWAYS_SHOWN: ReadonlySet<string> = new Set(["live-stats", "post-game"])
 
 export type RunTone = "success" | "failure" | "retried"
 
@@ -142,7 +143,7 @@ export interface Lane {
   count: number
 }
 
-/** The jobs with a mark in the window, and the three that always have a lane. `columnMs` is how wide a column is. */
+/** The jobs with a mark in the window, and the two that always have a lane. `columnMs` is how wide a column is. */
 export function buildLanes(columns: readonly Column[], columnMs: number, now: number, windowMs = WINDOW_MS): Lane[] {
   const byJob = new Map<string, Lane>()
   for (const column of columns) {

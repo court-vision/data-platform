@@ -36,7 +36,7 @@ from pipelines.extractors.nba_api import NBAApiExtractor
 from pipelines.gates import POST_GAME_RETRY
 from schemas.common import ApiStatus
 from schemas.flows import Look, LookAnswer, NightMemory
-from services import morning_flow, post_game, schedule_change
+from services import flow_timers, morning_flow, post_game, schedule_change
 from services.cut_runs import close_cut_runs
 from services.espn_watermark import probe_espn_watermark
 
@@ -147,7 +147,8 @@ async def _schedule(answer: LookAnswer) -> LookAnswer:
         return answer
     return answer.model_copy(update={
         "reprice": True,
-        "timed": [*answer.timed, *await run_in_db_thread(schedule_change.follows, now)],
+        "timed": [*answer.timed, *await run_in_db_thread(flow_timers.on_the_schedule, now)],
+        "came_in": schedule_change.TOLD,
         "night": answer.night.model_copy(update={"schedule": found.mark}),
     })
 

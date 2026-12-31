@@ -59,10 +59,10 @@ describe("runTone", () => {
 })
 
 describe("buildLanes", () => {
-  test("the batch jobs always have a lane, in order; other known jobs only with runs; one this UI doesn't know last", () => {
-    expect(buildLanes([], COLUMN_MS, now).map((lane) => lane.job)).toEqual(["pre-game", "live-stats", "post-game"])
+  test("a game night's jobs always have a lane, in order; other known jobs only with runs; one this UI doesn't know last", () => {
+    expect(buildLanes([], COLUMN_MS, now).map((lane) => lane.job)).toEqual(["live-stats", "post-game"])
     const more = ["alert-test", "playoffs"].map((job) => column("2026-09-24T15:00:00Z", { job }))
-    expect(buildLanes(more, COLUMN_MS, now).map((lane) => lane.job)).toEqual(["pre-game", "live-stats", "post-game", "playoffs", "alert-test"])
+    expect(buildLanes(more, COLUMN_MS, now).map((lane) => lane.job)).toEqual(["live-stats", "post-game", "playoffs", "alert-test"])
   })
 
   test("a lone run keeps its own moment, and a group has its column's centre", () => {

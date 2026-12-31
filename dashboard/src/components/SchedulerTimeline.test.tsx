@@ -27,12 +27,12 @@ const markOf = (of: Column) => buildLanes([of], columnMs(RANGES[0]), now).find((
 
 describe("SchedulerTimeline", () => {
   test("a column is one mark that says what it holds, and the block counts every run", () => {
-    const html = render([POLLS, column("2026-09-24T15:00:00Z", { job: "post-game" })])
+    const html = render([POLLS, column("2026-09-24T15:00:00Z", { job: "news" })])
     expect(html).toContain('aria-label="live-stats: 45 runs, 8 failed, from Sep 24, 12:00:00 PM CT to Sep 24, 12:02:00 PM CT"')
     expect(html).toMatch(/data-runs="45" data-tone="failure"/)
     expect(html).toContain(">46</span>")
     expect(html).toContain("last 6 hours")
-    expect(html.match(/no runs in window/g)).toHaveLength(1) // pre-game's
+    expect(html.match(/no runs in window/g)).toHaveLength(1) // post-game's
   })
 
   test("a lone run is its own dot", () => {

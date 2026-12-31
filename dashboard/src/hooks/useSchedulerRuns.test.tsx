@@ -80,7 +80,7 @@ describe("askScheduler", () => {
 
 describe("the runs behind a mark", () => {
   const first = "2026-09-24T17:00:00.000001Z", last = "2026-09-24T17:02:00.123456Z"
-  const mark = { ...buildLanes([{ job: "news", at: Date.parse(first), runs: 40, failed: 7, retried: 1, first, last }], 225_000, now)[3].marks[0] }
+  const mark = { ...buildLanes([{ job: "news", at: Date.parse(first), runs: 40, failed: 7, retried: 1, first, last }], 225_000, now).at(-1)!.marks[0] }
   const point = (id: string, at: string) => ({ id, at, service: "clock", metric: "job.run", subject: "news", outcome: "ok" as const, stands_for: 1 })
   const ask = (of: typeof mark) => new QueryClient().fetchQuery(markRunsQuery(of))
 
@@ -118,7 +118,7 @@ describe("schedulerWindow", () => {
     const html = renderToStaticMarkup(<SchedulerTimeline now={now} range={parseRange("7d")} {...shown} />)
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain(">…</span>") // the count is not known yet
-    expect(html.match(/loading…/g)).toHaveLength(3)
+    expect(html.match(/loading…/g)).toHaveLength(2)
     expect(html).not.toContain("data-runs=")
   })
 

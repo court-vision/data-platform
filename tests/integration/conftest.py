@@ -53,12 +53,11 @@ def engine(monkeypatch):
 
 
 @pytest.fixture
-def late_scratches(integration_db, monkeypatch):
+def late_scratches(integration_db):
     """What the availability source's look passes on to the late-scratch swap (services/source_flow.py), whoever
     wrote it: ask it with the time of the look (UTC), and it answers with what is new since it was last asked."""
     from services import source_flow
 
-    monkeypatch.setattr(source_flow, "_heard_verdicts", lambda scratches: [])       # Dime's teams: test_source_flow.py
     (began,), = db.execute_sql("SELECT clock_timestamp()").fetchall()
     mark = began.isoformat()                                    # the database's clock is never frozen
 
@@ -73,7 +72,7 @@ def late_scratches(integration_db, monkeypatch):
 
 
 class Teams:
-    """The accounts' teams: what is switched on for each, and whom Dime has on a roster."""
+    """The accounts' teams: what is switched on for each."""
 
     def add(self, team_id: int, *, account: dict | None = None, provider: str = "espn", sport: str = "nba", **own) -> int:
         """A team with an account of its own. `account` and `own` are the notification settings of the two."""
@@ -83,17 +82,6 @@ class Teams:
         NotificationPreference.create(user=team_id, **{"lineup_alerts_enabled": False, **(account or {})})
         if own:
             NotificationTeamPreference.create(user=team_id, team_id=team_id, **own)
-        return team_id
-
-    def dime(self, team_id: int, *players: int, paused: bool = False, listens: bool = True) -> int:
-        """Dime runs a team, and last read these players on it."""
-        self.add(team_id)
-        db.execute_sql(
-            "INSERT INTO usr.autopilot (team_id, user_id, paused_at, paused_by, ai_rows) VALUES (%s, %s, %s, %s, %s)",
-            (team_id, team_id, datetime(2026, 1, 1) if paused else None, "user" if paused else None,
-             ["late_scratch"] if listens else []))
-        for player in players:
-            db.execute_sql("INSERT INTO usr.autopilot_rosters (team_id, player_id) VALUES (%s, %s)", (team_id, player))
         return team_id
 
     def settle(self, team_id: int, kind: str, day: date, status: str = "sent") -> None:

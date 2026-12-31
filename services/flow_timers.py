@@ -3,8 +3,8 @@ Every time this service's flows hold, as the database has it: what the flows ser
 once a day after that, to set the ones it doesn't hold (Restate's storage lost, a job that is new, a word that
 never arrived). Nothing is listed that has nothing to come back for. Blocking DB, but for `timers`.
 
-The sources aren't here: gofer's clock is what has them read. Whether the leagues are kept yet is the flows
-service's to say: it leaves their times alone while they aren't.
+A team's times aren't here: the backend lists those. The sources aren't either: gofer's clock is what has them
+read. Whether the leagues are kept yet is the flows service's to say: it leaves their times alone while they aren't.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from db.models.nba.pipeline_batch import PipelineBatch
 from pipelines import news_claims
 from pipelines.game_history import GameHistoryPipeline
 from schemas.flows import Timer, Timers
-from services import calendar_looks, league_flow, morning_flow, post_game, pre_game_flow
+from services import calendar_looks, league_flow, morning_flow, post_game
 
 # The one news reader there is
 NEWS_READER = "nba"
@@ -38,7 +38,6 @@ def _all(now: datetime) -> list[Timer]:
         _calendar("data-quality", calendar_looks.next_quality_look(now)),
         _calendar("preseason-market", calendar_looks.next_preseason_look(now)),
         _calendar("playoffs", calendar_looks.next_playoffs_look(last_regular_night(), now)),
-        *_pre_game(now),
         *news_to_read(now),
         *_night(day - timedelta(days=1), now),
         *day_timers(day, now),
@@ -54,10 +53,10 @@ def day_timers(day: date, now: datetime) -> list[Timer]:
 
 
 def on_the_schedule(now: datetime) -> list[Timer]:
-    """The times that a change to the NBA's schedule can move. A night whose looks have begun has its own."""
+    """This service's times that a change to the NBA's schedule can move. A night whose looks have begun has its own."""
     day = fantasy_day(now)
     tonight = [] if PipelineBatch.started("post_game", day) else _night(day, now)
-    return [_calendar("day-turn", next_day_turn(now)), *tonight, *_pre_game(now)]
+    return [_calendar("day-turn", next_day_turn(now)), *tonight]
 
 
 def news_to_read(now: datetime) -> list[Timer]:
@@ -65,11 +64,6 @@ def news_to_read(now: datetime) -> list[Timer]:
     holding off after a refusal."""
     at = news_claims.held_until(now) or now
     return [Timer(object="NewsReader", key=NEWS_READER, due_at=at)] if news_claims.idle_reason(at) is None else []
-
-
-def _pre_game(now: datetime) -> list[Timer]:
-    at = pre_game_flow.next_due(now)
-    return [_calendar("pre-game", at)] if at is not None else []
 
 
 def _night(night: date, now: datetime) -> list[Timer]:
