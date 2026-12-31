@@ -51,7 +51,7 @@ SHEET = {
         "game_id": "g1", "game_date": "2026-03-04", "game_status": 2, "period": 2,
         "game_clock": "PT07M12.00S", "fpts": 24, "pts": 12, "reb": 6, "ast": 1, "stl": 0,
         "blk": 3, "tov": 1, "min": 14, "fgm": 5, "fga": 8, "fg3m": 1, "fg3a": 3, "ftm": 1,
-        "fta": 2, "last_updated": "2026-03-05T01:00:01.100000",
+        "fta": 2, "on_court": True, "last_updated": "2026-03-05T01:00:01.100000",
     }],
 }
 
