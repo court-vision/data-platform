@@ -21,6 +21,7 @@ connection (`TestTheSecondAsk`): the proxy's entry nodes go silent now and then.
 import json
 import threading
 from datetime import date
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -596,15 +597,17 @@ class TestRedirects:
 
     @pytest.fixture
     def server(self):
-        """What it was asked for; it sends every reader on to /secret, on itself."""
+        """What it was asked for. It answers /fine and /secret, and sends every other reader on to /secret, on itself."""
         asked = []
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"          # its connections are kept
+
             def do_GET(self):
-                asked.append(self.path.split("?")[0])
-                inside = self.path == "/secret"
-                self.send_response(200 if inside else 302)
-                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/secret")
+                path = self.path.split("?")[0]
+                asked.append(path)
+                self.send_response(200 if path in ("/fine", "/secret") else 302)
+                self.send_header("Location", f"{self.server.sends_to}:{self.server.server_port}/secret")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -618,20 +621,31 @@ class TestRedirects:
             httpd.shutdown()
         patches.close_kept_sessions()
 
+    # Over http wherever it leads (curl_cffi's own list of inside addresses lacks 0.0.0.0), over https by the address.
+    @pytest.mark.parametrize(("sends_to", "refusal", "asks"), [
+        ("http://127.0.0.1", patches.requests.exceptions.InvalidSchema, 1),
+        ("http://0.0.0.0", patches.requests.exceptions.InvalidSchema, 1),
+        ("https://127.0.0.1", patches.requests.exceptions.ConnectionError, 2),          # no answer, so asked again
+    ])
     @pytest.mark.parametrize("kept", [True, False])
-    def test_a_file_of_the_cdn(self, server, monkeypatch, kept):
+    def test_a_file_of_the_cdn(self, server, monkeypatch, kept, sends_to, refusal, asks):
         monkeypatch.setattr(patches.settings, "nba_cdn_keep_connections", kept)
+        server.sends_to = sends_to
+        read = partial(patches.get_cdn_file, proxy_url=None, headers={}, timeout=5)
 
-        with pytest.raises(patches.requests.exceptions.ConnectionError, match="internal IP"):
-            patches.get_cdn_file(f"{server.address}/plays.json", proxy_url=None, headers={}, timeout=5)
+        assert read(f"{server.address}/fine").status_code == 200          # a kept connection's later request is held to it too
+        with pytest.raises(refusal, match="internal IP|in redirect"):
+            read(f"{server.address}/plays.json")
 
-        assert server.asked == ["/plays.json"] * 2          # no answer that can be read: asked again, as any broken request
+        assert server.asked == ["/fine"] + ["/plays.json"] * asks
 
-    def test_a_call_of_nba_api(self, server, monkeypatch):
+    @pytest.mark.parametrize("sends_to", ["http://0.0.0.0", "https://127.0.0.1"])
+    def test_a_call_of_nba_api(self, server, monkeypatch, sends_to):
         monkeypatch.setattr(patches.settings, "nba_api_proxy_url", None)
         monkeypatch.setattr(NBAStatsHTTP, "base_url", server.address + "/{endpoint}")
+        server.sends_to = sends_to
 
-        with pytest.raises(patches.requests.exceptions.ConnectionError, match="internal IP"):
+        with pytest.raises(patches.requests.exceptions.RequestException, match="internal IP|in redirect"):
             _send()
 
         assert server.asked == ["/playerindex"]

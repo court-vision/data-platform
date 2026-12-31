@@ -57,7 +57,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from curl_cffi import requests  # noqa: TID251 the NBA's client
+from curl_cffi import CurlOpt, requests  # noqa: TID251 the NBA's client
 from nba_api.library.http import NBAHTTP  # noqa: TID251 the NBA's client
 
 from cv_core.logging import get_logger
@@ -71,6 +71,9 @@ IMPERSONATE = "chrome124"
 # A redirect is followed, but never to an inside address: loopback, a private network, a cloud's metadata. Without
 # this curl_cffi follows it there, in every version (CVE-2026-33752: 0.15 only brought the word for it).
 REDIRECTS = "safe"
+# And only to https. The word goes by a list that lacks some inside addresses (0.0.0.0 is this machine too), but no
+# service in here has a certificate for its address.
+REDIRECTS_OVER = {CurlOpt.REDIR_PROTOCOLS_STR: b"https"}
 
 STATS_HOST = "stats.nba.com"
 # Requests per send_api_request call for a stats.nba.com response that is a
@@ -88,8 +91,8 @@ CDN_HOST = "cdn.nba.com"
 # tunnel and TLS; 0.3-0.9 s as a rule), and the seconds its first ask then gets
 # to be answered. A live file answers in well under a second: on 2026-11-11 a
 # whole night's box scores, read together, took 0.4 s at the median. libcurl
-# gives the first of several addresses half the connect time, so an entry node
-# that does not answer costs 2 s where it cost 15.
+# tries the next of several addresses after 0.2 s, so an entry node that does
+# not answer costs no more than that (with curl_cffi 0.7.4 it was half of this).
 CDN_CONNECT_TIMEOUT = 4.0
 CDN_ANSWER_TIMEOUT = 3.0
 # With less than this left of the caller's timeout, no second ask is made.
@@ -128,7 +131,12 @@ def _shape(proxy_url: str | None) -> dict:
 
 def _new_session():
     """A session with one curl handle of its own (not one per thread: `_kept_get` hands it to one request at a time)."""
-    return requests.Session(use_thread_local_curl=False)
+    return requests.Session(use_thread_local_curl=False, curl_options=REDIRECTS_OVER)
+
+
+def _single_get(url: str, **kwargs):
+    """GET `url` on a connection of its own."""
+    return requests.get(url, curl_options=REDIRECTS_OVER, **kwargs)
 
 
 def _close(session) -> None:
@@ -192,7 +200,7 @@ def _cdn_get(url: str, proxy_url: str | None, kept: bool, timeout: float, endpoi
     def ask(seconds: float, fresh: bool):
         if kept:
             return _kept_get(url, proxy_url, fresh=fresh, timeout=_cdn_timeout(seconds), **kwargs)
-        return requests.get(url, timeout=_cdn_timeout(seconds), **kwargs)
+        return _single_get(url, timeout=_cdn_timeout(seconds), **kwargs)
 
     started = time.monotonic()
     try:
@@ -304,7 +312,7 @@ def browser_impersonation_request(
                     **request,
                 )
             else:
-                response = requests.get(base_url, timeout=request_timeout, **request)
+                response = _single_get(base_url, timeout=request_timeout, **request)
         except requests.exceptions.Timeout as e:
             if failure is None:
                 raise
