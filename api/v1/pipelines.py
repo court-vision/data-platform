@@ -595,8 +595,6 @@ async def trigger_live_stats(_: str = Security(verify_pipeline_token)) -> LiveSt
     Read tonight's NBA games that have begun or are about to: a read by hand.
 
     The live loop is gofer's clock, which names its games (api/v1/live_games.py).
-    A clock from before it did calls this one, every 5 seconds and every 15 after
-    an answer that says `quiet`.
     """
     return await read_live_games(await run_in_db_thread(live_games.due, datetime.now(timezone.utc)))
 
