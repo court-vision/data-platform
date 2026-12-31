@@ -57,7 +57,7 @@ def test_a_look_answers_what_the_flows_service_goes_by(doc):
     assert answer["properties"]["heard"]["deprecated"]          # whose players they are is the backend's to say
     steps = {path for path in doc["paths"] if path.startswith("/v1/internal/flows/")}
     assert steps == {f"/v1/internal/flows/{step}" for step in
-                     ("nights/{night}/look", "mornings/{day}/look", "calendar/{job}/look", "sources/{source}/look",
+                     ("nights/{night}/look", "mornings/{day}/look", "plans/{plan}/{day}/read", "plans/{plan}/{day}/run", "calendar/{job}/look", "sources/{source}/look",
                       "leagues/{league}/look", "news-reader/look", "timers")}
 
 

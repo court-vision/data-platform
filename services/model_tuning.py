@@ -32,8 +32,6 @@ from services import model_versions
 from services.model_scores import findings, stored_nights
 
 REFIT, TRIAL = "model_refit", "model_trial"
-# What a run that nobody pressed is started with: it looks once more whether it is due, under its lock
-UNASKED = {"unasked": True}
 
 # Nights since the newest refit before the next: four weeks of games move the numbers by little, and a
 # finding is read off four weeks too, so half of them can already say a refit did not mend it.
@@ -43,10 +41,11 @@ FINDING_NIGHTS = 14
 log = get_logger("model_tuning")
 
 
-def next_run(since: datetime) -> Optional[str]:
+def next_run(since: Optional[datetime] = None) -> Optional[str]:
     """The pipeline that has work this morning, by name; none when neither has, or when one has run
-    since the morning began (`since`, UTC). Blocking: the database, and the engine for its file."""
-    if any(PipelineRun.count_since(name, since.astimezone(timezone.utc).replace(tzinfo=None)) for name in (REFIT, TRIAL)):
+    since the morning began (`since`, UTC, for who doesn't know it otherwise). Blocking: the database,
+    and the engine for its file."""
+    if since is not None and any(PipelineRun.count_since(name, since.astimezone(timezone.utc).replace(tzinfo=None)) for name in (REFIT, TRIAL)):
         return None
     if not ModelVersion.table_exists():
         return None                             # the backend's migration 0086 has not been applied yet

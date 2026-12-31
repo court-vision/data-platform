@@ -18,7 +18,7 @@ from pipelines import model_refit
 from pipelines.model_refit import ModelRefitPipeline
 from schemas.common import ApiStatus
 from services import model_versions
-from services.model_tuning import UNASKED
+from pipelines.context import UNASKED
 from services.model_versions import NoSuchVersion, NotNow
 from tests.features_fakes import StandIn
 from tests.schema import without

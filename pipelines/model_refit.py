@@ -51,6 +51,7 @@ class ModelRefitPipeline(BasePipeline):
         description="The pricing model's numbers fitted again on past seasons, and whether they may go live",
         target_table="nba.model_versions",
         category=PipelineCategory.SCHEDULED,
+        tries=1,        # slow, and asked for again after the next morning's scores
         trigger_slug="model-refit",
         timeout_seconds=1200,
     )

@@ -402,6 +402,8 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 |---|---|---|
 | `POST` | `/v1/internal/flows/nights/{night}/look` | A game night: the next `POST_GAME` pipeline that is due, or the time one is, or the night's close with its sweep (`services/night_flow.py`). First asked when live stats says the night is over, and at the window's estimated opening if it never does |
 | `POST` | `/v1/internal/flows/mornings/{day}/look` | A day's rankings: the projection and boards, then the scores of the nights since, then the analyst (`services/morning_flow.py`). First asked at the day turn, and again when the night's game logs are stored |
+| `POST` | `/v1/internal/flows/plans/{plan}/{day}/read` | What a night (`plan` is `night`, `day` the game night) or a morning (`morning`) has to run: its pipelines, each with the ones it comes after, the hour from which it goes ahead without them, the hour its source has it, and its own tries; or when to ask, while the games are on (`services/plans.py`) |
+| `POST` | `/v1/internal/flows/plans/{plan}/{day}/run` | One of those pipelines, run now, and how it went in one word: `done`, `not_ready` (its source doesn't have it yet, with a time when it knows one), `failed` or `busy`. A `done` with a time stored what there was and has more then. When it is run again is gofer's to say |
 | `POST` | `/v1/internal/flows/calendar/{job}/look` | `day-turn` (3:05 AM ET: the engine prices the new day, and the day's morning and night get their times), `data-quality` (7 AM ET), `preseason-market`, `playoffs` (`services/calendar_flow.py`). `pre-game` does nothing any more: a team's daily actions and lineup are the backend's, a team at a time |
 | `POST` | `/v1/internal/flows/sources/{source}/look` | An outside source on gofer's beat (`availability`, `news`, `profiles`, `schedule`): its pipeline runs, and the answer is everything in the tables that changed since the last look, whoever wrote it (live stats, a news claim, a run by hand): whether the engine prices again, the late scratches, the news reader's time, after a moved game this service's times that rest on a tip-off, and `came_in`, which the flows take to the backend: the verdicts, the news about players and that the schedule moved. Whose teams that is about is the backend's to say. The answer's `mark` says how far it has passed on, and comes back with the next look (`services/source_flow.py`) |
 | `POST` | `/v1/internal/flows/leagues/{league}/look` | A fantasy league that somebody here has a team in, by its id: ESPN is asked whether it has changed since our copy of it (nearly always an empty answer), and what has is stored: one read for every team in the league (`league.league_copies`, and each fantasy day's rosters in `league.league_copy_days`) and one for its free agents. The answer says when to ask again (in seconds while somebody has the league open) and which version our copy is at, which the flows hand to the live wire for the open pages. With `asked_at`, a page has been waiting since then to draw the league: only what it needs is asked for (the league, its free agents and the next day's rosters), and nothing is if the league has been asked about since. Every half hour a day of the copy is held against a live read, and a difference is logged as `league_copy_off` and fails the metric `league.copy`, which also alerts once no league has been looked at for three hours (`services/league_flow.py`, `services/league_copy.py`) |
@@ -550,6 +552,22 @@ class MyPipeline(BasePipeline):
 | `PRE_GAME` | By hand only: a team's daily actions and lineup are the backend's | none (`team-looks` are the backend's) |
 | `LIVE` | Every 5 s for each game, from half an hour before its tip until it is stored | `live-stats`, on gofer's `clock` |
 | `SCHEDULED` | Its own time or beat (`cron_job` in its config) | the Morning, Calendar, Source and news-reader flows |
+
+### Plans
+
+A night's and a morning's pipelines as a list, which gofer's `Plan` runs through (its README, "Plans"). What a pipeline needs is in its config, and nothing else in this service orders, times or counts it:
+
+| Field | What it says |
+|---|---|
+| `plan` | whose list it is on: `POST_GAME` pipelines are the night's by themselves, a morning's say so |
+| `depends_on` | the pipelines of the same list that it comes after |
+| `without_them_at_et` | from then on it goes ahead without them |
+| `earliest_run_time_cst` | the hour its source has the night's data |
+| `tries`, `retry_minutes` | when it may fail only so often, or is to rest longer than usual after a failure |
+| `reprices`, `moves_games` | what follows from a run: the pricing engine prices again; the games' times are read again if one moved |
+| `only_now` | its source has no past (ownership, the season's totals), so it isn't run for a night once the next games have begun |
+
+Whether its source has the night's data yet is the pipeline's own to say, by raising `DataNotReady` when it is run by a plan (`ctx.unasked`): `daily_matchup_scores` asks ESPN which scoring period it has closed, `live_projection` waits for the box scores. Nothing of a plan is stored here: a run by hand and a backfill never count for one.
 
 ### Self-Gating
 

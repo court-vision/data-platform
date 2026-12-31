@@ -146,6 +146,7 @@ class GameSchedulePipeline(BasePipeline):
         description="Fetches NBA game schedule and results",
         target_table="nba.games",
         category=PipelineCategory.POST_GAME,
+        moves_games=True,
         trigger_slug="game-schedule",
     )
 

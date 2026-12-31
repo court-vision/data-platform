@@ -38,6 +38,7 @@ from pipelines import (
 )
 from pipelines.availability import Due as AvailabilityDue, due_now as availability_due_now
 from pipelines.config import PipelineCategory
+from pipelines.context import UNASKED
 from pipelines.daily_rankings import (
     WAIT_UNTIL_HOUR_ET as DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET,
     now_eastern as daily_rankings_now,
@@ -1388,7 +1389,7 @@ async def _score_and_tune() -> None:
     morning = fantasy_day_start(fantasy_day())
     await run_pipeline("model_score")
     if (name := await run_in_db_thread(model_tuning.next_run, morning)) is not None:
-        await _tune(name, options=model_tuning.UNASKED)
+        await _tune(name, options=UNASKED)
 
 
 async def _tune(name: str, options: Optional[dict] = None) -> PipelineResult:

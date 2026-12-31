@@ -46,6 +46,7 @@ class ModelTrialPipeline(BasePipeline):
         description="A refit of the pricing model beside the live numbers on new games: after a week it goes live, or never",
         target_table="nba.model_versions",
         category=PipelineCategory.SCHEDULED,
+        tries=1,        # slow, and asked for again after the next morning's scores
         trigger_slug="model-trial",
         timeout_seconds=300,
     )
