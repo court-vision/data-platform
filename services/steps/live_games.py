@@ -183,6 +183,5 @@ def held_to_tonight(now: datetime, game_ids: Iterable[str]) -> Asked:
 
 
 def due(now: datetime, lead: timedelta = timedelta(minutes=30)) -> list[str]:
-    """Tonight's games that have begun or are about to, for a call that names none: one made by hand, and a
-    clock from before it named them."""
+    """Tonight's games that have begun or are about to, for a call by hand, which names none."""
     return [game_id for game_id, (_, at) in planned([nba_date_et(now)]).items() if at - lead <= now]

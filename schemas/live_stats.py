@@ -177,8 +177,6 @@ class LiveStatsData(Message):
     """How each game of tonight stands now, and any other that was asked for. One that was asked for and isn't here
     is no game of tonight's or of a day to come: it isn't asked for again. Null when that, or the night they
     make up, could not be read: ask again."""
-    quiet: Annotated[bool, Field(deprecated=True)] = False
-    """Nothing was read: for a clock from before it named its games, which then asks every 15 s instead of every 5."""
     sheet: Optional[LiveSheet] = None
     """the night as this run left it; null when nothing ran, or when it could not be read back"""
     plays_due: Optional[list[NbaGameId]] = None
