@@ -21,6 +21,7 @@ from schemas.flows import LeagueAt, Look
 from services.facts import league_copy
 from services.checks import league_copy_check
 from services.steps import league_flow
+from sources.espn import LeagueAnswer
 from tests.espn_league import EspnLeague
 
 pytestmark = pytest.mark.integration
@@ -164,6 +165,27 @@ def test_the_days_ahead_are_asked_about_a_moment_after_a_move(league, espn):
     at += timedelta(seconds=8)
     assert look(league, at).due_at == at + timedelta(minutes=15)
     assert lineup(league, 69)[3][0] == 11 and copies.ahead(league, range(66, 90), 1).keys() == {*range(67, 81)}
+
+
+def test_a_move_for_tomorrow_that_only_the_league_told_of_is_there_with_the_next_look(league, espn, monkeypatch):
+    """The look can fall into the moment in which ESPN has the move and its answer about tomorrow doesn't yet."""
+    look(league)
+    espn.set_lineup(1, {3: 11}, 67)
+    ask = espn.ask_league
+
+    def trailing(*args, **how):
+        answer = ask(*args, **how)
+        return LeagueAnswer(payload=None, etag=how["etag"]) if args[5:] == (67,) else answer
+
+    monkeypatch.setattr(espn, "ask_league", trailing)
+    look(league, NOW + timedelta(seconds=10))
+    assert lineup(league, 67)[3][0] == 12
+
+    monkeypatch.setattr(espn, "ask_league", ask)
+    espn.asked.clear()
+    look(league, NOW + timedelta(seconds=12))       # nothing new of the league itself, and too soon for the other days
+    assert sorted(espn.asked) == sorted([(league_copy.VIEWS, None, False), (league_copy.AHEAD_VIEWS, 67, True), FREE_STOOD])
+    assert lineup(league, 67)[3][0] == 11 and kept(league).days_checked_at is None
 
 
 def test_a_score_with_every_look_and_a_timer_that_is_early_leave_no_day_owed(league, espn):
