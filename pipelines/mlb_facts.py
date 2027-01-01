@@ -1,9 +1,9 @@
 """
 Baseball's facts, from ESPN: who plays where and how he is, the schedule, who is to start on the mound, what ESPN expects of
-everybody over the rest of the season, and every player's line of every game.
+everybody over the rest of the season, whom it says to draft, and every player's line of every game.
 
-Two requests, and rows that say nothing new are left alone, so it can run every hour. **ESPN keeps no projection of a day that
-has passed**, so a day it doesn't run is one we never have. By hand, `seasons` loads the lines of whole seasons: the tables are
+Two requests, and rows that say nothing new are left alone, so it can run every hour. **ESPN keeps no projection and no draft
+list of a day that has passed**, so a day it doesn't run is one we never have. By hand, `seasons` loads the lines of whole seasons: the tables are
 empty of them before the first such run. That is also how days are made up for that were missed, and how a game is corrected
 that was stopped and finished weeks later: an hour's run reads the lines of each team's last four games.
 """
@@ -33,7 +33,7 @@ class MlbFactsPipeline(BasePipeline):
     config = PipelineConfig(
         name="mlb_facts",
         display_name="Baseball: the facts",
-        description="ESPN's baseball players, injuries, schedule, starting pitchers, projections and every player's line of every game",
+        description="ESPN's baseball players, injuries, schedule, starting pitchers, projections, draft lists and every player's line of every game",
         target_table="mlb.player_games",
         category=PipelineCategory.SCHEDULED,
         trigger_slug="mlb-facts",
@@ -64,10 +64,11 @@ class MlbFactsPipeline(BasePipeline):
         games = self._games(schedule, season, now, mlb.sat_out(lines))
         written["games"] = mlb_store.store_games(games, season)
         written["starters"] = mlb_store.store_starters(mlb.starters(listed), games, now)
-        # a projection is filed by its day alone, so one of a season that ended last year has none
+        # a projection and a draft list are filed by their day alone, so there are none of a season that ended last year
         day = MLB.today(now)
         if day.year == season:
             written["projections"] = mlb_store.store_projections(mlb.projections(listed, season), day)
+            written["draft_market"] = mlb_store.store_draft_market(mlb.draft_market(listed), day)
         ctx.increment_records(sum(written.values()))
         ctx.log.info("mlb_facts_stored", season=season, period=period, listed=len(players), **written)
 

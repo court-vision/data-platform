@@ -120,6 +120,16 @@ class TestLines:
         assert mlb.projections(listed, 2026) == {OHTANI: {"g": 57, "sb": 20.123}, SKUBAL: {}}
 
 
+def test_whom_espn_says_to_draft():
+    lists = {"STANDARD": {"rank": 4, "auctionValue": 58}, "ROTO": {"rank": 9, "auctionValue": 41}}
+    ranked, unranked = player(SKUBAL, draftRanksByRankType=lists, ownership={"averageDraftPosition": 11.6407}), player(OHTANI)
+    nobody_takes_him = player(7, draftRanksByRankType={"STANDARD": {"rank": 1400, "auctionValue": 0}}, ownership={"averageDraftPosition": 260.0})
+    nothing = dict.fromkeys(("overall_rank", "auction_value", "roto_rank", "roto_auction_value", "adp"))
+    assert mlb.draft_market([ranked, unranked, nobody_takes_him]) == {
+        SKUBAL: {"overall_rank": 4, "auction_value": 58, "roto_rank": 9, "roto_auction_value": 41, "adp": 11.6},
+        OHTANI: nothing, 7: {**nothing, "overall_rank": 1400, "auction_value": 0}}
+
+
 def test_who_espn_says_starts():
     detail = {"1": {"starterStatus": "PROBABLE", "lineupOrder": None}, "2": {"starterStatus": None, "lineupOrder": 1}, "3": {"starterStatus": None}}
     assert mlb.starters([player(SKUBAL, proGamePlayerDetail=detail), player(OHTANI)]) == {SKUBAL: {1: ("PROBABLE", None), 2: (None, 1)}, OHTANI: {}}

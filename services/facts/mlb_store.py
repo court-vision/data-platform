@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Any
 
-from cv_core.db.models.mlb import Game, Player, PlayerGame, Projection, Starter
+from cv_core.db.models.mlb import DraftMarket, Game, Player, PlayerGame, Projection, Starter
 from cv_core.db.models.mlb.games import FINAL, OFF, ON, TO_COME
 from db.base import db
 from services.facts.transformers import mlb
@@ -93,3 +93,16 @@ def store_projections(lines: Mapping[int, Mapping[str, float]], day: date) -> in
         raise RuntimeError("ESPN sent no projection of anybody, which would empty all of them")
     return upsert(Projection, [{"player_id": player_id, "day": day, "line": line} for player_id, line in lines.items()
                                if line != stands.get(player_id, {})], take("line"))
+
+
+def store_draft_market(market: Mapping[int, Mapping[str, Any]], day: date) -> int:
+    """Whom ESPN says to draft as of a day, of those it says something else of than on the days before. An answer that ranks
+    nobody is one it sent without its lists (a finished season's loses them), and changes nothing."""
+    if not any(said["overall_rank"] for said in market.values()):
+        return 0
+    words = ("overall_rank", "auction_value", "roto_rank", "roto_auction_value", "adp")
+    stands = {row.player_id: {word: getattr(row, word) for word in words} for row in DraftMarket.on(day)}
+    nothing = dict.fromkeys(words)
+    return upsert(DraftMarket, [{"player_id": player_id, "day": day, **said}
+                                for player_id, said in ({player_id: nothing for player_id in stands} | dict(market)).items()
+                                if said != stands.get(player_id, nothing)], take(*words))
