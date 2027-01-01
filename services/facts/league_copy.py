@@ -12,7 +12,8 @@ own reads use, would not do: it carries live stats, so during games it changes e
 has the same rosters without them.
 
 **A period ahead is a read of its own** (`AHEAD_VIEWS`, its rosters alone). The next one is asked about whenever the
-league's answer has changed. All of them are after a move, since a lineup set for a later day shows up there as one,
+league's answer has changed, and with each look after a move until all of them have been (what was just said of it can
+trail the move too, and a page draws it meanwhile). All of them are after a move, since a lineup set for a later day shows up there as one,
 and once an hour whatever happened, for what no move tells of. A score or a lock is no move, and during games the
 league's answer changes with nearly every look. Each has a fingerprint too, so one that stands costs next to nothing.
 
@@ -279,8 +280,8 @@ def _ask_as(sign_in: SignIn, known: Known, now: datetime, espn: ESPNExtractor) -
         else:
             assert known.period is not None     # ESPN only says "as it was" of a league we have
             period, last = known.period, known.last_period
-        ahead_due = _ahead_due(known, now)
-        furthest = period + (AHEAD if ahead_due else 1 if league.payload is not None else 0)
+        ahead_due, owed = _ahead_due(known, now), known.ahead_checked_at is None
+        furthest = period + (AHEAD if ahead_due else 1 if owed or league.payload is not None else 0)
         wanted = range(period + 1, min(furthest, last or furthest) + 1)
         ended = range(max(known.period, period - BEHIND), period) if known.period is not None else range(0)
         asked = ask_days((*ended, *wanted))
