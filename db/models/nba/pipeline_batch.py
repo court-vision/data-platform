@@ -47,7 +47,7 @@ class PipelineBatch(BaseModel):
         decision:     "dispatched" | "all_skipped" | "window_closed"
         reason:       stable slug, mostly from services/facts/gates.py
         forced:       gates were bypassed (?force=true or ?date=)
-        job_id:       the in-memory JobManager id, when one was created
+        job_id:       the background job that ran it, when there still were any (to January 2027)
         pipelines:    name -> {decision, reason, status, records}
         alerted:      this row fired the completeness alert for its date
     """

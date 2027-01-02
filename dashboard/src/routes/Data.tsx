@@ -1,6 +1,5 @@
 import { Block, Head, Notice, Page, RefreshNote, Sep, SheetSkeleton, Tiles } from "@/components/blocks"
 import { Checks } from "@/components/Checks"
-import { JobsTable } from "@/components/JobsTable"
 import { PipelinesTable, TablesTable } from "@/components/PipelinesTable"
 import { RunChecksButton } from "@/components/RunChecksButton"
 import { SchedulerTimeline } from "@/components/SchedulerTimeline"
@@ -117,7 +116,6 @@ export function Data() {
           )
         )}
       </div>
-      {status.data && status.data.recent_jobs.length > 0 && <JobsTable jobs={status.data.recent_jobs} now={now} />}
     </Page>
   )
 }

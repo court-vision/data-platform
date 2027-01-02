@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react"
 import { Link } from "react-router"
 
 import { Block, Chip } from "@/components/blocks"
+import { RunNightButton } from "@/components/RunNightButton"
 import { RunPipelineButton } from "@/components/RunPipelineButton"
 import { FreshnessBadge, StateBadge } from "@/components/StateBadge"
 import { daysBehind, needsALook, splitTable, type TableFreshness } from "@/lib/freshness"
@@ -61,7 +62,7 @@ export function PipelinesTable({ groups, open, onOpen, now }: {
             return (
               <tbody key={group.label}>
                 <tr className={d.group}>
-                  <th scope="rowgroup" colSpan={COLUMNS.length}>
+                  <th scope="rowgroup" colSpan={COLUMNS.length - 2}>
                     <button
                       type="button"
                       className={d.groupHead}
@@ -82,6 +83,7 @@ export function PipelinesTable({ groups, open, onOpen, now }: {
                       </span>
                     </button>
                   </th>
+                  <td colSpan={2} className={s.num}>{group.key === "post_game" && <RunNightButton />}</td>
                 </tr>
                 {(isOpen ? group.rows : group.trouble).map((row) => (
                   <Row key={row.pipeline.name} row={row} now={now} />

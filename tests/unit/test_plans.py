@@ -116,6 +116,18 @@ def test_a_nights_run_is_for_the_night_and_a_mornings_goes_by_the_day(ran):
                             ("live_projection", {"nba_date": None, "options": {"unasked": True}})]
 
 
+def test_a_backfill_of_an_old_night_goes_by_its_date_and_never_by_how_things_stand_now(ran):
+    ran["run"]("player_game_stats", plan="backfill", day=NIGHT)
+    assert ran["run"]("team_stats", plan="backfill", day=NIGHT).outcome == "failed"
+    assert ran["asked"] == [("player_game_stats", {"date_override": NIGHT})]
+
+
+def test_a_backfill_before_the_next_games_runs_as_the_night_would_have(ran):
+    last_night = datetime.now(plans.EASTERN).date() - timedelta(days=1)
+    ran["run"]("team_stats", plan="backfill", day=last_night)
+    assert ran["asked"] == [("team_stats", {"nba_date": last_night, "options": {"unasked": True}})]
+
+
 def test_the_engine_is_poked_for_what_it_reads_once_it_is_stored(ran):
     assert ran["run"]("player_season_stats").reprice
     assert not ran["run"]("team_stats").reprice

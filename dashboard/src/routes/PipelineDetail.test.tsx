@@ -38,7 +38,7 @@ function render(client: QueryClient, search = ""): string {
 function loaded(runs: PipelineRun[], pipeline: Partial<PipelineInfo> = {}): QueryClient {
   const client = new QueryClient()
   client.setQueryData(pipelineRunsQuery(NAME, 50).queryKey, { runs, last_success_at: "2026-03-05T12:00:12Z" })
-  client.setQueryData(["dashboard", "status"], { pipelines: [{ ...PIPELINE, ...pipeline }], recent_jobs: [] })
+  client.setQueryData(["dashboard", "status"], { pipelines: [{ ...PIPELINE, ...pipeline }] })
   return client
 }
 

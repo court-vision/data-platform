@@ -6,12 +6,10 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 import pipelines
-from api.v1 import pipelines as routes
 from cv_core.nba_calendar import EASTERN
 from pipelines import PIPELINE_REGISTRY
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
-from services.clients import flows_client
 from services.facts import nights
 
 pytestmark = pytest.mark.unit
@@ -64,22 +62,3 @@ def test_a_run_without_a_date_and_a_source_that_keeps_its_past_go_ahead(run):
     assert run("player_ownership", None) == ApiStatus.SUCCESS
     assert run("player_game_stats", date(2025, 11, 3)) == ApiStatus.SUCCESS
     assert len(run.ran) == 2
-
-
-def test_what_a_backfill_leaves_out_isnt_a_failure_of_it(run, monkeypatch):
-    """The run of everything for an old date, waited for: every pipeline it can run went well."""
-    async def in_a_thread(fn, *args):
-        return fn(*args)
-
-    async def poke(why):
-        return True
-
-    async def all_of(date_override, names):
-        return {name: PipelineResult(status=ApiStatus.SUCCESS, message="stored", started_at="") for name in names}
-
-    monkeypatch.setattr(routes, "run_in_db_thread", in_a_thread)
-    monkeypatch.setattr(routes, "run_all_pipelines", all_of)
-    monkeypatch.setattr(flows_client, "poke_engine", poke)
-    answer = asyncio.run(routes.trigger_all_pipelines_sync("", today() - timedelta(days=2)))
-    assert answer.status == ApiStatus.SUCCESS
-    assert not set(answer.data) & set(ONLY_NOW) and all(name in answer.message for name in ONLY_NOW)

@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 from api.v1 import pipelines as pipelines_api
 from api.v1 import projections as projections_api
 from cv_core.db.models.nba import ProjectionAdjustment
-from pipelines import PIPELINE_REGISTRY
 from schemas.common import ApiStatus
 from schemas.pipeline import PipelineResult
 from services.clients import flows_client
@@ -48,15 +47,11 @@ def by_hand(monkeypatch):
             raise RuntimeError("no connection to track it on")
         return PipelineResult(status=state.ends, message=name, started_at="")
 
-    async def run_all(**kwargs):
-        return {name: await run_pipeline(name) for name in ("player_game_stats", "team_stats")}
-
     async def poke(why):
         state.pokes.append(why)
         return True
 
     monkeypatch.setattr(pipelines_api, "run_pipeline", run_pipeline)
-    monkeypatch.setattr(pipelines_api, "run_all_pipelines", run_all)
     monkeypatch.setattr(pipelines_api, "poke_engine", poke)
     monkeypatch.setattr(flows_client, "poke_engine", poke)
     monkeypatch.setattr(pipelines_api.model_tuning, "next_run", lambda since: None)      # neither a refit nor its trial is due
@@ -69,7 +64,7 @@ def by_hand(monkeypatch):
 @pytest.mark.parametrize("path", [
     "/daily-player-stats", "/cumulative-player-stats", "/game-schedule", "/game-start-times", "/player-profiles",
     "/game-history", "/preseason-market", "/cv-projection", "/live-projection", "/daily-rankings?force=true",
-    "/analyst?wait=true", "/analyst", "/playoffs", "/all/sync",
+    "/analyst?wait=true", "/analyst", "/playoffs",
 ])
 def test_a_run_that_wrote_what_the_engine_reads_pokes_it_once(by_hand, path):
     by_hand.post(path)
@@ -90,11 +85,10 @@ def test_a_run_the_engine_reads_nothing_of_doesnt(by_hand, path):
     assert by_hand.ran and by_hand.pokes == []
 
 
-@pytest.mark.parametrize(("path", "raises"), [("/preseason-market", "cv_projection"), ("/all/sync", "team_stats")])
-def test_what_ran_before_one_that_raised_is_told_of(by_hand, path, raises):
-    by_hand.raises = {raises}
+def test_what_ran_before_one_that_raised_is_told_of(by_hand):
+    by_hand.raises = {"cv_projection"}
     with pytest.raises(RuntimeError):
-        by_hand.post(path)
+        by_hand.post("/preseason-market")
     assert len(by_hand.ran) > 1 and len(by_hand.pokes) == 1
 
 
@@ -110,20 +104,6 @@ def test_a_projection_that_failed_before_the_boards_is_told_of(by_hand, monkeypa
     by_hand.ends = ApiStatus.SKIPPED
     by_hand.post("/daily-rankings")
     assert len(by_hand.pokes) == 1
-
-
-@pytest.mark.parametrize("ends", [ApiStatus.SUCCESS, ApiStatus.ERROR])
-def test_the_run_of_everything_pokes_it_at_the_end(by_hand, monkeypatch, ends):
-    by_hand.ends = ends
-    monkeypatch.setattr(pipelines_api, "_check_unmet_dependencies", lambda *a: [])
-    by_hand.post("/all")
-
-    async def ended():
-        while len(by_hand.ran) < len(PIPELINE_REGISTRY) and not by_hand.pokes:
-            await asyncio.sleep(0.01)
-
-    asyncio.run(asyncio.wait_for(ended(), 10))
-    assert by_hand.pokes == ["every pipeline was run"]
 
 
 @pytest.mark.parametrize(("call", "said"), [

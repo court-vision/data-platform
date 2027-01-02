@@ -42,13 +42,6 @@ export type ApiStatus =
   | "rate_limited"
   | "server_error";
 
-/** Status of a pipeline job. */
-export type JobStatus =
-  | "pending"
-  | "running"
-  | "completed"
-  | "failed";
-
 /** Response for GET /v1/dashboard/ai-spend. */
 export interface AiSpendResponse {
   data: AiSpendReport;
@@ -1723,7 +1716,6 @@ export interface DashboardStatusResponse {
 /** Data payload for the dashboard status endpoint. */
 export interface DashboardStatusData {
   pipelines: PipelineInfo[];
-  recent_jobs: PipelineJobInfo[];
 }
 
 /** What the registry says about one pipeline: its config, as the page shows it. */
@@ -1743,20 +1735,6 @@ export interface PipelineInfo {
   pre_game_window_minutes: number | null;
   target_table: string;
   trigger_endpoint: string;
-}
-
-/** Summary info for a pipeline job. */
-export interface PipelineJobInfo {
-  completed_at: string | null;
-  created_at: string;
-  current_pipeline: string | null;
-  duration_seconds: number | null;
-  job_id: string;
-  pipelines_completed: number;
-  pipelines_failed: number;
-  pipelines_total: number;
-  started_at: string | null;
-  status: JobStatus;
 }
 
 /** Every type by the name the API gives it. */
@@ -1897,27 +1875,18 @@ export interface components {
     "DashboardStatusResponse": DashboardStatusResponse;
     "DashboardStatusData": DashboardStatusData;
     "PipelineInfo": PipelineInfo;
-    "PipelineJobInfo": PipelineJobInfo;
-    "JobStatus": JobStatus;
   };
 }
 
-/**
- * Every route by its method and path: what goes in the path and after the ?, what the caller has to
- * show, the body it takes and what it answers.
- */
+/** Every route by its method and path: what may follow the ?, the body it takes and what it answers. */
 export interface routes {
   "GET /health": {
-    path: undefined;
     query: undefined;
-    security: undefined;
     takes: undefined;
     answers: unknown;
   };
   "GET /ping": {
-    path: undefined;
     query: undefined;
-    security: undefined;
     takes: undefined;
     answers: unknown;
   };
@@ -1927,12 +1896,10 @@ export interface routes {
    * call's record says it used (model and tokens), and every user with spend or a cap.
    */
   "GET /v1/dashboard/ai-spend": {
-    path: undefined;
     query: {
       /** How many UTC days back, today included. Left out, it reads as 30. */
       days?: number;
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: AiSpendResponse;
   };
@@ -1942,9 +1909,7 @@ export interface routes {
    * when it couldn't (no key, a refused key).
    */
   "GET /v1/dashboard/ai-spend/bill": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: AiBillResponse;
   };
@@ -1954,9 +1919,7 @@ export interface routes {
    * default applies again. `author` is the name typed on the page.
    */
   "PUT /v1/dashboard/ai-spend/caps": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: AiCapRequest;
     answers: AiCapResponse;
   };
@@ -1966,12 +1929,10 @@ export interface routes {
    * dark-week gate is read from.
    */
   "GET /v1/dashboard/availability": {
-    path: undefined;
     query: {
       /** Game dates to score, today's included. Left out, it reads as 7. */
       days?: number;
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: AvailabilityResponse;
   };
@@ -1981,19 +1942,15 @@ export interface routes {
    * report first said the same. Read by no verdict; this is what its floors are set from.
    */
   "GET /v1/dashboard/availability/news-claims": {
-    path: undefined;
     query: {
       /** Game dates to score, today's included. Left out, it reads as 7. */
       days?: number;
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: NewsClaimsResponse;
   };
   "POST /v1/dashboard/engine/reprice": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: BaseResponse;
   };
@@ -2003,9 +1960,7 @@ export interface routes {
    * the 30 s status poll.
    */
   "GET /v1/dashboard/freshness": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: FreshnessResponse;
   };
@@ -2015,14 +1970,12 @@ export interface routes {
    * group of players, and what has been wrong for long enough to call out.
    */
   "GET /v1/dashboard/model": {
-    path: undefined;
     query: {
       /** Days through the newest scored night. Omit for the whole season. */
       days?: number;
       /** How many days before each night its lines were stored: 0, 7 or 28 */
       ahead?: number;
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelScorecardResponse;
   };
@@ -2032,9 +1985,7 @@ export interface routes {
    * list, so when it can't be asked the answer is 503.
    */
   "GET /v1/dashboard/model/ideas": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelIdeasResponse;
   };
@@ -2044,41 +1995,25 @@ export interface routes {
    * it and when.
    */
   "GET /v1/dashboard/model/lines": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: LineSeasonResponse;
   };
   /** Every player of one night: his projected line, what he did, and the steps between. */
   "GET /v1/dashboard/model/lines/nights/{game_date}": {
-    path: {
-      /** (YYYY-MM-DD) */
-      game_date: string;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: LineNightResponse;
   };
   /** One player's season: his projected line and what he did, every night his team played. */
   "GET /v1/dashboard/model/lines/players/{player_id}": {
-    path: {
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: LinePlayerResponse;
   };
   /** Every player of one night: what that morning's row said of him, and what he did. */
   "GET /v1/dashboard/model/nights/{game_date}": {
-    path: {
-      /** (YYYY-MM-DD) */
-      game_date: string;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelNightResponse;
   };
@@ -2088,9 +2023,7 @@ export interface routes {
    * set by hand.
    */
   "GET /v1/dashboard/model/status-chances": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelStatusChancesResponse;
   };
@@ -2100,9 +2033,7 @@ export interface routes {
    * only for the file the engine carries, so when it can't be asked for that the answer is 503.
    */
   "GET /v1/dashboard/model/versions": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelVersionsResponse;
   };
@@ -2111,11 +2042,7 @@ export interface routes {
    * of an older model, or the one in force.
    */
   "POST /v1/dashboard/model/versions/{version_id}/adopt": {
-    path: {
-      version_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelVersionsResponse;
   };
@@ -2124,35 +2051,30 @@ export interface routes {
    * 409 when it is not the one in force.
    */
   "POST /v1/dashboard/model/versions/{version_id}/drop": {
-    path: {
-      version_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ModelVersionsResponse;
   };
+  "POST /v1/dashboard/nights/{night}/run": {
+    query: undefined;
+    takes: undefined;
+    answers: PipelineResponse;
+  };
   "POST /v1/dashboard/pipelines/{name}/run": {
-    path: {
-      name: string;
-    };
     query: {
       /** (YYYY-MM-DD) */
       date?: string;
       force?: boolean;
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: PipelineResponse;
   };
   /** The names of these players, by id. What our services measure says ids only. */
   "GET /v1/dashboard/players": {
-    path: undefined;
     query: {
       /** Their NBA ids */
       ids: number[];
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: PlayerNamesResponse;
   };
@@ -2164,9 +2086,7 @@ export interface routes {
    * snapshot has not caught up with. When the engine can't be asked the answer is 503.
    */
   "GET /v1/dashboard/projections": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ProjectionsResponse;
   };
@@ -2181,12 +2101,10 @@ export interface routes {
    * your own: a note written by hand is the one applied wherever a player has both.
    */
   "GET /v1/dashboard/projections/analyst": {
-    path: undefined;
     query: {
       /** The morning to show. Omit for the newest with reads. (YYYY-MM-DD) */
       day?: string;
     };
-    security: "APIKeyCookie";
     takes: undefined;
     answers: AnalystDigestResponse;
   };
@@ -2199,9 +2117,7 @@ export interface routes {
    * worked out by the backend on its next read, under its own league.
    */
   "POST /v1/dashboard/projections/note/preview": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: NotePreviewRequest;
     answers: NotePreviewResponse;
   };
@@ -2212,9 +2128,7 @@ export interface routes {
    * be asked the answer is 503: there is no other model to try an adjustment on.
    */
   "POST /v1/dashboard/projections/preview": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: PreviewRequest;
     answers: PreviewResponse;
   };
@@ -2223,12 +2137,7 @@ export interface routes {
    * superseded. Then republish the projection.
    */
   "PUT /v1/dashboard/projections/{player_id}/adjustment": {
-    path: {
-      /** NBA player id (nba.players.id) */
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: AdjustmentSave;
     answers: AdjustmentSavedResponse;
   };
@@ -2237,12 +2146,7 @@ export interface routes {
    * then republish the projection.
    */
   "DELETE /v1/dashboard/projections/{player_id}/adjustment": {
-    path: {
-      /** NBA player id (nba.players.id) */
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: AdjustmentSavedResponse;
   };
@@ -2251,12 +2155,7 @@ export interface routes {
    * superseded, and any that were retired.
    */
   "GET /v1/dashboard/projections/{player_id}/adjustments": {
-    path: {
-      /** NBA player id (nba.players.id) */
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: AdjustmentHistoryResponse;
   };
@@ -2265,12 +2164,7 @@ export interface routes {
    * as its evidence.
    */
   "GET /v1/dashboard/projections/{player_id}/news": {
-    path: {
-      /** NBA player id (nba.players.id) */
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: PlayerNewsResponse;
   };
@@ -2281,12 +2175,7 @@ export interface routes {
    * applied.
    */
   "PUT /v1/dashboard/projections/{player_id}/note": {
-    path: {
-      /** NBA player id (nba.players.id) */
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: NoteSave;
     answers: NoteSavedResponse;
   };
@@ -2295,27 +2184,18 @@ export interface routes {
    * then rebuild the day's live projection.
    */
   "DELETE /v1/dashboard/projections/{player_id}/note": {
-    path: {
-      /** NBA player id (nba.players.id) */
-      player_id: number;
-    };
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: NoteSavedResponse;
   };
   /** Every check as it is defined: what it asserts, the table and pipelines it guards, its SQL. */
   "GET /v1/dashboard/quality": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: QualityChecksResponse;
   };
   "POST /v1/dashboard/quality/run": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: DataQualityRunResponse;
   };
@@ -2325,34 +2205,23 @@ export interface routes {
    * Deployments section, which read a nightly `deploy` cron job that no longer exists.
    */
   "GET /v1/dashboard/services": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: ServicesResponse;
   };
   "POST /v1/dashboard/sign-in": {
-    path: undefined;
     query: undefined;
-    security: undefined;
     takes: SignInReq;
     answers: BaseResponse;
   };
   "POST /v1/dashboard/sign-out": {
-    path: undefined;
     query: undefined;
-    security: undefined;
     takes: undefined;
     answers: BaseResponse;
   };
-  /**
-   * Every pipeline as the registry has it, whether it runs right now, and the last 10 background jobs
-   * from the in-memory job manager.
-   */
+  /** Every pipeline as the registry has it, and whether it runs right now. */
   "GET /v1/dashboard/status": {
-    path: undefined;
     query: undefined;
-    security: "APIKeyCookie";
     takes: undefined;
     answers: DashboardStatusResponse;
   };
@@ -2361,9 +2230,7 @@ export interface routes {
    * again then.
    */
   "POST /v1/webhooks/railway": {
-    path: undefined;
     query: undefined;
-    security: "HTTPBearer";
     takes: { [key: string]: unknown };
     answers: { [key: string]: unknown };
   };

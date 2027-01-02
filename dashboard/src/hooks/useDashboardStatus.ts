@@ -7,7 +7,7 @@ export const STATUS_REFETCH_MS = 30_000
 
 export type DashboardStatus = Schemas["DashboardStatusData"]
 
-/** Every pipeline as registered and whether it runs right now, and the jobs in the background. How they went: useStandings. */
+/** Every pipeline as registered and whether it runs right now. How they went: useStandings. */
 export function useDashboardStatus() {
   const signedIn = useSignedIn()
   return useQuery({

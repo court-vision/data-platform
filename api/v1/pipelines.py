@@ -4,15 +4,11 @@ Pipeline API Routes
 Endpoints for triggering data pipelines. Uses token-based authentication
 (not Clerk), the one our services share. The ops dashboard's buttons come through api/v1/by_hand.py.
 
-The /all endpoint uses a fire-and-forget pattern:
-- Returns immediately with a job ID
-- Pipelines run in the background
-- Use /jobs/{job_id} to check status
+One pipeline is answered when its run is over. A whole night again (/post-game) is the durable flows' to run.
 """
 
 import asyncio
 import re
-from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
@@ -21,25 +17,15 @@ from fastapi import APIRouter, Security, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from api.v1.live_games import read as read_live_games
-from core.job_manager import (
-    get_job_manager,
-    PipelineJobResult as JobResultInternal,
-)
 from cv_core.logging import get_logger
 from cv_core.nba_calendar import fantasy_day, fantasy_day_start, nba_date_et
 from cv_core.pipeline_auth import verify_pipeline_token
 from db.base import run_in_db_thread
-from db.models.nba.pipeline_batch import DISPATCHED, PipelineBatch
 from pipelines import (
     run_pipeline,
-    run_all_pipelines,
-    takes,
     list_pipelines,
-    PIPELINE_REGISTRY,
-    get_pipelines_by_category,
 )
 from pipelines.availability import Due as AvailabilityDue, due_now as availability_due_now
-from pipelines.config import PipelineCategory
 from pipelines.context import UNASKED
 from pipelines.daily_rankings import (
     WAIT_UNTIL_HOUR_ET as DAILY_RANKINGS_WAIT_UNTIL_HOUR_ET,
@@ -48,25 +34,14 @@ from pipelines.daily_rankings import (
     today_et as daily_rankings_today,
 )
 from services.facts.game_logs import GAME_HISTORY_FIRST_YEAR, SEASON_TYPE_PARAMS
-from services.facts.gates import tonight_since
 from pipelines.mlb_facts import SEASONS_FROM as BASEBALL_FROM
 from pipelines.news_claims import idle_reason as news_claims_idle_reason
-from schemas.pipeline import (
-    PipelineResponse,
-    PipelineResult,
-    AllPipelinesResponse,
-    JobCreatedResponse,
-    JobStatusResponse,
-    JobListResponse,
-    PipelineJobInfo,
-    PipelineJobDetail,
-    PipelineJobResult,
-)
+from schemas.pipeline import PipelineResponse, PipelineResult
 from schemas.common import ApiStatus
 from schemas.live_stats import LiveStatsResponse
-from services.steps import live_games, post_game
+from services.steps import live_games, plans
 from services.facts import model_tuning
-from services.clients.flows_client import engine_told, poke_engine
+from services.clients.flows_client import engine_told, poke_engine, start_plan
 from services.facts.nfl_facts import SEASONS_FROM as FOOTBALL_FROM
 from cv_core.schedule_service import get_season_phase
 
@@ -85,8 +60,6 @@ log = get_logger("pipeline_api")
 
 DEPLOY_DISPATCH_FAILED_CODE = "DEPLOY_DISPATCH_FAILED"
 _SEASON_RE = re.compile(r"^\d{4}-\d{2}$")
-# What the pricing engine reads of a post-game batch: the night's box scores, and the games ahead
-POST_GAME_ENGINE_READS = (*post_game.GAME_LOG_PIPELINES, "game_schedule")
 
 
 async def _tell_engine(what: str, *ran: Optional[PipelineResult]) -> None:
@@ -406,65 +379,22 @@ async def trigger_player_profiles(
 
 
 @router.post("/post-game", response_model=PipelineResponse)
-async def trigger_post_game(
+async def backfill_night(
     _: str = Security(verify_pipeline_token),
-    force: bool = Query(False, description="Run every post-game pipeline for tonight now, with no gates."),
-    date: Optional[date] = Query(None, description="Run them for this game date instead, a backfill (YYYY-MM-DD)."),
+    night: date = Query(alias="date", description="The night, an Eastern date whose games are over (YYYY-MM-DD)."),
 ) -> PipelineResponse:
     """
-    Run every post-game pipeline by hand, in the background: `?force=true` for tonight, `?date=YYYY-MM-DD` for
-    a backfill. The answer has the job's id.
+    Have every post-game pipeline run again for a night, in their order: a backfill, as a plan of the durable flows
+    (services/steps/plans.py). It answers once the flows have it, and the runs show on the Data page as they go.
 
-    A game night doesn't come through here. Its flow runs the same pipelines one look at a time, each once it
-    is due (POST /v1/internal/flows/nights/{night}/look), and goes on doing so whatever is run here.
-
-    Neither runs what depends on a pipeline that hasn't succeeded. For tonight that is counted from the night's
-    last tip: the night this is reached for is a night things are being held, and by the date alone a game log
-    that fails in this batch would leave its dependents running on last night's success (and that run would
-    then count as theirs for the rest of the night). A day without games has no last tip, and a backfill is
-    not tonight's: both go by the date.
+    A game night runs by itself, and this changes nothing about tonight's.
     """
-    from cv_core.db.models.nba.games import Game
-
-    if not force and date is None:
-        raise HTTPException(
-            status_code=422,
-            detail="Say what to run: ?force=true for tonight, or ?date=YYYY-MM-DD. A game night runs by itself.",
-        )
-    night = date or nba_date_et()
-    since: Optional[datetime] = None
-    if date is None:
-        latest_game_time = await run_in_db_thread(Game.get_latest_game_time_on_date, night)
-        if latest_game_time:
-            since = tonight_since(night, latest_game_time)
-
-    names, left_out = await _taking([cls.config.name for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)], date)
-    job = await get_job_manager().create_job(len(names))
-    batch = await run_in_db_thread(
-        PipelineBatch.open, "post_game", night, DISPATCHED, "dispatched",
-        {name: {"decision": "run", "reason": "forced"} for name in names}, job.job_id, True,
-    )
-    asyncio.create_task(  # noqa: TID251 runs asked for by hand. A deploy cuts them
-        _run_pipelines_background(
-            job.job_id,
-            date_override=date,
-            pipeline_names=names,
-            nba_date=night,
-            batch_id=batch.id if batch is not None else None,
-            dependencies_since=since,
-            after=_after_post_game,
-        )
-    )
-    log.info("post_game_triggered", nba_date=str(night), job_id=job.job_id, pipelines=names, backfill=date is not None)
-    return PipelineResponse(
-        status=ApiStatus.SUCCESS,
-        message=f"Post-game pipelines triggered for {night}. Job ID: {job.job_id}.{left_out}",
-    )
-
-
-async def _after_post_game(succeeded: set[str]) -> None:
-    if succeeded & set(POST_GAME_ENGINE_READS):
-        await poke_engine("post-game was run by hand")
+    refusal = await run_in_db_thread(plans.no_backfill, night)
+    if refusal is not None:
+        raise HTTPException(status_code=422, detail=refusal)
+    if not await start_plan("backfill", night, "asked for by hand"):
+        raise HTTPException(status_code=503, detail="The durable flows couldn't be told, so nothing was started. Try again in a minute.")
+    return PipelineResponse(status=ApiStatus.SUCCESS, message=f"The night of {night} is being run again. Its pipelines go one after another.")
 
 
 @router.post("/lineup-alerts", response_model=PipelineResponse)
@@ -600,400 +530,6 @@ async def trigger_live_stats(_: str = Security(verify_pipeline_token)) -> LiveSt
     The live loop is gofer's clock, which names its games (api/v1/live_games.py).
     """
     return await read_live_games(await run_in_db_thread(live_games.due, datetime.now(timezone.utc)))
-
-
-def _unscheduled() -> list[str]:
-    return [name for name, cls in PIPELINE_REGISTRY.items() if cls.config.category != PipelineCategory.SCHEDULED]
-
-
-async def _run_all(job_id: str, date_override: Optional[date], pipeline_names: list[str]) -> None:
-    """Every pipeline, then the engine is told, also when some failed: one may have written part."""
-    outcomes = await _run_pipelines_background(job_id, date_override=date_override, pipeline_names=pipeline_names)
-    if any(outcome["status"] != ApiStatus.SKIPPED for outcome in outcomes.values()):
-        await poke_engine("every pipeline was run")
-
-
-@router.post("/all", response_model=JobCreatedResponse)
-async def trigger_all_pipelines(
-    _: str = Security(verify_pipeline_token),
-    date: Optional[date] = Query(None, description="Override game date (YYYY-MM-DD) for all pipelines. Omit for automatic date."),
-) -> JobCreatedResponse:
-    """
-    Trigger all non-SCHEDULED pipelines in the background (fire-and-forget).
-
-    Returns immediately with a job ID. Use GET /jobs/{job_id} to check status.
-    Intended for backfills and manual use.
-
-    Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
-    """
-    pipeline_names, left_out = await _taking(_unscheduled(), date)
-
-    job_manager = get_job_manager()
-    job = await job_manager.create_job(len(pipeline_names))
-    asyncio.create_task(_run_all(job.job_id, date, pipeline_names))  # noqa: TID251 runs asked for by hand. A deploy cuts them
-
-    log.info(
-        "pipeline_job_started",
-        job_id=job.job_id,
-        pipeline_count=len(pipeline_names),
-        date_override=str(date) if date else None,
-    )
-
-    return JobCreatedResponse(
-        status=ApiStatus.SUCCESS,
-        message=f"Pipeline job started. Use GET /jobs/{job.job_id} to check status.{left_out}",
-        data=PipelineJobInfo(
-            job_id=job.job_id,
-            status=job.status,
-            created_at=job.created_at,
-            pipelines_total=job.pipelines_total,
-        ),
-    )
-
-
-@router.post("/all/sync", response_model=AllPipelinesResponse)
-async def trigger_all_pipelines_sync(
-    _: str = Security(verify_pipeline_token),
-    date: Optional[date] = Query(None, description="Override game date (YYYY-MM-DD) for all pipelines. Omit for automatic date."),
-) -> AllPipelinesResponse:
-    """
-    Trigger all non-SCHEDULED pipelines synchronously (blocks until complete).
-
-    WARNING: This can take several minutes. Use POST /all for fire-and-forget.
-    Only use this endpoint if you need the results immediately and can wait.
-
-    Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
-    """
-    names, left_out = await _taking(_unscheduled(), date)
-    async with engine_told("every pipeline was run") as ran:
-        results = await run_all_pipelines(date_override=date, names=names)
-        ran += results.values()
-
-    # Determine overall status
-    all_success = all(r.status == ApiStatus.SUCCESS for r in results.values())
-    overall_status = ApiStatus.SUCCESS if all_success else ApiStatus.ERROR
-    message = (
-        "All pipelines completed successfully"
-        if all_success
-        else "Some pipelines failed"
-    )
-
-    return AllPipelinesResponse(
-        status=overall_status,
-        message=f"{message}.{left_out}" if left_out else message,
-        data=results,
-    )
-
-
-@router.get("/jobs", response_model=JobListResponse)
-async def list_jobs(
-    _: str = Security(verify_pipeline_token),
-    limit: int = Query(default=10, ge=1, le=50, description="Max jobs to return"),
-) -> JobListResponse:
-    """
-    List recent pipeline jobs.
-
-    Returns most recent jobs first.
-    """
-    job_manager = get_job_manager()
-    jobs = await job_manager.list_jobs(limit=limit)
-
-    return JobListResponse(
-        status=ApiStatus.SUCCESS,
-        message=f"Found {len(jobs)} jobs",
-        data=[
-            PipelineJobInfo(
-                job_id=j.job_id,
-                status=j.status,
-                created_at=j.created_at,
-                started_at=j.started_at,
-                completed_at=j.completed_at,
-                duration_seconds=j.duration_seconds,
-                pipelines_total=j.pipelines_total,
-                pipelines_completed=j.pipelines_completed,
-                pipelines_failed=j.pipelines_failed,
-                current_pipeline=j.current_pipeline,
-            )
-            for j in jobs
-        ],
-    )
-
-
-@router.get("/jobs/{job_id}", response_model=JobStatusResponse)
-async def get_job_status(
-    job_id: str,
-    _: str = Security(verify_pipeline_token),
-) -> JobStatusResponse:
-    """
-    Get the status of a pipeline job.
-
-    Returns current status, progress, and results for completed pipelines.
-    """
-    job_manager = get_job_manager()
-    job = await job_manager.get_job(job_id)
-
-    if job is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Job {job_id} not found. Jobs are kept in memory and may be lost on restart.",
-        )
-
-    # Convert internal results to API results
-    results = {
-        name: PipelineJobResult(
-            pipeline_name=r.pipeline_name,
-            status=r.status,
-            message=r.message,
-            started_at=r.started_at,
-            completed_at=r.completed_at,
-            duration_seconds=r.duration_seconds,
-            records_processed=r.records_processed,
-            error=r.error,
-        )
-        for name, r in job.results.items()
-    }
-
-    return JobStatusResponse(
-        status=ApiStatus.SUCCESS,
-        message=f"Job is {job.status.value}",
-        data=PipelineJobDetail(
-            job_id=job.job_id,
-            status=job.status,
-            created_at=job.created_at,
-            started_at=job.started_at,
-            completed_at=job.completed_at,
-            duration_seconds=job.duration_seconds,
-            pipelines_total=job.pipelines_total,
-            pipelines_completed=job.pipelines_completed,
-            pipelines_failed=job.pipelines_failed,
-            current_pipeline=job.current_pipeline,
-            results=results,
-            error=job.error,
-        ),
-    )
-
-
-def _check_unmet_dependencies(
-    pipeline_cls,
-    succeeded_in_batch: set[str],
-    date_override: Optional[date] = None,
-    since: Optional[datetime] = None,
-    batch: Collection[str] = (),
-) -> list[str]:
-    """
-    Check if a pipeline's depends_on requirements are met.
-
-    A dependency is met if it either succeeded earlier in this batch OR has a
-    successful PipelineRun since `since` (UTC naive). Without `since` the
-    cutoff is midnight UTC of the NBA date.
-
-    Tonight's post-game batch has to pass `since`. Its runs start after midnight
-    UTC (the evening in the US), so last night's runs sit on the right side of
-    tonight's midnight cutoff: on any day after a game day, every dependency
-    was "met" by the previous night's success. That is how season totals came
-    to be written ahead of the night's game log on 38 nights of 2025-26, and
-    why their own readiness check had no game rows to check against.
-
-    One that was left out of this `batch` because it can't be run for the date any more (`takes`) is
-    not waited for, or what depends on it could never be backfilled.
-
-    Returns:
-        List of unmet dependency names (empty if all met).
-    """
-    deps = pipeline_cls.config.depends_on
-    if not deps:
-        return []
-
-    from cv_core.db.models.pipeline_run import PipelineRun as PRModel
-
-    target_date = date_override or nba_date_et()
-
-    unmet = []
-    for dep_name in deps:
-        if dep_name in succeeded_in_batch or (dep_name not in batch and not takes(dep_name, date_override)):
-            continue
-        if not PRModel.was_successful_on_date(dep_name, target_date, after=since):
-            unmet.append(dep_name)
-
-    return unmet
-
-
-async def _taking(names: list[str], day: Optional[date]) -> tuple[list[str], str]:
-    """Which of a batch's pipelines can be run for its date, and what to say of the others. They are left out
-    rather than skipped in it, which would count as a failure."""
-    if day is None:
-        return names, ""
-    taken = await run_in_db_thread(lambda: [name for name in names if takes(name, day)])
-    left_out = [name for name in names if name not in taken]
-    if not left_out:
-        return names, ""
-    log.info("backfill_left_out", date=str(day), pipelines=left_out)
-    return taken, f" Left out, because they can only be read as they stand now: {', '.join(left_out)}."
-
-
-async def _run_pipelines_background(
-    job_id: str,
-    date_override: Optional[date] = None,
-    pipeline_names: Optional[list[str]] = None,
-    nba_date: Optional[date] = None,
-    batch_id=None,
-    dependencies_since: Optional[datetime] = None,
-    after=None,
-) -> dict[str, dict]:
-    """
-    Run pipelines in the background and update job status.
-
-    This function is spawned as a background task and runs independently.
-    pipeline_names: subset of PIPELINE_REGISTRY to run; defaults to all non-SCHEDULED.
-    nba_date: the batch's game date, shared by every pipeline in it.
-    batch_id: `nba.pipeline_batches` row to fold the outcomes back into, so the
-        durable record says what happened rather than only what was intended.
-    dependencies_since: a dependency that is not in this batch counts as met
-        only if it succeeded at or after this moment (UTC naive). See
-        `_check_unmet_dependencies`.
-    after: awaited last, with the names that succeeded in this batch.
-
-    Returns each pipeline's outcome by name.
-    """
-    job_manager = get_job_manager()
-    outcomes: dict[str, dict] = {}
-
-    if pipeline_names is None:
-        pipeline_names = _unscheduled()
-
-    log.info(
-        "background_job_starting",
-        job_id=job_id,
-        pipelines=pipeline_names,
-        date_override=str(date_override) if date_override else None,
-    )
-
-    await job_manager.update_job_started(job_id)
-
-    # Track which pipelines succeeded in this batch for dependency checks.
-    succeeded_in_batch: set[str] = set()
-
-    try:
-        for i, name in enumerate(pipeline_names, 1):
-            # Dependency enforcement: skip if depends_on pipelines haven't succeeded.
-            pipeline_cls = PIPELINE_REGISTRY[name]
-            # A background task shares the event loop with every route, so its
-            # run-table reads go to a worker thread like the gates' do.
-            unmet_deps = await run_in_db_thread(
-                _check_unmet_dependencies,
-                pipeline_cls,
-                succeeded_in_batch,
-                date_override,
-                dependencies_since,
-                pipeline_names,
-            )
-
-            if unmet_deps:
-                log.warning(
-                    "pipeline_dependency_not_met",
-                    job_id=job_id,
-                    pipeline=name,
-                    unmet_dependencies=unmet_deps,
-                )
-                job_result = JobResultInternal(
-                    pipeline_name=name,
-                    status=ApiStatus.SKIPPED,
-                    message=f"Skipped: dependencies not met ({', '.join(unmet_deps)})",
-                )
-                await job_manager.add_pipeline_result(job_id, name, job_result)
-                outcomes[name] = {
-                    "status": "skipped",
-                    "reason": f"unmet_dependencies:{','.join(unmet_deps)}",
-                }
-                continue
-
-            log.info(
-                "background_pipeline_starting",
-                job_id=job_id,
-                pipeline=name,
-                step=f"{i}/{len(pipeline_names)}",
-            )
-
-            await job_manager.update_current_pipeline(job_id, name)
-
-            try:
-                result = await run_pipeline(name, date_override=date_override, nba_date=nba_date)
-
-                job_result = JobResultInternal(
-                    pipeline_name=name,
-                    status=result.status,
-                    message=result.message,
-                    started_at=result.started_at,
-                    completed_at=result.completed_at,
-                    duration_seconds=result.duration_seconds,
-                    records_processed=result.records_processed,
-                    error=result.error,
-                )
-
-                await job_manager.add_pipeline_result(job_id, name, job_result)
-                outcomes[name] = {
-                    "status": result.status,
-                    "records": result.records_processed,
-                    "partial": result.partial,
-                }
-
-                if result.status == ApiStatus.SUCCESS:
-                    succeeded_in_batch.add(name)
-
-                log.info(
-                    "background_pipeline_completed",
-                    job_id=job_id,
-                    pipeline=name,
-                    status=result.status,
-                )
-
-            except Exception as e:
-                log.error(
-                    "background_pipeline_error",
-                    job_id=job_id,
-                    pipeline=name,
-                    error=str(e),
-                )
-
-                job_result = JobResultInternal(
-                    pipeline_name=name,
-                    status="error",
-                    message=f"Pipeline failed with exception: {e}",
-                    error=str(e),
-                )
-                await job_manager.add_pipeline_result(job_id, name, job_result)
-                outcomes[name] = {"status": "error", "error": str(e)[:200]}
-
-        # Check if all succeeded
-        job = await job_manager.get_job(job_id)
-        all_success = job.pipelines_failed == 0 if job else False
-
-        await job_manager.complete_job(job_id, success=all_success)
-
-        log.info(
-            "background_job_completed",
-            job_id=job_id,
-            success=all_success,
-            completed=job.pipelines_completed if job else 0,
-            failed=job.pipelines_failed if job else 0,
-        )
-
-    except Exception as e:
-        log.error("background_job_failed", job_id=job_id, error=str(e))
-        await job_manager.complete_job(job_id, success=False, error=str(e))
-    finally:
-        # Outside the try so a job that died halfway still leaves a durable
-        # record of how far it got.
-        if batch_id is not None:
-            try:
-                await run_in_db_thread(PipelineBatch.close, batch_id, outcomes)
-            except Exception as e:
-                # No connection for the record (close itself never raises): what
-                # the batch wrote is still passed on.
-                log.error("pipeline_batch_close_failed", batch_id=str(batch_id), error=str(e)[:300])
-        if after is not None:
-            await after(succeeded_in_batch)
-    return outcomes
 
 
 # ── Deployment ────────────────────────────────────────────────────────────────

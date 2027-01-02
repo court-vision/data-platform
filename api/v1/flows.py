@@ -63,14 +63,14 @@ def _resp(got: LookAnswer) -> LookStepResp:
     return LookStepResp(status=ApiStatus.SUCCESS, message=got.did, data=got)
 
 
-@router.post("/nights/{night}/look", response_model=LookStepResp)
+@router.post("/nights/{night}/look", response_model=LookStepResp, deprecated=True)
 async def look_at_night(night: date, req: Look):
     """One look at a game night: run the next post-game pipeline that is due, or say when one is, or close
     the night."""
     return _resp(await night_flow.look(night, req))
 
 
-@router.post("/mornings/{day}/look", response_model=LookStepResp)
+@router.post("/mornings/{day}/look", response_model=LookStepResp, deprecated=True)
 async def look_at_morning(day: date, req: Look):
     """One look at a day's rankings: build the projection and the boards, then score the nights since, then
     run the analyst, one of them a look."""
@@ -79,7 +79,7 @@ async def look_at_morning(day: date, req: Look):
 
 @router.post("/plans/{plan}/{day}/read", response_model=PlanStepResp)
 async def read_plan(plan: PlanName, day: date):
-    """The pipelines that a night or a morning has to run and what each needs, or when they can be read."""
+    """The pipelines that a night, a morning or a backfill has to run and what each needs, or when they can be read."""
     got = await plans.read(plan, day)
     return PlanStepResp(status=ApiStatus.SUCCESS, message=got.said, data=got)
 

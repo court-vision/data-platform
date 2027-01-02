@@ -104,7 +104,7 @@ interface Page {
 
 function render({ pipelines = PIPELINES, lost = {}, freshness = FRESHNESS, quality = QUALITY, search = "", more }: Page = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
-  const status: DashboardStatus = { pipelines, recent_jobs: [] }
+  const status: DashboardStatus = { pipelines }
   const answers = [
     [["dashboard", "status"], status, lost.status],
     [standingsQuery.queryKey, Object.fromEntries(pipelines.flatMap(({ name, standing }) => (standing ? [[name, standing]] : []))), lost.standings],
@@ -151,6 +151,14 @@ describe("Data", () => {
     expect(row(open, "game_stats")).toContain("Dec 24")
     expect(open.match(/aria-expanded="true"/g)).toHaveLength(1)
     expect(render({ search: "?open=Post-game,Pre-game" })).toContain(">Close all</button>")
+  })
+
+  test("a past night is run again from beside the post-game pipelines, open or closed", () => {
+    for (const search of ["", "?open=Post-game,Pre-game"]) {
+      const withIt = render({ search }).split("<tbody").filter((group) => group.includes("Run a past night again"))
+      expect(withIt).toHaveLength(1)
+      expect(withIt[0]).toContain(">Post-game</span>")
+    }
   })
 
   test("a table that can't be read says so where its last day would be", () => {

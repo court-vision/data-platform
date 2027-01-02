@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import date, time
+from datetime import date
 
 import pytest
 import requests
@@ -31,10 +31,7 @@ from freezegun import freeze_time
 
 from api.v1 import live_games as live_games_api, pipelines as pipelines_api
 from db.base import db
-from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.live_player_stats import LivePlayerStats
-from db.models.nba.pipeline_batch import PipelineBatch
-from cv_core.db.models.pipeline_run import PipelineRun
 from pipelines.availability import Slate
 from sources.nba_api import NBAApiExtractor
 from pipelines.live_game_stats import LiveGameStatsPipeline
@@ -42,12 +39,10 @@ from schemas.common import ApiStatus
 from schemas.flows import NightState
 from schemas.live_stats import LiveGames
 from schemas.pipeline import PipelineResult
-from services.steps import live_games
+from services.steps import live_games, plans
 from services.steps.live_games import Asked, Standing
 
 GAME_DATE = date(2026, 3, 4)
-# The real batch runner; the fixture swaps the module's copy for a no-op.
-RUN_BATCH = pipelines_api._run_pipelines_background
 
 
 def _on_event_loop() -> bool:
@@ -112,13 +107,6 @@ def blocking(monkeypatch):
     monkeypatch.setattr(type(db), "execute_sql", tripwire("unfaked DB query"))
     monkeypatch.setattr(requests.Session, "request", tripwire("unfaked HTTP request"))
 
-    # Writes and dispatch every route shares.
-    calls.fake(PipelineBatch, "open", type("Row", (), {"id": 1})(), kind="classmethod")
-
-    async def no_background(job_id, **kwargs):
-        return None
-
-    monkeypatch.setattr(pipelines_api, "_run_pipelines_background", no_background)
     return calls
 
 
@@ -127,8 +115,8 @@ def client():
     app = FastAPI()
     app.include_router(pipelines_api.router, prefix="/v1/internal")
     app.include_router(live_games_api.router, prefix="/v1/internal")
-    # Build the routes' dependants before freeze_time swaps `date` for FakeDate
-    # (see tests/api/test_post_game_batch.py).
+    # FastAPI builds an included route's dependant on first use. Under freeze_time, datetime.date is freezegun's
+    # FakeDate, and pydantic can't build a schema for the real `date` query parameters. So build them now.
     list(iter_route_contexts(app.routes))
     return TestClient(app)
 
@@ -152,36 +140,15 @@ def _assert_off_the_loop(blocking: Blocking, expected: set[str]) -> None:
 
 
 @pytest.mark.api
-def test_a_post_game_run_by_hand_reads_the_last_tip_and_records_its_batch_off_the_loop(client, blocking):
-    blocking.fake(Game, "get_latest_game_time_on_date", time(22, 0), kind="classmethod")
+def test_a_night_run_again_is_looked_up_off_the_loop(client, blocking, monkeypatch):
+    blocking.fake(plans, "no_backfill", None)
 
-    with freeze_time("2026-03-05T08:30:00Z"):
-        body = _post(client, "post-game?force=true")
+    async def start_plan(plan, day, why):
+        return True
 
-    assert "triggered" in body["message"]
-    _assert_off_the_loop(blocking, {"Game.get_latest_game_time_on_date", "PipelineBatch.open"})
-
-
-@pytest.mark.api
-def test_the_dispatched_batch_checks_dependencies_off_the_loop(blocking, monkeypatch):
-    """The batch a gate dispatches is a task on the same loop; its run-table reads hop too."""
-    blocking.fake(PipelineRun, "was_successful_on_date", True, kind="classmethod")
-
-    async def fake_run_pipeline(name, date_override=None, nba_date=None):
-        return PipelineResult(status=ApiStatus.SUCCESS, message=name, started_at="2026-03-05T06:00:00")
-
-    monkeypatch.setattr(pipelines_api, "run_pipeline", fake_run_pipeline)
-
-    async def batch():
-        manager = pipelines_api.get_job_manager()
-        job = await manager.create_job(1)
-        # player_season_stats depends on the game log, which is not in this
-        # batch, so the run table is asked whether it succeeded tonight.
-        await RUN_BATCH(job.job_id, pipeline_names=["player_season_stats"], nba_date=GAME_DATE)
-
-    asyncio.run(batch())
-
-    _assert_off_the_loop(blocking, {"PipelineRun.was_successful_on_date"})
+    monkeypatch.setattr(pipelines_api, "start_plan", start_plan)
+    _post(client, "post-game?date=2026-03-04")
+    _assert_off_the_loop(blocking, {"services.steps.plans.no_backfill"})
 
 
 @pytest.mark.api

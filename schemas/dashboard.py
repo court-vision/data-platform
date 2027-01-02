@@ -10,7 +10,6 @@ from typing import Literal, Optional
 from pydantic import Field
 
 from schemas.common import ApiModel
-from schemas.pipeline import PipelineJobInfo
 
 
 class PipelineInfo(ApiModel):
@@ -42,7 +41,6 @@ class DashboardStatusData(ApiModel):
     """Data payload for the dashboard status endpoint."""
 
     pipelines: list[PipelineInfo]
-    recent_jobs: list[PipelineJobInfo]
 
 
 class DashboardStatusResponse(ApiModel):

@@ -2,7 +2,7 @@
 The messages of the durable flows on Restate (Backboard row `restate-flows`) that run game nights and read
 the outside sources: what the flows service's Night, Morning, Plan, Calendar, Source and NewsReader objects ask
 this service's step routes (api/v1/flows.py) and what they answer, and what an object is told from outside
-(live stats' state of the night, a beat of the clock for a source, and a poke of the pricing engine).
+(live stats' state of the night, a beat of the clock for a source, a poke of the pricing engine, and a night to run again).
 
 These models are the only place a message is described. `api/contract.py` writes them out as this
 service's contract, the type registry (court-vision/typestry) generates the flows service's Go types from
@@ -261,11 +261,12 @@ class LookStepResp(BaseResponse):
 # ------------------------------- plans ------------------------------- #
 
 type PlanName = Annotated[
-    Literal["night", "morning"],
+    Literal["night", "morning", "backfill"],
     Field(description="A list of pipelines that are run for a date."),
     Words({
         "night": "what a game night leaves to do, by its date: from its last final to the small hours after",
         "morning": "a day's rankings, by its date: the projection, the boards, the scores and the analyst",
+        "backfill": "a past night's pipelines once more, because somebody asked. It has no part in the night's own",
     }),
 ]
 
@@ -391,6 +392,13 @@ class Poke(Message):
     """what changed, for the logs"""
 
 
+class StartPlan(Message):
+    """Run a plan from the beginning now, also when it has closed: a backfill is asked for as often as it is wanted."""
+
+    why: str
+    """who or what asks, for the logs"""
+
+
 class Taken(Message):
     """What an object answers something it is told."""
 
@@ -408,5 +416,9 @@ ENGINE_POKE = Command("Engine", "poke", Poke, Taken,
                       "Have the pricing engine read its tables again, two seconds from now: pokes that close together "
                       "are one run. The key is `nba`.")
 
+PLAN_START = Command("Plan", "start", StartPlan, Taken,
+                     "Run a plan from the beginning now. The key is the list's name and the date, `backfill/2026-12-20`. Sent "
+                     "by this service for a night somebody wants to have again.")
+
 # Every message an object is sent from outside the flows service, for the contract.
-COMMANDS: tuple[Command, ...] = (NIGHT_STATE, SOURCE_TICK, ENGINE_POKE)
+COMMANDS: tuple[Command, ...] = (NIGHT_STATE, SOURCE_TICK, ENGINE_POKE, PLAN_START)

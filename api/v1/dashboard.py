@@ -7,7 +7,7 @@ sign-in (core/dashboard_auth.py).
 
 Routes:
     GET  /v1/dashboard           — redirect to /, where the app lives (no auth)
-    GET  /v1/dashboard/status    — every pipeline as registered, which are running, background jobs (signed in)
+    GET  /v1/dashboard/status    — every pipeline as registered, and which are running (signed in)
     GET  /v1/dashboard/services  — running version of each deployed service (signed in)
     GET  /v1/dashboard/freshness — what date each pipeline's table runs through (signed in)
     GET  /v1/dashboard/quality   — every check as it is defined (signed in)
@@ -26,7 +26,6 @@ from fastapi.responses import RedirectResponse
 
 from api.v1.pipelines import router as pipelines_router
 from core.health import service_info
-from core.job_manager import get_job_manager
 from core.locks import held
 from core.dashboard_auth import signed_in
 from cv_core.db.models.nba.players import Player
@@ -45,7 +44,6 @@ from schemas.dashboard import (
     ServicesData,
     ServicesResponse,
 )
-from schemas.pipeline import PipelineJobInfo
 from services.checks.data_quality_service import CORE_SQL_CHECKS, SQLQualityCheck
 from services.pages.freshness_service import build_freshness
 
@@ -90,33 +88,14 @@ async def get_dashboard_status(
     _: None = Security(signed_in),
 ) -> DashboardStatusResponse:
     """
-    Every pipeline as the registry has it, whether it runs right now, and the last 10 background
-    jobs from the in-memory job manager.
+    Every pipeline as the registry has it, and whether it runs right now.
     """
     pipelines = await run_in_db_thread(_pipelines)
-
-    job_manager = get_job_manager()
-    raw_jobs = await job_manager.list_jobs(limit=10)
-    recent_jobs = [
-        PipelineJobInfo(
-            job_id=j.job_id,
-            status=j.status,
-            created_at=j.created_at,
-            started_at=j.started_at,
-            completed_at=j.completed_at,
-            duration_seconds=j.duration_seconds,
-            pipelines_total=j.pipelines_total,
-            pipelines_completed=j.pipelines_completed,
-            pipelines_failed=j.pipelines_failed,
-            current_pipeline=j.current_pipeline,
-        )
-        for j in raw_jobs
-    ]
 
     return DashboardStatusResponse(
         status="success",
         message=f"Dashboard status for {len(pipelines)} pipelines",
-        data=DashboardStatusData(pipelines=pipelines, recent_jobs=recent_jobs),
+        data=DashboardStatusData(pipelines=pipelines),
     )
 
 

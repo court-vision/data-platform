@@ -81,6 +81,25 @@ def test_a_day_with_no_games_has_nothing_to_run(night):
     assert answer.plan.steps == [] and answer.said == "no games that night"
 
 
+def test_a_backfill_is_the_nights_list_for_as_long_as_what_stands_now_is_its_own(night):
+    morning_after = read(et(9), "backfill").plan
+    assert [step.pipeline for step in morning_after.steps] == [config.name for config in plans.pipelines_of("night")]
+    later = read(et(9, day=7), "backfill").plan
+    steps = {step.pipeline: step for step in later.steps}
+    assert set(steps) == {"player_game_stats", "player_rolling_stats", "game_schedule", "game_plays", "lineup_snapshots", "move_ledger"}
+    assert steps["lineup_snapshots"].after == []                # the scores it comes after are left out
+    assert steps["move_ledger"].after == ["player_game_stats", "lineup_snapshots"]
+    assert later.closes_at == et(11, day=7) and night["asked"] == 0
+    assert all(step.not_before is None or step.not_before < et(9, day=7) for step in later.steps)
+
+
+def test_a_night_that_cant_be_run_again_says_why(night):
+    assert plans.no_backfill(NIGHT, et(4, 29)).startswith("The night of 2026-03-04 runs by itself until 3:30 AM CT on March 5.")
+    assert read(et(2), "backfill").plan.steps == []             # and so does a plan that is started all the same
+    assert plans.no_backfill(NIGHT, et(4, 31)) is None
+    assert plans.no_backfill(NIGHT - timedelta(days=1), et(9)) == "There were no games on 2026-03-03."
+
+
 def test_the_nights_marks_are_the_schedule_as_it_was_when_the_plan_was_read(night):
     night["stored"] = True
     [mark] = {step.mark for step in read(et(1)).plan.steps if step.mark}
