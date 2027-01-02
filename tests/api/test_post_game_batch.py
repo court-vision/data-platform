@@ -20,7 +20,7 @@ from api.v1 import pipelines as pipelines_api
 from cv_core.db.models.nba.games import Game
 from db.models.nba.pipeline_batch import PipelineBatch
 from cv_core.db.models.pipeline_run import PipelineRun
-from pipelines import get_pipelines_by_category
+from pipelines import PIPELINE_REGISTRY, get_pipelines_by_category
 from pipelines.config import PipelineCategory
 
 PATH = "/v1/internal/pipelines/post-game"
@@ -133,6 +133,16 @@ class TestWhatItStarts:
         assert started["nba_date"] == started["date_override"] == date(2026, 3, 1)
         assert started["dependencies_since"] is None
 
+    def test_a_backfill_leaves_out_what_can_only_be_read_now_and_says_so(self, client, batches, dispatched):
+        """An old date would get today's numbers. Last night's is taken: nothing has changed since."""
+        with freeze_time(IN_WINDOW):
+            said = client.post(PATH, headers=_headers(), params={"date": "2026-03-01"}).json()["message"]
+        left_out = [name for name in NAMES if PIPELINE_REGISTRY[name].config.only_now]
+        [started] = dispatched
+        assert started["pipeline_names"] == [name for name in NAMES if name not in left_out]
+        assert len(left_out) == 5 and all(name in said for name in left_out)
+        assert set(batches[0]["pipelines"]) == set(started["pipeline_names"])
+
     def test_a_forced_run_on_a_day_without_games_goes_by_the_date_too(
         self, client, batches, dispatched, monkeypatch
     ):
@@ -155,8 +165,6 @@ class TestDependenciesMeanTonight:
     """
 
     def test_last_nights_run_satisfies_the_date_cutoff_but_not_tonights(self, monkeypatch):
-        from pipelines import PIPELINE_REGISTRY
-
         _only_last_night_succeeded(monkeypatch)
         season_stats = PIPELINE_REGISTRY["player_season_stats"]
 
@@ -170,8 +178,6 @@ class TestDependenciesMeanTonight:
         assert tonight == ["player_game_stats"]
 
     def test_a_success_earlier_in_the_batch_still_counts(self, monkeypatch):
-        from pipelines import PIPELINE_REGISTRY
-
         _only_last_night_succeeded(monkeypatch)
 
         with freeze_time(IN_WINDOW):
@@ -182,6 +188,16 @@ class TestDependenciesMeanTonight:
             )
 
         assert unmet == []
+
+    def test_a_backfill_doesnt_wait_for_what_cant_be_run_for_its_date(self, monkeypatch):
+        """lineup_snapshots can read a day that is gone by, and what it depends on can't."""
+        monkeypatch.setattr(PipelineRun, "was_successful_on_date", classmethod(lambda cls, *a, **k: False))
+        snapshots = PIPELINE_REGISTRY["lineup_snapshots"]
+        with freeze_time(IN_WINDOW):
+            assert pipelines_api._check_unmet_dependencies(snapshots, set(), date(2026, 3, 1)) == []
+            assert pipelines_api._check_unmet_dependencies(snapshots, set()) == ["daily_matchup_scores"]
+            assert pipelines_api._check_unmet_dependencies(
+                PIPELINE_REGISTRY["player_rolling_stats"], set(), date(2026, 3, 1)) == ["player_game_stats"]
 
     def test_a_forced_rerun_of_tonights_batch_still_holds_the_dependents(
         self, client, batches, monkeypatch

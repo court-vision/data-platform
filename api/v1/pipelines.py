@@ -32,6 +32,7 @@ from db.models.nba.pipeline_batch import DISPATCHED, PipelineBatch
 from pipelines import (
     run_pipeline,
     run_all_pipelines,
+    takes,
     list_pipelines,
     PIPELINE_REGISTRY,
     get_pipelines_by_category,
@@ -436,7 +437,7 @@ async def trigger_post_game(
         if latest_game_time:
             since = tonight_since(night, latest_game_time)
 
-    names = [cls.config.name for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)]
+    names, left_out = await _taking([cls.config.name for cls in get_pipelines_by_category(PipelineCategory.POST_GAME)], date)
     job = await get_job_manager().create_job(len(names))
     batch = await run_in_db_thread(
         PipelineBatch.open, "post_game", night, DISPATCHED, "dispatched",
@@ -456,7 +457,7 @@ async def trigger_post_game(
     log.info("post_game_triggered", nba_date=str(night), job_id=job.job_id, pipelines=names, backfill=date is not None)
     return PipelineResponse(
         status=ApiStatus.SUCCESS,
-        message=f"Post-game pipelines triggered for {night}. Job ID: {job.job_id}",
+        message=f"Post-game pipelines triggered for {night}. Job ID: {job.job_id}.{left_out}",
     )
 
 
@@ -600,6 +601,10 @@ async def trigger_live_stats(_: str = Security(verify_pipeline_token)) -> LiveSt
     return await read_live_games(await run_in_db_thread(live_games.due, datetime.now(timezone.utc)))
 
 
+def _unscheduled() -> list[str]:
+    return [name for name, cls in PIPELINE_REGISTRY.items() if cls.config.category != PipelineCategory.SCHEDULED]
+
+
 async def _run_all(job_id: str, date_override: Optional[date], pipeline_names: list[str]) -> None:
     """Every pipeline, then the engine is told, also when some failed: one may have written part."""
     outcomes = await _run_pipelines_background(job_id, date_override=date_override, pipeline_names=pipeline_names)
@@ -620,10 +625,7 @@ async def trigger_all_pipelines(
 
     Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
     """
-    pipeline_names = [
-        name for name, cls in PIPELINE_REGISTRY.items()
-        if cls.config.category != PipelineCategory.SCHEDULED
-    ]
+    pipeline_names, left_out = await _taking(_unscheduled(), date)
 
     job_manager = get_job_manager()
     job = await job_manager.create_job(len(pipeline_names))
@@ -638,7 +640,7 @@ async def trigger_all_pipelines(
 
     return JobCreatedResponse(
         status=ApiStatus.SUCCESS,
-        message=f"Pipeline job started. Use GET /jobs/{job.job_id} to check status.",
+        message=f"Pipeline job started. Use GET /jobs/{job.job_id} to check status.{left_out}",
         data=PipelineJobInfo(
             job_id=job.job_id,
             status=job.status,
@@ -661,8 +663,9 @@ async def trigger_all_pipelines_sync(
 
     Pass ?date=YYYY-MM-DD to backfill all pipelines for a specific date.
     """
+    names, left_out = await _taking(_unscheduled(), date)
     async with engine_told("every pipeline was run") as ran:
-        results = await run_all_pipelines(date_override=date)
+        results = await run_all_pipelines(date_override=date, names=names)
         ran += results.values()
 
     # Determine overall status
@@ -676,7 +679,7 @@ async def trigger_all_pipelines_sync(
 
     return AllPipelinesResponse(
         status=overall_status,
-        message=message,
+        message=f"{message}.{left_out}" if left_out else message,
         data=results,
     )
 
@@ -789,6 +792,9 @@ def _check_unmet_dependencies(
     to be written ahead of the night's game log on 38 nights of 2025-26, and
     why their own readiness check had no game rows to check against.
 
+    One that can't be run for the date any more (`takes`) is not waited for, or what depends
+    on it could never be backfilled.
+
     Returns:
         List of unmet dependency names (empty if all met).
     """
@@ -802,12 +808,25 @@ def _check_unmet_dependencies(
 
     unmet = []
     for dep_name in deps:
-        if dep_name in succeeded_in_batch:
+        if dep_name in succeeded_in_batch or not takes(dep_name, date_override):
             continue
         if not PRModel.was_successful_on_date(dep_name, target_date, after=since):
             unmet.append(dep_name)
 
     return unmet
+
+
+async def _taking(names: list[str], day: Optional[date]) -> tuple[list[str], str]:
+    """Which of a batch's pipelines can be run for its date, and what to say of the others. They are left out
+    rather than skipped in it, which would count as a failure."""
+    if day is None:
+        return names, ""
+    taken = await run_in_db_thread(lambda: [name for name in names if takes(name, day)])
+    left_out = [name for name in names if name not in taken]
+    if not left_out:
+        return names, ""
+    log.info("backfill_left_out", date=str(day), pipelines=left_out)
+    return taken, f" Left out, because they can only be read as they stand now: {', '.join(left_out)}."
 
 
 async def _run_pipelines_background(
@@ -838,10 +857,7 @@ async def _run_pipelines_background(
     outcomes: dict[str, dict] = {}
 
     if pipeline_names is None:
-        pipeline_names = [
-            name for name, cls in PIPELINE_REGISTRY.items()
-            if cls.config.category != PipelineCategory.SCHEDULED
-        ]
+        pipeline_names = _unscheduled()
 
     log.info(
         "background_job_starting",

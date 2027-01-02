@@ -149,6 +149,12 @@ def get_pipeline(name: str) -> BasePipeline:
     return PIPELINE_REGISTRY[name]()
 
 
+def takes(name: str, day: Optional[date]) -> bool:
+    """Whether a pipeline can be run for a date asked for by hand. What can only be read as it stands now (`only_now`)
+    can't once the date is gone by: it would store today's numbers under it. Blocking DB."""
+    return day is None or not PIPELINE_REGISTRY[name].config.only_now or not gone_by(day, datetime.now(timezone.utc))
+
+
 async def run_pipeline(
     name: str,
     date_override: Optional[date] = None,
@@ -166,22 +172,23 @@ async def run_pipeline(
         nba_date: The triggering batch's NBA game date (not a backfill marker).
 
     Returns:
-        PipelineResult with status and details. A backfill of what can only be read as it stands now
-        (`only_now`) is `skipped` once its date is gone by: it would store today's numbers under that date.
+        PipelineResult with status and details; `skipped` for a date it doesn't take (`takes`)
     """
-    pipeline, now = get_pipeline(name), datetime.now(timezone.utc)
-    if date_override is not None and pipeline.config.only_now and await run_in_db_thread(gone_by, date_override, now):
+    pipeline = get_pipeline(name)
+    if date_override is not None and not await run_in_db_thread(takes, name, date_override):
         return PipelineResult(
             status=ApiStatus.SKIPPED,
             message=f"Nothing was stored: this can only be read as it stands now, and {date_override} is gone by",
-            started_at=now.isoformat(),
+            started_at=datetime.now(timezone.utc).isoformat(),
         )
     return await pipeline.run(
         date_override=date_override, options=options, nba_date=nba_date
     )
 
 
-async def run_all_pipelines(date_override: Optional[date] = None) -> dict[str, PipelineResult]:
+async def run_all_pipelines(
+    date_override: Optional[date] = None, names: Optional[list[str]] = None
+) -> dict[str, PipelineResult]:
     """
     Run all non-SCHEDULED pipelines in sequence.
 
@@ -191,13 +198,14 @@ async def run_all_pipelines(date_override: Optional[date] = None) -> dict[str, P
     Args:
         date_override: If provided, all pipelines use this date instead of
                        computing from the current time. Useful for backfills.
+        names: Run these only, in this order.
 
     Returns:
         Dict mapping pipeline name to PipelineResult
     """
     log = get_logger("pipeline").bind(operation="run_all")
 
-    pipeline_names = [
+    pipeline_names = names if names is not None else [
         name for name, cls in PIPELINE_REGISTRY.items()
         if cls.config.category != PipelineCategory.SCHEDULED
     ]
