@@ -5,10 +5,11 @@ Provides a unified registry of all available pipelines and helper functions
 for running them by name or category.
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Optional, Type
 
 from cv_core.logging import get_logger
+from db.base import run_in_db_thread
 from pipelines.base import BasePipeline
 from pipelines.config import PipelineConfig, PipelineCategory
 from pipelines.context import PipelineContext
@@ -48,6 +49,7 @@ from pipelines.nfl_stats import NflStatsPipeline
 from pipelines.nfl_week import NflWeekPipeline
 from schemas.pipeline import PipelineResult
 from schemas.common import ApiStatus
+from services.facts.nights import gone_by
 
 
 # Unified registry of all pipelines.
@@ -164,9 +166,16 @@ async def run_pipeline(
         nba_date: The triggering batch's NBA game date (not a backfill marker).
 
     Returns:
-        PipelineResult with status and details
+        PipelineResult with status and details. A backfill of what can only be read as it stands now
+        (`only_now`) is `skipped` once its date is gone by: it would store today's numbers under that date.
     """
-    pipeline = get_pipeline(name)
+    pipeline, now = get_pipeline(name), datetime.now(timezone.utc)
+    if date_override is not None and pipeline.config.only_now and await run_in_db_thread(gone_by, date_override, now):
+        return PipelineResult(
+            status=ApiStatus.SKIPPED,
+            message=f"Nothing was stored: this can only be read as it stands now, and {date_override} is gone by",
+            started_at=now.isoformat(),
+        )
     return await pipeline.run(
         date_override=date_override, options=options, nba_date=nba_date
     )

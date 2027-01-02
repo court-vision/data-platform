@@ -14,8 +14,8 @@ from pipelines.config import PipelineCategory
 from schemas.common import ApiStatus
 from schemas.flows import RunAnswer, RunPipeline, Timer
 from schemas.pipeline import PipelineResult
-from services.steps import flow_timers, live_games, plan_times, plans
-from services.facts import model_tuning, schedule_change
+from services.steps import flow_timers, plan_times, plans
+from services.facts import model_tuning, nights, schedule_change
 
 pytestmark = pytest.mark.unit
 
@@ -88,7 +88,7 @@ def ran(monkeypatch):
     monkeypatch.setattr(flow_timers, "on_the_schedule", lambda now: [NEXT_TURN])
     monkeypatch.setattr(model_tuning, "next_run", lambda since=None: state["tune"])
     monkeypatch.setattr(model_tuning, "went_live", lambda since: "live" in state and state["live"] >= since)
-    monkeypatch.setattr(live_games, "first_start", lambda day: state.get("first"))
+    monkeypatch.setattr(nights, "first_start", lambda day: state.get("first"))
     today = datetime.now(plans.EASTERN).date()
     state["run"] = lambda name, plan="night", day=today, mark=None: asyncio.run(
         plans.run(plan, day, RunPipeline(pipeline=name, mark=mark)))

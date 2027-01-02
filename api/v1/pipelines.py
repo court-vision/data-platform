@@ -146,7 +146,7 @@ async def trigger_cumulative_player_stats(
     Runs on its own, outside the post-game batch: it does not wait for the
     night's game log, and a success here after the post-game window opens
     counts as the night's run, so the batch will not run it again.
-    Pass ?date=YYYY-MM-DD to backfill a specific date.
+    Pass ?date=YYYY-MM-DD for last night, until the next games begin: an older date would get today's numbers, so it stores nothing.
     """
     result = await run_pipeline("player_season_stats", date_override=date)
     await _tell_engine("the season lines were stored", result)
@@ -167,7 +167,7 @@ async def trigger_daily_matchup_scores(
 
     Fetches current matchup scores for all saved teams and records
     daily snapshots for visualization.
-    Pass ?date=YYYY-MM-DD to backfill a specific date.
+    Pass ?date=YYYY-MM-DD for last night, until the next games begin: an older date would get today's numbers, so it stores nothing.
 
     Direct trigger: the gate that waits for ESPN's nightly batch is the night's
     (services/steps/post_game.py), and doesn't hold a run from here.
@@ -249,7 +249,7 @@ async def trigger_player_advanced_stats(
     """
     Trigger the player advanced stats pipeline.
 
-    Pass ?date=YYYY-MM-DD to backfill a specific date.
+    Pass ?date=YYYY-MM-DD for last night, until the next games begin: an older date would get today's numbers, so it stores nothing.
     """
     result = await run_pipeline("player_advanced_stats", date_override=date)
     return PipelineResponse(
@@ -269,7 +269,7 @@ async def trigger_player_ownership(
 
     Fetches ESPN ownership percentages for all players and updates
     the nba.player_ownership table.
-    Pass ?date=YYYY-MM-DD to backfill a specific date.
+    Pass ?date=YYYY-MM-DD for last night, until the next games begin: an older date would get today's numbers, so it stores nothing.
     """
     result = await run_pipeline("player_ownership", date_override=date)
     return PipelineResponse(
@@ -317,7 +317,7 @@ async def trigger_team_stats(
     Runs on its own, outside the post-game batch: it does not wait for the
     night's game log, and a success here after the post-game window opens
     counts as the night's run, so the batch will not run it again.
-    Pass ?date=YYYY-MM-DD to backfill a specific date.
+    Pass ?date=YYYY-MM-DD for last night, until the next games begin: an older date would get today's numbers, so it stores nothing.
     """
     result = await run_pipeline("team_stats", date_override=date)
     return PipelineResponse(
