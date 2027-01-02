@@ -44,6 +44,9 @@ log = get_logger("plans")
 
 # How long a backfill tries again what failed. Its sources have had a night's numbers for long, so it waits for nothing
 BACKFILL_TRIES_FOR = timedelta(hours=2)
+# What the pricing engine reads of a past night. A night has it told once the season's totals are in, which a backfill
+# of an older one leaves out
+BACKFILL_REPRICES = ("player_game_stats", "game_schedule")
 DASHBOARD_TIME = ZoneInfo("America/Chicago")        # every time on the ops dashboard is Central
 
 
@@ -158,14 +161,14 @@ async def run(plan: PlanName, day: date, ask: RunPipeline) -> RunAnswer:
     if gone_by and cls.config.only_now:
         return RunAnswer(outcome="failed", said=f"{ask.pipeline} can only read what stands now, and {day} is gone by")
     await run_in_db_thread(close_cut_runs)
-    if plan == "backfill" and gone_by:
-        # An old date, which a pipeline takes from `date_override`: it then holds nothing against how things stand now
+    if plan == "backfill" and not cls.config.only_now:
+        # `date_override` is how a pipeline hears that a date is asked for again: it writes over what is stored
         result = await run_pipeline(ask.pipeline, date_override=day)
     else:
         result = await run_pipeline(ask.pipeline, nba_date=None if plan == "morning" else day, options=UNASKED)
     outcome = _outcome(result)
     stored = outcome == "done" or bool(result.records_processed)
-    reprice = cls.config.reprices and stored
+    reprice = stored and (cls.config.reprices or (plan == "backfill" and ask.pipeline in BACKFILL_REPRICES))
     timed: list[Timer] = []
     came_in: Optional[CameIn] = None
     then: list[PlanStep] = []

@@ -581,7 +581,7 @@ A night's and a morning's pipelines as a list, which gofer's `Plan` runs through
 
 Whether its source has the night's data yet is the pipeline's own to say, by raising `DataNotReady` when it is run by a plan (`ctx.unasked`): `daily_matchup_scores` asks ESPN which scoring period it has closed, `live_projection` waits for the box scores. Nothing of a plan is stored here: a run by hand and a backfill never count for one.
 
-A past night is run again from the Data page (Night, beside the post-game pipelines), which starts the plan `backfill/2026-12-20`. It is the night's list without what is `only_now`, which still counts until the next games have begun: the morning after, a backfill is the whole night. Each run gets the night as `ctx.date_override`, except on that morning, when it is run just as the night would have run it. What fails is tried again for two hours.
+A past night is run again from the Data page (Night, beside the post-game pipelines), which starts the plan `backfill/2026-12-20`. It is the night's list without what is `only_now`, which still counts until the next games have begun: the morning after, a backfill is the whole night. Each run gets the night as `ctx.date_override`, so it writes over what is stored; only those that are `only_now` are run just as the night runs them, and wait for its game log. The engine is told once the game log or the schedule is in, since an older night's backfill has no season totals, which is where a night's own has it told. What fails is tried again for two hours.
 
 ### Self-Gating
 
