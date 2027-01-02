@@ -93,7 +93,6 @@ data-platform/
 ├── core/
 │   ├── settings.py          # Pydantic Settings — all env vars with defaults
 │   ├── locks.py             # Advisory-lock execution locks (one run per pipeline)
-│   ├── job_manager.py       # In-memory background job tracking
 │   ├── middleware.py        # CORS, request logging
 │   └── db_middleware.py     # Per-request DB connection management
 │
@@ -253,7 +252,7 @@ Copy `secrets.env` to `.env` (or export directly). All settings are in `core/set
 | `BACKEND_INTERNAL_URL` | No | — | Backend base URL for the lineup-alerts pipeline's `POST /v1/internal/jobs/lineup/evaluate` and the analyst's reads (`POST /v1/internal/jobs/analyst/read`) (both authenticated with `PIPELINE_API_TOKEN`). Unset → the pipeline logs `backend_not_configured` and evaluates nothing. Must be `http://*.railway.internal` on Railway: prod `http://backend.railway.internal:8080` (the Railway service is named `api`; its private domain is `backend`), staging `http://api-staging.railway.internal:8080` |
 | `FEATURES_SERVER_ENDPOINT` | No | — | The features service, the only one that values the morning's standard boards (`POST /v1/boards/daily`, on the facts `services/facts/board_facts.py` reads), the projections editor's ranks (`POST /v1/boards/standard`) and the move ledger's moves (`POST /v1/ledger/score`). Its pricing engine also builds each morning's live projection and the analyst's pair (`POST /v1/morning`), prices a note tried in the projections editor (`POST /v1/morning/try`) and works out the preseason projection from the inputs this platform sends it (`POST /v1/preseason`: the `cv-projection` pipeline, the projections editor's lines and its preview of an adjustment), all through `services/clients/engine_client.py`. When it can't answer, the boards, ledger, live projection, analyst and cv-projection runs fail and the next one asks again; the editor's page and its previews answer 503 (with the engine up and only the valuation away, the page shows its lines without ranks). Must be `http://*.railway.internal` on Railway: prod `http://features.railway.internal:8080` (a reference to the api's) |
 | `FEATURES_TOKEN` | No | — | The token the features service checks (`Authorization: Bearer`), the one the backend and gofer send it (a reference to the api's). Unset → no boards, no ranks and no ledger (those runs fail) |
-| `RESTATE_INGRESS_URL` | No | — | Restate's ingress, where a change made by hand (a forced post-game run, a backfill, the dashboard's Reprice now) tells the durable flows to have the engine price again (`services/clients/flows_client.py`). Unset → nothing is told, and Reprice now answers 503. Must be `http://*.railway.internal` on Railway: prod `http://restate.railway.internal:8080` |
+| `RESTATE_INGRESS_URL` | No | — | Restate's ingress, where a change made by hand (a pipeline's own route, the dashboard's Reprice now) tells the durable flows to have the engine price again, and where a past night is started again (`services/clients/flows_client.py`). Unset → nothing is told, and Reprice now and a night's backfill answer 503. Must be `http://*.railway.internal` on Railway: prod `http://restate.railway.internal:8080` |
 | `METRICS_URL` | No | — | Where the metrics proxy ([moxie](https://github.com/court-vision/moxie)) is, for what this service measures about itself (`services/checks/ops_checks.py`, and how long each request took), and for the dashboard, whose Overview, Latency and Website pages read from it (`api/v1/measured.py`). Unset, or without its token → nothing is kept or sent, and those pages say so. On Railway a reference to moxie's private address |
 | `METRICS_TOKEN` | No | — | The token the metrics proxy takes (a reference to moxie's) |
 | `ANALYST_MAX_READS` | No | `20` | The most players the analyst reads in a run (the `analyst` pipeline, once a morning), the strongest reasons first; the rest wait for the next run. Only players the points board ranks in its top 200, or who already carry a note of the analyst's, are screened at all. The model, the prompt and the month's budget for reads are the backend's (`ANALYST_*` there) |
@@ -379,8 +378,7 @@ All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/v1/internal/pipelines/` | List all registered pipelines |
-| `POST` | `/v1/internal/pipelines/all` | Fire-and-forget: run all non-SCHEDULED pipelines, return job ID |
-| `POST` | `/v1/internal/pipelines/post-game` | Run the `POST_GAME` pipelines by hand: `?force=true` for tonight, `?date=` for a backfill. A game night runs them through `/v1/internal/flows/nights/{night}/look` (Durable flows, below) |
+| `POST` | `/v1/internal/pipelines/post-game` | Run a past night again, a backfill: `?date=`. The durable flows do it, as a plan of its own (Plans, below), and the answer comes as soon as they have it. Refused until the night has closed, 503 when the flows can't be told. A game night runs by itself |
 | `POST` | `/v1/internal/pipelines/live-stats` | By hand: read tonight's games that have begun or tip within half an hour. The live loop itself is gofer's clock, which names its games to `/v1/internal/live-games/nba` (below); both answer the same |
 | `POST` | `/v1/internal/pipelines/daily-player-stats` | Individual: player game stats |
 | `POST` | `/v1/internal/pipelines/cumulative-player-stats` | Individual: season totals |
@@ -407,7 +405,7 @@ All `/v1/internal/*` endpoints require the `Authorization: Bearer <PIPELINE_API_
 | `POST` | `/v1/internal/pipelines/model-refit` | The pricing model's 140 or so fitted numbers, fitted again on every season stored since 2019-20 (`nba.model_versions`). The pricing engine does the work (`POST /v1/refit`): it fits them all, prices each season again on numbers fitted without it, and holds that to the version in force on the Ideas page's scoreboard. No price changes: one that passes is tried on new games first (`model-trial`), and one that does not is never priced from. It starts by itself after the morning's scores, when the engine carries a file nobody refitted, 28 scored nights after the newest refit, or 14 when something has been wrong with the lines for weeks (`services/facts/model_tuning.py`), and from the Refits page. A few minutes, and the run fails with nothing stored while the engine is at another refit |
 | `POST` | `/v1/internal/pipelines/model-trial` | The newest refit that passed, beside the numbers in force on the nights since it was made, which neither had seen (`POST /v1/refit/trial`: both price the mornings as they were saved, and are scored on what happened). After seven nights it is adopted, the engine is poked and the owners get one email; or its points, minutes or chances were worse by 0.2% or more and by twice what luck does, and it never goes live. It starts by itself after the morning's scores, on each morning with a night to try. Adopting another version by hand, or going back from the one in force, ends it for good |
 
-All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query param for backfills. Five of them read a source that only says how things stand now (`only_now` in their `PipelineConfig`: `cumulative-player-stats`, `player-advanced-stats`, `team-stats`, `player-ownership`, `daily-matchup-scores`). Last night's date is taken until the next day's games begin; an older one is skipped and stores nothing, since it would get today's numbers. A post-game backfill and `/all` leave those five out and say so.
+All individual trigger endpoints accept an optional `?date=YYYY-MM-DD` query param for backfills. Five of them read a source that only says how things stand now (`only_now` in their `PipelineConfig`: `cumulative-player-stats`, `player-advanced-stats`, `team-stats`, `player-ownership`, `daily-matchup-scores`). Last night's date is taken until the next day's games begin; an older one is skipped and stores nothing, since it would get today's numbers. A backfill of a whole night leaves those five out of its plan from then on.
 
 | Method | Path | Description |
 |---|---|---|
@@ -421,7 +419,7 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 |---|---|---|
 | `POST` | `/v1/internal/flows/nights/{night}/look` | A game night: the next `POST_GAME` pipeline that is due, or the time one is, or the night's close with its sweep (`services/steps/night_flow.py`). First asked when live stats says the night is over, and at the window's estimated opening if it never does. From `FROM` in `services/steps/plan_times.py` on, a night is a plan (the `plans` routes), and a look at one only passes its time on |
 | `POST` | `/v1/internal/flows/mornings/{day}/look` | A day's rankings: the projection and boards, then the scores of the nights since, then the analyst (`services/steps/morning_flow.py`). First asked at the day turn, and again when the night's game logs are stored. From the same date on, a morning is a plan too |
-| `POST` | `/v1/internal/flows/plans/{plan}/{day}/read` | What a night (`plan` is `night`, `day` the game night) or a morning (`morning`) has to run: its pipelines, each with the ones it comes after, the hour from which it goes ahead without them, the hour its source has it, and its own tries; or when to ask, while the games are on (`services/steps/plans.py`) |
+| `POST` | `/v1/internal/flows/plans/{plan}/{day}/read` | What a night (`plan` is `night`, `day` the game night), a morning (`morning`) or a past night run again (`backfill`) has to run: its pipelines, each with the ones it comes after, the hour from which it goes ahead without them, the hour its source has it, and its own tries; or when to ask, while the games are on (`services/steps/plans.py`) |
 | `POST` | `/v1/internal/flows/plans/{plan}/{day}/run` | One of those pipelines, run now, and how it went in one word: `done`, `not_ready` (its source doesn't have it yet, with a time when it knows one), `failed` or `busy`. A `done` with a time stored what there was and has more then. When it is run again is gofer's to say |
 | `POST` | `/v1/internal/flows/calendar/{job}/look` | `day-turn` (3:05 AM ET: the engine prices the new day, and the day's morning and night get their times), `data-quality` (7 AM ET), `preseason-market`, `playoffs` (`services/steps/calendar_flow.py`). `pre-game` does nothing any more: a team's daily actions and lineup are the backend's, a team at a time |
 | `POST` | `/v1/internal/flows/sources/{source}/look` | An outside source on gofer's beat (`availability`, `news`, `profiles`, `schedule`): its pipeline runs, and the answer is everything in the tables that changed since the last look, whoever wrote it (live stats, a news claim, a run by hand): whether the engine prices again, the late scratches, the news reader's time, after a moved game this service's times that rest on a tip-off, and `came_in`, which the flows take to the backend: the verdicts, the news about players and that the schedule moved. Whose teams that is about is the backend's to say. The answer's `mark` says how far it has passed on, and comes back with the next look (`services/steps/source_flow.py`) |
@@ -434,8 +432,6 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/v1/internal/pipelines/jobs` | List recent background jobs (from `/all`) |
-| `GET` | `/v1/internal/pipelines/jobs/{job_id}` | Get status and per-pipeline results for a job |
 
 ### Dashboard
 
@@ -446,10 +442,11 @@ What a game night, a morning and the calendar do is run by objects of gofer's `f
 | `GET` | `/v1/dashboard` | None | Redirects to `/`, where the Jinja dashboard used to be |
 | `POST` | `/v1/dashboard/sign-in` | `DASHBOARD_KEY`, as `{"key"}` | A cookie that no script can read, which every route marked Sign-in asks for (`core/dashboard_auth.py`) |
 | `POST` | `/v1/dashboard/sign-out` | None | Takes it back |
-| `POST` | `/v1/dashboard/pipelines/{name}/run` | Sign-in | Run one pipeline (`?date=` for a backfill, `?force=true` past its own gate). This and the two below are handed on to the private server (`api/v1/by_hand.py`), and answered when it has |
+| `POST` | `/v1/dashboard/pipelines/{name}/run` | Sign-in | Run one pipeline (`?date=` for a backfill, `?force=true` past its own gate). This and the three below are handed on to the private server (`api/v1/by_hand.py`), and answered when it has |
+| `POST` | `/v1/dashboard/nights/{night}/run` | Sign-in | Run a past night's post-game pipelines again: the durable flows do it, one after another |
 | `POST` | `/v1/dashboard/quality/run` | Sign-in | Run every data check |
 | `POST` | `/v1/dashboard/engine/reprice` | Sign-in | Have the pricing engine price again |
-| `GET` | `/v1/dashboard/status` | Sign-in | What the registry says of each pipeline and whether it is running now (its lock is held), and the batch jobs. How the runs went is moxie's to say |
+| `GET` | `/v1/dashboard/status` | Sign-in | What the registry says of each pipeline and whether it is running now (its lock is held). How the runs went is moxie's to say |
 | `GET` | `/v1/dashboard/services` | Sign-in | Running version, environment and uptime of this service and the backend |
 | `GET` | `/v1/dashboard/freshness` | Sign-in | What date each pipeline's table runs through, when it was last written, and a verdict (`fresh`, `stale`, `idle`, `empty`, `unjudged`, `error`) against the game days in `nba.games` — the schedule, never the results, so a failed batch cannot move its own mark (`services/pages/freshness_service.py`) |
 | `GET` | `/v1/dashboard/projections` | Sign-in | Every projected player: the statistical line, ESPN's, the blend and the final line, his live adjustment, and where the final line ranks in standard points and standard 9-cat beside ESPN's ranks. The pricing engine works the lines out from the pipeline's own inputs (`POST /v1/preseason`), so the page reflects a save at once; `unpublished` counts the players the published snapshot has not caught up with. 503 when the engine can't be asked. In season each row also carries `live` (his line in this morning's live projection) and `note` (his live season note, with how it stands today) |
@@ -584,6 +581,8 @@ A night's and a morning's pipelines as a list, which gofer's `Plan` runs through
 
 Whether its source has the night's data yet is the pipeline's own to say, by raising `DataNotReady` when it is run by a plan (`ctx.unasked`): `daily_matchup_scores` asks ESPN which scoring period it has closed, `live_projection` waits for the box scores. Nothing of a plan is stored here: a run by hand and a backfill never count for one.
 
+A past night is run again from the Data page (Night, beside the post-game pipelines), which starts the plan `backfill/2026-12-20`. It is the night's list without what is `only_now`, which still counts until the next games have begun: the morning after, a backfill is the whole night. Each run gets the night as `ctx.date_override`, so it writes over what is stored; only those that are `only_now` are run just as the night runs them, and wait for its game log. The engine is told once the game log or the schedule is in, since an older night's backfill has no season totals, which is where a night's own has it told. What fails is tried again for two hours.
+
 ### Self-Gating
 
 A look decides here whether work is needed. The post-game decisions are pure functions in `services/facts/gates.py`, each returning a stable reason slug that is logged, stored in `nba.pipeline_batches`, and asserted on in tests.
@@ -638,7 +637,7 @@ A `running` record whose pipeline's lock nobody holds was cut off (a crash, or a
 
 Every batch **decision** writes a record to `nba.pipeline_batches` — which pipelines a look chose to run, which it skipped and why (the reason slugs from `services/facts/gates.py`), and how each turned out once it finished. `pipeline_runs` records the runs that happened; this records the ones that didn't, which is the half that was missing when `daily_matchup_scores` went five days without running and the evidence had to be reconstructed from the shape of the data it failed to write (`docs/PENDING_PROD_CHECKS.md` #3).
 
-Rows are written when a night's look runs a pipeline or holds back all that are left, when the pipelines are run by hand, and once per night when its window closes. Looks with nothing due are not recorded. Every write is best-effort: an unwritable audit table degrades to no record, never to a skipped pipeline.
+Rows are written when a night's look runs a pipeline or holds back all that are left, and once per night when its window closes. Looks with nothing due are not recorded. Every write is best-effort: an unwritable audit table degrades to no record, never to a skipped pipeline.
 
 ### Resilience
 
@@ -655,10 +654,6 @@ Extractors in `sources/` wrap external data sources:
 - `NBAApiExtractor` — wraps `nba_api` endpoints (PlayerGameLogs, BoxScoreAdvanced, LeagueLeaders, live BoxScore)
 - `ESPNExtractor` — ESPN Fantasy API (ownership percentages, matchup scores, roster data)
 - `YahooExtractor` — Yahoo Fantasy API
-
-### Background Jobs (`/all` endpoint)
-
-The `/v1/internal/pipelines/all` endpoint returns immediately with a `job_id`. Pipelines run in the background sequentially. Use `GET /v1/internal/pipelines/jobs/{job_id}` to poll status. The in-memory `JobManager` keeps the last 100 jobs; jobs are lost on restart.
 
 ## Alerting
 

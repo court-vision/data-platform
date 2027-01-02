@@ -1,13 +1,15 @@
 """
 What this service tells the durable flows on Restate (Backboard row `restate-flows`): that something the
-pricing engine reads was changed outside a flow, so the engine should price again.
+pricing engine reads was changed outside a flow, so the engine should price again, and that somebody wants a night's
+pipelines run again.
 
-    POST {RESTATE_INGRESS_URL}/Engine/nba/poke/send     idempotency-key: <one per poke>
-                                                        x-cv-command: v1=<signature>  (cv_core.flows)
+    POST {RESTATE_INGRESS_URL}/Engine/nba/poke/send             idempotency-key: <one per call>
+    POST {RESTATE_INGRESS_URL}/Plan/backfill%2F{night}/start/send
+                                                                x-cv-command: v1=<signature>  (cv_core.flows)
 
 A flow pokes the engine as a step of its own (a night, a morning, a source's look, once what they ran is
-stored), and gofer's clock does for live stats. Neither sees a change somebody makes by hand: a
-forced post-game run, a backfill, a row fixed in the database. The first two poke it here when they end;
+stored, a backfill of a whole night too), and gofer's clock does for live stats. Neither sees a change somebody makes
+by hand: one pipeline run from the dashboard, a row fixed in the database. The first pokes it here when it ends;
 for the rest there is a button on the dashboard's Model page.
 
 Every poke is one: they carry a key of their own, and one too many is a rerun that finds nothing moved. A
@@ -18,6 +20,7 @@ at each day's turn.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import AsyncIterator
 from uuid import uuid4
 
@@ -27,7 +30,7 @@ from cv_core.logging import get_logger
 from core.settings import settings
 from cv_core import flows
 from schemas.common import ApiStatus
-from schemas.flows import ENGINE_POKE, Poke
+from schemas.flows import ENGINE_POKE, PLAN_START, PlanName, Poke, StartPlan
 from schemas.pipeline import PipelineResult
 
 log = get_logger("flows_client")
@@ -44,19 +47,28 @@ def configured() -> bool:
 
 async def poke_engine(why: str) -> bool:
     """Have the pricing engine price again because of `why`. True once Restate has it. Never raises."""
+    return await _tell("engine_poke", ENGINE_POKE, ENGINE_KEY, Poke(why=why))
+
+
+async def start_plan(plan: PlanName, day: date, why: str) -> bool:
+    """Have a plan run from the beginning. True once Restate has it. Never raises."""
+    return await _tell("plan_start", PLAN_START, f"{plan}/{day.isoformat()}", StartPlan(why=why))
+
+
+async def _tell(event: str, command: flows.Command, key: str, message: Poke | StartPlan) -> bool:
     if not configured():
-        log.info("engine_poke_not_configured", why=why)
+        log.info(f"{event}_not_configured", key=key, why=message.why)
         return False
     try:
-        return await _poke(why)
+        return await _send(event, command, key, message)
     except Exception:       # an address that can't be read, say: the caller's own error must stay the one seen
-        log.exception("engine_poke_failed", why=why)
+        log.exception(f"{event}_failed", key=key, why=message.why)
         return False
 
 
-async def _poke(why: str) -> bool:
+async def _send(event: str, command: flows.Command, key: str, message: Poke | StartPlan) -> bool:
     sent = flows.request(settings.restate_ingress_url or "", settings.pipeline_api_token.get_secret_value(),
-                         ENGINE_POKE, ENGINE_KEY, Poke(why=why), idempotency_key=str(uuid4()), wait=False)
+                         command, key, message, idempotency_key=str(uuid4()), wait=False)
     last = ""
     async with httpx.AsyncClient(timeout=TIMEOUT) as http:
         for _ in range(SENDS):
@@ -66,12 +78,12 @@ async def _poke(why: str) -> bool:
                 last = f"{type(exc).__name__}: {exc}"
                 continue
             if resp.status_code < 300:
-                log.info("engine_poked", why=why)
+                log.info(f"{event}_sent", key=key, why=message.why)
                 return True
             last = f"{resp.status_code}: {resp.text[:300]}"
             if resp.status_code not in (502, 503, 504):
                 break
-    log.warning("engine_poke_failed", why=why, error=last)
+    log.warning(f"{event}_failed", key=key, why=message.why, error=last)
     return False
 
 

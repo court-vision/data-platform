@@ -2,8 +2,11 @@
 Which nights and mornings are run as plans (services/steps/plans.py), and when each plan is first asked for.
 
 From FROM on they are. An older one is run by its looks to its end (services/steps/night_flow.py,
-services/steps/morning_flow.py), and a look at a newer one, whose time an older build had set, passes it on. Going back is
-taking this out again: what a plan ran is in the run table, where the looks find it.
+services/steps/morning_flow.py), and a look at a newer one, whose time an older build had set, passes it on.
+
+Going back, while gofer still has its Night.fire and Morning: set FROM to date(2099, 1, 1) here, and once that is
+deployed cancel the open plans in Restate's screen (Plan, fire) and start gofer's `flows` again, which asks for the
+night's and the morning's times anew. What a plan ran is in the run table, where the looks find it.
 
 Blocking: the database.
 """

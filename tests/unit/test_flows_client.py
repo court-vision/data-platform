@@ -5,6 +5,7 @@ is said and never raised.
 
 import asyncio
 import json
+from datetime import date
 
 import httpx
 import pytest
@@ -52,6 +53,14 @@ def test_a_poke_goes_to_the_engine_object_signed_and_unwaited(restate):
     assert (request.method, str(request.url)) == ("POST", f"{RESTATE}/Engine/nba/poke/send")
     assert json.loads(request.content) == {"why": "a backfill"}
     assert request.headers[SIGNATURE_HEADER] == signature("shared", "Engine", "nba", "poke", request.content)
+
+
+def test_a_night_is_started_as_a_plan_of_its_own(restate):
+    assert asyncio.run(flows_client.start_plan("backfill", date(2026, 12, 20), "asked for by hand"))
+    (request,) = restate.sent
+    assert request.url.raw_path == b"/Plan/backfill%2F2026-12-20/start/send"
+    assert json.loads(request.content) == {"why": "asked for by hand"}
+    assert request.headers[SIGNATURE_HEADER] == signature("shared", "Plan", "backfill/2026-12-20", "start", request.content)
 
 
 def test_every_poke_has_a_key_of_its_own_and_a_resend_keeps_it(restate):

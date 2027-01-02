@@ -240,7 +240,7 @@ def test_a_poll_reads_the_games_it_is_asked_for_and_puts_the_whole_night_on_the_
 
 
 def test_a_run_that_is_asked_for_no_games_in_particular_reads_those_not_stored(integration_db):
-    """Every pipeline run at once, by hand (POST /v1/internal/pipelines/all)."""
+    """The dashboard's Run button (POST /v1/internal/pipelines/live-stats)."""
     _scheduled(KNICKS, LAKERS)
     feed = Feed()
     feed.boxes = {KNICKS: _box(3, 4, "", 110, 106, [_player(BRUNSON, "Jalen Brunson", 32)]), LAKERS: None}

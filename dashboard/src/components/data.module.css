@@ -1,6 +1,5 @@
 /*
- * The Data page's own pieces: the pipelines' groups, the scheduler's lanes, the checks that failed and the batch jobs'
- * progress bars. Desk tokens only.
+ * The Data page's own pieces: the pipelines' groups, the scheduler's lanes and the checks that failed. Desk tokens only.
  */
 
 /* ---------------------------------------------------------------- the pipelines' groups */
@@ -16,6 +15,10 @@
 
 .group > th {
   padding: 0;
+  background: var(--surface-2);
+}
+
+.group > td {
   background: var(--surface-2);
 }
 
@@ -291,30 +294,6 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--text-2);
-}
-
-/* ---------------------------------------------------------------- job progress */
-
-.progress {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.progressTrack {
-  display: block;
-  width: 96px;
-  height: 6px;
-  overflow: hidden;
-  border-radius: calc(3px * var(--round, 1));
-  background: var(--surface-2);
-}
-
-.progressFill {
-  display: block;
-  height: 100%;
-  border-radius: calc(3px * var(--round, 1));
-  background: var(--tone, var(--up));
 }
 
 /* The row's subject: it takes the line, and its tags wrap below it on a phone. */

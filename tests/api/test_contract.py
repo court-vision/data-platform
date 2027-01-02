@@ -68,7 +68,7 @@ def test_the_commands_are_its_webhooks(doc):
     """What the clock and this service tell the flows service's objects, by the name Restate addresses."""
     takes = {name: hook["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
              for name, hook in doc["webhooks"].items()}
-    assert takes == {"Night/state": "NightState", "Source/tick": "Tick", "Engine/poke": "Poke"}
+    assert takes == {"Night/state": "NightState", "Source/tick": "Tick", "Engine/poke": "Poke", "Plan/start": "StartPlan"}
 
 
 @pytest.mark.api

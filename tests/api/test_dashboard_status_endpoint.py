@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -7,24 +5,6 @@ from fastapi.testclient import TestClient
 from api.v1 import dashboard
 from pipelines import PIPELINE_REGISTRY
 from tests.dashboard_sign_in import signed_in
-
-
-class _FakeJobManager:
-    async def list_jobs(self, limit: int = 10):
-        return [
-            SimpleNamespace(
-                job_id="job-1",
-                status="completed",
-                created_at="2026-03-04T10:00:00Z",
-                started_at="2026-03-04T10:00:01Z",
-                completed_at="2026-03-04T10:00:03Z",
-                duration_seconds=2.0,
-                pipelines_total=3,
-                pipelines_completed=3,
-                pipelines_failed=0,
-                current_pipeline=None,
-            )
-        ]
 
 
 def _make_app() -> FastAPI:
@@ -50,14 +30,13 @@ def test_dashboard_status_asks_for_the_sign_in() -> None:
 @pytest.mark.api
 def test_every_pipeline_as_registered_and_which_are_running(monkeypatch) -> None:
     monkeypatch.setattr(dashboard, "held", lambda names: {"player_game_stats"} & set(names))
-    monkeypatch.setattr(dashboard, "get_job_manager", lambda: _FakeJobManager())
 
     res = TestClient(_make_app()).get("/v1/dashboard/status", headers=signed_in())
 
     assert res.status_code == 200
     data = res.json()["data"]
     # How they went is moxie's to say, and the page asks it
-    assert set(data) == {"pipelines", "recent_jobs"} and data["recent_jobs"][0]["job_id"] == "job-1"
+    assert set(data) == {"pipelines"}
     rows = {row["name"]: row for row in data["pipelines"]}
     assert list(rows) == list(PIPELINE_REGISTRY)
     assert [name for name, row in rows.items() if row["is_running"]] == ["player_game_stats"]

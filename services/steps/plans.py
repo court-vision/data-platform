@@ -10,22 +10,25 @@ Whether that source has it yet is the pipeline's own to say, when it is run. Whe
 failure it is run again and when that stops are the flow's (Plan, in gofer's internal/flows/plan.go): nothing here
 counts, waits or remembers, and nothing here reads what ran before.
 
-A plan is a night's or a morning's by its date. A run by hand and a backfill are the pipeline routes', and no plan
-hears of them.
+A plan is a night's or a morning's by its date, and there is one of each. A backfill is a list of its own beside the
+night's: what can still be read of a past night, run once more because somebody asked (the Data page's button, which
+is POST /v1/internal/pipelines/post-game). One pipeline run by hand is its own route's, and no plan hears of it.
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timezone
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from core.eastern import at_et
 from cv_core.logging import get_logger
 from cv_core.nba_calendar import EASTERN
 from db.base import run_in_db_thread
 from cv_core.db.models.nba.games import Game
-from pipelines import PIPELINE_REGISTRY, run_pipeline
+from pipelines import PIPELINE_REGISTRY, run_pipeline, takes
 from pipelines.config import PipelineConfig
 from pipelines.context import UNASKED
 from sources.nba_api import NBAApiExtractor
@@ -39,19 +42,27 @@ from services.facts.cut_runs import close_cut_runs
 
 log = get_logger("plans")
 
+# How long a backfill tries again what failed. Its sources have had a night's numbers for long, so it waits for nothing
+BACKFILL_TRIES_FOR = timedelta(hours=2)
+# What the pricing engine reads of a past night. A night has it told once the season's totals are in, which a backfill
+# of an older one leaves out
+BACKFILL_REPRICES = ("player_game_stats", "game_schedule")
+DASHBOARD_TIME = ZoneInfo("America/Chicago")        # every time on the ops dashboard is Central
+
 
 def pipelines_of(plan: PlanName) -> list[PipelineConfig]:
     """The pipelines of a plan, each after those it follows (the registry's order)."""
-    return [cls.config for cls in PIPELINE_REGISTRY.values() if cls.config.plan_name == plan]
+    of = "night" if plan == "backfill" else plan
+    return [cls.config for cls in PIPELINE_REGISTRY.values() if cls.config.plan_name == of]
 
 
 # ------------------------------- the list ------------------------------- #
 
 
 async def read(plan: PlanName, day: date) -> PlanAnswer:
-    """What a night or a morning has to run."""
+    """What a night, a morning or a backfill has to run."""
     now = datetime.now(timezone.utc)
-    answer = await (_night(day, now) if plan == "night" else run_in_db_thread(_morning, day, now))
+    answer = await (_night(day, now) if plan == "night" else run_in_db_thread(_morning if plan == "morning" else _backfill, day, now))
     log.info("plan_read", plan=plan, day=str(day), said=answer.said, until=str(answer.until or ""),
              pipelines=[step.pipeline for step in answer.plan.steps] if answer.plan else None)
     return answer
@@ -96,6 +107,28 @@ def _morning(day: date, now: datetime) -> PlanAnswer:
     return PlanAnswer(said="the day has begun", plan=Plan(steps=steps, closes_at=at_et(day, plan_times.MORNING_CLOSES_ET)))
 
 
+def no_backfill(night: date, now: Optional[datetime] = None) -> Optional[str]:
+    """Why a night can't be run again, in words for who asks, or None when it can. Blocking DB."""
+    times = post_game.times(night, now or datetime.now(timezone.utc))
+    if times is None:
+        return f"There were no games on {night}."
+    if times.state != "closed":
+        closes = times.closes_at.astimezone(DASHBOARD_TIME)
+        return f"The night of {night} runs by itself until {closes:%-I:%M %p} CT on {closes:%B} {closes.day}. Until then, run a single pipeline."
+    return None
+
+
+def _backfill(night: date, now: datetime) -> PlanAnswer:
+    """A past night's, without what can't be read for it any more. Blocking DB."""
+    if (refusal := no_backfill(night, now)) is not None:
+        return _nothing(refusal, now)
+    mark = schedule_change.mark(now)
+    there = {config.name: config for config in pipelines_of("backfill") if takes(config.name, night)}
+    steps = [_step(replace(config, depends_on=tuple(name for name in config.depends_on if name in there)), night, mark)
+             for config in there.values()]      # what is left out holds nothing up
+    return PlanAnswer(said="a night that is over", plan=Plan(steps=steps, closes_at=now + BACKFILL_TRIES_FOR))
+
+
 def _nothing(why: str, now: datetime) -> PlanAnswer:
     return PlanAnswer(said=why, plan=Plan(steps=[], closes_at=now))
 
@@ -124,13 +157,18 @@ async def run(plan: PlanName, day: date, ask: RunPipeline) -> RunAnswer:
     cls, now = PIPELINE_REGISTRY.get(ask.pipeline), datetime.now(timezone.utc)
     if cls is None:
         return RunAnswer(outcome="failed", said=f"this build has no pipeline {ask.pipeline}")
-    if plan == "night" and cls.config.only_now and await run_in_db_thread(nights.gone_by, day, now):
+    gone_by = plan != "morning" and await run_in_db_thread(nights.gone_by, day, now)
+    if gone_by and cls.config.only_now:
         return RunAnswer(outcome="failed", said=f"{ask.pipeline} can only read what stands now, and {day} is gone by")
     await run_in_db_thread(close_cut_runs)
-    result = await run_pipeline(ask.pipeline, nba_date=day if plan == "night" else None, options=UNASKED)
+    if plan == "backfill" and not cls.config.only_now:
+        # `date_override` is how a pipeline hears that a date is asked for again: it writes over what is stored
+        result = await run_pipeline(ask.pipeline, date_override=day)
+    else:
+        result = await run_pipeline(ask.pipeline, nba_date=None if plan == "morning" else day, options=UNASKED)
     outcome = _outcome(result)
     stored = outcome == "done" or bool(result.records_processed)
-    reprice = cls.config.reprices and stored
+    reprice = stored and (cls.config.reprices or (plan == "backfill" and ask.pipeline in BACKFILL_REPRICES))
     timed: list[Timer] = []
     came_in: Optional[CameIn] = None
     then: list[PlanStep] = []

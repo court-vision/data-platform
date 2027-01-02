@@ -42,13 +42,6 @@ export type ApiStatus =
   | "rate_limited"
   | "server_error";
 
-/** Status of a pipeline job. */
-export type JobStatus =
-  | "pending"
-  | "running"
-  | "completed"
-  | "failed";
-
 /** Response for GET /v1/dashboard/ai-spend. */
 export interface AiSpendResponse {
   data: AiSpendReport;
@@ -1723,7 +1716,6 @@ export interface DashboardStatusResponse {
 /** Data payload for the dashboard status endpoint. */
 export interface DashboardStatusData {
   pipelines: PipelineInfo[];
-  recent_jobs: PipelineJobInfo[];
 }
 
 /** What the registry says about one pipeline: its config, as the page shows it. */
@@ -1743,20 +1735,6 @@ export interface PipelineInfo {
   pre_game_window_minutes: number | null;
   target_table: string;
   trigger_endpoint: string;
-}
-
-/** Summary info for a pipeline job. */
-export interface PipelineJobInfo {
-  completed_at: string | null;
-  created_at: string;
-  current_pipeline: string | null;
-  duration_seconds: number | null;
-  job_id: string;
-  pipelines_completed: number;
-  pipelines_failed: number;
-  pipelines_total: number;
-  started_at: string | null;
-  status: JobStatus;
 }
 
 /** Every type by the name the API gives it. */
@@ -1897,8 +1875,6 @@ export interface components {
     "DashboardStatusResponse": DashboardStatusResponse;
     "DashboardStatusData": DashboardStatusData;
     "PipelineInfo": PipelineInfo;
-    "PipelineJobInfo": PipelineJobInfo;
-    "JobStatus": JobStatus;
   };
 }
 
@@ -2132,6 +2108,16 @@ export interface routes {
     takes: undefined;
     answers: ModelVersionsResponse;
   };
+  "POST /v1/dashboard/nights/{night}/run": {
+    path: {
+      /** (YYYY-MM-DD) */
+      night: string;
+    };
+    query: undefined;
+    security: "APIKeyCookie";
+    takes: undefined;
+    answers: PipelineResponse;
+  };
   "POST /v1/dashboard/pipelines/{name}/run": {
     path: {
       name: string;
@@ -2345,10 +2331,7 @@ export interface routes {
     takes: undefined;
     answers: BaseResponse;
   };
-  /**
-   * Every pipeline as the registry has it, whether it runs right now, and the last 10 background jobs
-   * from the in-memory job manager.
-   */
+  /** Every pipeline as the registry has it, and whether it runs right now. */
   "GET /v1/dashboard/status": {
     path: undefined;
     query: undefined;

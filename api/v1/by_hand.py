@@ -2,11 +2,13 @@
 What the ops dashboard's buttons set off, and nothing else:
 
     POST /v1/dashboard/pipelines/{name}/run     one pipeline, now (?date= for a backfill, ?force=true past its own gate)
+    POST /v1/dashboard/nights/{night}/run       every post-game pipeline again for a past night, by the durable flows
     POST /v1/dashboard/quality/run              every data check
     POST /v1/dashboard/engine/reprice           have the pricing engine read its tables again
 
 The work is the private server's (main.py), which has the routes for it. These hand the request on with the pipeline
-token, which the browser never sees, and give back what it answered. A run is answered when it is over.
+token, which the browser never sees, and give back what it answered. A pipeline's run is answered when it is over, and a
+night's as soon as the flows have it.
 """
 
 from __future__ import annotations
@@ -61,6 +63,11 @@ async def run_one(name: str, backfill: Optional[date] = Query(default=None, alia
     if force:
         params["force"] = "true"
     return await _private(path, params)
+
+
+@router.post("/nights/{night}/run", response_model=PipelineResponse)
+async def run_night(night: date) -> Any:
+    return await _private("/v1/internal/pipelines/post-game", {"date": night.isoformat()})
 
 
 @router.post("/quality/run", response_model=DataQualityRunResponse)

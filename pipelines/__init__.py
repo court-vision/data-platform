@@ -186,47 +186,6 @@ async def run_pipeline(
     )
 
 
-async def run_all_pipelines(
-    date_override: Optional[date] = None, names: Optional[list[str]] = None
-) -> dict[str, PipelineResult]:
-    """
-    Run all non-SCHEDULED pipelines in sequence.
-
-    Intended for backfills and manual use — not part of the regular production
-    schedule (which uses category-specific endpoints instead).
-
-    Args:
-        date_override: If provided, all pipelines use this date instead of
-                       computing from the current time. Useful for backfills.
-        names: Run these only, in this order.
-
-    Returns:
-        Dict mapping pipeline name to PipelineResult
-    """
-    log = get_logger("pipeline").bind(operation="run_all")
-
-    pipeline_names = names if names is not None else [
-        name for name, cls in PIPELINE_REGISTRY.items()
-        if cls.config.category != PipelineCategory.SCHEDULED
-    ]
-
-    log.info("all_pipelines_started", count=len(pipeline_names))
-
-    results = {}
-    for i, name in enumerate(pipeline_names, 1):
-        log.info("running_pipeline", pipeline=name, step=f"{i}/{len(pipeline_names)}")
-        results[name] = await run_pipeline(name, date_override=date_override)
-
-    success_count = sum(1 for r in results.values() if r.status == ApiStatus.SUCCESS)
-    log.info(
-        "all_pipelines_completed",
-        success_count=success_count,
-        total_count=len(results),
-    )
-
-    return results
-
-
 def list_pipelines() -> list[dict]:
     """
     List all available pipelines with their configurations.
@@ -274,6 +233,5 @@ __all__ = [
     "get_pipelines_by_category",
     "get_pipeline",
     "run_pipeline",
-    "run_all_pipelines",
     "list_pipelines",
 ]

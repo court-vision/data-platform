@@ -116,6 +116,30 @@ def test_a_nights_run_is_for_the_night_and_a_mornings_goes_by_the_day(ran):
                             ("live_projection", {"nba_date": None, "options": {"unasked": True}})]
 
 
+def test_a_backfill_of_an_old_night_goes_by_its_date_and_never_by_how_things_stand_now(ran):
+    ran["run"]("player_game_stats", plan="backfill", day=NIGHT)
+    assert ran["run"]("team_stats", plan="backfill", day=NIGHT).outcome == "failed"
+    assert ran["asked"] == [("player_game_stats", {"date_override": NIGHT})]
+
+
+def test_a_backfill_before_the_next_games_writes_over_what_is_stored_and_reads_what_stands_now_as_the_night_does(ran):
+    """A stored lineup is only written again for a `date_override`, and the season's totals wait for the game log only without."""
+    last_night = datetime.now(plans.EASTERN).date() - timedelta(days=1)
+    ran["run"]("lineup_snapshots", plan="backfill", day=last_night)
+    ran["run"]("team_stats", plan="backfill", day=last_night)
+    assert ran["asked"] == [("lineup_snapshots", {"date_override": last_night}),
+                            ("team_stats", {"nba_date": last_night, "options": {"unasked": True}})]
+
+
+def test_a_backfill_has_the_engine_read_the_night_again(ran):
+    """An older night's leaves out the season's totals, which is where a night's own has it told."""
+    assert ran["run"]("player_game_stats", plan="backfill", day=NIGHT).reprice
+    assert not ran["run"]("game_plays", plan="backfill", day=NIGHT).reprice
+    assert not ran["run"]("player_game_stats", day=NIGHT).reprice
+    ran["result"] = {"status": ApiStatus.ERROR, "error": "no"}
+    assert not ran["run"]("player_game_stats", plan="backfill", day=NIGHT).reprice
+
+
 def test_the_engine_is_poked_for_what_it_reads_once_it_is_stored(ran):
     assert ran["run"]("player_season_stats").reprice
     assert not ran["run"]("team_stats").reprice

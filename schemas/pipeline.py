@@ -3,9 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 from typing import Optional
 
-from core.job_manager import JobStatus, PipelineJobResult
-
-from .common import ApiModel, ApiStatus
+from .common import ApiStatus
 
 
 class PipelineResult(BaseModel):
@@ -34,72 +32,5 @@ class PipelineResponse(BaseModel):
     status: ApiStatus
     message: str
     data: Optional[PipelineResult] = None
-
-    model_config = ConfigDict(use_enum_values=True)
-
-
-class AllPipelinesResponse(BaseModel):
-    """Response for triggering all pipelines"""
-
-    status: ApiStatus
-    message: str
-    data: Optional[dict[str, PipelineResult]] = None
-
-    model_config = ConfigDict(use_enum_values=True)
-
-
-# ---------------------- Job-based Pipeline Responses ---------------------- #
-
-
-class PipelineJobInfo(ApiModel):
-    """Summary info for a pipeline job."""
-
-    job_id: str
-    status: JobStatus
-    created_at: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    duration_seconds: Optional[float] = None
-    pipelines_total: int = 0
-    pipelines_completed: int = 0
-    pipelines_failed: int = 0
-    current_pipeline: Optional[str] = None
-
-    model_config = ConfigDict(use_enum_values=True)
-
-
-class PipelineJobDetail(PipelineJobInfo):
-    """Full details of a pipeline job including results."""
-
-    results: dict[str, PipelineJobResult] = {}
-    error: Optional[str] = None
-
-
-class JobCreatedResponse(BaseModel):
-    """Response when a job is created (fire-and-forget)."""
-
-    status: ApiStatus
-    message: str
-    data: PipelineJobInfo
-
-    model_config = ConfigDict(use_enum_values=True)
-
-
-class JobStatusResponse(BaseModel):
-    """Response for job status queries."""
-
-    status: ApiStatus
-    message: str
-    data: PipelineJobDetail
-
-    model_config = ConfigDict(use_enum_values=True)
-
-
-class JobListResponse(BaseModel):
-    """Response for listing jobs."""
-
-    status: ApiStatus
-    message: str
-    data: list[PipelineJobInfo]
 
     model_config = ConfigDict(use_enum_values=True)
