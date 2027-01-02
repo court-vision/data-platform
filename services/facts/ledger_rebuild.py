@@ -69,6 +69,7 @@ log = get_logger("ledger_rebuild")
 TWO_WEEKS = 14
 MATCH_DAYS = 2                                  # a write counts from its day, or up to two days later
 WRITTEN = ("applied", "applied_unverified")
+ADD_DROP_KINDS = ("transaction", "claim")       # the writes that bring or drop a player; a claim that ESPN ran did both
 ACTIVE_LEAGUE_DAYS = 21                         # leagues with a snapshot this recent are rebuilt
 SEASON_MARGIN_DAYS = 60                         # writes this far outside a league's stored days are another season's
 ROW_KEYS = ("pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "min")
@@ -482,6 +483,9 @@ def load_writes(cv_teams: dict[int, int], days: list[DayRoster]) -> list[CvWrite
     it: a stream lane's pickup, a scheduled pickup, a Dime proposal the user sent (as a write
     or as a scheduled pickup), or the user's own from the desk.
 
+    A waiver claim counts as the add/drop it asked for: it goes in on the evening before ESPN
+    runs it, inside `MATCH_DAYS`, and the backend marks one that came to nothing as rejected.
+
     Only this season's: a saved team keeps its id (and its audit rows) when it rolls into a
     new season, and scoring periods restart at 1, so a write is kept only when its own date
     falls within `SEASON_MARGIN_DAYS` of the league's stored days."""
@@ -492,9 +496,9 @@ def load_writes(cv_teams: dict[int, int], days: list[DayRoster]) -> list[CvWrite
     until = max(d.nba_date for d in days) + timedelta(days=SEASON_MARGIN_DAYS)
     cursor = db.execute_sql(
         "SELECT id, team_id, scoring_period_id, source, moves FROM usr.roster_moves"
-        " WHERE kind = 'transaction' AND status = ANY(%s) AND team_id = ANY(%s)"
+        " WHERE kind = ANY(%s) AND status = ANY(%s) AND team_id = ANY(%s)"
         " AND scoring_period_id IS NOT NULL AND nba_date BETWEEN %s AND %s",
-        (list(WRITTEN), sorted(provider_of), since, until),
+        (list(ADD_DROP_KINDS), list(WRITTEN), sorted(provider_of), since, until),
     )
     rows = [SimpleNamespace(id=int(i), team_id=int(t), scoring_period_id=int(sp), source=src, moves=_json(mv))
             for i, t, sp, src, mv in cursor.fetchall()]

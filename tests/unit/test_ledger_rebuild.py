@@ -86,6 +86,29 @@ def test_a_write_explains_a_change_on_its_day_or_up_to_two_days_later():
     assert ml.attribute([change(3, adds=[12])], [write(7, 4, adds=[12])])[0].source == "outside"   # before the write
 
 
+def test_a_waiver_claim_that_was_won_is_the_pickup_that_put_it_in(monkeypatch):
+    # usr.roster_moves as the backend leaves it: one claim that ESPN granted overnight, one that it didn't, and a lineup
+    rows = [(7, 21, 20, "scheduled", [{"player_id": 50, "action": "add"}, {"player_id": 60, "action": "drop"}], "claim", "applied"),
+            (8, 21, 20, "scheduled", [{"player_id": 51, "action": "add"}], "claim", "rejected"),
+            (9, 21, 20, "you", [{"player_id": 52, "to_slot_id": 11}], "lineup", "applied")]
+
+    def execute_sql(sql, params):
+        found = []
+        if "usr.roster_moves" in sql:
+            kinds, statuses = params[:2]
+            found = [r[:5] for r in rows if r[5] in kinds and r[6] in statuses]
+        elif "usr.scheduled_pickups" in sql:
+            found = [(4, 7, None)]
+        return SimpleNamespace(fetchall=lambda: found)
+
+    monkeypatch.setattr(ml, "db", SimpleNamespace(execute_sql=execute_sql))
+    claim, = ml.load_writes({1: 21}, [day(21, {50: 0})])
+    assert (claim.roster_move_id, claim.source, claim.adds, claim.drops) == (7, "scheduled", {50}, {60})
+    # He came as the day began, and the claim went in the evening before
+    move, = ml.attribute([change(21, adds=[50], drops=[60])], [claim])
+    assert move.source == "scheduled" and move.write is claim
+
+
 def test_the_newest_write_wins_and_explains_a_player_once():
     writes = [write(7, 3, adds=[12], source="scheduled"), write(8, 4, adds=[12], source="dime")]
     moves = ml.attribute([change(4, adds=[12]), change(5, adds=[12])], writes)
