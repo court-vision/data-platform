@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from freezegun import freeze_time
 
-from cv_core.db.models.mlb import Game, Player, PlayerGame, Projection, Starter
+from cv_core.db.models.mlb import DraftMarket, Game, Player, PlayerGame, Projection, Starter
 from cv_core.db.models.mlb.games import FINAL, OFF, ON, TO_COME
 from db.base import db
 from pipelines import mlb_facts, run_pipeline
@@ -20,7 +20,7 @@ from tests.unit.test_mlb_transforms import DET, FIRST_PITCH, OHTANI, SKUBAL, esp
 
 pytestmark = pytest.mark.integration
 
-TABLES = [Player, Game, Starter, PlayerGame, Projection]
+TABLES = [Player, Game, Starter, PlayerGame, Projection, DraftMarket]
 TONIGHT, TOMORROW = 1, 2
 AFTERNOON = datetime(2026, 6, 1, 18, tzinfo=timezone.utc)
 AT_BAT = {"81": 1.0, "0": 4.0, "1": 2.0}
@@ -42,6 +42,7 @@ class Espn:
         self.lines: dict[tuple[int, int], dict] = {}
         self.starts = {TONIGHT: {"starterStatus": "PROBABLE", "lineupOrder": None}}
         self.projected = {OHTANI: {"81": 100.0}, SKUBAL: {"33": 20.0}}
+        self.ranks = {OHTANI: 1, SKUBAL: 4}
         self.listed = {OHTANI: {}, SKUBAL: {"position": 1, "team": DET}}
 
     def get(self, url, params=None, headers=None):
@@ -58,7 +59,8 @@ class Espn:
         more = self.listed[player_id]
         lines = [split(0, 5, line, game_id=game_id, team=more.get("team", 19)) for (who, game_id), line in self.lines.items() if who == player_id]
         starts = {"proGamePlayerDetail": {str(g): said for g, said in self.starts.items()}} if player_id == SKUBAL else {}
-        return player(player_id, split(1, 0, self.projected.get(player_id, {})), *lines, **more, **starts)
+        lists = {"draftRanksByRankType": {"STANDARD": {"rank": self.ranks[player_id], "auctionValue": 50}}} if player_id in self.ranks else {}
+        return player(player_id, split(1, 0, self.projected.get(player_id, {})), *lines, **more, **starts, **lists)
 
     @staticmethod
     def run(at=AFTERNOON, **options) -> int:
@@ -85,7 +87,7 @@ def said_of_tonight() -> list:
 
 
 def test_an_afternoon_before_the_game(espn):
-    assert espn.run() == 7                                  # two players, two games, a starter and two projections
+    assert espn.run() == 9                                  # two players, two games, a starter, two projections and two ranks
     skubal, game = Player.get_by_id(SKUBAL), Game.get_by_id(TONIGHT)
     assert (skubal.position, skubal.team, skubal.eligible_slots) == ("SP", "DET", [11, 12, 16, 17])
     assert (game.day, game.starts_at, game.status) == (date(2026, 6, 1), FIRST_PITCH, TO_COME)
@@ -171,9 +173,24 @@ def test_a_projection_is_kept_on_the_days_it_changes(espn):
     assert Projection.select().where(Projection.player_id == SKUBAL).count() == 1
 
 
+def test_the_draft_list_is_kept_on_the_days_it_changes(espn):
+    def on(day: int) -> dict:
+        return {row.player_id: row.overall_rank for row in DraftMarket.on(date(2026, 6, day))}
+
+    espn.run()
+    espn.ranks = {OHTANI: 2, SKUBAL: 4}
+    espn.run(AFTERNOON + timedelta(days=1))
+    del espn.listed[SKUBAL]
+    espn.run(AFTERNOON + timedelta(days=2))
+    espn.ranks = {}                                         # an answer without its lists
+    assert espn.run(AFTERNOON + timedelta(days=3)) == 0
+    assert (on(1), on(2), on(4)) == ({OHTANI: 1, SKUBAL: 4}, {OHTANI: 2, SKUBAL: 4}, {OHTANI: 2, SKUBAL: None})
+    assert DraftMarket.select().count() == 4
+
+
 def test_a_season_that_ended_last_year_projects_nothing(espn):
     espn.run(datetime(2027, 1, 5, 18, tzinfo=timezone.utc))
-    assert Player.select().count() == 2 and Projection.select().count() == 0
+    assert Player.select().count() == 2 and Projection.select().count() == DraftMarket.select().count() == 0
 
 
 def test_a_game_that_is_gone_from_the_schedule_is_off(espn, monkeypatch):

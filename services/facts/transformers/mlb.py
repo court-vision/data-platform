@@ -38,6 +38,9 @@ EVERYBODY = 100
 TEAMS: dict[int, str] = {team_id: code for team_id, code in MLB.pro_teams.items() if team_id}
 #: ESPN's kinds of split: a season's projection, and what he did in one game
 PROJECTED_SEASON, ONE_GAME = (1, 0), (0, 5)
+#: ESPN's average pick of somebody no draft of its leagues has taken: as if he had gone last, 260th. One that hardly any has
+#: taken is just under it
+UNDRAFTED = 260
 
 
 def schedule(pro_teams: Iterable[Row]) -> dict[int, Row]:
@@ -114,6 +117,20 @@ def projections(listed: Iterable[Row], season: int) -> dict[int, dict]:
     """ESPN's projection of the rest of the season, of everybody it lists. Empty: it expects nothing of him."""
     return {int(player["id"]): next((trimmed(MLB.espn_line(split.get("stats") or {}))
                                      for split in _splits(player, season, PROJECTED_SEASON)), {}) for player in listed}
+
+
+def draft_market(listed: Iterable[Row]) -> dict[int, dict]:
+    """Whom ESPN says to draft, in points leagues (its STANDARD) and in category leagues (ROTO), and when its drafts take him:
+    of everybody it lists."""
+    return {int(player["id"]): _draft_word(player) for player in listed}
+
+
+def _draft_word(player: Row) -> dict:
+    ranks, adp = player.get("draftRanksByRankType") or {}, (player.get("ownership") or {}).get("averageDraftPosition")
+    points, categories = ranks.get("STANDARD") or {}, ranks.get("ROTO") or {}
+    return {"overall_rank": points.get("rank"), "auction_value": points.get("auctionValue"),
+            "roto_rank": categories.get("rank"), "roto_auction_value": categories.get("auctionValue"),
+            "adp": round(adp, 1) if adp and adp < UNDRAFTED else None}
 
 
 def starters(listed: Iterable[Row]) -> dict[int, dict[int, Said]]:
