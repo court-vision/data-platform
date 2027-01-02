@@ -16,9 +16,8 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from core.eastern import at_et
 from core.settings import settings
 from cv_core.db.models.nba.games import Game
 from cv_core.db.models.nba.live_game_score_snapshots import LiveGameScoreSnapshot
@@ -26,6 +25,7 @@ from cv_core.logging import get_logger
 from cv_core.nba_calendar import nba_date_et
 from pipelines.live_game_stats import stored_final_games
 from schemas.live_stats import GameStands, LiveGame, LiveGames
+from services.facts.nights import starts_at
 from services.steps.night_state import night_state
 from sources import nba_cdn
 
@@ -33,8 +33,6 @@ log = get_logger("live_games")
 
 # How far ahead the list goes. It is asked for every day, so a missed day costs nothing
 AHEAD = timedelta(hours=48)
-# When a game starts whose time the league hasn't set, which the schedule file writes as midnight
-TIME_UNSET = time(12, 0)
 
 _WORDS: dict[int, GameStands] = {1: "ahead", 2: "on", 3: "final"}      # a snapshot's status
 
@@ -88,19 +86,10 @@ def coming(now: datetime) -> LiveGames:
 
 def planned(days: Collection[date]) -> dict[str, tuple[date, datetime]]:
     """Each game of these days, with its day and its start."""
-    found = {game.game_id: (game.game_date, _start(game.game_date, game.start_time_et))
+    found = {game.game_id: (game.game_date, starts_at(game.game_date, game.start_time_et))
              for game in Game.select().where(Game.game_date.in_(list(days)))}
     without = set(days) - {day for day, _ in found.values()}
     return {**_from_the_file(without), **found} if without else found
-
-
-def first_start(day: date) -> datetime | None:
-    """When the first game that nba.games has for a day begins, or None when it has none."""
-    return min((_start(day, at) for (at,) in Game.select(Game.start_time_et).where(Game.game_date == day).tuples()), default=None)
-
-
-def _start(day: date, at: time | None) -> datetime:
-    return at_et(day, TIME_UNSET if at in (None, time(0)) else at).astimezone(timezone.utc)
 
 
 def _from_the_file(days: set[date]) -> dict[str, tuple[date, datetime]]:
@@ -122,7 +111,7 @@ def _from_the_file(days: set[date]) -> dict[str, tuple[date, datetime]]:
             # A cup or playoff place without its teams isn't a game yet
             teams = [(game.get(side) or {}).get("teamTricode") for side in ("homeTeam", "awayTeam")]
             if tip is not None and tip.date() in days and all(teams):
-                out[game["gameId"]] = (tip.date(), _start(tip.date(), tip.time()))
+                out[game["gameId"]] = (tip.date(), starts_at(tip.date(), tip.time()))
     return out
 
 
@@ -162,7 +151,7 @@ def held_to_tonight(now: datetime, game_ids: Iterable[str]) -> Asked:
     there is a snapshot of it from an earlier night.
     """
     night, asked = nba_date_et(now), list(dict.fromkeys(game_ids))
-    starts: dict[str, datetime | None] = {game.game_id: _start(game.game_date, game.start_time_et) for game in Game.get_games_on_date(night)}
+    starts: dict[str, datetime | None] = {game.game_id: starts_at(game.game_date, game.start_time_et) for game in Game.get_games_on_date(night)}
     tonight, scheduled = set(starts), bool(starts)
     others = [game_id for game_id in asked if game_id not in tonight]
     if others:
@@ -173,7 +162,7 @@ def held_to_tonight(now: datetime, game_ids: Iterable[str]) -> Asked:
         for game_id in others:
             game = elsewhere.get(game_id)
             if game is not None and game.game_date > night:
-                starts[game_id] = _start(game.game_date, game.start_time_et)
+                starts[game_id] = starts_at(game.game_date, game.start_time_et)
             elif game is None and game_id not in gone:
                 starts[game_id] = None
                 tonight.add(game_id)

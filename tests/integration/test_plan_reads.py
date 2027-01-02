@@ -11,7 +11,7 @@ from freezegun import freeze_time
 from cv_core.db.models.nba.games import Game
 from sources.nba_api import NBAApiExtractor
 from services.steps import plan_times, plans
-from services.facts import schedule_change
+from services.facts import nights, schedule_change
 
 pytestmark = pytest.mark.integration
 
@@ -105,9 +105,9 @@ def test_a_mornings_plan(night, monkeypatch):
 
 
 def test_what_stands_now_is_a_nights_until_the_next_games_begin(night):
-    assert not plans._gone_by(NIGHT, et(23, 59)) and plans._gone_by(NIGHT, et(0, 0, day=6))     # no games on the 5th
+    assert not nights.gone_by(NIGHT, et(23, 59)) and nights.gone_by(NIGHT, et(0, 0, day=6))     # no games on the 5th
     Game.create(game_id="0022500903", game_date=MORNING, season="2025-26", home_team="LAL", away_team="SAS",
                 status="scheduled", start_time_et=time(0, 0))       # its time isn't set yet, which isn't midnight
-    assert not plans._gone_by(NIGHT, et(11)) and plans._gone_by(NIGHT, et(12))
+    assert not nights.gone_by(NIGHT, et(11)) and nights.gone_by(NIGHT, et(12))
     Game.update(start_time_et=time(19, 30)).where(Game.game_id == "0022500903").execute()
-    assert not plans._gone_by(NIGHT, et(19, 29)) and plans._gone_by(NIGHT, et(19, 30))
+    assert not nights.gone_by(NIGHT, et(19, 29)) and nights.gone_by(NIGHT, et(19, 30))
