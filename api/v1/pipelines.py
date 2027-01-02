@@ -12,6 +12,7 @@ The /all endpoint uses a fire-and-forget pattern:
 
 import asyncio
 import re
+from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
@@ -777,6 +778,7 @@ def _check_unmet_dependencies(
     succeeded_in_batch: set[str],
     date_override: Optional[date] = None,
     since: Optional[datetime] = None,
+    batch: Collection[str] = (),
 ) -> list[str]:
     """
     Check if a pipeline's depends_on requirements are met.
@@ -792,8 +794,8 @@ def _check_unmet_dependencies(
     to be written ahead of the night's game log on 38 nights of 2025-26, and
     why their own readiness check had no game rows to check against.
 
-    One that can't be run for the date any more (`takes`) is not waited for, or what depends
-    on it could never be backfilled.
+    One that was left out of this `batch` because it can't be run for the date any more (`takes`) is
+    not waited for, or what depends on it could never be backfilled.
 
     Returns:
         List of unmet dependency names (empty if all met).
@@ -808,7 +810,7 @@ def _check_unmet_dependencies(
 
     unmet = []
     for dep_name in deps:
-        if dep_name in succeeded_in_batch or not takes(dep_name, date_override):
+        if dep_name in succeeded_in_batch or (dep_name not in batch and not takes(dep_name, date_override)):
             continue
         if not PRModel.was_successful_on_date(dep_name, target_date, after=since):
             unmet.append(dep_name)
@@ -883,6 +885,7 @@ async def _run_pipelines_background(
                 succeeded_in_batch,
                 date_override,
                 dependencies_since,
+                pipeline_names,
             )
 
             if unmet_deps:

@@ -196,6 +196,9 @@ class TestDependenciesMeanTonight:
         with freeze_time(IN_WINDOW):
             assert pipelines_api._check_unmet_dependencies(snapshots, set(), date(2026, 3, 1)) == []
             assert pipelines_api._check_unmet_dependencies(snapshots, set()) == ["daily_matchup_scores"]
+            # It was in the batch and didn't succeed, and its date went by in the meantime
+            assert pipelines_api._check_unmet_dependencies(
+                snapshots, set(), date(2026, 3, 1), batch=NAMES) == ["daily_matchup_scores"]
             assert pipelines_api._check_unmet_dependencies(
                 PIPELINE_REGISTRY["player_rolling_stats"], set(), date(2026, 3, 1)) == ["player_game_stats"]
 
